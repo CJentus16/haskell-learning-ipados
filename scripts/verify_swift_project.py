@@ -45,6 +45,7 @@ ALLOWED_IMPORTS: Set[str] = {
     "Combine",
     "CoreGraphics",
     "Foundation",
+    "Metal",
     "Observation",
     "OSLog",
     "PencilKit",
@@ -394,23 +395,35 @@ def audit_xcodeproj(repo_root: Path, swift_files: List[Path], report: AuditRepor
     source_bf_ids = re.findall(r"\t\t\t\t([0-9A-F]{24})\b", sources_section_match.group(1))
     resource_bf_ids = re.findall(r"\t\t\t\t([0-9A-F]{24})\b", resources_section_match.group(1))
 
-    registered_swift_names = [
+    registered_source_names = [
         fileref_paths.get(buildfile_to_ref.get(bf_id, ""), "") for bf_id in source_bf_ids
     ]
     registered_resource_names = {
         fileref_paths.get(buildfile_to_ref.get(bf_id, ""), "") for bf_id in resource_bf_ids
     }
 
-    disk_swift_names = [p.name for p in swift_files]
-    missing_from_pbx = sorted(set(disk_swift_names) - set(registered_swift_names))
+    metal_files = sorted((repo_root / "HaskellLearning").rglob("*.metal"))
+    if not metal_files:
+        report.error("Expected at least 1 .metal shader file under HaskellLearning/Shaders/")
+    for mf in metal_files:
+        rel_m = str(mf.relative_to(repo_root))
+        m_text = mf.read_text(encoding="utf-8")
+        _, m_delims = strip_swift_comments_and_strings(m_text)
+        check_balanced_delimiters(m_delims, rel_m, report)
+
+    disk_source_names = [p.name for p in swift_files] + [p.name for p in metal_files]
+    missing_from_pbx = sorted(set(disk_source_names) - set(registered_source_names))
     if missing_from_pbx:
         report.error(
-            f"Swift file(s) on disk missing from PBXSourcesBuildPhase: {', '.join(missing_from_pbx)}"
+            f"Source file(s) on disk missing from PBXSourcesBuildPhase: {', '.join(missing_from_pbx)}"
         )
-    if len(registered_swift_names) != len(disk_swift_names):
+    if len(registered_source_names) != len(disk_source_names):
         report.error(
-            f"PBXSourcesBuildPhase count ({len(registered_swift_names)}) != disk .swift count ({len(disk_swift_names)})"
+            f"PBXSourcesBuildPhase count ({len(registered_source_names)}) != disk .swift+.metal count ({len(disk_source_names)})"
         )
+    for mf in metal_files:
+        if f"lastKnownFileType = sourcecode.metal; path = {mf.name};" not in content:
+            report.error(f"Metal shader {mf.name} missing sourcecode.metal PBXFileReference entry")
 
     if "Info.plist" in registered_resource_names:
         report.error("Info.plist must NOT be in PBXResourcesBuildPhase (causes duplicate output error in Xcode)")

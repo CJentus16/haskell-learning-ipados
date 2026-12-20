@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // MARK: - Equational Reduction Stepper View
 
@@ -7,12 +6,12 @@ import UIKit
 /// Call-by-Need evaluation, fold comparison, Monad desugaring, and lazy stream sharing.
 ///
 /// Architecture & 120fps Performance:
-/// - Precomputes O(n) Light/Dark syntax highlights, redex-to-contractum diffs, semantic heap
-///   badges, and copyable Markdown proofs ONCE per scenario load (never inside `body`).
-/// - Isolates Hero Equational Stage, GPU-scaled Scrubber, single-row Transport Bar,
-///   Structured Step Insight, and Lazy Proof Ledger into `.equatable()` subviews.
-/// - Zero `GeometryReader` inside scroll containers, zero `.shadow`/`.blur` in scrolling rows,
-///   and strict playback `Task` cancellation on `.onDisappear` / `!isWorkspaceActive`.
+/// - Precomputes O(n) Light/Dark syntax highlights, redex-to-contractum diffs, and semantic rule
+///   presentations ONCE per scenario load (never inside `body`).
+/// - Elevates the Hero Equational Stage with `ConstellationShaderSurface` Metal lighting tracking
+///   the active redex smoothly on step changes (zero idle timer).
+/// - Isolates Hero Stage, GPU-scaled Scrubber, single-row Transport Bar, Step Insight, and
+///   Lazy Proof Ledger into `.equatable()` subviews with zero shadows/blurs.
 public struct ReductionStepperView: View {
     public let scenario: ReductionScenario
     public var compact: Bool
@@ -87,17 +86,6 @@ public struct ReductionStepperView: View {
         self._prepared = State(initialValue: PreparedReductionScenario(scenario: scenario))
     }
 
-    // MARK: - Static Markdown Proof Formatter (For Toolbar Copy)
-
-    internal static func formatFullProofMarkdown(scenario: ReductionScenario, variantIndex: Int) -> String {
-        guard !scenario.variants.isEmpty else { return "" }
-        let safeIdx = min(max(variantIndex, 0), scenario.variants.count - 1)
-        return PreparedReductionVariant.formatTraceMarkdown(
-            scenarioTitle: scenario.title,
-            variant: scenario.variants[safeIdx]
-        )
-    }
-
     // MARK: - Derived Safe State
 
     private var safeVariantIndex: Int {
@@ -158,11 +146,9 @@ public struct ReductionStepperView: View {
                     .accessibilityLabel("切换归约对比变体")
                 }
 
-                // Tier 1 — Hero Equational Stage (Unmistakable Focal Point)
+                // Tier 1 — Hero Equational Stage (Metal Spotlight Mathematical Instrument)
                 ReductionHeroStage(
                     variantId: variant.id,
-                    originalExpression: variant.expression,
-                    fullTraceMarkdown: variant.fullTraceMarkdown,
                     step: step,
                     previousStep: previousStep,
                     stepDirection: stepDirection,
@@ -265,55 +251,44 @@ public struct ReductionStepperView: View {
         .accessibilityElement(children: .contain)
     }
 
-    // MARK: - Studio Header
+    // MARK: - Studio Header (Swiss-Japanese Atelier Opener)
 
     private func studioHeader(variant: PreparedReductionVariant) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text(prepared.num)
-                        .font(EditorialFonts.monoNumeral)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.accent)
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text(prepared.num)
+                    .font(.system(size: 32, weight: .light, design: .serif).monospacedDigit())
+                    .foregroundStyle(palette.accent)
+                    .fixedSize()
 
+                VStack(alignment: .leading, spacing: 5) {
                     if let categoryTitle, !categoryTitle.isEmpty {
-                        Text("·")
-                            .foregroundStyle(palette.mutedInk)
                         Text(categoryTitle)
                             .font(EditorialFonts.footnote)
-                            .fontWeight(.medium)
+                            .fontWeight(.semibold)
                             .foregroundStyle(palette.accent)
                     }
 
-                    if !prepared.enTitle.isEmpty {
-                        Text("·")
-                            .foregroundStyle(palette.mutedInk)
-                        Text(prepared.enTitle)
-                            .font(EditorialFonts.codeCaption)
-                            .foregroundStyle(palette.mutedInk)
-                            .lineLimit(1)
-                    }
-                }
-
-                EditorialInlineText(
-                    prepared.title,
-                    font: EditorialFonts.chapterTitle,
-                    color: palette.ink,
-                    codePointSize: 22,
-                    lineSpacing: 2,
-                    showCodeBackground: false
-                )
-
-                if !prepared.tagline.isEmpty {
                     EditorialInlineText(
-                        prepared.tagline,
-                        font: EditorialFonts.bodyProse,
-                        color: palette.secondaryInk,
-                        codePointSize: 14.5,
-                        lineSpacing: 5
+                        prepared.title,
+                        font: EditorialFonts.chapterTitle,
+                        color: palette.ink,
+                        codePointSize: 22,
+                        lineSpacing: 2,
+                        showCodeBackground: false
                     )
-                    .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+
+            if !prepared.tagline.isEmpty {
+                EditorialInlineText(
+                    prepared.tagline,
+                    font: EditorialFonts.bodyProse,
+                    color: palette.secondaryInk,
+                    codePointSize: 14.5,
+                    lineSpacing: 5
+                )
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             // Native segmented Picker for multi-variant comparison (clean, zero tag soup)
@@ -702,7 +677,6 @@ private struct PreparedReductionVariant: Equatable, Identifiable {
     let expression: String
     let summary: String
     let steps: [PreparedReductionStep]
-    let fullTraceMarkdown: String
 
     init(scenarioTitle: String, variant: ReductionVariant) {
         self.id = variant.id
@@ -740,19 +714,6 @@ private struct PreparedReductionVariant: Equatable, Identifiable {
             )
         }
         self.steps = builtSteps
-        self.fullTraceMarkdown = Self.formatTraceMarkdown(scenarioTitle: scenarioTitle, variant: variant)
-    }
-
-    static func formatTraceMarkdown(scenarioTitle: String, variant: ReductionVariant) -> String {
-        var lines: [String] = [
-            "-- \(scenarioTitle) · \(variant.label)"
-        ]
-        lines.reserveCapacity(variant.steps.count + 2)
-        for (idx, step) in variant.steps.enumerated() {
-            let prefix = idx == 0 ? "  " : "= "
-            lines.append("\(prefix)\(step.fullExpression)   -- [\(idx + 1)] \(step.rule)")
-        }
-        return lines.joined(separator: "\n")
     }
 
     private static func computeDiff(from current: ReductionStep, to next: ReductionStep) -> RedexContractumDiff? {
@@ -986,21 +947,16 @@ private enum HaskellExpressionHighlighter {
     }
 }
 
-// MARK: - Tier 1: Hero Equational Stage (Equatable Isolated)
+// MARK: - Tier 1: Hero Equational Stage (Metal Spotlight Mathematical Instrument)
 
 private struct ReductionHeroStage: View, Equatable {
     let variantId: String
-    let originalExpression: String
-    let fullTraceMarkdown: String
     let step: PreparedReductionStep
     let previousStep: PreparedReductionStep?
     let stepDirection: Int
     let compact: Bool
     let palette: EditorialPalette
     let reduceMotion: Bool
-
-    @State private var didCopy: Bool = false
-    @State private var copyResetTask: Task<Void, Never>? = nil
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.variantId == rhs.variantId
@@ -1025,19 +981,32 @@ private struct ReductionHeroStage: View, Equatable {
 
     private var expressionFont: Font {
         compact
-            ? .system(size: 16, weight: .regular, design: .monospaced)
-            : .system(size: 21, weight: .regular, design: .monospaced)
+            ? .system(size: 16.5, weight: .regular, design: .monospaced)
+            : .system(size: 22, weight: .regular, design: .monospaced)
     }
 
     private var redexFont: Font {
         compact
-            ? .system(size: 16, weight: .semibold, design: .monospaced)
-            : .system(size: 21, weight: .semibold, design: .monospaced)
+            ? .system(size: 16.5, weight: .semibold, design: .monospaced)
+            : .system(size: 22, weight: .semibold, design: .monospaced)
+    }
+
+    /// Normalized 0...1 focus coordinate tracking the active redex smoothly inside the Metal spotlight shader.
+    private var redexFocusPoint: CGPoint {
+        let total = max(step.before.count + step.redex.count + step.after.count, 1)
+        guard !step.redex.isEmpty else {
+            return CGPoint(x: 0.5, y: 0.44)
+        }
+        let midpoint = Double(step.before.count) + Double(step.redex.count) * 0.5
+        let normalizedX = min(max(midpoint / Double(total), 0.16), 0.84)
+        return CGPoint(x: normalizedX, y: 0.44)
     }
 
     var body: some View {
         let style = step.presentation
         let redexAccent = style.accentColor(in: palette)
+        let secondaryAccent = step.isFinalStep ? palette.accent : palette.vermilion
+        let cornerRadius = EditorialMetrics.plateCornerRadius + 4
 
         VStack(alignment: .leading, spacing: 0) {
             // Subtle previous-step equational continuity line
@@ -1057,12 +1026,12 @@ private struct ReductionHeroStage: View, Equatable {
                     Spacer(minLength: 4)
                 }
                 .padding(.horizontal, compact ? 16 : 24)
-                .padding(.top, compact ? 12 : 16)
+                .padding(.top, compact ? 13 : 18)
                 .padding(.bottom, 2)
                 .accessibilityLabel("上一步表达式：\(prev.fullExpression)")
             }
 
-            // Hero active expression (large crisp monospace, horizontal scroll if ultra-long, auto-centering on active redex)
+            // Hero active expression (crisp monospace, horizontal scroll if ultra-long, auto-centering on active redex)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .center, spacing: 0) {
@@ -1076,11 +1045,11 @@ private struct ReductionHeroStage: View, Equatable {
                             Text(step.redex)
                                 .font(redexFont)
                                 .foregroundStyle(palette.isDark ? Color.white : palette.ink)
-                                .padding(.horizontal, compact ? 6 : 8)
+                                .padding(.horizontal, compact ? 7 : 9)
                                 .padding(.vertical, compact ? 3 : 5)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(redexAccent.opacity(palette.isDark ? 0.24 : 0.14))
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(redexAccent.opacity(palette.isDark ? 0.28 : 0.14))
                                 )
                                 .overlay(alignment: .bottom) {
                                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -1099,13 +1068,14 @@ private struct ReductionHeroStage: View, Equatable {
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
+                    .textSelection(.enabled)
                     .id("\(variantId)-step-\(step.index)")
                     .transition(expressionTransition)
                     .padding(.horizontal, compact ? 16 : 24)
-                    .padding(.top, previousStep == nil ? (compact ? 20 : 30) : (compact ? 12 : 18))
-                    .padding(.bottom, compact ? 20 : 30)
+                    .padding(.top, previousStep == nil ? (compact ? 22 : 34) : (compact ? 14 : 20))
+                    .padding(.bottom, compact ? 22 : 34)
                 }
-                .frame(maxWidth: .infinity, minHeight: compact ? 68 : 96, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: compact ? 72 : 108, alignment: .leading)
                 .onChange(of: step.index) { _, _ in
                     guard !step.redex.isEmpty else { return }
                     if reduceMotion {
@@ -1120,8 +1090,8 @@ private struct ReductionHeroStage: View, Equatable {
 
             HairlineDivider()
 
-            // Single-line transformation preview (`redex  ⟹  contractum`) + semantic heap badge
-            HStack(alignment: .center, spacing: 10) {
+            // Unmistakable single-line transformation bar (`redex  ⟹  contractum`) + quiet rule kind indicator
+            HStack(alignment: .center, spacing: 12) {
                 if let outgoing = step.outgoingDiff {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -1137,7 +1107,7 @@ private struct ReductionHeroStage: View, Equatable {
 
                             Text(outgoing.toContractum)
                                 .font(EditorialFonts.codeCaption.weight(.semibold))
-                                .foregroundStyle(palette.verified)
+                                .foregroundStyle(palette.jade)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
@@ -1148,81 +1118,58 @@ private struct ReductionHeroStage: View, Equatable {
                     HStack(spacing: 6) {
                         Image(systemName: "checkmark.seal.fill")
                             .font(.caption)
-                            .foregroundStyle(palette.verified)
+                            .foregroundStyle(palette.jade)
                             .accessibilityHidden(true)
                         Text("已达范式 · 无可继续归约子项")
                             .font(EditorialFonts.footnote)
-                            .foregroundStyle(palette.verified)
+                            .fontWeight(.medium)
+                            .foregroundStyle(palette.jade)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                EditorialBadge(
-                    style.semanticBadgeTitle,
-                    tone: style.badgeTone,
-                    systemImage: style.systemImage
-                )
-                .fixedSize(horizontal: true, vertical: false)
-
-                if compact {
-                    Button {
-                        copyToPasteboard(step.fullExpression)
-                    } label: {
-                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(didCopy ? palette.verified : palette.codeMuted)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel(didCopy ? "已复制表达式" : "复制当前表达式")
+                // Quiet semantic rule kind indicator (restrained dot + label, zero heavy pill clutter)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(redexAccent)
+                        .frame(width: 6.5, height: 6.5)
+                        .accessibilityHidden(true)
+                    Text(style.semanticBadgeTitle)
+                        .font(EditorialFonts.monoBadge)
+                        .foregroundStyle(redexAccent)
+                        .lineLimit(1)
                 }
+                .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, compact ? 14 : 20)
-            .padding(.vertical, compact ? 10 : 12)
-            .background(palette.codeHeader.opacity(0.6))
+            .padding(.horizontal, compact ? 14 : 22)
+            .padding(.vertical, compact ? 10 : 13)
+            .background(palette.codeHeader.opacity(palette.isDark ? 0.52 : 0.65))
         }
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius + 2, style: .continuous)
-                .fill(palette.codeWell)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius + 2, style: .continuous))
+        .background {
+            // Sculpted Metal spotlight + delicate interference rings tracking the active redex at 120fps
+            ConstellationShaderSurface(
+                focus: redexFocusPoint,
+                accentColor: redexAccent,
+                secondaryColor: secondaryAccent,
+                baseColor: palette.codeWell,
+                phase: Double(step.index) * 0.65
+            )
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
+                value: step.index
+            )
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius + 2, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(
+                    palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                    lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                )
         )
         .draggable(step.fullExpression)
-        .contextMenu {
-            Button("复制当前表达式", systemImage: "doc.on.doc") {
-                copyToPasteboard(step.fullExpression)
-            }
-            Button("复制起始表达式", systemImage: "text.alignleft") {
-                copyToPasteboard(originalExpression)
-            }
-            Button("复制完整归约推导", systemImage: "list.number") {
-                copyToPasteboard(fullTraceMarkdown)
-            }
-        }
-        .onDisappear {
-            copyResetTask?.cancel()
-            copyResetTask = nil
-        }
         .accessibilityElement(children: .contain)
-    }
-
-    private func copyToPasteboard(_ text: String) {
-        UIPasteboard.general.string = text
-        didCopy = true
-        copyResetTask?.cancel()
-        copyResetTask = Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                didCopy = false
-            }
-        }
     }
 }
 
@@ -1316,9 +1263,9 @@ private struct ReductionProgressScrubber: View, Equatable {
                 Spacer(minLength: 8)
 
                 if isAtLastStep {
-                    Label("已达范式 Normal Form", systemImage: "checkmark.seal.fill")
+                    Label("已达范式", systemImage: "checkmark.seal.fill")
                         .font(EditorialFonts.footnote)
-                        .foregroundStyle(palette.verified)
+                        .foregroundStyle(palette.jade)
                         .lineLimit(1)
                 } else if let currentStep = steps[safe: currentIndex] {
                     Text(currentStep.rule)
@@ -1489,8 +1436,10 @@ private struct ReductionStepInsightPanel: View, Equatable {
             // Current step insight plate (calm tonal surface — no heavy box border)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 8) {
-                    EditorialBadge(style.semanticBadgeTitle, tone: style.badgeTone, systemImage: style.systemImage)
-                        .fixedSize()
+                    Circle()
+                        .fill(style.accentColor(in: palette))
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
 
                     EditorialInlineText(
                         step.rule,
@@ -1721,7 +1670,7 @@ private struct RuleKindPresentation: Equatable {
         self.isFinalStep = isFinalStep
 
         if isFinalStep && (self.normalizedKind == "normal" || self.normalizedKind == "nf" || self.normalizedKind == "share") {
-            self.semanticBadgeTitle = "范式 Normal Form"
+            self.semanticBadgeTitle = "已达范式"
             self.badgeTone = .verified
             self.systemImage = "checkmark.seal"
             return
@@ -1733,11 +1682,11 @@ private struct RuleKindPresentation: Equatable {
             self.badgeTone = .warn
             self.systemImage = "tray.full"
         case "whnf", "strict":
-            self.semanticBadgeTitle = "WHNF 弱头范式"
+            self.semanticBadgeTitle = "弱头范式"
             self.badgeTone = .warn
             self.systemImage = "bolt.fill"
         case "share":
-            self.semanticBadgeTitle = "Sharing 共享覆写"
+            self.semanticBadgeTitle = "共享覆写"
             self.badgeTone = .verified
             self.systemImage = "arrow.triangle.merge"
         case "beta":
@@ -1769,11 +1718,11 @@ private struct RuleKindPresentation: Equatable {
             self.badgeTone = .accent
             self.systemImage = "infinity"
         case "normal", "nf":
-            self.semanticBadgeTitle = "范式 Normal Form"
+            self.semanticBadgeTitle = "已达范式"
             self.badgeTone = .verified
             self.systemImage = "checkmark.seal"
         default:
-            self.semanticBadgeTitle = isFinalStep ? "范式 Normal Form" : kind.uppercased()
+            self.semanticBadgeTitle = isFinalStep ? "已达范式" : "等式归约"
             self.badgeTone = isFinalStep ? .verified : .neutral
             self.systemImage = isFinalStep ? "checkmark.seal" : "arrow.right.circle"
         }
@@ -1781,18 +1730,16 @@ private struct RuleKindPresentation: Equatable {
 
     func accentColor(in palette: EditorialPalette) -> Color {
         switch badgeTone {
-        case .warn: return palette.warn
-        case .verified: return palette.verified
-        case .fault: return palette.fault
+        case .warn, .fault: return palette.vermilion
+        case .verified: return palette.jade
         default: return palette.accent
         }
     }
 
     func tintColor(in palette: EditorialPalette) -> Color {
         switch badgeTone {
-        case .warn: return palette.warnTint
-        case .verified: return palette.verifiedTint
-        case .fault: return palette.faultTint
+        case .warn, .fault: return palette.vermilionTint
+        case .verified: return palette.jadeTint
         default: return palette.accentTint
         }
     }

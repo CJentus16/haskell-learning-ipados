@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // MARK: - Grouped Pattern Section Model
 
@@ -169,15 +168,12 @@ public struct PatternsSidebarView: View {
     }
 }
 
-// MARK: - Patterns Detail View (Spacious Side-by-Side Editorial Contrast)
+// MARK: - Patterns Detail View (Sculptural Swiss-Japanese Editorial Contrast)
 
 public struct PatternsDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var copiedIdiomatic: Bool = false
 
     public init() {}
 
@@ -212,36 +208,8 @@ public struct PatternsDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.canvas.ignoresSafeArea())
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if let pattern = activePattern, !pattern.idiomaticCode.isEmpty {
-                    Button {
-                        copyIdiomatic(pattern.idiomaticCode)
-                    } label: {
-                        Label(
-                            copiedIdiomatic ? "已复制范式" : "复制地道实现",
-                            systemImage: copiedIdiomatic ? "checkmark" : "doc.on.doc"
-                        )
-                    }
-                    .accessibilityLabel("复制地道 Haskell 实现代码")
-                }
-            }
-        }
-    }
-
-    private func copyIdiomatic(_ code: String) {
-        UIPasteboard.general.string = code
-        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-            copiedIdiomatic = true
-        }
-        Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await MainActor.run {
-                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-                    copiedIdiomatic = false
-                }
-            }
+        .background {
+            StudioCanvasBackdrop()
         }
     }
 }
@@ -254,50 +222,99 @@ private struct PatternEditorialArticleView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private struct CanvasLayoutMode: Equatable {
+        let isWideCanvas: Bool
+        let isSideBySideCode: Bool
+    }
 
     @State private var relatedTypeclasses: [TypeclassNode] = []
-    @State private var isWideCanvas: Bool = false
+    @State private var layoutMode = CanvasLayoutMode(isWideCanvas: false, isSideBySideCode: false)
+
+    private var isWideCanvas: Bool { layoutMode.isWideCanvas }
+    private var isSideBySideCode: Bool { layoutMode.isSideBySideCode }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
+            VStack(alignment: .leading, spacing: 36) {
                 detailHeader
                 codeContrastSection
-                tradeOffSection
+                problemSolutionSection
                 takeawaysSection
                 crossLinksSection
             }
-            .padding(.horizontal, isWideCanvas ? 40 : 20)
-            .padding(.vertical, 32)
+            .padding(.horizontal, isWideCanvas ? 44 : 20)
+            .padding(.vertical, 34)
             .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.size.width >= 720
-        } action: { wide in
-            isWideCanvas = wide
+        .onGeometryChange(for: CanvasLayoutMode.self) { proxy in
+            CanvasLayoutMode(
+                isWideCanvas: proxy.size.width >= 720,
+                isSideBySideCode: proxy.size.width >= 980
+            )
+        } action: { mode in
+            layoutMode = mode
         }
         .task(id: pattern.id) {
             relatedTypeclasses = resolveRelatedTypeclasses()
         }
     }
 
-    // MARK: Editorial Header
+    // MARK: Expressive Asymmetric Editorial Opener
 
     private var detailHeader: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 18) {
+            if isWideCanvas {
+                HStack(alignment: .top, spacing: 24) {
+                    Text(pattern.num)
+                        .font(EditorialFonts.monographNumeral)
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.top, -8)
+
+                    Rectangle()
+                        .fill(palette.structuralRule)
+                        .frame(width: palette.isHighContrast ? 1.25 : 0.75)
+                        .padding(.vertical, 4)
+                        .accessibilityHidden(true)
+
+                    titleColumn
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(pattern.num)
+                        .font(.system(size: 54, weight: .light, design: .serif).monospacedDigit())
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+
+                    titleColumn
+                }
+            }
+
+            HairlineDivider(structural: true)
+
+            if !pattern.summary.isEmpty {
+                EditorialInlineText(
+                    pattern.summary,
+                    font: EditorialFonts.leadProse,
+                    color: palette.ink.opacity(0.92),
+                    codePointSize: 16,
+                    lineSpacing: 7.5
+                )
+                .textSelection(.enabled)
+            }
+        }
+    }
+
+    private var titleColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("PATTERN \(pattern.num)")
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.accent)
-                    .tracking(0.6)
-
-                Text("·")
-                    .foregroundStyle(palette.mutedInk)
-
                 Text(pattern.category)
                     .font(EditorialFonts.footnote)
+                    .fontWeight(.medium)
                     .foregroundStyle(palette.secondaryInk)
 
                 Text("·")
@@ -305,7 +322,7 @@ private struct PatternEditorialArticleView: View {
 
                 Text(pattern.difficulty)
                     .font(EditorialFonts.footnote)
-                    .fontWeight(.medium)
+                    .fontWeight(.semibold)
                     .foregroundStyle(difficultyColor(pattern.difficulty))
             }
 
@@ -321,51 +338,31 @@ private struct PatternEditorialArticleView: View {
 
             if !pattern.enTitle.isEmpty {
                 Text(pattern.enTitle)
-                    .font(EditorialFonts.subheading)
+                    .font(EditorialFonts.captionProse)
                     .italic()
-                    .foregroundStyle(palette.secondaryInk)
+                    .foregroundStyle(palette.mutedInk)
             }
-
-            if !pattern.summary.isEmpty {
-                EditorialInlineText(
-                    pattern.summary,
-                    font: EditorialFonts.leadProse,
-                    color: palette.ink.opacity(0.92),
-                    codePointSize: 16,
-                    lineSpacing: 7
-                )
-                .textSelection(.enabled)
-                .padding(.top, 4)
-            }
-
-            HairlineDivider(structural: true)
-                .padding(.top, 6)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: Side-by-Side Anti-Pattern vs Idiomatic Haskell
+    // MARK: Width-Adaptive Anti-Pattern vs Idiomatic Contrast Plates
 
     private var codeContrastSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader(
-                eyebrow: "ANTI-PATTERN VS IDIOMATIC HASKELL",
-                title: "反模式 vs 地道 Haskell 对照",
-                subtitle: isWideCanvas
-                    ? "左侧展示脆弱或高心智负担的常见写法，右侧展示类型安全且可组合的纯函数式范式。"
-                    : "上方展示脆弱或高心智负担的常见写法，下方展示类型安全且可组合的纯函数式范式。"
-            )
+        VStack(alignment: .leading, spacing: 16) {
+            EditorialSectionHeader(title: "反模式 vs 地道写法")
 
-            if isWideCanvas {
-                HStack(alignment: .top, spacing: 18) {
+            if isSideBySideCode {
+                HStack(alignment: .top, spacing: 20) {
                     PatternContrastPlate(
-                        title: "反模式 · Anti-Pattern",
+                        title: "反模式",
                         code: pattern.antiPatternCode,
                         isAntiPattern: true
                     )
                     .frame(maxWidth: .infinity)
 
                     PatternContrastPlate(
-                        title: "地道 Haskell · Idiomatic",
+                        title: "地道写法",
                         code: pattern.idiomaticCode,
                         isAntiPattern: false
                     )
@@ -374,12 +371,12 @@ private struct PatternEditorialArticleView: View {
             } else {
                 VStack(alignment: .leading, spacing: 16) {
                     PatternContrastPlate(
-                        title: "反模式 · Anti-Pattern",
+                        title: "反模式",
                         code: pattern.antiPatternCode,
                         isAntiPattern: true
                     )
                     PatternContrastPlate(
-                        title: "地道 Haskell · Idiomatic",
+                        title: "地道写法",
                         code: pattern.idiomaticCode,
                         isAntiPattern: false
                     )
@@ -388,45 +385,48 @@ private struct PatternEditorialArticleView: View {
         }
     }
 
-    // MARK: Real-World Trade-Offs (Problem vs Solution)
+    // MARK: Architectural Problem & Solution Split (Open Editorial Layout)
 
     @ViewBuilder
-    private var tradeOffSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader(
-                eyebrow: "ENGINEERING TRADE-OFFS",
-                title: "工程痛点与解法原理"
-            )
+    private var problemSolutionSection: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            EditorialSectionHeader(title: "问题与解法")
 
             if isWideCanvas {
-                HStack(alignment: .top, spacing: 18) {
-                    tradeOffPane(
-                        eyebrow: "PROBLEM STATEMENT",
+                HStack(alignment: .top, spacing: 24) {
+                    editorialSplitColumn(
                         title: "工程痛点",
                         body: pattern.problemStatement,
-                        accentBar: palette.warn
+                        accentBar: palette.vermilion
                     )
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    tradeOffPane(
-                        eyebrow: "FUNCTIONAL SOLUTION",
-                        title: "Haskell 解法原理",
+                    Rectangle()
+                        .fill(palette.hairline)
+                        .frame(width: palette.isHighContrast ? 1.0 : 0.5)
+                        .accessibilityHidden(true)
+
+                    editorialSplitColumn(
+                        title: "解法原理",
                         body: pattern.solutionExplanation,
                         accentBar: palette.accent
                     )
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 4)
             } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    tradeOffPane(
-                        eyebrow: "PROBLEM STATEMENT",
+                VStack(alignment: .leading, spacing: 20) {
+                    editorialSplitColumn(
                         title: "工程痛点",
                         body: pattern.problemStatement,
-                        accentBar: palette.warn
+                        accentBar: palette.vermilion
                     )
-                    tradeOffPane(
-                        eyebrow: "FUNCTIONAL SOLUTION",
-                        title: "Haskell 解法原理",
+
+                    HairlineDivider()
+
+                    editorialSplitColumn(
+                        title: "解法原理",
                         body: pattern.solutionExplanation,
                         accentBar: palette.accent
                     )
@@ -435,50 +435,41 @@ private struct PatternEditorialArticleView: View {
         }
     }
 
-    private func tradeOffPane(eyebrow: String, title: String, body: String, accentBar: Color) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            Rectangle()
+    private func editorialSplitColumn(title: String, body: String, accentBar: Color) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(EditorialFonts.cardTitle)
+                .foregroundStyle(palette.ink)
+
+            EditorialInlineText(
+                body,
+                font: EditorialFonts.bodyProse,
+                color: palette.secondaryInk,
+                codePointSize: 14.5,
+                lineSpacing: 6.5
+            )
+            .textSelection(.enabled)
+        }
+        .padding(.leading, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            Capsule()
                 .fill(accentBar)
                 .frame(width: 3)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(eyebrow)
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(accentBar)
-                    .tracking(0.5)
-
-                Text(title)
-                    .font(EditorialFonts.cardTitle)
-                    .foregroundStyle(palette.ink)
-
-                EditorialInlineText(
-                    body,
-                    font: EditorialFonts.bodyProse,
-                    color: palette.secondaryInk,
-                    codePointSize: 14.5,
-                    lineSpacing: 6
-                )
-                .textSelection(.enabled)
-            }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 3)
+                .accessibilityHidden(true)
         }
-        .background(palette.folio)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
     }
 
-    // MARK: Key Takeaways (Clean Editorial Numbered List)
+    // MARK: Clean Hairline-Ruled Key Takeaways
 
     private var takeawaysSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader(
-                eyebrow: "KEY TAKEAWAYS",
-                title: "核心工程要点"
-            )
+            EditorialSectionHeader(title: "核心要点")
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(pattern.keyTakeaways.enumerated()), id: \.offset) { index, takeaway in
-                    HStack(alignment: .top, spacing: 14) {
+                    HStack(alignment: .top, spacing: 16) {
                         Text(String(format: "%02d", index + 1))
                             .font(EditorialFonts.monoNumeral)
                             .fontWeight(.semibold)
@@ -491,11 +482,12 @@ private struct PatternEditorialArticleView: View {
                             font: EditorialFonts.bodyProse,
                             color: palette.ink.opacity(0.92),
                             codePointSize: 14.5,
-                            lineSpacing: 6
+                            lineSpacing: 6.5
                         )
+                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 14)
 
                     if index < pattern.keyTakeaways.count - 1 {
                         HairlineDivider()
@@ -511,10 +503,7 @@ private struct PatternEditorialArticleView: View {
     private var crossLinksSection: some View {
         if !pattern.relatedChapterIds.isEmpty || !relatedTypeclasses.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                EditorialSectionHeader(
-                    eyebrow: "FURTHER EXPLORATION",
-                    title: "延伸精读与类型类"
-                )
+                EditorialSectionHeader(title: "延伸精读")
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -559,16 +548,16 @@ private struct PatternEditorialArticleView: View {
 
     private func difficultyColor(_ difficulty: String) -> Color {
         if difficulty.contains("核心") || difficulty.contains("难") {
-            return palette.fault
+            return palette.vermilion
         }
         if difficulty.contains("进阶") {
-            return palette.warn
+            return palette.accent
         }
-        return palette.verified
+        return palette.jade
     }
 }
 
-// MARK: - Isolated Subview: Adaptive Contrast Code Plate
+// MARK: - Sculpted Architectural Contrast Code Plate (Zero Copy-Button Clutter)
 
 private struct PatternContrastPlate: View {
     let title: String
@@ -576,43 +565,33 @@ private struct PatternContrastPlate: View {
     let isAntiPattern: Bool
 
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var didCopy: Bool = false
 
     var body: some View {
-        let accentColor = isAntiPattern ? palette.fault : palette.verified
-        let headerTint = isAntiPattern ? palette.faultTint : palette.verifiedTint
+        let accentColor = isAntiPattern ? palette.vermilion : palette.jade
+        let headerTint = isAntiPattern ? palette.vermilionTint : palette.jadeTint
         let highlighted = HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark)
 
         VStack(alignment: .leading, spacing: 0) {
+            Rectangle()
+                .fill(accentColor)
+                .frame(height: 2.5)
+                .accessibilityHidden(true)
+
             HStack(spacing: 8) {
-                Label(title, systemImage: isAntiPattern ? "xmark.circle.fill" : "checkmark.seal.fill")
-                    .font(EditorialFonts.codeCaption)
+                Image(systemName: isAntiPattern ? "xmark.circle.fill" : "checkmark.seal.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accentColor)
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(EditorialFonts.footnote)
                     .fontWeight(.semibold)
                     .foregroundStyle(accentColor)
                     .lineLimit(1)
 
                 Spacer(minLength: 6)
-
-                Button {
-                    copyCode()
-                } label: {
-                    Label(didCopy ? "已复制" : "复制", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(didCopy ? palette.verified : palette.codeMuted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(didCopy ? palette.verifiedTint : palette.canvas.opacity(palette.isDark ? 0.35 : 0.7))
-                        )
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("复制\(title)代码")
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(headerTint)
 
@@ -622,7 +601,7 @@ private struct PatternContrastPlate: View {
                 Text(highlighted)
                     .font(EditorialFonts.codeInline)
                     .foregroundStyle(palette.codeInk)
-                    .lineSpacing(4)
+                    .lineSpacing(4.5)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(16)
@@ -631,26 +610,16 @@ private struct PatternContrastPlate: View {
             .background(palette.codeWell)
         }
         .background(palette.codeWell)
+        .overlay {
+            if !isAntiPattern {
+                SpectralSheenOverlay(angle: 0.34, intensity: 0.16)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
         .draggable(code)
-    }
-
-    private func copyCode() {
-        UIPasteboard.general.string = code
-        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-            didCopy = true
-        }
-        Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await MainActor.run {
-                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-                    didCopy = false
-                }
-            }
-        }
     }
 }

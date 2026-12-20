@@ -1,8 +1,11 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Studio Appearance & Resolved Theme
 
 /// User-selected appearance preference persisted in `AppStateStore`.
+/// Exposes 3 signature tactile studio surfaces (`柔白`, `暖纸`, `墨夜`) via `studioSwatches`,
+/// while keeping `.system` for first-launch system tracking and legacy persistence compatibility.
 public enum ReaderAppearance: String, CaseIterable, Codable, Sendable, Identifiable {
     case system
     case light
@@ -11,9 +14,12 @@ public enum ReaderAppearance: String, CaseIterable, Codable, Sendable, Identifia
 
     public var id: String { rawValue }
 
+    /// The 3 curated studio surfaces shown in `StudioAppearancePopover`.
+    public static let studioSwatches: [ReaderAppearance] = [.light, .paper, .dark]
+
     public var displayName: String {
         switch self {
-        case .system: return "跟随系统"
+        case .system: return "自动"
         case .light: return "柔白"
         case .paper: return "暖纸"
         case .dark: return "墨夜"
@@ -54,12 +60,12 @@ public enum ReaderAppearance: String, CaseIterable, Codable, Sendable, Identifia
         }
     }
 
+    /// Cycles directly through the 3 tactile studio surfaces (`柔白 -> 暖纸 -> 墨夜 -> 柔白`).
     public mutating func cycle() {
         switch self {
-        case .system: self = .light
-        case .light: self = .paper
+        case .system, .light: self = .paper
         case .paper: self = .dark
-        case .dark: self = .system
+        case .dark: self = .light
         }
     }
 }
@@ -74,25 +80,27 @@ public enum ReaderTheme: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public var displayName: String {
         switch self {
-        case .light: return "柔白 Studio"
-        case .paper: return "暖纸 Paper"
-        case .dark: return "墨夜 Charcoal"
-        }
-    }
-
-    public var shortName: String {
-        switch self {
         case .light: return "柔白"
         case .paper: return "暖纸"
         case .dark: return "墨夜"
         }
     }
 
+    public var shortName: String { displayName }
+
     public var iconName: String {
         switch self {
         case .light: return "sun.max"
         case .paper: return "book.pages"
         case .dark: return "moon.stars"
+        }
+    }
+
+    public var appearance: ReaderAppearance {
+        switch self {
+        case .light: return .light
+        case .paper: return .paper
+        case .dark: return .dark
         }
     }
 
@@ -103,22 +111,39 @@ public enum ReaderTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     public var isDark: Bool {
         self == .dark
     }
+
+    public var isPaper: Bool {
+        self == .paper
+    }
 }
 
-/// User-selected reading typography scale for the Chapter Reader.
+/// Unified 3-step typography scale shared across Reader & Studio controls (`小 / 标准 / 大`).
 public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiable {
     case compact
     case standard
-    case comfortable
     case large
 
     public var id: String { rawValue }
+
+    /// Gracefully decodes legacy persisted values (e.g. `"comfortable"` -> `.standard`).
+    public static func fromStored(_ raw: String) -> ReaderFontScale {
+        switch raw {
+        case "compact": return .compact
+        case "large": return .large
+        default: return .standard
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? "standard"
+        self = Self.fromStored(raw)
+    }
 
     public var displayName: String {
         switch self {
         case .compact: return "小"
         case .standard: return "标准"
-        case .comfortable: return "舒适"
         case .large: return "大"
         }
     }
@@ -126,9 +151,8 @@ public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiab
     public var bodyPointSize: CGFloat {
         switch self {
         case .compact: return 15.5
-        case .standard: return 17.0
-        case .comfortable: return 18.5
-        case .large: return 20.5
+        case .standard: return 17.5
+        case .large: return 19.5
         }
     }
 
@@ -136,8 +160,7 @@ public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiab
         switch self {
         case .compact: return 13.5
         case .standard: return 14.5
-        case .comfortable: return 15.5
-        case .large: return 17.0
+        case .large: return 16.0
         }
     }
 
@@ -145,41 +168,100 @@ public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiab
         switch self {
         case .compact: return 6.0
         case .standard: return 7.5
-        case .comfortable: return 8.5
-        case .large: return 10.0
+        case .large: return 9.5
         }
     }
 
     public var scaleFactor: CGFloat {
-        bodyPointSize / 17.0
+        bodyPointSize / 17.5
+    }
+
+    public var canStepDown: Bool {
+        self != .compact
+    }
+
+    public var canStepUp: Bool {
+        self != .large
+    }
+
+    public func steppedDown() -> ReaderFontScale {
+        switch self {
+        case .compact: return .compact
+        case .standard: return .compact
+        case .large: return .standard
+        }
+    }
+
+    public func steppedUp() -> ReaderFontScale {
+        switch self {
+        case .compact: return .standard
+        case .standard: return .large
+        case .large: return .large
+        }
     }
 }
 
-// MARK: - Editorial Studio Palette (Apple Books / Craft / Developer Craft)
+// MARK: - Metal Shader Color Payload
+
+/// Precomputed sRGB float4 payload passed directly into `StudioShaders.metal` uniforms (zero runtime UIKit conversion).
+public struct StudioRGBA: Sendable, Equatable, Hashable {
+    public let r: Float
+    public let g: Float
+    public let b: Float
+    public let a: Float
+
+    public init(r: Float, g: Float, b: Float, a: Float = 1.0) {
+        self.r = r
+        self.g = g
+        self.b = b
+        self.a = a
+    }
+
+    public init(hex: UInt32, alpha: Float = 1.0) {
+        self.r = Float((hex >> 16) & 0xFF) / 255.0
+        self.g = Float((hex >> 8) & 0xFF) / 255.0
+        self.b = Float(hex & 0xFF) / 255.0
+        self.a = alpha
+    }
+}
+
+// MARK: - Swiss-Japanese Mathematical Atelier Palette
+// Strictly 3 disciplined chromatic roles across the entire app:
+//   1. Indigo-Ultramarine (Primary focus, structure, functor/monad spine)
+//   2. Sculptural Vermilion (Active redexes, pitfalls, anti-patterns)
+//   3. Botanical Jade (Verified derivations, subclasses, idiomatic patterns)
 
 public struct EditorialPalette: Sendable, Equatable {
     public let theme: ReaderTheme
     public let isHighContrast: Bool
 
-    // Tonal surfaces (layered without heavy CSS borders)
+    // Architectural tonal surfaces
     public let canvas: Color               // Primary reading / workspace canvas
     public let sidebarBackground: Color    // Native NavigationSplitView sidebar surface
-    public let folio: Color                // Secondary tonal surface (cards, callouts, headers)
-    public let elevatedSurface: Color      // Elevated floating/popout surface
-    public let linen: Color                // Subtle inset tonal well (pills, badges, hover wells)
+    public let folio: Color                // Sculpted surface plate (cards, hero plates, inspector wells)
+    public let elevatedSurface: Color      // Elevated floating surface / popover
+    public let linen: Color                // Inset tonal well (chips, progress tracks, muted badges)
 
     // Typography inks
     public let ink: Color
     public let secondaryInk: Color
     public let mutedInk: Color
 
-    // Singular scholarly Apple Studio accent (Indigo-Cobalt)
+    // Role 1: Indigo-Ultramarine primary accent
     public let accent: Color
     public let accentDeep: Color
     public let accentTint: Color
     public let accentForeground: Color
 
-    // Tonal code well (adapts naturally to Light, Paper, and Dark like Apple Developer Docs)
+    // Role 2: Sculptural Vermilion (active redexes, pitfalls, anti-patterns)
+    public let vermilion: Color
+    public let vermilionTint: Color
+
+    // Role 3: Botanical Jade (verified proofs, subclasses, idiomatic Haskell)
+    public let jade: Color
+    public let jadeTint: Color
+
+    // Tonal code well
     public let codeWell: Color
     public let codeHeader: Color
     public let codeInk: Color
@@ -190,7 +272,7 @@ public struct EditorialPalette: Sendable, Equatable {
     public let inlineCodeInk: Color
     public let inlineCodeBackground: Color
 
-    // Semantic pedagogical signals
+    // Semantic signals unified strictly to Vermilion & Botanical Jade
     public let warn: Color
     public let warnTint: Color
     public let fault: Color
@@ -198,9 +280,15 @@ public struct EditorialPalette: Sendable, Equatable {
     public let verified: Color
     public let verifiedTint: Color
 
-    // Delicate 0.5pt Apple hairlines & structural rules
+    // Delicate 0.5pt architectural hairlines & structural rules
     public let hairline: Color
     public let structuralRule: Color
+
+    // Precomputed GPU shader color uniforms
+    public let accentRGBA: StudioRGBA
+    public let vermilionRGBA: StudioRGBA
+    public let jadeRGBA: StudioRGBA
+    public let canvasRGBA: StudioRGBA
 
     public var isDark: Bool {
         theme == .dark
@@ -208,6 +296,11 @@ public struct EditorialPalette: Sendable, Equatable {
 
     public var isPaper: Bool {
         theme == .paper
+    }
+
+    /// Stable lightweight key for off-main-thread text & layout caches.
+    public var cacheKey: String {
+        "\(theme.rawValue)-\(isHighContrast ? "hc" : "std")"
     }
 
     // Precomputed static palettes (zero repeated hex parsing inside SwiftUI `body`)
@@ -240,114 +333,153 @@ public struct EditorialPalette: Sendable, Equatable {
     private static func build(_ theme: ReaderTheme, highContrast: Bool) -> EditorialPalette {
         switch theme {
         case .light:
-            // Refined Apple Studio Ivory / Pure Light (Apple Books + Craft + Apple Developer)
+            // Warm Studio Alabaster (#F7F6F2) + Indigo-Ultramarine (#2B4ACB) + Vermilion (#D95338) + Botanical Jade (#1D8A6B)
+            let accentHex: UInt32 = highContrast ? 0x1D38AD : 0x2B4ACB
+            let vermilionHex: UInt32 = highContrast ? 0xB33A22 : 0xD95338
+            let jadeHex: UInt32 = highContrast ? 0x126B52 : 0x1D8A6B
+            let canvasHex: UInt32 = 0xF7F6F2
+
             return EditorialPalette(
                 theme: .light,
                 isHighContrast: highContrast,
-                canvas: Color(hex: 0xFFFFFF),
-                sidebarBackground: Color(hex: 0xF5F5F7),
-                folio: Color(hex: 0xF7F8FA),
+                canvas: Color(hex: canvasHex),
+                sidebarBackground: Color(hex: 0xEFECE5),
+                folio: Color(hex: 0xFFFFFF),
                 elevatedSurface: Color(hex: 0xFFFFFF),
-                linen: Color(hex: 0xEEF0F4),
-                ink: Color(hex: 0x1D1D1F),
-                secondaryInk: highContrast ? Color(hex: 0x2F3238) : Color(hex: 0x4C515C),
-                mutedInk: highContrast ? Color(hex: 0x4C515C) : Color(hex: 0x7D838F),
-                accent: highContrast ? Color(hex: 0x1C45B8) : Color(hex: 0x2B5CE6),
-                accentDeep: Color(hex: 0x1E46B8),
-                accentTint: Color(hex: 0x2B5CE6, alpha: highContrast ? 0.16 : 0.10),
+                linen: Color(hex: 0xEAE6DD),
+                ink: Color(hex: 0x16171A),
+                secondaryInk: highContrast ? Color(hex: 0x2D3037) : Color(hex: 0x4A4E57),
+                mutedInk: highContrast ? Color(hex: 0x4A4E57) : Color(hex: 0x7A7E88),
+                accent: Color(hex: accentHex),
+                accentDeep: Color(hex: 0x1E369E),
+                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.16 : 0.10),
                 accentForeground: Color(hex: 0xFFFFFF),
-                codeWell: Color(hex: 0xF5F6F9),
-                codeHeader: Color(hex: 0xECEEF3),
-                codeInk: Color(hex: 0x1D1D1F),
-                codeMuted: highContrast ? Color(hex: 0x4C515C) : Color(hex: 0x6E7582),
-                codeAccent: highContrast ? Color(hex: 0x1C45B8) : Color(hex: 0x2B5CE6),
-                inlineCodeInk: highContrast ? Color(hex: 0x183CA3) : Color(hex: 0x244BC0),
-                inlineCodeBackground: Color(hex: 0x2B5CE6, alpha: highContrast ? 0.14 : 0.08),
-                warn: highContrast ? Color(hex: 0x994900) : Color(hex: 0xB85C0B),
-                warnTint: Color(hex: 0xB85C0B, alpha: highContrast ? 0.14 : 0.08),
-                fault: highContrast ? Color(hex: 0xA81D26) : Color(hex: 0xC8323B),
-                faultTint: Color(hex: 0xC8323B, alpha: highContrast ? 0.14 : 0.08),
-                verified: highContrast ? Color(hex: 0x13683B) : Color(hex: 0x1F7E4B),
-                verifiedTint: Color(hex: 0x1F7E4B, alpha: highContrast ? 0.14 : 0.09),
-                hairline: Color(hex: 0x1D1D1F, alpha: highContrast ? 0.24 : 0.085),
-                structuralRule: Color(hex: 0x1D1D1F, alpha: highContrast ? 0.42 : 0.16)
+                vermilion: Color(hex: vermilionHex),
+                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.16 : 0.095),
+                jade: Color(hex: jadeHex),
+                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.16 : 0.095),
+                codeWell: Color(hex: 0xF0EDE5),
+                codeHeader: Color(hex: 0xE7E3D9),
+                codeInk: Color(hex: 0x16171A),
+                codeMuted: highContrast ? Color(hex: 0x454852) : Color(hex: 0x6A6E78),
+                codeAccent: Color(hex: accentHex),
+                inlineCodeInk: highContrast ? Color(hex: 0x193299) : Color(hex: 0x2440B3),
+                inlineCodeBackground: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.08),
+                warn: Color(hex: vermilionHex),
+                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.15 : 0.085),
+                fault: Color(hex: vermilionHex),
+                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.16 : 0.095),
+                verified: Color(hex: jadeHex),
+                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.16 : 0.095),
+                hairline: Color(hex: 0x16171A, alpha: highContrast ? 0.24 : 0.085),
+                structuralRule: Color(hex: 0x16171A, alpha: highContrast ? 0.42 : 0.17),
+                accentRGBA: StudioRGBA(hex: accentHex),
+                vermilionRGBA: StudioRGBA(hex: vermilionHex),
+                jadeRGBA: StudioRGBA(hex: jadeHex),
+                canvasRGBA: StudioRGBA(hex: canvasHex)
             )
 
         case .paper:
-            // Warm Apple Books Sepia / Editorial Monograph Paper
+            // Tactile Archival Paper (#F4EFE6) + Deep Paper Indigo (#3B53B0) + Terracotta Vermilion (#C84A31) + Botanical Jade (#1D7E62)
+            let accentHex: UInt32 = highContrast ? 0x293E96 : 0x3B53B0
+            let vermilionHex: UInt32 = highContrast ? 0xA3351F : 0xC84A31
+            let jadeHex: UInt32 = highContrast ? 0x13604A : 0x1D7E62
+            let canvasHex: UInt32 = 0xF4EFE6
+
             return EditorialPalette(
                 theme: .paper,
                 isHighContrast: highContrast,
-                canvas: Color(hex: 0xF8F4EB),
-                sidebarBackground: Color(hex: 0xF1ECE1),
-                folio: Color(hex: 0xF3EEE3),
-                elevatedSurface: Color(hex: 0xFCF9F2),
-                linen: Color(hex: 0xE9E2D3),
-                ink: Color(hex: 0x241F18),
-                secondaryInk: highContrast ? Color(hex: 0x3A3329) : Color(hex: 0x574E41),
-                mutedInk: highContrast ? Color(hex: 0x574E41) : Color(hex: 0x867B6B),
-                accent: highContrast ? Color(hex: 0x1E46A8) : Color(hex: 0x2A55BF),
-                accentDeep: Color(hex: 0x1E429E),
-                accentTint: Color(hex: 0x2A55BF, alpha: highContrast ? 0.16 : 0.10),
-                accentForeground: Color(hex: 0xFCF9F2),
-                codeWell: Color(hex: 0xEFE9DC),
-                codeHeader: Color(hex: 0xE7E0D0),
-                codeInk: Color(hex: 0x241F18),
-                codeMuted: highContrast ? Color(hex: 0x4C4438) : Color(hex: 0x746A5B),
-                codeAccent: highContrast ? Color(hex: 0x1E46A8) : Color(hex: 0x2A55BF),
-                inlineCodeInk: highContrast ? Color(hex: 0x1A3E96) : Color(hex: 0x234AA8),
-                inlineCodeBackground: Color(hex: 0x2A55BF, alpha: highContrast ? 0.14 : 0.085),
-                warn: highContrast ? Color(hex: 0x8F430C) : Color(hex: 0xAE5619),
-                warnTint: Color(hex: 0xAE5619, alpha: highContrast ? 0.15 : 0.09),
-                fault: highContrast ? Color(hex: 0x992020) : Color(hex: 0xB83333),
-                faultTint: Color(hex: 0xB83333, alpha: highContrast ? 0.15 : 0.09),
-                verified: highContrast ? Color(hex: 0x175E38) : Color(hex: 0x237348),
-                verifiedTint: Color(hex: 0x237348, alpha: highContrast ? 0.15 : 0.09),
-                hairline: Color(hex: 0x241F18, alpha: highContrast ? 0.25 : 0.095),
-                structuralRule: Color(hex: 0x241F18, alpha: highContrast ? 0.44 : 0.18)
+                canvas: Color(hex: canvasHex),
+                sidebarBackground: Color(hex: 0xEBE4D7),
+                folio: Color(hex: 0xFAF7F0),
+                elevatedSurface: Color(hex: 0xFCF9F3),
+                linen: Color(hex: 0xE5DDD0),
+                ink: Color(hex: 0x221D16),
+                secondaryInk: highContrast ? Color(hex: 0x393126) : Color(hex: 0x564D40),
+                mutedInk: highContrast ? Color(hex: 0x564D40) : Color(hex: 0x857A6A),
+                accent: Color(hex: accentHex),
+                accentDeep: Color(hex: 0x2A3D8C),
+                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.16 : 0.105),
+                accentForeground: Color(hex: 0xFCF9F3),
+                vermilion: Color(hex: vermilionHex),
+                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.16 : 0.095),
+                jade: Color(hex: jadeHex),
+                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.16 : 0.095),
+                codeWell: Color(hex: 0xECE5D8),
+                codeHeader: Color(hex: 0xE3DACB),
+                codeInk: Color(hex: 0x221D16),
+                codeMuted: highContrast ? Color(hex: 0x4A4236) : Color(hex: 0x73695A),
+                codeAccent: Color(hex: accentHex),
+                inlineCodeInk: highContrast ? Color(hex: 0x233687) : Color(hex: 0x31479E),
+                inlineCodeBackground: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.085),
+                warn: Color(hex: vermilionHex),
+                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.15 : 0.085),
+                fault: Color(hex: vermilionHex),
+                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.16 : 0.095),
+                verified: Color(hex: jadeHex),
+                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.16 : 0.095),
+                hairline: Color(hex: 0x221D16, alpha: highContrast ? 0.25 : 0.095),
+                structuralRule: Color(hex: 0x221D16, alpha: highContrast ? 0.44 : 0.19),
+                accentRGBA: StudioRGBA(hex: accentHex),
+                vermilionRGBA: StudioRGBA(hex: vermilionHex),
+                jadeRGBA: StudioRGBA(hex: jadeHex),
+                canvasRGBA: StudioRGBA(hex: canvasHex)
             )
 
         case .dark:
-            // Refined Deep Charcoal / Ink (Apple Studio Dark — neutral charcoal, never green)
+            // Deep Architectural Obsidian (#111215) + Luminous Indigo (#7A9BFF) + Vermilion Glow (#F0785E) + Botanical Jade (#47C49F)
+            let accentHex: UInt32 = highContrast ? 0x96B2FF : 0x7A9BFF
+            let vermilionHex: UInt32 = highContrast ? 0xFF9680 : 0xF0785E
+            let jadeHex: UInt32 = highContrast ? 0x6BDDBB : 0x47C49F
+            let canvasHex: UInt32 = 0x111215
+
             return EditorialPalette(
                 theme: .dark,
                 isHighContrast: highContrast,
-                canvas: Color(hex: 0x121316),
-                sidebarBackground: Color(hex: 0x17181C),
-                folio: Color(hex: 0x1B1D22),
-                elevatedSurface: Color(hex: 0x21242B),
-                linen: Color(hex: 0x262932),
+                canvas: Color(hex: canvasHex),
+                sidebarBackground: Color(hex: 0x16181D),
+                folio: Color(hex: 0x191B22),
+                elevatedSurface: Color(hex: 0x20232C),
+                linen: Color(hex: 0x262A35),
                 ink: Color(hex: 0xF2F3F7),
-                secondaryInk: highContrast ? Color(hex: 0xCED2DC) : Color(hex: 0xA8AEBC),
-                mutedInk: highContrast ? Color(hex: 0xA4AAB8) : Color(hex: 0x7C8291),
-                accent: highContrast ? Color(hex: 0x82ABFF) : Color(hex: 0x6494FF),
-                accentDeep: Color(hex: 0x4A7CF0),
-                accentTint: Color(hex: 0x6494FF, alpha: highContrast ? 0.24 : 0.15),
-                accentForeground: Color(hex: 0x0F1116),
-                codeWell: Color(hex: 0x181A20),
-                codeHeader: Color(hex: 0x1F2229),
+                secondaryInk: highContrast ? Color(hex: 0xCED3DF) : Color(hex: 0xA6ACBA),
+                mutedInk: highContrast ? Color(hex: 0xA2A8B8) : Color(hex: 0x777E8E),
+                accent: Color(hex: accentHex),
+                accentDeep: Color(hex: 0x5B7FE6),
+                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.25 : 0.16),
+                accentForeground: Color(hex: 0x0E1015),
+                vermilion: Color(hex: vermilionHex),
+                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.22 : 0.145),
+                jade: Color(hex: jadeHex),
+                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.22 : 0.145),
+                codeWell: Color(hex: 0x16181F),
+                codeHeader: Color(hex: 0x1D202A),
                 codeInk: Color(hex: 0xECEEF4),
-                codeMuted: highContrast ? Color(hex: 0xB5BCCB) : Color(hex: 0x8B92A3),
-                codeAccent: highContrast ? Color(hex: 0x82ABFF) : Color(hex: 0x6494FF),
-                inlineCodeInk: highContrast ? Color(hex: 0x99BCFF) : Color(hex: 0x84ACFF),
-                inlineCodeBackground: Color(hex: 0x6494FF, alpha: highContrast ? 0.22 : 0.14),
-                warn: highContrast ? Color(hex: 0xFFB57A) : Color(hex: 0xF09B59),
-                warnTint: Color(hex: 0xF09B59, alpha: highContrast ? 0.20 : 0.13),
-                fault: highContrast ? Color(hex: 0xFF9A9E) : Color(hex: 0xEC7B80),
-                faultTint: Color(hex: 0xEC7B80, alpha: highContrast ? 0.20 : 0.13),
-                verified: highContrast ? Color(hex: 0x7CE0A8) : Color(hex: 0x5CC88D),
-                verifiedTint: Color(hex: 0x5CC88D, alpha: highContrast ? 0.20 : 0.13),
+                codeMuted: highContrast ? Color(hex: 0xB5BCCB) : Color(hex: 0x8990A2),
+                codeAccent: Color(hex: accentHex),
+                inlineCodeInk: highContrast ? Color(hex: 0xACC3FF) : Color(hex: 0x94B0FF),
+                inlineCodeBackground: Color(hex: accentHex, alpha: highContrast ? 0.22 : 0.145),
+                warn: Color(hex: vermilionHex),
+                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.21 : 0.135),
+                fault: Color(hex: vermilionHex),
+                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.22 : 0.145),
+                verified: Color(hex: jadeHex),
+                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.22 : 0.145),
                 hairline: Color(hex: 0xF2F3F7, alpha: highContrast ? 0.26 : 0.095),
-                structuralRule: Color(hex: 0xF2F3F7, alpha: highContrast ? 0.44 : 0.19)
+                structuralRule: Color(hex: 0xF2F3F7, alpha: highContrast ? 0.44 : 0.19),
+                accentRGBA: StudioRGBA(hex: accentHex),
+                vermilionRGBA: StudioRGBA(hex: vermilionHex),
+                jadeRGBA: StudioRGBA(hex: jadeHex),
+                canvasRGBA: StudioRGBA(hex: canvasHex)
             )
         }
     }
 }
 
-// MARK: - Color Hex Helper
+// MARK: - Color Hex & RGBA Helpers
 
 public extension Color {
-    /// Initializes a `Color` from a hex string such as `#F8F4EB`, `2B5CE6`, or `#2B5CE6CC`.
+    /// Initializes a `Color` from a hex string such as `#F4EFE6`, `2B4ACB`, or `#2B4ACBAA`.
     init(hex: String) {
         let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var value: UInt64 = 0
@@ -385,6 +517,23 @@ public extension Color {
         let g = Double((hex >> 8) & 0xFF) / 255.0
         let b = Double(hex & 0xFF) / 255.0
         self.init(.sRGB, red: r, green: g, blue: b, opacity: alpha)
+    }
+
+    /// Converts a `Color` into sRGB `StudioRGBA` for Metal shader uniforms.
+    var studioRGBA: StudioRGBA {
+        let uiColor = UIColor(self)
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 1
+        if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            return StudioRGBA(r: Float(r), g: Float(g), b: Float(b), a: Float(a))
+        }
+        var white: CGFloat = 0.5
+        if uiColor.getWhite(&white, alpha: &a) {
+            return StudioRGBA(r: Float(white), g: Float(white), b: Float(white), a: Float(a))
+        }
+        return StudioRGBA(r: 0.17, g: 0.29, b: 0.80, a: 1.0)
     }
 }
 
@@ -427,8 +576,11 @@ public enum EditorialMotion {
     /// Crisp spring for selection highlights, tabs, chips, and step transitions.
     public static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.86)
 
-    /// Fluid editorial spring for panels, cards, and graph focus transitions.
-    public static let smooth: Animation = .spring(response: 0.36, dampingFraction: 0.88)
+    /// Fluid editorial spring for panels, cards, Metal spotlight glides, and graph focus transitions.
+    public static let smooth: Animation = .spring(response: 0.38, dampingFraction: 0.86)
+
+    /// Physical 3D flip spring for tactile flashcards.
+    public static let flip: Animation = .spring(response: 0.46, dampingFraction: 0.82)
 
     /// Subtle fast ease for press feedback and micro-toggles.
     public static let quick: Animation = .easeOut(duration: 0.15)
@@ -439,9 +591,14 @@ public enum EditorialMotion {
     }
 }
 
-// MARK: - Dynamic Type Semantic Fonts
+// MARK: - Curated Monograph Typography (Dynamic Type Semantic Fonts)
 
 public enum EditorialFonts {
+    /// Sculptural oversized numeral for monograph chapter openers & pattern indices.
+    public static var monographNumeral: Font {
+        .system(size: 72, weight: .light, design: .serif).monospacedDigit()
+    }
+
     /// Chapter opener display title — scales with Dynamic Type `.largeTitle`.
     public static var displayTitle: Font {
         .system(.largeTitle, design: .serif).weight(.semibold)
@@ -512,21 +669,21 @@ public enum EditorialFonts {
         .system(.caption2, design: .monospaced).weight(.medium)
     }
 
-    // MARK: Configurable Reader Typography Helpers
+    // MARK: Curated Reader Typography Helpers (Single Harmonious Pairing)
 
-    public static func readerTitle(scale: ReaderFontScale, useSerif: Bool) -> Font {
-        .system(size: round(32 * scale.scaleFactor), weight: .bold, design: useSerif ? .serif : .default)
+    public static func readerTitle(scale: ReaderFontScale, useSerif: Bool = true) -> Font {
+        .system(size: round(34 * scale.scaleFactor), weight: .semibold, design: useSerif ? .serif : .default)
     }
 
-    public static func readerHeading(scale: ReaderFontScale, useSerif: Bool) -> Font {
+    public static func readerHeading(scale: ReaderFontScale, useSerif: Bool = true) -> Font {
         .system(size: round(22 * scale.scaleFactor), weight: .semibold, design: useSerif ? .serif : .default)
     }
 
-    public static func readerLead(scale: ReaderFontScale, useSerif: Bool) -> Font {
-        .system(size: round(19 * scale.scaleFactor), weight: .regular, design: useSerif ? .serif : .default)
+    public static func readerLead(scale: ReaderFontScale, useSerif: Bool = false) -> Font {
+        .system(size: round(18.5 * scale.scaleFactor), weight: .regular, design: useSerif ? .serif : .default)
     }
 
-    public static func readerBody(scale: ReaderFontScale, useSerif: Bool) -> Font {
+    public static func readerBody(scale: ReaderFontScale, useSerif: Bool = false) -> Font {
         .system(size: scale.bodyPointSize, weight: .regular, design: useSerif ? .serif : .default)
     }
 
@@ -547,25 +704,36 @@ public enum EditorialFonts {
 // MARK: - Studio Layout Metrics
 
 public enum EditorialMetrics {
-    /// Focused book-column reading measure (~66ch).
+    /// Focused monograph reading measure (~66ch).
     public static let proseFocusedWidth: CGFloat = 680
 
-    /// Spacious reading measure (~76ch).
-    public static let proseSpaciousWidth: CGFloat = 780
+    /// Spacious reading measure (~74ch).
+    public static let proseSpaciousWidth: CGFloat = 740
 
-    /// Default reading measure alias.
-    public static let proseMaxWidth: CGFloat = 720
+    /// Default reading measure.
+    public static let proseMaxWidth: CGFloat = 710
 
     /// Breakout plate maximum width for reduction steppers and wide contrasts.
-    public static let breakoutMaxWidth: CGFloat = 960
+    public static let breakoutMaxWidth: CGFloat = 940
+
+    /// Automatically adapts the reading measure to viewport width (eliminates manual width switches).
+    public static func adaptiveReadingWidth(for viewportWidth: CGFloat) -> CGFloat {
+        if viewportWidth >= 1040 {
+            return 740
+        } else if viewportWidth >= 820 {
+            return 700
+        } else {
+            return min(max(viewportWidth - 48, 320), 660)
+        }
+    }
 
     /// Unified native NavigationSplitView sidebar ideal width across all 6 modules.
     public static let sidebarMinWidth: CGFloat = 272
     public static let sidebarIdealWidth: CGFloat = 296
     public static let sidebarMaxWidth: CGFloat = 340
 
-    /// Corner radius for tonal plates and code wells.
-    public static let plateCornerRadius: CGFloat = 12
+    /// Corner radius for sculptural plates and code wells.
+    public static let plateCornerRadius: CGFloat = 14
 
     /// Corner radius for unified sidebar rows.
     public static let sidebarRowCornerRadius: CGFloat = 10
@@ -596,21 +764,21 @@ public struct EditorialPrimaryButtonStyle: ButtonStyle {
             .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
             .foregroundStyle(palette.accentForeground)
             .lineLimit(1)
-            .padding(.horizontal, compact ? 14 : 18)
+            .padding(.horizontal, compact ? 14 : 20)
             .padding(.vertical, compact ? 8 : 10)
             .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
             .background(
                 Capsule()
                     .fill(configuration.isPressed ? palette.accentDeep : palette.accent)
             )
-            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.98 : 1.0)
+            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.975 : 1.0)
             .contentShape(Capsule())
             .hoverEffect(.highlight)
             .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
-/// Tonal Apple-style secondary button (no heavy Tailwind 1px outer frame unless High Contrast is active).
+/// Tonal architectural secondary button (clean tactile capsule without heavy web borders).
 public struct EditorialOutlineButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -628,7 +796,7 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
         let fg = tint ?? palette.ink
         let fillColor: Color = {
             if let tint {
-                return tint.opacity(configuration.isPressed ? 0.18 : 0.11)
+                return tint.opacity(configuration.isPressed ? 0.19 : 0.11)
             }
             return configuration.isPressed ? palette.linen : palette.folio
         }()
@@ -638,7 +806,7 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
             .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
             .foregroundStyle(fg)
             .lineLimit(1)
-            .padding(.horizontal, compact ? 12 : 15)
+            .padding(.horizontal, compact ? 12 : 16)
             .padding(.vertical, compact ? 7 : 9)
             .frame(minHeight: compact ? 34 : EditorialMetrics.minTapTarget)
             .background(
@@ -652,7 +820,7 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
                         lineWidth: palette.isHighContrast ? 1.25 : 0.5
                     )
             )
-            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.98 : 1.0)
+            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.975 : 1.0)
             .contentShape(Capsule())
             .hoverEffect(.highlight)
             .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)

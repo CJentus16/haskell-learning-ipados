@@ -29,6 +29,7 @@ public final class CurriculumRepository {
     public private(set) var chapterStageGroups: [ChapterStageGroup] = []
     public private(set) var hackageCuratedCategories: [String] = []
     public private(set) var fpPatternCategories: [String] = []
+    public private(set) var precomputedTypeclassLayout: PrecomputedTypeclassLayout = .empty
 
     // Lazily loaded large index (~2.8 MB)
     public private(set) var hackageIndex: HackageIndexDataset = .empty
@@ -48,6 +49,7 @@ public final class CurriculumRepository {
     @ObservationIgnored private var typeclassClustersById: [String: TypeclassCluster] = [:]
     @ObservationIgnored private var typeclassAncestorsById: [String: Set<String>] = [:]
     @ObservationIgnored private var typeclassDescendantsById: [String: Set<String>] = [:]
+    @ObservationIgnored private var typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout] = [:]
     @ObservationIgnored private var hackageSignaturesById: [String: HackageSignature] = [:]
     @ObservationIgnored private var fpPatternsById: [String: FPPatternItem] = [:]
     @ObservationIgnored private var flashcardsByChapterId: [Int: [FlashcardItem]] = [:]
@@ -180,6 +182,17 @@ public final class CurriculumRepository {
                 descendantsById[node.id] = desc
             }
 
+            // Precompute Sugiyama DAG layouts for ALL and every individual cluster ONCE off-main-thread
+            var typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout] = [:]
+            let fullLayout = TypeclassLayoutEngine.compute(dataset: typeclassGraph, clusterFilter: "ALL")
+            typeclassLayoutsByFilter["ALL"] = fullLayout
+            for cluster in typeclassGraph.clusters {
+                typeclassLayoutsByFilter[cluster.id] = TypeclassLayoutEngine.compute(
+                    dataset: typeclassGraph,
+                    clusterFilter: cluster.id
+                )
+            }
+
             // Curated Hackage categories
             let preferredOrder = ["function", "typeclass", "foldable", "monad", "containers", "text", "concurrency"]
             let existingCats = Set(hackageSignatures.map { $0.category })
@@ -218,6 +231,8 @@ public final class CurriculumRepository {
                 typeclassClustersById: typeclassClustersById,
                 typeclassAncestorsById: ancestorsById,
                 typeclassDescendantsById: descendantsById,
+                typeclassLayoutsByFilter: typeclassLayoutsByFilter,
+                precomputedTypeclassLayout: fullLayout,
                 hackageSignaturesById: hackageSignaturesById,
                 fpPatternsById: fpPatternsById,
                 flashcardsByChapterId: flashcardsByChapterId,
@@ -236,6 +251,7 @@ public final class CurriculumRepository {
         self.chapterStageGroups = loaded.chapterStageGroups
         self.hackageCuratedCategories = loaded.hackageCuratedCategories
         self.fpPatternCategories = loaded.fpPatternCategories
+        self.precomputedTypeclassLayout = loaded.precomputedTypeclassLayout
 
         self.chaptersById = loaded.chaptersById
         self.knowledgeByChapterId = loaded.knowledgeByChapterId
@@ -244,6 +260,7 @@ public final class CurriculumRepository {
         self.typeclassClustersById = loaded.typeclassClustersById
         self.typeclassAncestorsById = loaded.typeclassAncestorsById
         self.typeclassDescendantsById = loaded.typeclassDescendantsById
+        self.typeclassLayoutsByFilter = loaded.typeclassLayoutsByFilter
         self.hackageSignaturesById = loaded.hackageSignaturesById
         self.fpPatternsById = loaded.fpPatternsById
         self.flashcardsByChapterId = loaded.flashcardsByChapterId
@@ -388,6 +405,14 @@ public final class CurriculumRepository {
         typeclassDescendantsById[id] ?? []
     }
 
+    /// O(1) lookup for precomputed Typeclass DAG geometry (0ms tab switch & cluster filter switch).
+    public func precomputedTypeclassLayout(forClusterFilter filter: String) -> PrecomputedTypeclassLayout {
+        if let hit = typeclassLayoutsByFilter[filter] {
+            return hit
+        }
+        return filter == "ALL" ? precomputedTypeclassLayout : TypeclassLayoutEngine.compute(dataset: typeclassGraph, clusterFilter: filter)
+    }
+
     public func hackageSignature(id: String) -> HackageSignature? {
         hackageSignaturesById[id]
     }
@@ -472,6 +497,8 @@ private struct CoreLoadPayload: Sendable {
     let typeclassClustersById: [String: TypeclassCluster]
     let typeclassAncestorsById: [String: Set<String>]
     let typeclassDescendantsById: [String: Set<String>]
+    let typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout]
+    let precomputedTypeclassLayout: PrecomputedTypeclassLayout
     let hackageSignaturesById: [String: HackageSignature]
     let fpPatternsById: [String: FPPatternItem]
     let flashcardsByChapterId: [Int: [FlashcardItem]]

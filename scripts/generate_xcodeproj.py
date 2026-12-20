@@ -2,7 +2,7 @@
 """
 Deterministic Xcode 26.6 project generator for HaskellLearning (iPadOS 17.0+).
 
-Scans `HaskellLearning/` for all `.swift` sources, `Assets.xcassets`, `Info.plist`,
+Scans `HaskellLearning/` for all `.swift` and `.metal` sources, `Assets.xcassets`, `Info.plist`,
 and `Resources/Data` folder references, then generates:
   - `HaskellLearning.xcodeproj/project.pbxproj` (objectVersion = 56, LastUpgradeCheck = 2660)
   - `HaskellLearning.xcodeproj/xcshareddata/xcschemes/HaskellLearning.xcscheme`
@@ -69,6 +69,7 @@ def guess_file_type(path: Path) -> str:
     ext = path.suffix.lower()
     mapping = {
         ".swift": "sourcecode.swift",
+        ".metal": "sourcecode.metal",
         ".h": "sourcecode.c.h",
         ".m": "sourcecode.c.objc",
         ".json": "text.json",
@@ -123,6 +124,7 @@ class XcodeProjectBuilder:
         self.source_build_files: List[Tuple[str, str]] = []
         self.resource_build_files: List[Tuple[str, str]] = []
         self.discovered_swift_files: List[Path] = []
+        self.discovered_metal_files: List[Path] = []
         self.discovered_resource_entries: List[str] = []
         self.development_team: Optional[str] = self._detect_existing_development_team()
 
@@ -254,15 +256,16 @@ class XcodeProjectBuilder:
                 subgroup = self._scan_code_directory(entry, entry_rel, is_app_root=False)
                 if subgroup.children:
                     children.append((subgroup.uuid, entry.name))
-            elif entry.is_file() and entry.suffix == ".swift":
+            elif entry.is_file() and entry.suffix in (".swift", ".metal"):
                 ref_uuid = self.uuids.get(f"PBXFileReference::{entry_rel}")
                 bf_uuid = self.uuids.get(f"PBXBuildFile::Sources::{entry_rel}")
+                file_type = "sourcecode.metal" if entry.suffix == ".metal" else "sourcecode.swift"
                 self.file_refs.append(
                     FileRefEntry(
                         uuid=ref_uuid,
                         name=entry.name,
                         path=entry.name,
-                        file_type="sourcecode.swift",
+                        file_type=file_type,
                     )
                 )
                 self.build_files.append(
@@ -274,7 +277,10 @@ class XcodeProjectBuilder:
                     )
                 )
                 self.source_build_files.append((bf_uuid, f"{entry.name} in Sources"))
-                self.discovered_swift_files.append(entry)
+                if entry.suffix == ".metal":
+                    self.discovered_metal_files.append(entry)
+                else:
+                    self.discovered_swift_files.append(entry)
                 children.append((ref_uuid, entry.name))
 
         group = GroupEntry(
@@ -756,6 +762,7 @@ class XcodeProjectBuilder:
         mode_label = "[DRY RUN] " if dry_run else ""
         print(f"{mode_label}Generated {PROJECT_NAME}.xcodeproj (Xcode {XCODE_TOOLS_VERSION}, iPadOS {DEPLOYMENT_TARGET}+, Swift {SWIFT_VERSION})")
         print(f"  - Swift sources registered : {len(self.discovered_swift_files)}")
+        print(f"  - Metal shaders registered : {len(self.discovered_metal_files)}")
         print(f"  - Resource entries         : {len(self.discovered_resource_entries)} ({', '.join(self.discovered_resource_entries)})")
         print(f"  - Target UUID              : {self.target_uuid}")
         if not dry_run:

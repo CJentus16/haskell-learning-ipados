@@ -9,13 +9,13 @@
 | 模块 | 内容与原生 iPadOS 交互体验 |
 | :--- | :--- |
 | **原生单侧栏工作室主壳 (`RootShellView`)** | 全应用唯一根级 `NavigationSplitView`（彻底告别嵌套双侧栏）+ 顶部居中悬浮 **Liquid Glass 模式切换胶囊**（iPadOS 26 `.glassEffect()`，iPadOS 17–18 `.regularMaterial` 优雅降级，并随宽度自动适配为标签胶囊 / 图标胶囊 / 下拉菜单），一键折叠侧栏即可享受 100% 全幅精读与图谱画布。 |
-| **自适应工作室外观系统 (`EditorialTheme`)** | 支持 **跟随系统 / 柔白（Studio Light）/ 暖纸（Apple Books Paper）/ 墨夜（Deep Charcoal）** 四档表面主题，以层次化色调表面与 `0.5pt` Apple 细分割线替代笨重边框；内置 O(n) 缓存 `EditorialInlineText` 行内代码与加粗渲染及 Xcode 风格自适应浅/深色语法高亮 `CodePlateView`。 |
-| **18 章精读专著 (`Reader`)** | 覆盖从入门基础、类型系统、惰性与折叠、Functor/Applicative/Monad 到 **Monad Transformers (`mtl`/ReaderT)**、**Thunk 与空间泄漏**、**STM/async 并发**、**GADTs/Type Families/Optics 生产工程模式** 的 18 章（84 节、54 题随堂测验、52 题精练习题）。原生工具栏集成章节大纲浮层、Apple Books 风格 `aA` 排版设置（主题 / 4 档字号 / 衬线与无衬线 / 680pt 专注与 780pt 舒展栏宽）、Apple Pencil 演算板与章节菜单。 |
-| **归约步进工作室 (`Reduction Studio`)** | **14 套**可逐帧推演的 Call-by-Need 惰性求值与 Thunk 共享归约场景（28 变体、161 步），采用清晰的 3 层工作室排版：顶部大字号等式推演主舞台（`redex ⟹ contractum` 与堆状态徽章）→ 单行不换行步进控制栏与 GPU 缩放进度轨 → 宽屏双栏规则精讲与可跳转推演账本。 |
-| **类型类图谱 & Typed Holes (`Typeclass Studio`)** | 全幅交互式 **24 节点 / 5 簇 / 26 边** Typeclassopedia DAG 图谱（零重叠架构布局、单 `Canvas` 贝塞尔边、纯 GPU 缩放/拖拽、底部 Liquid Glass 浮动相机控制条）+ **原生 iPadOS `.inspector` 侧边检查器**（宽屏自动并排、窄屏折叠，完整展示多行代数定律、经典实例、超类/子类跳转与跨模块深链）+ **15 道交互式 Typed Holes 类型推导挑战**。 |
-| **Hackage 速查 (`Hackage Explorer`)** | Apple Developer Documentation 风格全宽详情页，涵盖 **62 个**精选现代生产生态签名（`base`、`containers`、`text`、`bytestring`、`vector`、`mtl`、`stm`、`async`、`aeson`、`megaparsec`、`optics`、`servant`、`effectful`、`hedgehog` 等，附复杂度、示例与易错提示）+ 130ms 防抖后台预索引检索的 **13,336 条签名 / 1,500 包** 离线全量索引。 |
-| **实战模式 (`FP Patterns`)** | **14 篇**生产级纯函数式架构模式速查，宽屏自动 50/50 并排呈现反模式 vs. 地道 Haskell 代码与问题/方案权衡（窄屏自动纵向堆叠），涵盖 Smart Constructors、Parse Don't Validate、ReaderT 架构、DList、Zipper、STM 事务、GADT 状态机与 CPS 去函数化。 |
-| **概念卡片 (`Flashcards`)** | **54 张**覆盖全部 18 章的间隔复习记忆卡片，GPU 合成 3D 翻卡动效、全宽代码公式面板、键盘快捷键（`Space` 翻面、`←`/`→` 切卡、`1/2/3` 评分）与分章掌握度追踪。 |
+| **自研 Metal 着色器与瑞士-日式设计系统 (`StudioShaders.metal`, `EditorialTheme`)** | 3 个 iOS 17+ `[[ stitchable ]]` 自定义 Metal 着色器编译入 `default.metallib`：`studioPaperGrain`（静态画布微纸纹/曜石纹理）、`constellationField`（弹簧跟踪焦点聚光与干涉等高线场）、`spectralSheen`（120fps 卡片翻转与主舞台折射光泽）。全应用严格收敛至 **靛青 / 朱红 / 苍翠** 三色阶，配备全局统一的极简 `StudioAppearanceButton`（`柔白 / 暖纸 / 墨夜` + 3 档 `A- / 标准 / A+`），彻底移除冗余「复制」按钮并保留长按选中。 |
+| **18 章精读专著 (`Reader`)** | 覆盖从入门基础、类型系统、惰性与折叠、Functor/Applicative/Monad 到 **Monad Transformers (`mtl`/ReaderT)**、**Thunk 与空间泄漏**、**STM/async 并发**、**GADTs/Type Families/Optics 生产工程模式** 的 18 章（84 节、54 题随堂测验、52 题精练习题）。后台 `Task.detached` 预渲染 `PreparedChapterContent`（LRU-3 缓存）+ 隔离滚动进度模型，实现锁定 120fps 顺滑长文精读；非对称专著开篇排版配合自适应阅读栏宽与极简统一工具栏。 |
+| **归约步进工作室 (`Reduction Studio`)** | **14 套**可逐帧推演的 Call-by-Need 惰性求值与 Thunk 共享归约场景（28 变体、161 步），采用清晰的 3 层工作室排版：顶部 **Metal `constellationField` 聚焦主舞台**（自动追踪当前 `redex ⟹ contractum` 与堆状态）→ 单行不换行步进控制栏与 GPU 缩放进度轨 → 宽屏双栏规则精讲与可跳转推演账本。 |
+| **类型类图谱 & Typed Holes (`Typeclass Studio`)** | 全幅交互式 **24 节点 / 5 簇 / 26 边** Typeclassopedia DAG 图谱（启动时后台一次性预计算 `ALL` 与各簇 Sugiyama 布局，切页 **0ms 零卡顿**；Metal `constellationField` 随选中节点平滑滑动光斑 + 单 `Canvas` 发光血缘贝塞尔边 + 纯 GPU 缩放/拖拽 + 底部血缘罗盘浮动控制坞）+ **原生 iPadOS `.inspector` 侧边检查器**（自动换行超类/子类流式标签、完整代数定律与经典实例）+ **15 道交互式 Typed Holes 类型推导挑战**。 |
+| **Hackage 速查 (`Hackage Explorer`)** | 雕塑感类型签名主舞台（`StudioCanvasBackdrop` + `SpectralSheenOverlay`），涵盖 **62 个**精选现代生产生态签名（`base`、`containers`、`text`、`bytestring`、`vector`、`mtl`、`stm`、`async`、`aeson`、`megaparsec`、`optics`、`servant`、`effectful`、`hedgehog` 等，附复杂度、示例与易错提示）+ 130ms 防抖后台预索引检索的 **13,336 条签名 / 1,500 包** 离线全量索引。 |
+| **实战模式 (`FP Patterns`)** | **14 篇**生产级纯函数式架构模式速查，非对称专著大序号开篇 + 宽屏（`>= 980pt`）并排 / 竖屏全宽堆叠的 **反模式（朱红）vs. 地道写法（苍翠）** 代码对照与 `问题与解法` 栏，涵盖 Smart Constructors、Parse Don't Validate、ReaderT 架构、DList、Zipper、STM 事务、GADT 状态机与 CPS 去函数化。 |
+| **概念卡片 (`Flashcards`)** | **54 张**覆盖全部 18 章的间隔复习记忆卡片，三区定高舞台 + 正反面独立内滚架构彻底杜绝底部操作栏遮挡，GPU 合成 3D 翻卡动效联动 **Metal `spectralSheen` 光泽扫过**，支持硬件键盘快捷键（`Space` 翻面、`←`/`→` 切卡、`1/2/3` 评分）与分章掌握度追踪。 |
 | **Apple Pencil 推导演算板 (`PencilKit`)** | 按章节异步持久化的原生 `PKCanvasView` 手写演算板，规范管理单一 `PKToolPicker` 生命周期，支持空白 / 点阵 / 方格底纹、撤销重做与 PNG 导出。 |
 
 ---
@@ -27,9 +27,11 @@ HaskellLearning/
 ├── App/
 │   ├── HaskellLearningApp.swift      # @main 多窗口场景入口、自适应外观容器与硬件键盘命令
 │   └── RootShellView.swift           # 唯一根级 NavigationSplitView、悬浮 Liquid Glass 模式胶囊与 Compact TabView
+├── Shaders/
+│   └── StudioShaders.metal           # 自定义 iOS 17+ [[ stitchable ]] Metal 着色器（纸纹、星图聚光、折射光泽）
 ├── Theme/
-│   ├── EditorialTheme.swift          # 自适应 Light / Paper / Dark 静态调色板、可调排版字体与动效曲线
-│   └── EditorialComponents.swift     # 统一 StudioSidebar* 原生侧栏组件、O(n) EditorialInlineText、CodePlateView、PitfallCalloutView
+│   ├── EditorialTheme.swift          # 瑞士-日式三色阶静态调色板（柔白 / 暖纸 / 墨夜）、3 档排版字号与动效曲线
+│   └── EditorialComponents.swift     # Metal 着色器封装、全局统一 StudioAppearanceButton、StudioSidebar* 原生侧栏与无复制按钮代码块
 ├── Models/
 │   ├── CurriculumModels.swift        # 全部 8 份离线课程、图谱与索引 JSON 的弹性 Codable 模型
 │   └── AppStateStore.swift           # @Observable 全局状态、阅读偏好与防抖异步 UserDefaults 持久化
@@ -52,7 +54,7 @@ HaskellLearning/
 ```bash
 open HaskellLearning.xcodeproj
 ```
-> 若新增或移动了 `.swift` 文件，可运行 `python3 scripts/generate_xcodeproj.py` 自动重新同步 `HaskellLearning.xcodeproj`（自动保留已有 `DEVELOPMENT_TEAM`），随后运行 `python3 scripts/verify_swift_project.py` 进行全量静态审计。
+> 若新增或移动了 `.swift` 或 `.metal` 文件，可运行 `python3 scripts/generate_xcodeproj.py` 自动重新同步 `HaskellLearning.xcodeproj`（自动保留已有 `DEVELOPMENT_TEAM`），随后运行 `python3 scripts/verify_swift_project.py` 进行全量静态审计。
 
 ### 2. 配置签名（Signing & Capabilities）
 1. 在左侧项目导航器中选中根节点 **`HaskellLearning`** → 选择 Target **`HaskellLearning`** → 切换到 **Signing & Capabilities** 标签页。
@@ -85,6 +87,6 @@ open HaskellLearning.xcodeproj
 | :--- | :--- |
 | `⌘ + 1` ~ `⌘ + 6` | 在 6 个核心工作区之间瞬时切换（精读 / 归约步进 / 类型类图谱 / Hackage 速查 / 实战模式 / 概念卡片） |
 | `⌘ + [` / `⌘ + ]` | 切换至上一章 / 下一章精读 |
-| `⌘ + T` | 在 **跟随系统 / 柔白 / 暖纸 / 墨夜** 外观主题间循环切换 |
+| `⌘ + T` | 在 **柔白 / 暖纸 / 墨夜** 外观主题间循环切换 |
 | `⌘ + ⇧ + P` | 打开 / 关闭当前章节的 Apple Pencil 推导演算板 |
 | `⌘ + ⇧ + O` | 在独立窗口中并排打开当前精读章节 |

@@ -252,13 +252,6 @@ public struct PencilScratchpadView: View {
                         Divider()
 
                         Button {
-                            copyDrawingAsPNG()
-                        } label: {
-                            Label("复制为 PNG 图片", systemImage: "doc.on.doc")
-                        }
-                        .disabled(strokeCount == 0)
-
-                        Button {
                             prepareSharePNG()
                         } label: {
                             Label("导出 / 分享 PNG", systemImage: "square.and.arrow.up")
@@ -338,7 +331,7 @@ public struct PencilScratchpadView: View {
         }
     }
 
-    // MARK: - PNG Export & Copy
+    // MARK: - PNG Export
 
     private func renderCurrentDrawingImage() -> UIImage? {
         canvasController.renderCompositePNG(
@@ -346,15 +339,6 @@ public struct PencilScratchpadView: View {
             palette: palette,
             scale: max(displayScale, 2.0)
         )
-    }
-
-    private func copyDrawingAsPNG() {
-        guard let image = renderCurrentDrawingImage() else {
-            showToast("当前画布为空")
-            return
-        }
-        UIPasteboard.general.image = image
-        showToast("已复制草稿 PNG 到剪贴板")
     }
 
     private func prepareSharePNG() {

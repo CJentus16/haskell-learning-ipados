@@ -21,6 +21,7 @@
 		AFB922490577C07C6364FECB /* EditorialTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D766D33DDB9871688F7CA89 /* EditorialTheme.swift */; };
 		B71B21377BBEFE0367787AFE /* ReductionLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3F25C44092BBF32F49298C /* ReductionLabView.swift */; };
 		BD7639DBC1E8F4BD225F7CD6 /* HaskellLearningApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA8A1276A1FBA8686A9522D /* HaskellLearningApp.swift */; };
+		CDDE0D4F4DB420DCDEBFCC8F /* StudioShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 3E1EDAC1F751629C54EA5004 /* StudioShaders.metal */; };
 		D7C1239870DD36D16DEC3BEA /* CurriculumModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBC04FA49AEFF184368E664 /* CurriculumModels.swift */; };
 		DE89A8BBCF50C7A0DC177109 /* ReductionStepperView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5F481C70D4360530A10C94 /* ReductionStepperView.swift */; };
 		E6314BEDABE289F2C95FE6CE /* HackageExplorerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7DADCEF52A04DC946D651AD /* HackageExplorerView.swift */; };
@@ -35,6 +36,7 @@
 		1B95D905A2960590FA0162CB /* ChapterReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterReaderView.swift; sourceTree = "<group>"; };
 		25139F953AE1AEA9E3BFD1CE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		3CFA14CD528890C6C818F833 /* AppStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateStore.swift; sourceTree = "<group>"; };
+		3E1EDAC1F751629C54EA5004 /* StudioShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = StudioShaders.metal; sourceTree = "<group>"; };
 		4134D5F2402EA400082EE00E /* ChapterSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterSidebarView.swift; sourceTree = "<group>"; };
 		437C1FEC92A08E19BA750EAB /* HaskellLearning.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HaskellLearning.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5DA8A1276A1FBA8686A9522D /* HaskellLearningApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HaskellLearningApp.swift; sourceTree = "<group>"; };
@@ -86,6 +88,14 @@
 			path = Theme;
 			sourceTree = "<group>";
 		};
+		209C037A495510CCF5445D94 /* Shaders */ = {
+			isa = PBXGroup;
+			children = (
+				3E1EDAC1F751629C54EA5004 /* StudioShaders.metal */,
+			);
+			path = Shaders;
+			sourceTree = "<group>";
+		};
 		2425CCF8462547B51222B05C /* App */ = {
 			isa = PBXGroup;
 			children = (
@@ -116,6 +126,7 @@
 				ECD2A9481C301D5F86ED2708 /* Models */,
 				EC8DDB5EC4F75D345661DA8B /* Resources */,
 				9F0C26044F5401F9503CA0A2 /* Services */,
+				209C037A495510CCF5445D94 /* Shaders */,
 				198CBF230C7DD4E19D4F2DBA /* Theme */,
 				25139F953AE1AEA9E3BFD1CE /* Info.plist */,
 			);
@@ -276,6 +287,7 @@
 				616E615F0B04248E64CB4BCF /* AppStateStore.swift in Sources */,
 				D7C1239870DD36D16DEC3BEA /* CurriculumModels.swift in Sources */,
 				A6EEC60C62FF11F5CAF6532C /* CurriculumRepository.swift in Sources */,
+				CDDE0D4F4DB420DCDEBFCC8F /* StudioShaders.metal in Sources */,
 				A44D00D40C9EF4733CC149D1 /* EditorialComponents.swift in Sources */,
 				AFB922490577C07C6364FECB /* EditorialTheme.swift in Sources */,
 			);

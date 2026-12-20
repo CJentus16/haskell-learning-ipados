@@ -1,7 +1,913 @@
 import SwiftUI
-import UIKit
 
-// MARK: - Chapter Reader View (Apple Books + Craft + Apple Developer Docs)
+// MARK: - Isolated Scroll State (Zero Parent Body Invalidation During 120fps Scroll)
+
+@MainActor
+@Observable
+private final class ReaderScrollState {
+    var progress: Double = 0
+    var activeSectionId: String? = nil
+}
+
+// MARK: - Off-Main-Thread Pre-Rendered Chapter Model & LRU Cache
+
+private struct PreparedChapterCacheKey: Hashable, Sendable {
+    let chapterId: Int
+    let paletteKey: String
+    let fontScale: ReaderFontScale
+}
+
+private struct PreparedChapterNavTarget: Equatable, Sendable {
+    let id: Int
+    let formattedNumber: String
+    let title: AttributedString
+    let rawTitle: String
+}
+
+private struct PreparedLearningGoal: Identifiable, Equatable, Sendable {
+    let id: String
+    let indexLabel: String
+    let text: AttributedString
+}
+
+private struct PreparedOpener: Equatable, Sendable {
+    let chapterId: Int
+    let formattedNumber: String
+    let kickerText: String
+    let title: AttributedString
+    let subtitle: AttributedString?
+    let epigraphQuote: AttributedString?
+    let epigraphSource: String?
+    let learningGoals: [PreparedLearningGoal]
+}
+
+private struct PreparedSectionHeading: Equatable, Sendable {
+    let sectionId: String
+    let indexLabel: String
+    let index: Int
+    let totalSections: Int
+    let heading: AttributedString
+}
+
+private struct PreparedKeyPoints: Equatable, Sendable {
+    let points: [AttributedString]
+}
+
+private struct PreparedContrast: Equatable, Sendable {
+    let title: AttributedString
+    let imperativeLabel: String
+    let imperativeCode: AttributedString
+    let haskellCode: AttributedString
+    let insight: AttributedString
+}
+
+private struct PreparedDerivationStep: Identifiable, Equatable, Sendable {
+    let id: String
+    let indexLabel: String
+    let expression: AttributedString
+    let rawExpression: String
+    let note: AttributedString
+    let rawNote: String
+}
+
+private struct PreparedDerivation: Equatable, Sendable {
+    let title: AttributedString
+    let steps: [PreparedDerivationStep]
+}
+
+private struct PreparedPitfall: Equatable, Sendable {
+    let title: AttributedString
+    let body: AttributedString
+    let wrongCode: AttributedString?
+    let rightCode: AttributedString?
+}
+
+private struct PreparedCodePlate: Equatable, Sendable {
+    let title: AttributedString?
+    let highlightedCode: AttributedString
+    let expectedOutput: String?
+    let description: AttributedString?
+}
+
+private struct PreparedReductionHandoff: Equatable, Sendable {
+    let scenarioId: String
+    let num: String
+    let totalSteps: Int
+    let title: AttributedString
+    let rawTitle: String
+    let tagline: AttributedString?
+    let highlightedExpression: AttributedString?
+}
+
+private struct PreparedCrossLinkItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let target: String
+}
+
+private struct PreparedCrossLinks: Equatable, Sendable {
+    let reductions: [PreparedCrossLinkItem]
+    let typeclasses: [PreparedCrossLinkItem]
+    let hackageNames: [String]
+}
+
+private struct PreparedGhcExtension: Equatable, Sendable {
+    let name: String
+    let status: String
+    let since: String
+    let isDefault: Bool
+    let pragma: String
+    let summary: AttributedString
+    let example: PreparedCodePlate
+}
+
+private struct PreparedDeepInsight: Equatable, Sendable {
+    let tag: String
+    let source: String
+    let title: AttributedString
+    let body: AttributedString
+    let code: PreparedCodePlate?
+}
+
+private struct PreparedPitfallSummaryItem: Equatable, Sendable {
+    let indexLabel: String
+    let title: AttributedString
+    let detail: AttributedString
+}
+
+private struct PreparedTakeawayItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let index: Int
+    let text: AttributedString
+    let rawText: String
+}
+
+private struct PreparedTakeaways: Equatable, Sendable {
+    let chapterId: Int
+    let items: [PreparedTakeawayItem]
+}
+
+private struct PreparedQuizOption: Identifiable, Equatable, Sendable {
+    let id: Int
+    let letter: String
+    let text: AttributedString
+    let rawText: String
+}
+
+private struct PreparedQuiz: Equatable, Sendable {
+    let quizId: String
+    let numberLabel: String
+    let question: AttributedString
+    let options: [PreparedQuizOption]
+    let correctIndex: Int
+    let hint: AttributedString
+    let explanation: AttributedString
+    let highlightedCodeCheck: AttributedString?
+}
+
+private struct PreparedQuizHeader: Equatable, Sendable {
+    let chapterId: Int
+    let quizAnswerMap: [String: Int]
+}
+
+private struct PreparedExercise: Equatable, Sendable {
+    let numberLabel: String
+    let prompt: AttributedString
+    let hint: AttributedString
+    let solutionPlate: PreparedCodePlate
+}
+
+private struct PreparedNextPreview: Equatable, Sendable {
+    let nextNumber: String?
+    let nextTitle: AttributedString?
+    let previewText: AttributedString
+}
+
+private struct PreparedChapterFooter: Equatable, Sendable {
+    let chapterId: Int
+    let chapterTitle: String
+    let previous: PreparedChapterNavTarget?
+    let next: PreparedChapterNavTarget?
+    let preview: PreparedNextPreview?
+}
+
+private enum PreparedReaderBlockKind: Equatable, Sendable {
+    case topAnchor(chapterId: Int)
+    case opener(PreparedOpener)
+    case sectionHeading(PreparedSectionHeading)
+    case leadParagraph(AttributedString)
+    case bodyParagraph(AttributedString)
+    case keyPoints(PreparedKeyPoints)
+    case imperativeContrast(PreparedContrast)
+    case derivation(PreparedDerivation)
+    case pitfall(PreparedPitfall)
+    case codePlate(PreparedCodePlate)
+    case reductionHandoff(PreparedReductionHandoff)
+    case monographDivision(anchorId: String, indexLabel: String, title: String, subtitle: String?)
+    case crossLinks(PreparedCrossLinks)
+    case minorSubheading(String)
+    case ghcExtension(PreparedGhcExtension)
+    case deepInsight(PreparedDeepInsight)
+    case pitfallSummaryItem(PreparedPitfallSummaryItem)
+    case takeaways(PreparedTakeaways)
+    case quizzesHeader(PreparedQuizHeader)
+    case quiz(PreparedQuiz)
+    case exercise(PreparedExercise)
+    case notes(chapterId: Int)
+    case footer(PreparedChapterFooter)
+}
+
+private struct PreparedReaderBlock: Identifiable, Equatable, Sendable {
+    let id: String
+    let isBreakout: Bool
+    let topSpacing: CGFloat
+    let scrollAnchorId: String?
+    let kind: PreparedReaderBlockKind
+
+    init(
+        id: String,
+        isBreakout: Bool = false,
+        topSpacing: CGFloat = 18,
+        scrollAnchorId: String? = nil,
+        kind: PreparedReaderBlockKind
+    ) {
+        self.id = id
+        self.isBreakout = isBreakout
+        self.topSpacing = topSpacing
+        self.scrollAnchorId = scrollAnchorId
+        self.kind = kind
+    }
+}
+
+private struct PreparedChapterContent: Equatable, Sendable {
+    let key: PreparedChapterCacheKey
+    let chapterId: Int
+    let formattedNumber: String
+    let title: AttributedString
+    let hasAppendix: Bool
+    let blocks: [PreparedReaderBlock]
+}
+
+/// Bounded in-memory LRU cache keeping the 3 most recently prepared chapters for instant chapter switching.
+@MainActor
+private final class ReaderChapterPreparationCache {
+    static let shared = ReaderChapterPreparationCache()
+
+    private let maxEntries = 3
+    private var entries: [PreparedChapterCacheKey: PreparedChapterContent] = [:]
+    private var order: [PreparedChapterCacheKey] = []
+
+    func get(_ key: PreparedChapterCacheKey) -> PreparedChapterContent? {
+        guard let hit = entries[key] else { return nil }
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+            order.append(key)
+        }
+        return hit
+    }
+
+    func set(_ content: PreparedChapterContent, for key: PreparedChapterCacheKey) {
+        entries[key] = content
+        if let idx = order.firstIndex(of: key) {
+            order.remove(at: idx)
+        }
+        order.append(key)
+        while order.count > maxEntries {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+    }
+}
+
+/// Pure off-main-thread builder producing flat pre-rendered `AttributedString` blocks.
+/// Zero UIKit/MainActor access; safe inside `Task.detached(priority: .userInitiated)`.
+private enum PreparedChapterBuilder {
+    private static let quizLetters = ["A", "B", "C", "D", "E", "F"]
+
+    struct Snapshot: Sendable {
+        let chapter: Chapter
+        let knowledge: ChapterKnowledge?
+        let previousChapter: (id: Int, formattedNumber: String, title: String)?
+        let nextChapter: (id: Int, formattedNumber: String, title: String)?
+        let reductionsById: [String: ReductionScenario]
+        let hackageItems: [HackageSignature]
+        let palette: EditorialPalette
+        let fontScale: ReaderFontScale
+    }
+
+    static func build(from snapshot: Snapshot) -> PreparedChapterContent {
+        let chapter = snapshot.chapter
+        let palette = snapshot.palette
+        let fontScale = snapshot.fontScale
+        let isDark = palette.isDark
+
+        let bodyCodeSize = max(12.5, fontScale.codePointSize - 0.5)
+        let smallCodeSize = max(12.0, bodyCodeSize - 0.5)
+        let headingCodeSize = round(18 * fontScale.scaleFactor)
+        let titleCodeSize = round(24 * fontScale.scaleFactor)
+
+        func inline(_ text: String, codeSize: CGFloat, showBackground: Bool = true) -> AttributedString {
+            EditorialInlineMarkdown.render(
+                text,
+                palette: palette,
+                codePointSize: codeSize,
+                showCodeBackground: showBackground
+            )
+        }
+
+        func highlight(_ code: String) -> AttributedString {
+            HaskellSyntaxHighlighter.highlight(code, onDarkWell: isDark)
+        }
+
+        func buildCodePlate(
+            title: String?,
+            code: String,
+            displayCode: String? = nil,
+            expectedOutput: String? = nil,
+            description: String? = nil
+        ) -> PreparedCodePlate {
+            let visible: String
+            if let displayCode, !displayCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                visible = displayCode
+            } else {
+                visible = code
+            }
+            let renderedTitle: AttributedString? = {
+                guard let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return inline(title, codeSize: 12, showBackground: false)
+            }()
+            let renderedDesc: AttributedString? = {
+                guard let description, !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return inline(description, codeSize: smallCodeSize)
+            }()
+            let trimmedOutput = expectedOutput?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return PreparedCodePlate(
+                title: renderedTitle,
+                highlightedCode: highlight(visible),
+                expectedOutput: (trimmedOutput?.isEmpty == false) ? expectedOutput : nil,
+                description: renderedDesc
+            )
+        }
+
+        var blocks: [PreparedReaderBlock] = []
+        blocks.reserveCapacity(64)
+
+        // 0. Top scroll anchor
+        blocks.append(
+            PreparedReaderBlock(
+                id: "ch\(chapter.id)-top",
+                topSpacing: 0,
+                scrollAnchorId: "chapter-top-\(chapter.id)",
+                kind: .topAnchor(chapterId: chapter.id)
+            )
+        )
+
+        // 1. Sculptural Monograph Opener
+        let kickerParts = [
+            "第 \(chapter.formattedNumber) 章",
+            chapter.stageLabel,
+            chapter.difficulty,
+            "\(chapter.readingMinutes) 分钟"
+        ].filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+        let openerTitle = inline(chapter.title, codeSize: titleCodeSize, showBackground: false)
+        let openerSubtitle: AttributedString? = chapter.subtitle.isEmpty
+            ? nil
+            : inline(chapter.subtitle, codeSize: max(14, fontScale.codePointSize), showBackground: false)
+        let epigraphQuote: AttributedString? = chapter.epigraph.map {
+            inline("「\($0.quote)」", codeSize: bodyCodeSize, showBackground: false)
+        }
+        let epigraphSource: String? = {
+            guard let source = chapter.epigraph?.source, !source.isEmpty else { return nil }
+            return source
+        }()
+
+        let goals: [PreparedLearningGoal] = chapter.learningGoals.enumerated().map { idx, goal in
+            PreparedLearningGoal(
+                id: "ch\(chapter.id)-goal-\(idx)",
+                indexLabel: String(format: "%02d", idx + 1),
+                text: inline(goal, codeSize: smallCodeSize)
+            )
+        }
+
+        blocks.append(
+            PreparedReaderBlock(
+                id: "ch\(chapter.id)-opener",
+                topSpacing: 0,
+                kind: .opener(
+                    PreparedOpener(
+                        chapterId: chapter.id,
+                        formattedNumber: chapter.formattedNumber,
+                        kickerText: kickerParts.joined(separator: " · "),
+                        title: openerTitle,
+                        subtitle: openerSubtitle,
+                        epigraphQuote: epigraphQuote,
+                        epigraphSource: epigraphSource,
+                        learningGoals: goals
+                    )
+                )
+            )
+        )
+
+        // 2. Main Sections — 100% flattened 1-to-1 blocks for locked 120fps LazyVStack virtualization
+        let totalSections = chapter.sections.count
+        for (sectionIdx, section) in chapter.sections.enumerated() {
+            let secPrefix = "ch\(chapter.id)-sec-\(section.id)"
+
+            blocks.append(
+                PreparedReaderBlock(
+                    id: "\(secPrefix)-heading",
+                    topSpacing: sectionIdx == 0 ? 30 : 44,
+                    scrollAnchorId: section.id,
+                    kind: .sectionHeading(
+                        PreparedSectionHeading(
+                            sectionId: section.id,
+                            indexLabel: String(format: "%02d", sectionIdx + 1),
+                            index: sectionIdx,
+                            totalSections: totalSections,
+                            heading: inline(section.heading, codeSize: headingCodeSize, showBackground: false)
+                        )
+                    )
+                )
+            )
+
+            if let lead = section.lead, !lead.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "\(secPrefix)-lead",
+                        topSpacing: 14,
+                        kind: .leadParagraph(inline(lead, codeSize: fontScale.codePointSize))
+                    )
+                )
+            }
+
+            for (pIdx, paragraph) in section.content.enumerated() {
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "\(secPrefix)-p-\(pIdx)",
+                        topSpacing: pIdx == 0 ? 16 : 15,
+                        kind: .bodyParagraph(inline(paragraph, codeSize: bodyCodeSize))
+                    )
+                )
+            }
+
+            if let keyPoints = section.keyPoints, !keyPoints.isEmpty {
+                let renderedPoints = keyPoints.map { inline($0, codeSize: smallCodeSize) }
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "\(secPrefix)-keypoints",
+                        topSpacing: 22,
+                        kind: .keyPoints(PreparedKeyPoints(points: renderedPoints))
+                    )
+                )
+            }
+
+            if let contrast = section.imperativeContrast {
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "\(secPrefix)-contrast",
+                        isBreakout: true,
+                        topSpacing: 26,
+                        kind: .imperativeContrast(
+                            PreparedContrast(
+                                title: inline(contrast.title, codeSize: 14, showBackground: false),
+                                imperativeLabel: contrast.imperativeLabel ?? "命令式写法",
+                                imperativeCode: AttributedString(contrast.imperative),
+                                haskellCode: highlight(contrast.haskell),
+                                insight: inline(contrast.insight, codeSize: smallCodeSize)
+                            )
+                        )
+                    )
+                )
+            }
+
+            if let derivation = section.derivation {
+                let steps = derivation.steps.enumerated().map { idx, step in
+                    PreparedDerivationStep(
+                        id: "\(secPrefix)-deriv-step-\(idx)",
+                        indexLabel: String(format: "%02d", idx + 1),
+                        expression: highlight(step.expression),
+                        rawExpression: step.expression,
+                        note: inline(step.note, codeSize: max(12, smallCodeSize - 0.5)),
+                        rawNote: step.note
+                    )
+                }
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "\(secPrefix)-derivation",
+                        topSpacing: 26,
+                        kind: .derivation(
+                            PreparedDerivation(
+                                title: inline(derivation.title, codeSize: 14, showBackground: false),
+                                steps: steps
+                            )
+                        )
+                    )
+                )
+            }
+
+            if let pitfall = section.pitfall {
+                let wrong = pitfall.wrongCode?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let right = pitfall.rightCode?.trimmingCharacters(in: .whitespacesAndNewlines)
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "\(secPrefix)-pitfall",
+                        topSpacing: 24,
+                        kind: .pitfall(
+                            PreparedPitfall(
+                                title: inline(pitfall.title, codeSize: 14, showBackground: false),
+                                body: inline(pitfall.body, codeSize: bodyCodeSize),
+                                wrongCode: (wrong?.isEmpty == false) ? highlight(pitfall.wrongCode!) : nil,
+                                rightCode: (right?.isEmpty == false) ? highlight(pitfall.rightCode!) : nil
+                            )
+                        )
+                    )
+                )
+            }
+
+            if let code = section.code {
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "\(secPrefix)-code-\(code.id)",
+                        topSpacing: 22,
+                        kind: .codePlate(
+                            buildCodePlate(
+                                title: code.title,
+                                code: code.code,
+                                displayCode: code.displayCode,
+                                expectedOutput: code.expectedOutput,
+                                description: code.description
+                            )
+                        )
+                    )
+                )
+            }
+
+            if let extraCodes = section.extraCodes, !extraCodes.isEmpty {
+                for (eIdx, extra) in extraCodes.enumerated() {
+                    blocks.append(
+                        PreparedReaderBlock(
+                            id: "\(secPrefix)-extra-\(extra.id)-\(eIdx)",
+                            topSpacing: 18,
+                            kind: .codePlate(
+                                buildCodePlate(
+                                    title: extra.title,
+                                    code: extra.code,
+                                    displayCode: extra.displayCode,
+                                    expectedOutput: extra.expectedOutput,
+                                    description: extra.description
+                                )
+                            )
+                        )
+                    )
+                }
+            }
+
+            if let reductionId = section.embedReduction,
+               let scenario = snapshot.reductionsById[reductionId] {
+                let primary = scenario.variants.first
+                let expr = primary?.expression.trimmingCharacters(in: .whitespacesAndNewlines)
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "\(secPrefix)-reduction-\(scenario.id)",
+                        topSpacing: 24,
+                        kind: .reductionHandoff(
+                            PreparedReductionHandoff(
+                                scenarioId: scenario.id,
+                                num: scenario.num,
+                                totalSteps: primary?.steps.count ?? 0,
+                                title: inline(scenario.title, codeSize: 14.5, showBackground: false),
+                                rawTitle: scenario.title,
+                                tagline: scenario.tagline.isEmpty ? nil : inline(scenario.tagline, codeSize: smallCodeSize),
+                                highlightedExpression: (expr?.isEmpty == false) ? highlight(primary!.expression) : nil
+                            )
+                        )
+                    )
+                )
+            }
+        }
+
+        // 3. Chapter Knowledge Appendix
+        let knowledge = snapshot.knowledge
+        let hasExtensions = !(knowledge?.ghcExtensions.isEmpty ?? true)
+        let hasInsights = !(knowledge?.deepInsights.isEmpty ?? true)
+        let hasLinks = !(knowledge?.relatedReductionIds.isEmpty ?? true)
+            || !(knowledge?.relatedTypeclassIds.isEmpty ?? true)
+            || !snapshot.hackageItems.isEmpty
+        let hasAppendix = hasExtensions || hasInsights || hasLinks
+
+        if hasAppendix {
+            blocks.append(
+                PreparedReaderBlock(
+                    id: "ch\(chapter.id)-appendix-header",
+                    topSpacing: 52,
+                    scrollAnchorId: "chapter-\(chapter.id)-appendix",
+                    kind: .monographDivision(
+                        anchorId: "chapter-\(chapter.id)-appendix",
+                        indexLabel: "附",
+                        title: "延伸典籍与生态联动",
+                        subtitle: "结合 GHC 语言扩展、HaskellWiki 讨论与站内工具深化本章抽象。"
+                    )
+                )
+            )
+
+            if hasLinks, let knowledge {
+                let reductionLinks = knowledge.relatedReductionIds.map { rid in
+                    PreparedCrossLinkItem(
+                        id: "red-\(rid)",
+                        label: snapshot.reductionsById[rid]?.shortTitle ?? rid,
+                        target: rid
+                    )
+                }
+                let typeclassLinks = knowledge.relatedTypeclassIds.map { tid in
+                    PreparedCrossLinkItem(id: "tc-\(tid)", label: tid, target: tid)
+                }
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "ch\(chapter.id)-crosslinks",
+                        topSpacing: 18,
+                        kind: .crossLinks(
+                            PreparedCrossLinks(
+                                reductions: reductionLinks,
+                                typeclasses: typeclassLinks,
+                                hackageNames: snapshot.hackageItems.map(\.name)
+                            )
+                        )
+                    )
+                )
+            }
+
+            if hasExtensions, let extensions = knowledge?.ghcExtensions {
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "ch\(chapter.id)-ext-subhead",
+                        topSpacing: 28,
+                        kind: .minorSubheading("GHC 语言扩展")
+                    )
+                )
+
+                for (idx, ext) in extensions.enumerated() {
+                    blocks.append(
+                        PreparedReaderBlock(
+                            id: "ch\(chapter.id)-ext-\(idx)-\(ext.name)",
+                            topSpacing: idx == 0 ? 14 : 20,
+                            kind: .ghcExtension(
+                                PreparedGhcExtension(
+                                    name: ext.name,
+                                    status: ext.status,
+                                    since: ext.since,
+                                    isDefault: ext.status.contains("默认"),
+                                    pragma: ext.pragma,
+                                    summary: inline(ext.summary, codeSize: smallCodeSize),
+                                    example: buildCodePlate(title: "\(ext.name) 示例", code: ext.example)
+                                )
+                            )
+                        )
+                    )
+                }
+            }
+
+            if hasInsights, let insights = knowledge?.deepInsights {
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "ch\(chapter.id)-insight-subhead",
+                        topSpacing: 32,
+                        kind: .minorSubheading("深度洞察")
+                    )
+                )
+
+                for (idx, insight) in insights.enumerated() {
+                    let trimmedCode = insight.code?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let codePlate: PreparedCodePlate? = (trimmedCode?.isEmpty == false)
+                        ? buildCodePlate(title: nil, code: insight.code!)
+                        : nil
+                    blocks.append(
+                        PreparedReaderBlock(
+                            id: "ch\(chapter.id)-insight-\(idx)-\(insight.title)",
+                            topSpacing: idx == 0 ? 14 : 24,
+                            kind: .deepInsight(
+                                PreparedDeepInsight(
+                                    tag: insight.tag,
+                                    source: insight.source,
+                                    title: inline(insight.title, codeSize: 14.5, showBackground: false),
+                                    body: inline(insight.body, codeSize: bodyCodeSize),
+                                    code: codePlate
+                                )
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
+        // 4. Pitfalls Summary
+        if let pitfalls = chapter.pitfallsSummary, !pitfalls.isEmpty {
+            blocks.append(
+                PreparedReaderBlock(
+                    id: "ch\(chapter.id)-pitfalls-header",
+                    topSpacing: 48,
+                    scrollAnchorId: "chapter-\(chapter.id)-pitfalls",
+                    kind: .monographDivision(
+                        anchorId: "chapter-\(chapter.id)-pitfalls",
+                        indexLabel: "辨",
+                        title: "高频易错点速览",
+                        subtitle: nil
+                    )
+                )
+            )
+
+            for (idx, item) in pitfalls.enumerated() {
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "ch\(chapter.id)-pitfall-summary-\(idx)",
+                        topSpacing: idx == 0 ? 16 : 12,
+                        kind: .pitfallSummaryItem(
+                            PreparedPitfallSummaryItem(
+                                indexLabel: String(format: "%02d", idx + 1),
+                                title: inline(item.title, codeSize: 14, showBackground: false),
+                                detail: inline(item.detail, codeSize: smallCodeSize)
+                            )
+                        )
+                    )
+                )
+            }
+        }
+
+        // 5. Takeaways Self-Check Checklist
+        if let takeaways = chapter.takeaways, !takeaways.isEmpty {
+            let items = takeaways.enumerated().map { idx, text in
+                PreparedTakeawayItem(
+                    id: "\(chapter.id)::\(idx)",
+                    index: idx,
+                    text: inline(text, codeSize: bodyCodeSize),
+                    rawText: text
+                )
+            }
+            blocks.append(
+                PreparedReaderBlock(
+                    id: "ch\(chapter.id)-takeaways",
+                    topSpacing: 48,
+                    scrollAnchorId: "chapter-\(chapter.id)-takeaways",
+                    kind: .takeaways(PreparedTakeaways(chapterId: chapter.id, items: items))
+                )
+            )
+        }
+
+        // 6. Interactive Quizzes (flattened 1 block per quiz!)
+        if !chapter.quizzes.isEmpty {
+            let answerMap = Dictionary(uniqueKeysWithValues: chapter.quizzes.map { ($0.id, $0.correctIndex) })
+            blocks.append(
+                PreparedReaderBlock(
+                    id: "ch\(chapter.id)-quizzes-header",
+                    isBreakout: true,
+                    topSpacing: 52,
+                    scrollAnchorId: "chapter-\(chapter.id)-quizzes",
+                    kind: .quizzesHeader(PreparedQuizHeader(chapterId: chapter.id, quizAnswerMap: answerMap))
+                )
+            )
+
+            for (idx, quiz) in chapter.quizzes.enumerated() {
+                let options = quiz.options.enumerated().map { optIdx, optText in
+                    let letter = optIdx < quizLetters.count ? quizLetters[optIdx] : "\(optIdx + 1)"
+                    return PreparedQuizOption(
+                        id: optIdx,
+                        letter: letter,
+                        text: inline(optText, codeSize: max(13, bodyCodeSize)),
+                        rawText: optText
+                    )
+                }
+                let trimmedCheck = quiz.codeCheck?.trimmingCharacters(in: .whitespacesAndNewlines)
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "ch\(chapter.id)-quiz-\(quiz.id)",
+                        isBreakout: true,
+                        topSpacing: idx == 0 ? 18 : 28,
+                        kind: .quiz(
+                            PreparedQuiz(
+                                quizId: quiz.id,
+                                numberLabel: String(format: "%02d", idx + 1),
+                                question: inline(quiz.question, codeSize: max(13.5, bodyCodeSize)),
+                                options: options,
+                                correctIndex: quiz.correctIndex,
+                                hint: inline("提示：\(quiz.hint)", codeSize: 12.5),
+                                explanation: inline(quiz.explanation, codeSize: smallCodeSize),
+                                highlightedCodeCheck: (trimmedCheck?.isEmpty == false) ? highlight(quiz.codeCheck!) : nil
+                            )
+                        )
+                    )
+                )
+            }
+        }
+
+        // 7. Interactive Exercises (flattened 1 block per exercise!)
+        if !chapter.exercises.isEmpty {
+            blocks.append(
+                PreparedReaderBlock(
+                    id: "ch\(chapter.id)-exercises-header",
+                    isBreakout: true,
+                    topSpacing: 52,
+                    scrollAnchorId: "chapter-\(chapter.id)-exercises",
+                    kind: .monographDivision(
+                        anchorId: "chapter-\(chapter.id)-exercises",
+                        indexLabel: "练",
+                        title: "章节实战练习",
+                        subtitle: nil
+                    )
+                )
+            )
+
+            for (idx, exercise) in chapter.exercises.enumerated() {
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "ch\(chapter.id)-exercise-\(idx)",
+                        isBreakout: true,
+                        topSpacing: idx == 0 ? 18 : 24,
+                        kind: .exercise(
+                            PreparedExercise(
+                                numberLabel: String(format: "%02d", idx + 1),
+                                prompt: inline(exercise.prompt, codeSize: bodyCodeSize),
+                                hint: inline(exercise.hint, codeSize: smallCodeSize),
+                                solutionPlate: buildCodePlate(title: "参考解答", code: exercise.solution)
+                            )
+                        )
+                    )
+                )
+            }
+        }
+
+        // 8. Marginalia Notes & Apple Pencil Scratchpad
+        blocks.append(
+            PreparedReaderBlock(
+                id: "ch\(chapter.id)-notes",
+                topSpacing: 52,
+                scrollAnchorId: "chapter-\(chapter.id)-notes",
+                kind: .notes(chapterId: chapter.id)
+            )
+        )
+
+        // 9. Expressive Architectural Spread Footer (+ optional Next Preview)
+        let prevTarget = snapshot.previousChapter.map { prev in
+            PreparedChapterNavTarget(
+                id: prev.id,
+                formattedNumber: prev.formattedNumber,
+                title: inline(prev.title, codeSize: 13, showBackground: false),
+                rawTitle: prev.title
+            )
+        }
+        let nextTarget = snapshot.nextChapter.map { next in
+            PreparedChapterNavTarget(
+                id: next.id,
+                formattedNumber: next.formattedNumber,
+                title: inline(next.title, codeSize: 13, showBackground: false),
+                rawTitle: next.title
+            )
+        }
+        let nextPreview: PreparedNextPreview? = {
+            guard let text = chapter.nextChapterPreview,
+                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return PreparedNextPreview(
+                nextNumber: nextTarget?.formattedNumber,
+                nextTitle: nextTarget?.title,
+                previewText: inline(text, codeSize: smallCodeSize)
+            )
+        }()
+
+        blocks.append(
+            PreparedReaderBlock(
+                id: "ch\(chapter.id)-footer",
+                topSpacing: 44,
+                kind: .footer(
+                    PreparedChapterFooter(
+                        chapterId: chapter.id,
+                        chapterTitle: chapter.title,
+                        previous: prevTarget,
+                        next: nextTarget,
+                        preview: nextPreview
+                    )
+                )
+            )
+        )
+
+        let cacheKey = PreparedChapterCacheKey(
+            chapterId: chapter.id,
+            paletteKey: palette.cacheKey,
+            fontScale: fontScale
+        )
+
+        return PreparedChapterContent(
+            key: cacheKey,
+            chapterId: chapter.id,
+            formattedNumber: chapter.formattedNumber,
+            title: openerTitle,
+            hasAppendix: hasAppendix,
+            blocks: blocks
+        )
+    }
+}
+
+// MARK: - Chapter Reader View (120fps Swiss-Japanese Mathematical Monograph)
 
 public struct ChapterReaderView: View {
     private let chapterIdOverride: Int?
@@ -13,18 +919,20 @@ public struct ChapterReaderView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var standaloneChapterId: Int?
-    @State private var isLearningGoalsExpanded: Bool = true
     @State private var hasSavedScratchpad: Bool = false
-    @State private var readingProgress: Double = 0
-    @State private var activeSectionId: String? = nil
-    @State private var isWideDetail: Bool = true
-
-    @State private var showAppearancePopover: Bool = false
     @State private var showOutlinePopover: Bool = false
     @State private var showLocalScratchpad: Bool = false
+
+    // Isolated scroll model: NEVER read inside `ChapterReaderView.body`!
+    @State private var scrollState = ReaderScrollState()
+
+    // Quantized viewport metrics (rounded to 20pt buckets so zero layout churn)
+    @State private var quantizedViewportWidth: CGFloat = 960
+
+    // Pre-rendered off-main-thread chapter blocks
+    @State private var preparedContent: PreparedChapterContent? = nil
 
     public init(
         chapterIdOverride: Int? = nil,
@@ -47,52 +955,58 @@ public struct ChapterReaderView: View {
         repository.knowledge(forChapter: effectiveChapterId)
     }
 
+    private var preparationKey: PreparedChapterCacheKey {
+        PreparedChapterCacheKey(
+            chapterId: effectiveChapterId,
+            paletteKey: palette.cacheKey,
+            fontScale: store.readerFontScale
+        )
+    }
+
     private var isRegularWidth: Bool {
         horizontalSizeClass == .regular
     }
 
+    private var isWideDetail: Bool {
+        quantizedViewportWidth >= 720
+    }
+
     private var proseMaxWidth: CGFloat {
-        store.readerColumnMaxWidth
+        EditorialMetrics.adaptiveReadingWidth(for: quantizedViewportWidth)
     }
 
     private var breakoutMaxWidth: CGFloat {
-        min(store.readerColumnMaxWidth + 96, EditorialMetrics.breakoutMaxWidth)
-    }
-
-    private var proseHorizontalPadding: CGFloat {
-        isRegularWidth ? 44 : 20
-    }
-
-    private var breakoutHorizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 16
-    }
-
-    private var fontScale: ReaderFontScale {
-        store.readerFontScale
-    }
-
-    private var useSerif: Bool {
-        store.readerUseSerif
-    }
-
-    private var bodyCodePointSize: CGFloat {
-        max(12.5, fontScale.codePointSize - 0.5)
+        min(proseMaxWidth + 116, EditorialMetrics.breakoutMaxWidth)
     }
 
     public var body: some View {
-        Group {
-            if let chapter = activeChapter {
-                chapterScrollCanvas(chapter)
-            } else if !repository.isCoreLoaded {
+        ZStack(alignment: .top) {
+            // Static Metal paper-grain backdrop applied ONCE behind the ScrollView (zero shader cost per cell)
+            StudioCanvasBackdrop()
+
+            if let prepared = resolvedPreparedContent {
+                ReaderScrollCanvasView(
+                    prepared: prepared,
+                    fontScale: store.readerFontScale,
+                    proseMaxWidth: proseMaxWidth,
+                    breakoutMaxWidth: breakoutMaxWidth,
+                    isRegularWidth: isRegularWidth,
+                    isWideDetail: isWideDetail,
+                    hasSavedScratchpad: hasSavedScratchpad,
+                    scrollState: scrollState,
+                    scrollTargetSectionId: $scrollTargetSectionId,
+                    onOpenScratchpad: { openScratchpad(for: effectiveChapterId) },
+                    onNavigateChapter: navigateToChapter
+                )
+            } else if !repository.isCoreLoaded || activeChapter != nil {
                 VStack(spacing: 14) {
                     ProgressView()
                         .tint(palette.accent)
-                    Text("正在排版 Haskell 精读正文…")
+                    Text("正在排版精读专著…")
                         .font(EditorialFonts.captionProse)
                         .foregroundStyle(palette.secondaryInk)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.canvas)
             } else {
                 VStack(spacing: 14) {
                     Image(systemName: "book.closed")
@@ -107,15 +1021,16 @@ public struct ChapterReaderView: View {
                     .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.canvas)
             }
+
+            // Dedicated leaf progress hairline — the ONLY view invalidated while scrolling
+            ReaderProgressHairlineView(scrollState: scrollState)
         }
-        .background(palette.canvas)
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.size.width >= 720
-        } action: { wide in
-            if isWideDetail != wide {
-                isWideDetail = wide
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            (proxy.size.width / 20.0).rounded() * 20.0
+        } action: { width in
+            if width > 0 && abs(quantizedViewportWidth - width) >= 20 {
+                quantizedViewportWidth = width
             }
         }
         .toolbar {
@@ -125,15 +1040,18 @@ public struct ChapterReaderView: View {
             PencilScratchpadView(chapterId: effectiveChapterId)
                 .presentationDetents([.large])
         }
+        .task(id: preparationKey) {
+            await prepareChapterContent(for: preparationKey)
+        }
         .onAppear {
             refreshScratchpadStatus()
-            if activeSectionId == nil {
-                activeSectionId = activeChapter?.sections.first?.id
+            if scrollState.activeSectionId == nil {
+                scrollState.activeSectionId = activeChapter?.sections.first?.id
             }
         }
         .onChange(of: effectiveChapterId) { _, _ in
-            readingProgress = 0
-            activeSectionId = activeChapter?.sections.first?.id
+            scrollState.progress = 0
+            scrollState.activeSectionId = activeChapter?.sections.first?.id
             refreshScratchpadStatus()
         }
         .onChange(of: store.showScratchpad) { _, isPresented in
@@ -148,14 +1066,83 @@ public struct ChapterReaderView: View {
         }
     }
 
-    // MARK: - Native iPadOS Reader Toolbar (Zero Web-Style In-Page Button Rows)
+    private var resolvedPreparedContent: PreparedChapterContent? {
+        if let cached = ReaderChapterPreparationCache.shared.get(preparationKey) {
+            return cached
+        }
+        if let preparedContent, preparedContent.chapterId == effectiveChapterId {
+            return preparedContent
+        }
+        return nil
+    }
+
+    // MARK: - Off-Main-Thread Chapter Preparation (LRU-3 Cache)
+
+    private func prepareChapterContent(for key: PreparedChapterCacheKey) async {
+        if let hit = ReaderChapterPreparationCache.shared.get(key) {
+            if preparedContent?.key != hit.key {
+                preparedContent = hit
+            }
+            return
+        }
+
+        guard let chapter = repository.chapter(id: key.chapterId) else {
+            preparedContent = nil
+            return
+        }
+
+        let knowledge = repository.knowledge(forChapter: chapter.id)
+        let prevChapter = repository.chapter(id: chapter.id - 1).map { ($0.id, $0.formattedNumber, $0.title) }
+        let nextChapter = repository.chapter(id: chapter.id + 1).map { ($0.id, $0.formattedNumber, $0.title) }
+
+        var neededReductionIds = Set<String>()
+        for section in chapter.sections {
+            if let rid = section.embedReduction {
+                neededReductionIds.insert(rid)
+            }
+        }
+        if let knowledge {
+            for rid in knowledge.relatedReductionIds {
+                neededReductionIds.insert(rid)
+            }
+        }
+
+        var reductionsById: [String: ReductionScenario] = [:]
+        reductionsById.reserveCapacity(neededReductionIds.count)
+        for rid in neededReductionIds {
+            if let scenario = repository.reductionScenario(id: rid) {
+                reductionsById[rid] = scenario
+            }
+        }
+
+        let hackageItems = repository.hackageSignatures(for: chapter.hackageRefs)
+        let snapshot = PreparedChapterBuilder.Snapshot(
+            chapter: chapter,
+            knowledge: knowledge,
+            previousChapter: prevChapter,
+            nextChapter: nextChapter,
+            reductionsById: reductionsById,
+            hackageItems: hackageItems,
+            palette: palette,
+            fontScale: key.fontScale
+        )
+
+        let built = await Task.detached(priority: .userInitiated) {
+            PreparedChapterBuilder.build(from: snapshot)
+        }.value
+
+        guard !Task.isCancelled else { return }
+        ReaderChapterPreparationCache.shared.set(built, for: key)
+        if preparationKey == key {
+            preparedContent = built
+        }
+    }
+
+    // MARK: - Unified Calm Reader Toolbar (Outline · Unified Appearance · Pencil · More)
 
     @ToolbarContentBuilder
     private var readerToolbarContent: some ToolbarContent {
         if let chapter = activeChapter {
-            let isBookmarked = store.bookmarkedChapterIds.contains(chapter.id)
-            let isCompleted = store.completedChapterIds.contains(chapter.id)
-
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     showOutlinePopover.toggle()
@@ -170,31 +1157,19 @@ public struct ChapterReaderView: View {
                     ReaderOutlinePopoverView(
                         chapter: chapter,
                         hasAppendix: hasAppendixContent(chapter: chapter, knowledge: activeKnowledge),
-                        readingProgress: readingProgress,
-                        activeSectionId: activeSectionId ?? scrollTargetSectionId,
+                        scrollState: scrollState,
+                        fallbackSectionId: scrollTargetSectionId,
                         onJump: { targetId in
                             showOutlinePopover = false
-                            activeSectionId = targetId
+                            scrollState.activeSectionId = targetId
                             scrollTargetSectionId = targetId
                         }
                     )
                     .environment(\.editorialPalette, palette)
                 }
 
-                Button {
-                    showAppearancePopover.toggle()
-                } label: {
-                    Image(systemName: "textformat.size")
-                        .foregroundStyle(showAppearancePopover ? palette.accent : palette.ink)
-                }
-                .hoverEffect(.highlight)
-                .accessibilityLabel("阅读外观与排版设置")
-                .help("外观与排版 (aA)")
-                .popover(isPresented: $showAppearancePopover, arrowEdge: .top) {
-                    ReaderAppearancePopoverView()
-                        .environment(store)
-                        .environment(\.editorialPalette, palette)
-                }
+                // Unified minimal Appearance control (3 surfaces + A- / 标准 / A+) matching all other tabs
+                StudioAppearanceButton()
 
                 Button {
                     openScratchpad(for: chapter.id)
@@ -206,160 +1181,14 @@ public struct ChapterReaderView: View {
                 .accessibilityLabel(hasSavedScratchpad ? "打开本章 Apple Pencil 草稿纸（已有笔记）" : "打开本章 Apple Pencil 草稿纸")
                 .help("Apple Pencil 草稿纸")
 
-                Menu {
-                    Button {
-                        store.toggleChapterBookmarked(chapter.id)
-                    } label: {
-                        Label(
-                            isBookmarked ? "取消收藏本章" : "收藏本章",
-                            systemImage: isBookmarked ? "bookmark.fill" : "bookmark"
-                        )
-                    }
-
-                    Button {
-                        store.toggleChapterCompleted(chapter.id, chapterTitle: chapter.title)
-                    } label: {
-                        Label(
-                            isCompleted ? "取消已精读标记" : "标记本章已精读",
-                            systemImage: isCompleted ? "checkmark.circle.fill" : "checkmark.circle"
-                        )
-                    }
-
-                    Divider()
-
-                    Button {
-                        openWindow(id: "chapter-window", value: chapter.id)
-                    } label: {
-                        Label("在新窗口中精读", systemImage: "macwindow.badge.plus")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .foregroundStyle(palette.ink)
+                ReaderMoreActionsMenu(chapter: chapter) {
+                    openWindow(id: "chapter-window", value: chapter.id)
                 }
-                .hoverEffect(.highlight)
-                .accessibilityLabel("更多章节操作：收藏、标记已读与新窗口")
-                .help("更多章节操作")
             }
         }
     }
 
-    // MARK: - Main ScrollViewReader Canvas + Top 2pt Reading Progress Hairline
-
-    private func chapterScrollCanvas(_ chapter: Chapter) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .center, spacing: 30) {
-                    // Top scroll anchor
-                    Color.clear
-                        .frame(height: 1)
-                        .id(topAnchorId(for: chapter.id))
-
-                    // 1. Editorial Book Chapter Opener
-                    proseContainer {
-                        chapterOpener(chapter)
-                    }
-
-                    // 2. Main Sections — flattened inside LazyVStack for lazy materialization
-                    ForEach(Array(chapter.sections.enumerated()), id: \.element.id) { index, section in
-                        chapterSectionItems(section, index: index, totalSections: chapter.sections.count)
-                    }
-
-                    // 3. Chapter Knowledge Appendix (GHC Extensions, Deep Insights, Cross-Links)
-                    if let knowledge = activeKnowledge {
-                        knowledgeAppendixItems(chapter: chapter, knowledge: knowledge)
-                    }
-
-                    // 4. Pitfalls Summary
-                    if let pitfalls = chapter.pitfallsSummary, !pitfalls.isEmpty {
-                        proseContainer {
-                            pitfallsSummarySection(pitfalls)
-                        }
-                        .id(anchorId("pitfalls", chapterId: chapter.id))
-                    }
-
-                    // 5. Takeaways Self-Check Checklist (isolated state)
-                    if let takeaways = chapter.takeaways, !takeaways.isEmpty {
-                        proseContainer {
-                            ChapterTakeawaysChecklistView(
-                                chapterId: chapter.id,
-                                takeaways: takeaways,
-                                fontScale: fontScale,
-                                useSerif: useSerif
-                            )
-                        }
-                        .id(anchorId("takeaways", chapterId: chapter.id))
-                    }
-
-                    // 6. Interactive Quizzes (isolated card state)
-                    if !chapter.quizzes.isEmpty {
-                        breakoutContainer {
-                            quizzesSection(chapter.quizzes)
-                        }
-                        .id(anchorId("quizzes", chapterId: chapter.id))
-                    }
-
-                    // 7. Interactive Exercises (isolated card state)
-                    if !chapter.exercises.isEmpty {
-                        breakoutContainer {
-                            exercisesSection(exercises: chapter.exercises)
-                        }
-                        .id(anchorId("exercises", chapterId: chapter.id))
-                    }
-
-                    // 8. Per-Chapter Study Notes & Apple Pencil Scratchpad (isolated editor state)
-                    proseContainer {
-                        ChapterNotesSectionView(
-                            chapterId: chapter.id,
-                            hasSavedScratchpad: hasSavedScratchpad,
-                            fontScale: fontScale,
-                            useSerif: useSerif,
-                            onOpenScratchpad: {
-                                openScratchpad(for: chapter.id)
-                            }
-                        )
-                    }
-                    .id(anchorId("notes", chapterId: chapter.id))
-
-                    // 9. Next Chapter Preview
-                    if let preview = chapter.nextChapterPreview, !preview.isEmpty {
-                        proseContainer {
-                            nextChapterPreviewCard(chapter: chapter, previewText: preview)
-                        }
-                    }
-
-                    // 10. Editorial Spread Previous / Next Chapter Footer
-                    proseContainer {
-                        chapterFooterNavigation(chapter)
-                    }
-                }
-                .padding(.top, isRegularWidth ? 36 : 20)
-                .padding(.bottom, 76)
-                .frame(maxWidth: .infinity)
-            }
-            .modifier(ReaderScrollProgressModifier(progress: $readingProgress))
-            .modifier(ReaderSoftScrollEdgeModifier())
-            .background(palette.canvas)
-            .overlay(alignment: .top) {
-                ReaderProgressHairline(progress: readingProgress)
-            }
-            .onChange(of: scrollTargetSectionId) { _, targetId in
-                guard let targetId, !targetId.isEmpty else { return }
-                activeSectionId = targetId
-                scrollToTarget(targetId, using: proxy)
-            }
-            .onChange(of: effectiveChapterId) { _, newChapterId in
-                scrollToTarget(topAnchorId(for: newChapterId), using: proxy)
-            }
-        }
-    }
-
-    private func topAnchorId(for chapterId: Int) -> String {
-        "chapter-top-\(chapterId)"
-    }
-
-    private func anchorId(_ slug: String, chapterId: Int) -> String {
-        "chapter-\(chapterId)-\(slug)"
-    }
+    // MARK: - Helpers
 
     private func hasAppendixContent(chapter: Chapter, knowledge: ChapterKnowledge?) -> Bool {
         guard let knowledge else { return !chapter.hackageRefs.isEmpty }
@@ -368,16 +1197,6 @@ public struct ChapterReaderView: View {
             || !knowledge.relatedReductionIds.isEmpty
             || !knowledge.relatedTypeclassIds.isEmpty
             || !chapter.hackageRefs.isEmpty
-    }
-
-    private func scrollToTarget(_ targetId: String, using proxy: ScrollViewProxy) {
-        if reduceMotion {
-            proxy.scrollTo(targetId, anchor: .top)
-        } else {
-            withAnimation(EditorialMotion.smooth) {
-                proxy.scrollTo(targetId, anchor: .top)
-            }
-        }
     }
 
     private func openScratchpad(for chapterId: Int) {
@@ -389,1056 +1208,8 @@ public struct ChapterReaderView: View {
         }
     }
 
-    // MARK: - Centered Editorial Measure Containers
-
-    private func proseContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: proseMaxWidth, alignment: .leading)
-            .padding(.horizontal, proseHorizontalPadding)
-            .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    private func breakoutContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(maxWidth: breakoutMaxWidth, alignment: .leading)
-            .padding(.horizontal, breakoutHorizontalPadding)
-            .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    // MARK: - 1. Editorial Book Chapter Opener (Zero Pill Pile, Zero Web Button Row)
-
-    private func chapterOpener(_ chapter: Chapter) -> some View {
-        let isCompleted = store.completedChapterIds.contains(chapter.id)
-
-        return VStack(alignment: .leading, spacing: 22) {
-            // Quiet small-caps editorial kicker line (middle-dot separated, no pill soup)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(chapterKickerText(chapter))
-                    .font(EditorialFonts.monoNumeral)
-                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold))
-                    .foregroundStyle(palette.mutedInk)
-                    .tracking(0.3)
-
-                if isCompleted {
-                    Text("·")
-                        .font(EditorialFonts.monoNumeral)
-                        .foregroundStyle(palette.mutedInk)
-                        .accessibilityHidden(true)
-
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.caption2)
-                        Text("已精读")
-                            .font(EditorialFonts.monoNumeral)
-                            .fontWeight(.semibold)
-                    }
-                    .foregroundStyle(palette.verified)
-                    .accessibilityLabel("本章已精读完成")
-                }
-
-                Spacer(minLength: 4)
-            }
-
-            // Expressive Book Title + Calm Lead Deck
-            VStack(alignment: .leading, spacing: 12) {
-                EditorialInlineText(
-                    chapter.title,
-                    font: EditorialFonts.readerTitle(scale: fontScale, useSerif: useSerif),
-                    color: palette.ink,
-                    codePointSize: round(24 * fontScale.scaleFactor),
-                    lineSpacing: 4,
-                    showCodeBackground: false
-                )
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-
-                if !chapter.subtitle.isEmpty {
-                    EditorialInlineText(
-                        chapter.subtitle,
-                        font: EditorialFonts.readerLead(scale: fontScale, useSerif: false),
-                        color: palette.secondaryInk,
-                        codePointSize: max(14, fontScale.codePointSize),
-                        lineSpacing: 6,
-                        showCodeBackground: false
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            // Refined Book Pull-Quote Epigraph (2pt hairline bar, zero box chrome)
-            if let epigraph = chapter.epigraph {
-                HStack(alignment: .top, spacing: 14) {
-                    RoundedRectangle(cornerRadius: 1, style: .continuous)
-                        .fill(palette.accent.opacity(palette.isHighContrast ? 0.85 : 0.50))
-                        .frame(width: 2)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        EditorialInlineText(
-                            "「\(epigraph.quote)」",
-                            font: .system(size: round(16.5 * fontScale.scaleFactor), weight: .regular, design: .serif).italic(),
-                            color: palette.ink.opacity(0.86),
-                            codePointSize: bodyCodePointSize,
-                            lineSpacing: 6,
-                            showCodeBackground: false
-                        )
-                        .fixedSize(horizontal: false, vertical: true)
-
-                        if let source = epigraph.source, !source.isEmpty {
-                            Text("— \(source)")
-                                .font(EditorialFonts.footnote)
-                                .foregroundStyle(palette.mutedInk)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-
-            // Collapsible Editorial Book Preface: Learning Objectives (Zero heavy outer box)
-            if !chapter.learningGoals.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    HairlineDivider()
-
-                    Button {
-                        if reduceMotion {
-                            isLearningGoalsExpanded.toggle()
-                        } else {
-                            withAnimation(EditorialMotion.snappy) {
-                                isLearningGoalsExpanded.toggle()
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text("本章研读目标")
-                                .font(EditorialFonts.footnote.weight(.semibold))
-                                .foregroundStyle(palette.ink)
-
-                            Text("\(chapter.learningGoals.count) 项")
-                                .font(EditorialFonts.monoNumeral)
-                                .foregroundStyle(palette.mutedInk)
-
-                            Spacer(minLength: 8)
-
-                            Image(systemName: isLearningGoalsExpanded ? "chevron.up" : "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(palette.mutedInk)
-                                .accessibilityHidden(true)
-                        }
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel(isLearningGoalsExpanded ? "折叠本章研读目标" : "展开本章研读目标")
-
-                    if isLearningGoalsExpanded {
-                        VStack(alignment: .leading, spacing: 10) {
-                            ForEach(Array(chapter.learningGoals.enumerated()), id: \.offset) { idx, goal in
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    Text(String(format: "%02d", idx + 1))
-                                        .font(EditorialFonts.monoNumeral)
-                                        .foregroundStyle(palette.accent)
-                                        .frame(width: 20, alignment: .leading)
-                                        .accessibilityHidden(true)
-
-                                    EditorialInlineText(
-                                        goal,
-                                        font: .system(
-                                            size: max(14.5, fontScale.bodyPointSize - 1.5),
-                                            weight: .regular,
-                                            design: useSerif ? .serif : .default
-                                        ),
-                                        color: palette.secondaryInk,
-                                        codePointSize: max(12.5, bodyCodePointSize - 0.5),
-                                        lineSpacing: 5
-                                    )
-                                    .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .padding(.bottom, 16)
-                    }
-
-                    HairlineDivider(structural: true)
-                }
-                .padding(.top, 4)
-            } else {
-                HairlineDivider(structural: true)
-                    .padding(.top, 4)
-            }
-        }
-    }
-
-    private func chapterKickerText(_ chapter: Chapter) -> String {
-        var parts: [String] = [
-            "第 \(chapter.formattedNumber) 章",
-            chapter.stageLabel,
-            chapter.difficulty,
-            "\(chapter.readingMinutes) 分钟精读"
-        ]
-        parts.removeAll { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        return parts.joined(separator: " · ")
-    }
-
-    // MARK: - 2. Chapter Section Items (Flattened for LazyVStack Virtualization)
-
-    @ViewBuilder
-    private func chapterSectionItems(_ section: ChapterSection, index: Int, totalSections: Int) -> some View {
-        // Heading, lead, prose paragraphs, and keyPoints in centered editorial column
-        proseContainer {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(String(format: "%02d", index + 1))
-                        .font(EditorialFonts.monoNumeral)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.accent)
-                        .accessibilityHidden(true)
-
-                    EditorialInlineText(
-                        section.heading,
-                        font: EditorialFonts.readerHeading(scale: fontScale, useSerif: useSerif),
-                        color: palette.ink,
-                        codePointSize: round(18 * fontScale.scaleFactor),
-                        lineSpacing: 4,
-                        showCodeBackground: false
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-
-                    HairlineDivider()
-                        .padding(.top, 4)
-                }
-
-                if let lead = section.lead, !lead.isEmpty {
-                    EditorialInlineText(
-                        lead,
-                        font: EditorialFonts.readerLead(scale: fontScale, useSerif: useSerif),
-                        color: palette.ink.opacity(0.90),
-                        codePointSize: fontScale.codePointSize,
-                        lineSpacing: fontScale.lineSpacing
-                    )
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-
-                ForEach(Array(section.content.enumerated()), id: \.offset) { _, paragraph in
-                    EditorialInlineText(
-                        paragraph,
-                        font: EditorialFonts.readerBody(scale: fontScale, useSerif: useSerif),
-                        color: palette.ink.opacity(0.90),
-                        codePointSize: bodyCodePointSize,
-                        lineSpacing: fontScale.lineSpacing
-                    )
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if let keyPoints = section.keyPoints, !keyPoints.isEmpty {
-                    keyPointsCallout(keyPoints)
-                        .padding(.top, 4)
-                }
-            }
-            .padding(.top, index == 0 ? 4 : 16)
-        }
-        .id(section.id)
-        .onAppear {
-            activeSectionId = section.id
-            if #unavailable(iOS 18.0) {
-                let estimated = Double(index + 1) / Double(max(totalSections, 1))
-                readingProgress = max(readingProgress, min(1.0, estimated))
-            }
-        }
-
-        // Imperative Contrast Plate
-        if let contrast = section.imperativeContrast {
-            breakoutContainer {
-                imperativeContrastPlate(contrast)
-            }
-        }
-
-        // Equational Derivation Plate
-        if let derivation = section.derivation {
-            proseContainer {
-                derivationPlate(derivation)
-            }
-        }
-
-        // Pitfall Callout
-        if let pitfall = section.pitfall {
-            proseContainer {
-                PitfallCalloutView(pitfall: pitfall)
-            }
-        }
-
-        // Primary Code Plate
-        if let code = section.code {
-            proseContainer {
-                CodePlateView(
-                    snippet: code,
-                    codeFont: EditorialFonts.readerCode(scale: fontScale)
-                )
-            }
-        }
-
-        // Extra Code Plates
-        if let extraCodes = section.extraCodes, !extraCodes.isEmpty {
-            ForEach(extraCodes) { extra in
-                proseContainer {
-                    CodePlateView(
-                        snippet: extra,
-                        codeFont: EditorialFonts.readerCode(scale: fontScale)
-                    )
-                }
-            }
-        }
-
-        // Calm Native Reduction Lab Handoff Callout (ultra-fast reading flow)
-        if let reductionId = section.embedReduction,
-           let scenario = repository.reductionScenario(id: reductionId) {
-            proseContainer {
-                reductionHandoffCard(scenario)
-            }
-        }
-    }
-
-    // MARK: - Editorial Section Plates (Tonal Surfaces — Zero Heavy CSS Borders)
-
-    private func keyPointsCallout(_ points: [String]) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            Rectangle()
-                .fill(palette.accent)
-                .frame(width: 2.5)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 10) {
-                Text("本节要点")
-                    .font(EditorialFonts.footnote.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-
-                ForEach(Array(points.enumerated()), id: \.offset) { _, point in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text("•")
-                            .font(EditorialFonts.captionProse.weight(.bold))
-                            .foregroundStyle(palette.accent.opacity(0.75))
-                            .accessibilityHidden(true)
-
-                        EditorialInlineText(
-                            point,
-                            font: .system(
-                                size: max(14.5, fontScale.bodyPointSize - 1.5),
-                                weight: .regular,
-                                design: useSerif ? .serif : .default
-                            ),
-                            color: palette.secondaryInk,
-                            codePointSize: max(12.5, bodyCodePointSize - 0.5),
-                            lineSpacing: 5
-                        )
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 15)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(palette.folio)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-    }
-
-    private func imperativeContrastPlate(_ contrast: ImperativeContrast) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("范式对照")
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.accent)
-
-                EditorialInlineText(
-                    contrast.title,
-                    font: EditorialFonts.cardTitle,
-                    color: palette.ink,
-                    codePointSize: 14,
-                    lineSpacing: 3,
-                    showCodeBackground: false
-                )
-            }
-
-            if isWideDetail {
-                HStack(alignment: .top, spacing: 12) {
-                    ChapterContrastCodePane(
-                        label: contrast.imperativeLabel ?? "命令式写法",
-                        code: contrast.imperative,
-                        isHaskell: false,
-                        codeFont: EditorialFonts.readerCode(scale: fontScale)
-                    )
-                    ChapterContrastCodePane(
-                        label: "Haskell 纯函数式",
-                        code: contrast.haskell,
-                        isHaskell: true,
-                        codeFont: EditorialFonts.readerCode(scale: fontScale)
-                    )
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    ChapterContrastCodePane(
-                        label: contrast.imperativeLabel ?? "命令式写法",
-                        code: contrast.imperative,
-                        isHaskell: false,
-                        codeFont: EditorialFonts.readerCode(scale: fontScale)
-                    )
-                    ChapterContrastCodePane(
-                        label: "Haskell 纯函数式",
-                        code: contrast.haskell,
-                        isHaskell: true,
-                        codeFont: EditorialFonts.readerCode(scale: fontScale)
-                    )
-                }
-            }
-
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "lightbulb.fill")
-                    .font(.caption)
-                    .foregroundStyle(palette.accent)
-                    .padding(.top, 3)
-                    .accessibilityHidden(true)
-
-                EditorialInlineText(
-                    contrast.insight,
-                    font: EditorialFonts.captionProse,
-                    color: palette.secondaryInk,
-                    codePointSize: max(12.5, bodyCodePointSize - 0.5),
-                    lineSpacing: 5
-                )
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(palette.accentTint)
-            )
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-    }
-
-    private func derivationPlate(_ derivation: SectionDerivation) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("等式推导 · EQUATIONAL REASONING")
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.accent)
-
-                EditorialInlineText(
-                    derivation.title,
-                    font: EditorialFonts.cardTitle,
-                    color: palette.ink,
-                    codePointSize: 14,
-                    lineSpacing: 3,
-                    showCodeBackground: false
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(Array(derivation.steps.enumerated()), id: \.offset) { idx, step in
-                    let highlightedExpr = HaskellSyntaxHighlighter.highlight(step.expression, onDarkWell: palette.isDark)
-
-                    HStack(alignment: .top, spacing: 12) {
-                        Text(String(format: "%02d", idx + 1))
-                            .font(EditorialFonts.monoNumeral)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 24, height: 24)
-                            .background(palette.accentTint, in: Circle())
-                            .padding(.top, 3)
-                            .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                Text(highlightedExpr)
-                                    .font(EditorialFonts.readerCode(scale: fontScale))
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: true, vertical: false)
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                                    .fill(palette.codeWell)
-                            )
-
-                            EditorialInlineText(
-                                step.note,
-                                font: EditorialFonts.footnote,
-                                color: palette.secondaryInk,
-                                codePointSize: max(12, bodyCodePointSize - 1),
-                                lineSpacing: 4
-                            )
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("第 \(idx + 1) 步：\(step.expression)，说明：\(step.note)")
-                }
-            }
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-    }
-
-    private func reductionHandoffCard(_ scenario: ReductionScenario) -> some View {
-        let primaryVariant = scenario.variants.first
-        let totalSteps = primaryVariant?.steps.count ?? 0
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
-                Label("交互式归约推演 · \(scenario.num)", systemImage: "arrow.triangle.branch")
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.accent)
-
-                Spacer(minLength: 8)
-
-                if totalSteps > 0 {
-                    Text("\(totalSteps) 步等式展开")
-                        .font(EditorialFonts.monoNumeral)
-                        .foregroundStyle(palette.mutedInk)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                EditorialInlineText(
-                    scenario.title,
-                    font: EditorialFonts.cardTitle,
-                    color: palette.ink,
-                    codePointSize: 14.5,
-                    lineSpacing: 3,
-                    showCodeBackground: false
-                )
-
-                if !scenario.tagline.isEmpty {
-                    EditorialInlineText(
-                        scenario.tagline,
-                        font: EditorialFonts.captionProse,
-                        color: palette.secondaryInk,
-                        codePointSize: 13,
-                        lineSpacing: 4
-                    )
-                }
-            }
-
-            if let expr = primaryVariant?.expression, !expr.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(HaskellSyntaxHighlighter.highlight(expr, onDarkWell: palette.isDark))
-                        .font(EditorialFonts.readerCode(scale: fontScale))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                        .fill(palette.codeWell)
-                )
-            }
-
-            HStack {
-                Spacer()
-                Button {
-                    store.jumpToReduction(scenario.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text("在归约步进中推演")
-                        Image(systemName: "arrow.right")
-                            .font(.caption.weight(.semibold))
-                    }
-                }
-                .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-                .accessibilityLabel("在归约步进实验台推演 \(scenario.title)")
-            }
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.accent.opacity(palette.isHighContrast ? 0.55 : 0.16), lineWidth: palette.isHighContrast ? 1.25 : 0.75)
-        )
-    }
-
-    // MARK: - 3. Chapter Knowledge Appendix (Flattened for LazyVStack)
-
-    @ViewBuilder
-    private func knowledgeAppendixItems(chapter: Chapter, knowledge: ChapterKnowledge) -> some View {
-        let hasExtensions = !knowledge.ghcExtensions.isEmpty
-        let hasInsights = !knowledge.deepInsights.isEmpty
-        let hasLinks = !knowledge.relatedReductionIds.isEmpty
-            || !knowledge.relatedTypeclassIds.isEmpty
-            || !chapter.hackageRefs.isEmpty
-
-        if hasExtensions || hasInsights || hasLinks {
-            proseContainer {
-                EditorialSectionHeader(
-                    eyebrow: "APPENDIX · 延伸典籍与生态联动",
-                    title: "GHC 扩展、深度洞察与跨模块跳转",
-                    subtitle: "结合 GHC User's Guide、HaskellWiki 经典讨论与站内交互模块巩固本章抽象。"
-                )
-                .padding(.top, 12)
-            }
-            .id(anchorId("appendix", chapterId: chapter.id))
-
-            if hasLinks {
-                proseContainer {
-                    crossLinksCard(chapter: chapter, knowledge: knowledge)
-                }
-            }
-
-            if hasExtensions {
-                proseContainer {
-                    Text("GHC 语言扩展")
-                        .font(EditorialFonts.subheading)
-                        .foregroundStyle(palette.ink)
-                }
-
-                ForEach(knowledge.ghcExtensions) { ext in
-                    proseContainer {
-                        ghcExtensionCard(ext)
-                    }
-                }
-            }
-
-            if hasInsights {
-                proseContainer {
-                    Text("HaskellWiki 深度洞察")
-                        .font(EditorialFonts.subheading)
-                        .foregroundStyle(palette.ink)
-                }
-
-                ForEach(knowledge.deepInsights) { insight in
-                    proseContainer {
-                        deepInsightCard(insight)
-                    }
-                }
-            }
-        }
-    }
-
-    private func crossLinksCard(chapter: Chapter, knowledge: ChapterKnowledge) -> some View {
-        let hackageItems = repository.hackageSignatures(for: chapter.hackageRefs)
-
-        return VStack(alignment: .leading, spacing: 14) {
-            if !knowledge.relatedReductionIds.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("关联归约步进场景")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.mutedInk)
-
-                    EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                        ForEach(knowledge.relatedReductionIds, id: \.self) { reductionId in
-                            let title = repository.reductionScenario(id: reductionId)?.shortTitle ?? reductionId
-                            Button {
-                                store.jumpToReduction(reductionId)
-                            } label: {
-                                Label(title, systemImage: "arrow.triangle.branch")
-                            }
-                            .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
-                            .accessibilityLabel("跳转至归约场景：\(title)")
-                        }
-                    }
-                }
-            }
-
-            if !knowledge.relatedTypeclassIds.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("关联类型类图谱节点")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.mutedInk)
-
-                    EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                        ForEach(knowledge.relatedTypeclassIds, id: \.self) { nodeId in
-                            Button {
-                                store.jumpToTypeclass(nodeId)
-                            } label: {
-                                Label(nodeId, systemImage: "point.3.connected.trianglepath.dotted")
-                            }
-                            .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
-                            .accessibilityLabel("在类型类图谱中查看 \(nodeId)")
-                        }
-                    }
-                }
-            }
-
-            if !hackageItems.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("本章核心 Hackage 签名")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.mutedInk)
-
-                    EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                        ForEach(hackageItems) { sig in
-                            Button {
-                                store.jumpToHackage(query: sig.name)
-                            } label: {
-                                Text(sig.name)
-                                    .font(EditorialFonts.codeCaption)
-                            }
-                            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                            .accessibilityLabel("在 Hackage 速查中查询 \(sig.name)")
-                        }
-                    }
-                }
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-    }
-
-    private func ghcExtensionCard(_ ext: GhcExtensionItem) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(ext.name)
-                    .font(EditorialFonts.cardTitle)
-                    .foregroundStyle(palette.ink)
-
-                Spacer(minLength: 4)
-
-                Text("\(ext.status) · Since \(ext.since)")
-                    .font(EditorialFonts.monoNumeral)
-                    .foregroundStyle(ext.status.contains("默认") ? palette.verified : palette.mutedInk)
-            }
-
-            Text(ext.pragma)
-                .font(EditorialFonts.codeCaption)
-                .foregroundStyle(palette.accent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .textSelection(.enabled)
-
-            EditorialInlineText(
-                ext.summary,
-                font: EditorialFonts.captionProse,
-                color: palette.secondaryInk,
-                codePointSize: max(12.5, bodyCodePointSize - 0.5),
-                lineSpacing: 5
-            )
-            .fixedSize(horizontal: false, vertical: true)
-
-            CodePlateView(
-                title: "\(ext.name) 示例",
-                code: ext.example,
-                codeFont: EditorialFonts.readerCode(scale: fontScale)
-            )
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-    }
-
-    private func deepInsightCard(_ insight: DeepInsightItem) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                EditorialBadge(insight.tag, tone: .accent)
-                Text(insight.source)
-                    .font(EditorialFonts.footnote)
-                    .foregroundStyle(palette.mutedInk)
-                Spacer(minLength: 4)
-            }
-
-            EditorialInlineText(
-                insight.title,
-                font: EditorialFonts.cardTitle,
-                color: palette.ink,
-                codePointSize: 14.5,
-                lineSpacing: 3,
-                showCodeBackground: false
-            )
-
-            EditorialInlineText(
-                insight.body,
-                font: EditorialFonts.readerBody(scale: fontScale, useSerif: useSerif),
-                color: palette.secondaryInk,
-                codePointSize: bodyCodePointSize,
-                lineSpacing: fontScale.lineSpacing
-            )
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
-
-            if let code = insight.code, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                CodePlateView(
-                    title: "示例代码",
-                    code: code,
-                    codeFont: EditorialFonts.readerCode(scale: fontScale)
-                )
-            }
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-    }
-
-    // MARK: - 4. Pitfalls Summary
-
-    private func pitfallsSummarySection(_ pitfalls: [PitfallSummaryItem]) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader(
-                eyebrow: "PITFALLS RECAP",
-                title: "本章高频易错点速览"
-            )
-
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(pitfalls) { item in
-                    HStack(alignment: .top, spacing: 0) {
-                        Rectangle()
-                            .fill(palette.warn)
-                            .frame(width: 3)
-                            .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            EditorialInlineText(
-                                item.title,
-                                font: EditorialFonts.cardTitle,
-                                color: palette.ink,
-                                codePointSize: 14,
-                                lineSpacing: 3,
-                                showCodeBackground: false
-                            )
-
-                            EditorialInlineText(
-                                item.detail,
-                                font: EditorialFonts.captionProse,
-                                color: palette.secondaryInk,
-                                codePointSize: max(12.5, bodyCodePointSize - 0.5),
-                                lineSpacing: 5
-                            )
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 13)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .background(palette.folio)
-                    .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-                }
-            }
-        }
-    }
-
-    // MARK: - 6. Interactive Quizzes
-
-    private func quizzesSection(_ quizzes: [QuizQuestion]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            EditorialSectionHeader(
-                eyebrow: "CONCEPT CHECK · 随堂检验",
-                title: "互动概念测验"
-            ) {
-                let correctCount = quizzes.filter { store.quizAnswers[$0.id] == $0.correctIndex }.count
-                EditorialBadge(
-                    "已答对 \(correctCount)/\(quizzes.count)",
-                    tone: correctCount == quizzes.count ? .verified : .accent
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(Array(quizzes.enumerated()), id: \.element.id) { index, quiz in
-                    ChapterQuizCardView(
-                        quiz: quiz,
-                        number: index + 1,
-                        fontScale: fontScale
-                    )
-                }
-            }
-        }
-    }
-
-    // MARK: - 7. Interactive Exercises
-
-    private func exercisesSection(exercises: [ChapterExercise]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            EditorialSectionHeader(
-                eyebrow: "HANDS-ON EXERCISES · 动手实践",
-                title: "章节实战练习"
-            )
-
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(Array(exercises.enumerated()), id: \.offset) { idx, exercise in
-                    ChapterExerciseCardView(
-                        exercise: exercise,
-                        number: idx + 1,
-                        fontScale: fontScale,
-                        useSerif: useSerif
-                    )
-                }
-            }
-        }
-    }
-
-    // MARK: - 9. Next Chapter Preview
-
-    private func nextChapterPreviewCard(chapter: Chapter, previewText: String) -> some View {
-        let nextChapter = repository.chapter(id: chapter.id + 1)
-
-        return HStack(alignment: .top, spacing: 0) {
-            Rectangle()
-                .fill(palette.accent)
-                .frame(width: 2.5)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 7) {
-                Text("下一章预告")
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.accent)
-
-                if let nextChapter {
-                    EditorialInlineText(
-                        "第 \(nextChapter.formattedNumber) 章 · \(nextChapter.title)",
-                        font: EditorialFonts.cardTitle,
-                        color: palette.ink,
-                        codePointSize: 14,
-                        lineSpacing: 3,
-                        showCodeBackground: false
-                    )
-                }
-
-                EditorialInlineText(
-                    previewText,
-                    font: EditorialFonts.captionProse,
-                    color: palette.secondaryInk,
-                    codePointSize: max(12.5, bodyCodePointSize - 0.5),
-                    lineSpacing: 5
-                )
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 15)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(palette.folio)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-    }
-
-    // MARK: - 10. Editorial Spread Previous / Next Chapter Footer
-
-    private func chapterFooterNavigation(_ chapter: Chapter) -> some View {
-        let prevChapter = repository.chapter(id: chapter.id - 1)
-        let nextChapter = repository.chapter(id: chapter.id + 1)
-        let isCompleted = store.completedChapterIds.contains(chapter.id)
-
-        return VStack(spacing: 18) {
-            HairlineDivider(structural: true)
-
-            HStack {
-                Spacer()
-                Button {
-                    store.toggleChapterCompleted(chapter.id, chapterTitle: chapter.title)
-                } label: {
-                    Label(
-                        isCompleted ? "已完成本章精读" : "标记本章已精读",
-                        systemImage: isCompleted ? "checkmark.circle.fill" : "checkmark.circle"
-                    )
-                }
-                .buttonStyle(
-                    EditorialOutlineButtonStyle(
-                        compact: false,
-                        tint: isCompleted ? palette.verified : palette.accent
-                    )
-                )
-                .accessibilityLabel(isCompleted ? "取消本章完成标记" : "标记第 \(chapter.id) 章精读完成")
-                Spacer()
-            }
-
-            HStack(spacing: 12) {
-                footerNavButton(chapter: prevChapter, direction: .previous)
-                footerNavButton(chapter: nextChapter, direction: .next)
-            }
-        }
-        .padding(.top, 8)
-    }
-
-    private enum NavDirection {
-        case previous
-        case next
-    }
-
-    @ViewBuilder
-    private func footerNavButton(chapter target: Chapter?, direction: NavDirection) -> some View {
-        if let target {
-            Button {
-                navigateToChapter(target.id)
-            } label: {
-                HStack(spacing: 10) {
-                    if direction == .previous {
-                        Image(systemName: "arrow.left")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .accessibilityHidden(true)
-                    }
-
-                    VStack(alignment: direction == .previous ? .leading : .trailing, spacing: 3) {
-                        Text(direction == .previous ? "上一章 · \(target.formattedNumber)" : "下一章 · \(target.formattedNumber)")
-                            .font(EditorialFonts.monoBadge)
-                            .foregroundStyle(palette.mutedInk)
-
-                        EditorialInlineText(
-                            target.title,
-                            font: EditorialFonts.captionProse.weight(.medium),
-                            color: palette.ink,
-                            codePointSize: 13,
-                            lineSpacing: 1,
-                            lineLimit: 1,
-                            alignment: direction == .previous ? .leading : .trailing,
-                            showCodeBackground: false
-                        )
-                    }
-                    .frame(maxWidth: .infinity, alignment: direction == .previous ? .leading : .trailing)
-
-                    if direction == .next {
-                        Image(systemName: "arrow.right")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, minHeight: 58)
-                .background(
-                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                        .fill(palette.folio)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .hoverEffect(.highlight)
-            .accessibilityLabel("\(direction == .previous ? "上一章" : "下一章")：第 \(target.id) 章 \(target.title)")
-        } else {
-            Color.clear
-                .frame(maxWidth: .infinity, minHeight: 1)
-                .accessibilityHidden(true)
-        }
-    }
-
-    // MARK: - Helpers
-
     private func navigateToChapter(_ targetId: Int) {
-        let maxChapterId = max(repository.chapters.map(\.id).max() ?? 1, 1)
+        let maxChapterId = max(repository.chapters.last?.id ?? 18, 1)
         let clamped = min(max(targetId, 1), maxChapterId)
         scrollTargetSectionId = nil
         if chapterIdOverride != nil {
@@ -1453,19 +1224,281 @@ public struct ChapterReaderView: View {
     }
 }
 
-// MARK: - Top 2pt Reading Progress Hairline (GPU Scale, Zero Layout Churn)
+// MARK: - Isolated Toolbar More Menu (Keeps Bookmark/Completion Reads Out of Reader Body)
 
-private struct ReaderProgressHairline: View {
-    let progress: Double
+private struct ReaderMoreActionsMenu: View {
+    let chapter: Chapter
+    let onOpenNewWindow: () -> Void
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        let isBookmarked = store.bookmarkedChapterIds.contains(chapter.id)
+        let isCompleted = store.completedChapterIds.contains(chapter.id)
+
+        Menu {
+            Button {
+                store.toggleChapterBookmarked(chapter.id)
+            } label: {
+                Label(
+                    isBookmarked ? "取消收藏本章" : "收藏本章",
+                    systemImage: isBookmarked ? "bookmark.fill" : "bookmark"
+                )
+            }
+
+            Button {
+                store.toggleChapterCompleted(chapter.id, chapterTitle: chapter.title)
+            } label: {
+                Label(
+                    isCompleted ? "取消已精读标记" : "标记本章已精读",
+                    systemImage: isCompleted ? "checkmark.circle.fill" : "checkmark.circle"
+                )
+            }
+
+            Divider()
+
+            Button(action: onOpenNewWindow) {
+                Label("在新窗口中精读", systemImage: "macwindow.badge.plus")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .foregroundStyle(palette.ink)
+        }
+        .hoverEffect(.highlight)
+        .accessibilityLabel("更多章节操作：收藏、标记已读与新窗口")
+        .help("更多章节操作")
+    }
+}
+
+// MARK: - Dedicated Scroll Canvas (Flat 1-to-1 LazyVStack, Zero Re-evaluation During Scroll)
+
+private struct ReaderScrollCanvasView: View {
+    let prepared: PreparedChapterContent
+    let fontScale: ReaderFontScale
+    let proseMaxWidth: CGFloat
+    let breakoutMaxWidth: CGFloat
+    let isRegularWidth: Bool
+    let isWideDetail: Bool
+    let hasSavedScratchpad: Bool
+    let scrollState: ReaderScrollState
+    @Binding var scrollTargetSectionId: String?
+    let onOpenScratchpad: () -> Void
+    let onNavigateChapter: (Int) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var proseHorizontalPadding: CGFloat {
+        isRegularWidth ? 44 : 20
+    }
+
+    private var breakoutHorizontalPadding: CGFloat {
+        isRegularWidth ? 32 : 16
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .center, spacing: 0) {
+                    ForEach(prepared.blocks) { block in
+                        ReaderFlatBlockRow(
+                            block: block,
+                            fontScale: fontScale,
+                            isWideDetail: isWideDetail,
+                            hasSavedScratchpad: hasSavedScratchpad,
+                            scrollState: scrollState,
+                            onOpenScratchpad: onOpenScratchpad,
+                            onNavigateChapter: onNavigateChapter
+                        )
+                        .frame(
+                            maxWidth: block.isBreakout ? breakoutMaxWidth : proseMaxWidth,
+                            alignment: .leading
+                        )
+                        .padding(.horizontal, block.isBreakout ? breakoutHorizontalPadding : proseHorizontalPadding)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, block.topSpacing)
+                        .id(block.scrollAnchorId ?? block.id)
+                    }
+                }
+                .padding(.top, isRegularWidth ? 32 : 18)
+                .padding(.bottom, 84)
+                .frame(maxWidth: .infinity)
+            }
+            .modifier(ReaderScrollProgressModifier(scrollState: scrollState))
+            .modifier(ReaderSoftScrollEdgeModifier())
+            .onChange(of: scrollTargetSectionId) { _, targetId in
+                guard let targetId, !targetId.isEmpty else { return }
+                scrollState.activeSectionId = targetId
+                scrollToTarget(targetId, using: proxy)
+            }
+            .onChange(of: prepared.chapterId) { _, newChapterId in
+                scrollToTarget("chapter-top-\(newChapterId)", using: proxy)
+            }
+        }
+    }
+
+    private func scrollToTarget(_ targetId: String, using proxy: ScrollViewProxy) {
+        if reduceMotion {
+            proxy.scrollTo(targetId, anchor: .top)
+        } else {
+            withAnimation(EditorialMotion.smooth) {
+                proxy.scrollTo(targetId, anchor: .top)
+            }
+        }
+    }
+}
+
+// MARK: - Flat 1-to-1 Block Dispatcher (Constant Single Row Per ForEach Item)
+
+private struct ReaderFlatBlockRow: View {
+    let block: PreparedReaderBlock
+    let fontScale: ReaderFontScale
+    let isWideDetail: Bool
+    let hasSavedScratchpad: Bool
+    let scrollState: ReaderScrollState
+    let onOpenScratchpad: () -> Void
+    let onNavigateChapter: (Int) -> Void
+
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        switch block.kind {
+        case .topAnchor:
+            Color.clear
+                .frame(height: 1)
+
+        case .opener(let opener):
+            MonographOpenerView(opener: opener, fontScale: fontScale, isWideDetail: isWideDetail)
+
+        case .sectionHeading(let heading):
+            MonographSectionHeadingLeaf(
+                heading: heading,
+                fontScale: fontScale,
+                palette: palette
+            )
+            .equatable()
+            .onAppear {
+                scrollState.activeSectionId = heading.sectionId
+                if #unavailable(iOS 18.0) {
+                    let estimated = Double(heading.index + 1) / Double(max(heading.totalSections, 1))
+                    if estimated > scrollState.progress {
+                        scrollState.progress = min(1.0, estimated)
+                    }
+                }
+            }
+
+        case .leadParagraph(let text):
+            MonographLeadParagraphLeaf(text: text, fontScale: fontScale, palette: palette)
+                .equatable()
+
+        case .bodyParagraph(let text):
+            MonographBodyParagraphLeaf(text: text, fontScale: fontScale, palette: palette)
+                .equatable()
+
+        case .keyPoints(let points):
+            MonographKeyPointsLeaf(points: points, fontScale: fontScale, palette: palette)
+                .equatable()
+
+        case .imperativeContrast(let contrast):
+            MonographContrastLeaf(
+                contrast: contrast,
+                fontScale: fontScale,
+                isWideDetail: isWideDetail,
+                palette: palette
+            )
+            .equatable()
+
+        case .derivation(let derivation):
+            MonographDerivationLeaf(derivation: derivation, fontScale: fontScale, palette: palette)
+                .equatable()
+
+        case .pitfall(let pitfall):
+            MonographPitfallLeaf(
+                pitfall: pitfall,
+                fontScale: fontScale,
+                isWideDetail: isWideDetail,
+                palette: palette
+            )
+            .equatable()
+
+        case .codePlate(let plate):
+            MonographCodePlateLeaf(plate: plate, fontScale: fontScale, palette: palette)
+                .equatable()
+
+        case .reductionHandoff(let handoff):
+            MonographReductionBridgeView(handoff: handoff, fontScale: fontScale)
+
+        case .monographDivision(_, let indexLabel, let title, let subtitle):
+            MonographDivisionHeaderLeaf(
+                indexLabel: indexLabel,
+                title: title,
+                subtitle: subtitle,
+                palette: palette
+            )
+            .equatable()
+
+        case .crossLinks(let links):
+            MonographCrossLinksView(links: links)
+
+        case .minorSubheading(let title):
+            MonographMinorSubheadingLeaf(title: title, palette: palette)
+                .equatable()
+
+        case .ghcExtension(let ext):
+            MonographGhcExtensionLeaf(ext: ext, fontScale: fontScale, palette: palette)
+                .equatable()
+
+        case .deepInsight(let insight):
+            MonographDeepInsightLeaf(insight: insight, fontScale: fontScale, palette: palette)
+                .equatable()
+
+        case .pitfallSummaryItem(let item):
+            MonographPitfallSummaryLeaf(item: item, palette: palette)
+                .equatable()
+
+        case .takeaways(let takeaways):
+            MonographTakeawaysView(takeaways: takeaways, fontScale: fontScale)
+
+        case .quizzesHeader(let header):
+            MonographQuizzesHeaderView(header: header)
+
+        case .quiz(let quiz):
+            MonographQuizBlockView(quiz: quiz, fontScale: fontScale)
+
+        case .exercise(let exercise):
+            MonographExerciseBlockView(exercise: exercise, fontScale: fontScale)
+
+        case .notes(let chapterId):
+            MonographNotesSectionView(
+                chapterId: chapterId,
+                hasSavedScratchpad: hasSavedScratchpad,
+                fontScale: fontScale,
+                onOpenScratchpad: onOpenScratchpad
+            )
+
+        case .footer(let footer):
+            MonographChapterFooterView(
+                footer: footer,
+                isWideDetail: isWideDetail,
+                onNavigateChapter: onNavigateChapter
+            )
+        }
+    }
+}
+
+// MARK: - Top 2pt Reading Progress Hairline (Sole Observer of `scrollState.progress`)
+
+private struct ReaderProgressHairlineView: View {
+    let scrollState: ReaderScrollState
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let clamped = min(max(progress, 0.0), 1.0)
+        let clamped = min(max(scrollState.progress, 0.0), 1.0)
         ZStack(alignment: .leading) {
             Rectangle()
-                .fill(palette.hairline.opacity(0.65))
+                .fill(palette.hairline.opacity(0.55))
             Rectangle()
                 .fill(palette.accent)
                 .scaleEffect(x: clamped, y: 1, anchor: .leading)
@@ -1480,10 +1513,10 @@ private struct ReaderProgressHairline: View {
     }
 }
 
-// MARK: - Quantized Scroll Progress & Edge Modifiers (iOS 17 / 18 / 26 Safe)
+// MARK: - Isolated Scroll Progress Modifier (NEVER Mutates Parent @State)
 
 private struct ReaderScrollProgressModifier: ViewModifier {
-    @Binding var progress: Double
+    let scrollState: ReaderScrollState
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -1494,8 +1527,8 @@ private struct ReaderScrollProgressModifier: ViewModifier {
                 return Int((clamped * 200).rounded())
             } action: { _, bucket in
                 let next = Double(bucket) / 200.0
-                if abs(next - progress) >= 0.004 {
-                    progress = next
+                if abs(next - scrollState.progress) >= 0.005 {
+                    scrollState.progress = next
                 }
             }
         } else {
@@ -1514,276 +1547,1715 @@ private struct ReaderSoftScrollEdgeModifier: ViewModifier {
     }
 }
 
-// MARK: - Apple Books-Style `aA` Appearance Popover
+// MARK: - 1. Swiss-Japanese Sculptural Chapter Opener
 
-private struct ReaderAppearancePopoverView: View {
-    @Environment(AppStateStore.self) private var store
+private struct MonographOpenerView: View {
+    let opener: PreparedOpener
+    let fontScale: ReaderFontScale
+    let isWideDetail: Bool
+
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    @State private var isObjectivesExpanded: Bool = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            // 1. Surface Theme Swatches
-            VStack(alignment: .leading, spacing: 10) {
-                Text("阅读纸面")
-                    .font(EditorialFonts.footnote.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
+        VStack(alignment: .leading, spacing: 26) {
+            // Folio top rule + metadata line
+            VStack(alignment: .leading, spacing: 12) {
+                HairlineDivider(structural: true)
 
-                HStack(spacing: 8) {
-                    ForEach(ReaderAppearance.allCases) { appearance in
-                        surfaceSwatch(appearance)
-                    }
-                }
-            }
-
-            HairlineDivider()
-
-            // 2. Font Size Segmented Control
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("字号大小")
-                        .font(EditorialFonts.footnote.weight(.semibold))
-                        .foregroundStyle(palette.mutedInk)
-                    Spacer()
-                    Text("\(Int(store.readerFontScale.bodyPointSize.rounded())) pt")
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(opener.kickerText)
                         .font(EditorialFonts.monoNumeral)
+                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold))
                         .foregroundStyle(palette.mutedInk)
-                }
+                        .tracking(0.4)
 
-                HStack(spacing: 4) {
-                    ForEach(ReaderFontScale.allCases) { scale in
-                        let isSelected = store.readerFontScale == scale
-                        Button {
-                            updatePreference { store.readerFontScale = scale }
-                        } label: {
-                            Text(scale.displayName)
-                                .font(.system(size: scale == .compact ? 12 : (scale == .large ? 15 : 13.5), weight: isSelected ? .semibold : .medium))
-                                .foregroundStyle(isSelected ? palette.accentForeground : palette.ink)
-                                .frame(maxWidth: .infinity, minHeight: 34)
-                                .background(
-                                    RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                                        .fill(isSelected ? palette.accent : Color.clear)
-                                )
-                                .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+                    MonographChapterCompletionBadge(chapterId: opener.chapterId)
+
+                    Spacer(minLength: 4)
+                }
+            }
+
+            // Asymmetric Sculptural Title Composition (Oversized Numeral Watermark + Indigo Spine)
+            ZStack(alignment: .topTrailing) {
+                Text(opener.formattedNumber)
+                    .font(.system(size: isWideDetail ? 112 : 84, weight: .ultraLight, design: .serif).monospacedDigit())
+                    .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.095 : 0.07))
+                    .offset(x: 4, y: isWideDetail ? -22 : -14)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+
+                HStack(alignment: .top, spacing: 18) {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(palette.accent)
+                        .frame(width: 3, height: isWideDetail ? 56 : 44)
+                        .padding(.top, 5)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text(opener.title)
+                            .font(EditorialFonts.readerTitle(scale: fontScale))
+                            .foregroundStyle(palette.ink)
+                            .lineSpacing(4)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+
+                        if let subtitle = opener.subtitle {
+                            Text(subtitle)
+                                .font(EditorialFonts.readerLead(scale: fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineSpacing(6)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .buttonStyle(.plain)
-                        .hoverEffect(.highlight)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .padding(3)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(palette.linen)
-                )
+                .padding(.trailing, isWideDetail ? 72 : 24)
             }
 
-            HairlineDivider()
+            // Open Typographic Epigraph Rail (Zero Card Box)
+            if let quote = opener.epigraphQuote {
+                HStack(alignment: .top, spacing: 16) {
+                    Rectangle()
+                        .fill(palette.accent.opacity(palette.isHighContrast ? 0.85 : 0.45))
+                        .frame(width: 1.5)
+                        .accessibilityHidden(true)
 
-            // 3. Typography Family (Serif vs Sans)
-            VStack(alignment: .leading, spacing: 10) {
-                Text("正文字体")
-                    .font(EditorialFonts.footnote.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(quote)
+                            .font(.system(size: round(16.5 * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
+                            .foregroundStyle(palette.ink.opacity(0.86))
+                            .lineSpacing(6.5)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                HStack(spacing: 8) {
-                    typographyOption(title: "典籍衬线", sample: "文", serif: true, isSelected: store.readerUseSerif) {
-                        updatePreference { store.readerUseSerif = true }
-                    }
-                    typographyOption(title: "现代无衬线", sample: "文", serif: false, isSelected: !store.readerUseSerif) {
-                        updatePreference { store.readerUseSerif = false }
-                    }
-                }
-            }
-
-            HairlineDivider()
-
-            // 4. Column Width (Focused 680pt vs Spacious 780pt)
-            VStack(alignment: .leading, spacing: 10) {
-                Text("版面栏宽")
-                    .font(EditorialFonts.footnote.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
-
-                HStack(spacing: 8) {
-                    columnWidthOption(
-                        title: "专注",
-                        subtitle: "680 pt",
-                        icon: "text.alignleft",
-                        isSelected: store.readerComfortableWidth
-                    ) {
-                        updatePreference { store.readerComfortableWidth = true }
-                    }
-                    columnWidthOption(
-                        title: "舒展",
-                        subtitle: "780 pt",
-                        icon: "text.justify",
-                        isSelected: !store.readerComfortableWidth
-                    ) {
-                        updatePreference { store.readerComfortableWidth = false }
-                    }
-                }
-            }
-        }
-        .padding(18)
-        .frame(width: 312)
-        .background(palette.elevatedSurface)
-    }
-
-    private func surfaceSwatch(_ appearance: ReaderAppearance) -> some View {
-        let isSelected = store.readerAppearance == appearance
-        let preview = swatchColors(for: appearance)
-
-        return Button {
-            updatePreference { store.readerAppearance = appearance }
-        } label: {
-            VStack(spacing: 6) {
-                ZStack {
-                    if appearance == .system {
-                        HStack(spacing: 0) {
-                            Color(hex: 0xFFFFFF)
-                            Color(hex: 0x181A20)
+                        if let source = opener.epigraphSource {
+                            Text("— \(source)")
+                                .font(EditorialFonts.footnote)
+                                .foregroundStyle(palette.mutedInk)
                         }
-                    } else {
-                        preview.bg
+                    }
+                }
+                .padding(.vertical, 2)
+                .padding(.leading, 4)
+            }
+
+            // Clean Hairline-Ruled Preface Objectives (Zero Rounded Box)
+            if !opener.learningGoals.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    HairlineDivider()
+
+                    Button {
+                        if reduceMotion {
+                            isObjectivesExpanded.toggle()
+                        } else {
+                            withAnimation(EditorialMotion.snappy) {
+                                isObjectivesExpanded.toggle()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text("研读目标")
+                                .font(EditorialFonts.footnote.weight(.semibold))
+                                .foregroundStyle(palette.ink)
+
+                            Text("\(opener.learningGoals.count) 项")
+                                .font(EditorialFonts.monoNumeral)
+                                .foregroundStyle(palette.mutedInk)
+
+                            Spacer(minLength: 8)
+
+                            Image(systemName: isObjectivesExpanded ? "minus" : "plus")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.mutedInk)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.vertical, 13)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel(isObjectivesExpanded ? "折叠研读目标" : "展开研读目标")
+
+                    if isObjectivesExpanded {
+                        VStack(alignment: .leading, spacing: 11) {
+                            ForEach(opener.learningGoals) { goal in
+                                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                                    Text(goal.indexLabel)
+                                        .font(EditorialFonts.monoNumeral)
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 22, alignment: .leading)
+                                        .accessibilityHidden(true)
+
+                                    Text(goal.text)
+                                        .font(.system(size: max(14.5, fontScale.bodyPointSize - 1.5), weight: .regular))
+                                        .foregroundStyle(palette.secondaryInk)
+                                        .lineSpacing(5.5)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .padding(.bottom, 18)
                     }
 
-                    Text("Aa")
-                        .font(.system(size: 13, weight: .semibold, design: .serif))
-                        .foregroundStyle(appearance == .system ? palette.accent : preview.fg)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(
-                            appearance == .system
-                                ? RoundedRectangle(cornerRadius: 4, style: .continuous).fill(palette.elevatedSurface.opacity(0.88))
-                                : RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.clear)
-                        )
+                    HairlineDivider(structural: true)
                 }
-                .frame(height: 36)
-                .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            isSelected ? palette.accent : palette.hairline,
-                            lineWidth: isSelected ? 2 : 0.75
-                        )
-                )
-
-                Text(appearance.displayName)
-                    .font(.caption2.weight(isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityLabel("外观：\(appearance.displayName)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private func swatchColors(for appearance: ReaderAppearance) -> (bg: Color, fg: Color) {
-        switch appearance {
-        case .system: return (palette.canvas, palette.ink)
-        case .light: return (Color(hex: 0xFFFFFF), Color(hex: 0x1D1D1F))
-        case .paper: return (Color(hex: 0xF8F4EB), Color(hex: 0x241F18))
-        case .dark: return (Color(hex: 0x14161A), Color(hex: 0xF2F3F7))
-        }
-    }
-
-    private func typographyOption(
-        title: String,
-        sample: String,
-        serif: Bool,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(sample)
-                    .font(.system(size: 16, weight: .semibold, design: serif ? .serif : .default))
-                    .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-
-                Text(title)
-                    .font(EditorialFonts.footnote.weight(isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(isSelected ? palette.accentTint : palette.linen)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .strokeBorder(isSelected ? palette.accent.opacity(0.45) : Color.clear, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private func columnWidthOption(
-        title: String,
-        subtitle: String,
-        icon: String,
-        isSelected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(EditorialFonts.footnote.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                    Text(subtitle)
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.mutedInk)
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 42)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(isSelected ? palette.accentTint : palette.linen)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .strokeBorder(isSelected ? palette.accent.opacity(0.45) : Color.clear, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private func updatePreference(_ change: () -> Void) {
-        if reduceMotion {
-            change()
-        } else {
-            withAnimation(EditorialMotion.quick) {
-                change()
+            } else {
+                HairlineDivider(structural: true)
             }
         }
     }
 }
 
-// MARK: - Table of Contents / Outline Popover
+private struct MonographChapterCompletionBadge: View {
+    let chapterId: Int
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        if store.completedChapterIds.contains(chapterId) {
+            HStack(spacing: 5) {
+                Text("·")
+                    .font(EditorialFonts.monoNumeral)
+                    .foregroundStyle(palette.mutedInk)
+                    .accessibilityHidden(true)
+
+                Circle()
+                    .fill(palette.jade)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+
+                Text("已精读")
+                    .font(EditorialFonts.monoNumeral)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.jade)
+            }
+            .accessibilityLabel("本章已精读完成")
+        }
+    }
+}
+
+// MARK: - 2. Equatable Pre-Rendered Monograph Leaves (Zero Parsing Per Frame)
+
+private struct MonographSectionHeadingLeaf: View, Equatable {
+    let heading: PreparedSectionHeading
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(heading.indexLabel)
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced).monospacedDigit())
+                    .foregroundStyle(palette.accent)
+                    .accessibilityHidden(true)
+
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(height: palette.isHighContrast ? 1.0 : 0.5)
+                    .accessibilityHidden(true)
+            }
+
+            Text(heading.heading)
+                .font(EditorialFonts.readerHeading(scale: fontScale))
+                .foregroundStyle(palette.ink)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+}
+
+private struct MonographLeadParagraphLeaf: View, Equatable {
+    let text: AttributedString
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+
+    var body: some View {
+        Text(text)
+            .font(EditorialFonts.readerLead(scale: fontScale))
+            .foregroundStyle(palette.ink.opacity(0.92))
+            .lineSpacing(fontScale.lineSpacing + 0.5)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct MonographBodyParagraphLeaf: View, Equatable {
+    let text: AttributedString
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+
+    var body: some View {
+        Text(text)
+            .font(EditorialFonts.readerBody(scale: fontScale))
+            .foregroundStyle(palette.ink.opacity(0.90))
+            .lineSpacing(fontScale.lineSpacing)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct MonographKeyPointsLeaf: View, Equatable {
+    let points: PreparedKeyPoints
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            Rectangle()
+                .fill(palette.accent)
+                .frame(width: 2)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("要点")
+                    .font(EditorialFonts.footnote.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+
+                ForEach(Array(points.points.enumerated()), id: \.offset) { _, point in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("—")
+                            .font(EditorialFonts.footnote)
+                            .foregroundStyle(palette.accent.opacity(0.70))
+                            .accessibilityHidden(true)
+
+                        Text(point)
+                            .font(.system(size: max(14.5, fontScale.bodyPointSize - 1.5), weight: .regular))
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineSpacing(5.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 6)
+        .padding(.leading, 2)
+    }
+}
+
+private struct MonographCodePlateLeaf: View, Equatable {
+    let plate: PreparedCodePlate
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title = plate.title {
+                HStack(spacing: 8) {
+                    Capsule()
+                        .fill(palette.accent)
+                        .frame(width: 2.5, height: 11)
+                        .accessibilityHidden(true)
+
+                    Text(title)
+                        .font(EditorialFonts.footnote.weight(.medium))
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
+            }
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(plate.highlightedCode)
+                    .font(EditorialFonts.readerCode(scale: fontScale))
+                    .foregroundStyle(palette.codeInk)
+                    .lineSpacing(4.5)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 15)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if plate.expectedOutput != nil || plate.description != nil {
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    if let output = plate.expectedOutput {
+                        HStack(alignment: .top, spacing: 10) {
+                            Text("输出")
+                                .font(EditorialFonts.monoBadge)
+                                .foregroundStyle(palette.jade)
+                                .padding(.top, 2)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                Text(output)
+                                    .font(EditorialFonts.codeCaption)
+                                    .foregroundStyle(palette.codeInk.opacity(0.9))
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+
+                    if let desc = plate.description {
+                        Text(desc)
+                            .font(EditorialFonts.footnote)
+                            .foregroundStyle(palette.codeMuted)
+                            .lineSpacing(3.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 11)
+                .background(palette.codeHeader.opacity(0.42))
+            }
+        }
+        .background(palette.codeWell)
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay {
+            if palette.isHighContrast {
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 1.25)
+            }
+        }
+    }
+}
+
+private struct MonographContrastLeaf: View, Equatable {
+    let contrast: PreparedContrast
+    let fontScale: ReaderFontScale
+    let isWideDetail: Bool
+    let palette: EditorialPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Rectangle()
+                .fill(palette.structuralRule)
+                .frame(height: palette.isHighContrast ? 1.0 : 0.5)
+                .accessibilityHidden(true)
+
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("范式对照")
+                    .font(EditorialFonts.monoBadge)
+                    .foregroundStyle(palette.accent)
+
+                Text(contrast.title)
+                    .font(EditorialFonts.cardTitle)
+                    .foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if isWideDetail {
+                HStack(alignment: .top, spacing: 14) {
+                    contrastPane(
+                        label: contrast.imperativeLabel,
+                        code: contrast.imperativeCode,
+                        accent: palette.vermilion
+                    )
+                    contrastPane(
+                        label: "Haskell 纯函数式",
+                        code: contrast.haskellCode,
+                        accent: palette.jade
+                    )
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    contrastPane(
+                        label: contrast.imperativeLabel,
+                        code: contrast.imperativeCode,
+                        accent: palette.vermilion
+                    )
+                    contrastPane(
+                        label: "Haskell 纯函数式",
+                        code: contrast.haskellCode,
+                        accent: palette.jade
+                    )
+                }
+            }
+
+            HStack(alignment: .top, spacing: 12) {
+                Rectangle()
+                    .fill(palette.accent)
+                    .frame(width: 2)
+                    .accessibilityHidden(true)
+
+                Text(contrast.insight)
+                    .font(EditorialFonts.captionProse)
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineSpacing(5.5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 2)
+
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: palette.isHighContrast ? 1.0 : 0.5)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func contrastPane(label: String, code: AttributedString, accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle()
+                .fill(accent)
+                .frame(height: 2)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 6) {
+                Text(label)
+                    .font(EditorialFonts.monoBadge)
+                    .foregroundStyle(accent)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(code)
+                    .font(EditorialFonts.readerCode(scale: fontScale))
+                    .foregroundStyle(palette.codeInk)
+                    .lineSpacing(4.5)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.codeWell)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct MonographDerivationLeaf: View, Equatable {
+    let derivation: PreparedDerivation
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Rectangle()
+                .fill(palette.structuralRule)
+                .frame(height: palette.isHighContrast ? 1.0 : 0.5)
+                .accessibilityHidden(true)
+
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("等式推导")
+                    .font(EditorialFonts.monoBadge)
+                    .foregroundStyle(palette.accent)
+
+                Text(derivation.title)
+                    .font(EditorialFonts.cardTitle)
+                    .foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(derivation.steps) { step in
+                    HStack(alignment: .top, spacing: 12) {
+                        Text(step.indexLabel)
+                            .font(EditorialFonts.monoNumeral)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 22, alignment: .leading)
+                            .padding(.top, 9)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                Text(step.expression)
+                                    .font(EditorialFonts.readerCode(scale: fontScale))
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(palette.codeWell)
+                            )
+
+                            Text(step.note)
+                                .font(EditorialFonts.footnote)
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineSpacing(4.5)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.leading, 2)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("第 \(step.indexLabel) 步：\(step.rawExpression)，说明：\(step.rawNote)")
+                }
+            }
+
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: palette.isHighContrast ? 1.0 : 0.5)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+private struct MonographPitfallLeaf: View, Equatable {
+    let pitfall: PreparedPitfall
+    let fontScale: ReaderFontScale
+    let isWideDetail: Bool
+    let palette: EditorialPalette
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Rectangle()
+                .fill(palette.vermilion)
+                .frame(width: 3)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text("易错点")
+                        .font(EditorialFonts.monoBadge)
+                        .foregroundStyle(palette.vermilion)
+
+                    Text(pitfall.title)
+                        .font(EditorialFonts.cardTitle)
+                        .foregroundStyle(palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Text(pitfall.body)
+                    .font(EditorialFonts.readerBody(scale: fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineSpacing(5.5)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if pitfall.wrongCode != nil || pitfall.rightCode != nil {
+                    if isWideDetail, let wrong = pitfall.wrongCode, let right = pitfall.rightCode {
+                        HStack(alignment: .top, spacing: 12) {
+                            pitfallCodeStrip(label: "常见误写", code: wrong, isWrong: true)
+                            pitfallCodeStrip(label: "地道写法", code: right, isWrong: false)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if let wrong = pitfall.wrongCode {
+                                pitfallCodeStrip(label: "常见误写", code: wrong, isWrong: true)
+                            }
+                            if let right = pitfall.rightCode {
+                                pitfallCodeStrip(label: "地道写法", code: right, isWrong: false)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(palette.vermilionTint.opacity(0.62))
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+    }
+
+    private func pitfallCodeStrip(label: String, code: AttributedString, isWrong: Bool) -> some View {
+        let tone = isWrong ? palette.vermilion : palette.jade
+        return VStack(alignment: .leading, spacing: 7) {
+            Label(label, systemImage: isWrong ? "xmark.circle.fill" : "checkmark.circle.fill")
+                .font(EditorialFonts.codeCaption.weight(.semibold))
+                .foregroundStyle(tone)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(EditorialFonts.readerCode(scale: fontScale))
+                    .foregroundStyle(palette.ink)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.codeWell)
+        )
+    }
+}
+
+private struct MonographReductionBridgeView: View {
+    let handoff: PreparedReductionHandoff
+    let fontScale: ReaderFontScale
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Rectangle()
+                .fill(palette.accent)
+                .frame(height: 2)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Label("归约推演 · \(handoff.num)", systemImage: "arrow.triangle.branch")
+                        .font(EditorialFonts.monoBadge)
+                        .foregroundStyle(palette.accent)
+
+                    Spacer(minLength: 8)
+
+                    if handoff.totalSteps > 0 {
+                        Text("\(handoff.totalSteps) 步展开")
+                            .font(EditorialFonts.monoNumeral)
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(handoff.title)
+                        .font(EditorialFonts.cardTitle)
+                        .foregroundStyle(palette.ink)
+
+                    if let tagline = handoff.tagline {
+                        Text(tagline)
+                            .font(EditorialFonts.captionProse)
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineSpacing(4)
+                    }
+                }
+
+                if let expr = handoff.highlightedExpression {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Text(expr)
+                            .font(EditorialFonts.readerCode(scale: fontScale))
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(palette.codeWell)
+                    )
+                }
+
+                HStack {
+                    Spacer()
+                    Button {
+                        store.jumpToReduction(handoff.scenarioId)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("在归约步进中推演")
+                            Image(systemName: "arrow.right")
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                    .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                    .accessibilityLabel("在归约步进实验台推演 \(handoff.rawTitle)")
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 16)
+        }
+        .background(palette.folio)
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+    }
+}
+
+// MARK: - 3. Sculptural Chinese Division Headers & Appendix Leaves
+
+private struct MonographDivisionHeaderLeaf: View, Equatable {
+    let indexLabel: String
+    let title: String
+    let subtitle: String?
+    let palette: EditorialPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Rectangle()
+                .fill(palette.structuralRule)
+                .frame(height: palette.isHighContrast ? 1.0 : 0.5)
+                .accessibilityHidden(true)
+
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(indexLabel)
+                    .font(.system(size: 13, weight: .semibold, design: .serif))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(EditorialFonts.sectionHeading)
+                    .foregroundStyle(palette.ink)
+                    .accessibilityAddTraits(.isHeader)
+            }
+
+            if let subtitle, !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(EditorialFonts.captionProse)
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineSpacing(4)
+            }
+        }
+    }
+}
+
+private struct MonographMinorSubheadingLeaf: View, Equatable {
+    let title: String
+    let palette: EditorialPalette
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(EditorialFonts.subheading)
+                .foregroundStyle(palette.ink)
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct MonographCrossLinksView: View {
+    let links: PreparedCrossLinks
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if !links.reductions.isEmpty {
+                linkRow(label: "归约步进") {
+                    ForEach(links.reductions) { item in
+                        Button {
+                            store.jumpToReduction(item.target)
+                        } label: {
+                            Label(item.label, systemImage: "arrow.triangle.branch")
+                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                    }
+                }
+            }
+
+            if !links.typeclasses.isEmpty {
+                linkRow(label: "类型类图谱") {
+                    ForEach(links.typeclasses) { item in
+                        Button {
+                            store.jumpToTypeclass(item.target)
+                        } label: {
+                            Label(item.label, systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                    }
+                }
+            }
+
+            if !links.hackageNames.isEmpty {
+                linkRow(label: "Hackage 签名") {
+                    ForEach(links.hackageNames, id: \.self) { name in
+                        Button {
+                            store.jumpToHackage(query: name)
+                        } label: {
+                            Text(name)
+                                .font(EditorialFonts.codeCaption)
+                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func linkRow<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label)
+                .font(EditorialFonts.footnote.weight(.medium))
+                .foregroundStyle(palette.mutedInk)
+
+            EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                content()
+            }
+        }
+    }
+}
+
+private struct MonographGhcExtensionLeaf: View, Equatable {
+    let ext: PreparedGhcExtension
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(ext.name)
+                    .font(EditorialFonts.cardTitle)
+                    .foregroundStyle(palette.ink)
+
+                Spacer(minLength: 4)
+
+                Text("\(ext.status) · GHC \(ext.since)")
+                    .font(EditorialFonts.monoNumeral)
+                    .foregroundStyle(ext.isDefault ? palette.jade : palette.mutedInk)
+            }
+
+            Text(ext.pragma)
+                .font(EditorialFonts.codeCaption)
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .textSelection(.enabled)
+
+            Text(ext.summary)
+                .font(EditorialFonts.captionProse)
+                .foregroundStyle(palette.secondaryInk)
+                .lineSpacing(5)
+                .fixedSize(horizontal: false, vertical: true)
+
+            MonographCodePlateLeaf(plate: ext.example, fontScale: fontScale, palette: palette)
+        }
+        .padding(.bottom, 16)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct MonographDeepInsightLeaf: View, Equatable {
+    let insight: PreparedDeepInsight
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                EditorialBadge(insight.tag, tone: .accent)
+                Text(insight.source)
+                    .font(EditorialFonts.footnote)
+                    .foregroundStyle(palette.mutedInk)
+                Spacer(minLength: 4)
+            }
+
+            Text(insight.title)
+                .font(EditorialFonts.cardTitle)
+                .foregroundStyle(palette.ink)
+
+            Text(insight.body)
+                .font(EditorialFonts.readerBody(scale: fontScale))
+                .foregroundStyle(palette.secondaryInk)
+                .lineSpacing(fontScale.lineSpacing)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let code = insight.code {
+                MonographCodePlateLeaf(plate: code, fontScale: fontScale, palette: palette)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(.bottom, 18)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct MonographPitfallSummaryLeaf: View, Equatable {
+    let item: PreparedPitfallSummaryItem
+    let palette: EditorialPalette
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Text(item.indexLabel)
+                .font(EditorialFonts.monoNumeral)
+                .fontWeight(.semibold)
+                .foregroundStyle(palette.vermilion)
+                .frame(width: 22, alignment: .leading)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(item.title)
+                    .font(EditorialFonts.cardTitle)
+                    .foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(item.detail)
+                    .font(EditorialFonts.captionProse)
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+// MARK: - 4. Isolated Interactive Takeaways Checklist
+
+private struct MonographTakeawaysView: View {
+    let takeaways: PreparedTakeaways
+    let fontScale: ReaderFontScale
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var checkedIds: Set<String> = []
+
+    var body: some View {
+        let checkedCount = takeaways.items.filter { checkedIds.contains($0.id) }.count
+
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HairlineDivider(structural: true)
+
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("悟")
+                        .font(.system(size: 13, weight: .semibold, design: .serif))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .accessibilityHidden(true)
+
+                    Text("核心收获自检")
+                        .font(EditorialFonts.sectionHeading)
+                        .foregroundStyle(palette.ink)
+
+                    Spacer(minLength: 8)
+
+                    Text("\(checkedCount) / \(takeaways.items.count)")
+                        .font(EditorialFonts.monoNumeral)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(checkedCount == takeaways.items.count ? palette.jade : palette.mutedInk)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(takeaways.items) { item in
+                    let isChecked = checkedIds.contains(item.id)
+
+                    Button {
+                        if reduceMotion {
+                            toggle(item.id, currentlyChecked: isChecked)
+                        } else {
+                            withAnimation(EditorialMotion.snappy) {
+                                toggle(item.id, currentlyChecked: isChecked)
+                            }
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 14) {
+                            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                                .font(.body)
+                                .foregroundStyle(isChecked ? palette.jade : palette.mutedInk)
+                                .padding(.top, 2)
+                                .accessibilityHidden(true)
+
+                            Text(item.text)
+                                .font(EditorialFonts.readerBody(scale: fontScale))
+                                .foregroundStyle(isChecked ? palette.mutedInk : palette.ink)
+                                .strikethrough(isChecked, color: palette.mutedInk)
+                                .lineSpacing(5.5)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.vertical, 13)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("收获项 \(item.index + 1)：\(item.rawText)，\(isChecked ? "已勾选掌握" : "未勾选")")
+                    .accessibilityAddTraits(isChecked ? .isSelected : [])
+
+                    HairlineDivider()
+                }
+            }
+        }
+    }
+
+    private func toggle(_ id: String, currentlyChecked: Bool) {
+        if currentlyChecked {
+            checkedIds.remove(id)
+        } else {
+            checkedIds.insert(id)
+        }
+    }
+}
+
+// MARK: - 5. Isolated Quizzes Header & Flat Interactive Quiz Block (Zero Copy Buttons)
+
+private struct MonographQuizzesHeaderView: View {
+    let header: PreparedQuizHeader
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        let total = header.quizAnswerMap.count
+        let correctCount = header.quizAnswerMap.reduce(0) { partial, pair in
+            partial + (store.quizAnswers[pair.key] == pair.value ? 1 : 0)
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
+            HairlineDivider(structural: true)
+
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("测")
+                    .font(.system(size: 13, weight: .semibold, design: .serif))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .accessibilityHidden(true)
+
+                Text("随堂概念检验")
+                    .font(EditorialFonts.sectionHeading)
+                    .foregroundStyle(palette.ink)
+
+                Spacer(minLength: 8)
+
+                Text("已答对 \(correctCount) / \(total)")
+                    .font(EditorialFonts.monoNumeral)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(correctCount == total ? palette.jade : palette.accent)
+            }
+        }
+    }
+}
+
+private struct MonographQuizBlockView: View {
+    let quiz: PreparedQuiz
+    let fontScale: ReaderFontScale
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var showHint: Bool = false
+    @State private var showCodeCheck: Bool = false
+
+    var body: some View {
+        let selectedIndex = store.quizAnswers[quiz.quizId]
+        let isAnswered = selectedIndex != nil
+        let isCorrect = selectedIndex == quiz.correctIndex
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(quiz.numberLabel)
+                    .font(EditorialFonts.monoNumeral)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(isAnswered ? (isCorrect ? palette.jade : palette.vermilion) : palette.accent)
+                    .frame(width: 24, alignment: .leading)
+
+                Text(quiz.question)
+                    .font(EditorialFonts.cardTitle)
+                    .foregroundStyle(palette.ink)
+                    .lineSpacing(4.5)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 4)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(quiz.options) { option in
+                    let isChosen = selectedIndex == option.id
+                    let isOptionCorrect = option.id == quiz.correctIndex
+
+                    let strokeColor: Color = {
+                        if isAnswered {
+                            if isOptionCorrect { return palette.jade }
+                            if isChosen && !isOptionCorrect { return palette.vermilion }
+                        }
+                        return palette.hairline
+                    }()
+
+                    let fillColor: Color = {
+                        if isAnswered {
+                            if isOptionCorrect { return palette.jadeTint }
+                            if isChosen && !isOptionCorrect { return palette.vermilionTint }
+                        }
+                        return palette.folio
+                    }()
+
+                    Button {
+                        let newlyCorrect = (option.id == quiz.correctIndex) && (selectedIndex != quiz.correctIndex)
+                        if reduceMotion {
+                            store.recordQuizAnswer(option.id, for: quiz.quizId, isCorrect: newlyCorrect ? true : nil)
+                        } else {
+                            withAnimation(EditorialMotion.snappy) {
+                                store.recordQuizAnswer(option.id, for: quiz.quizId, isCorrect: newlyCorrect ? true : nil)
+                            }
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            Text(option.letter)
+                                .font(EditorialFonts.monoBadge)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(
+                                    isAnswered && isOptionCorrect
+                                        ? palette.jade
+                                        : (isChosen ? palette.vermilion : palette.accent)
+                                )
+                                .frame(width: 24, height: 24)
+                                .background(palette.linen, in: Circle())
+
+                            Text(option.text)
+                                .font(EditorialFonts.captionProse)
+                                .foregroundStyle(palette.ink)
+                                .lineSpacing(3.5)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 2)
+
+                            Spacer(minLength: 6)
+
+                            if isAnswered && isOptionCorrect {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(palette.jade)
+                                    .accessibilityHidden(true)
+                            } else if isAnswered && isChosen && !isOptionCorrect {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(palette.vermilion)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(fillColor)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(
+                                    strokeColor,
+                                    lineWidth: (isChosen || (isAnswered && isOptionCorrect)) ? 1.25 : 0.5
+                                )
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("选项 \(option.letter)：\(option.rawText)")
+                    .accessibilityAddTraits(isChosen ? .isSelected : [])
+                }
+            }
+
+            EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                Button {
+                    toggleAnimated { showHint.toggle() }
+                } label: {
+                    Label(showHint ? "隐藏提示" : "渐进提示", systemImage: "lightbulb")
+                }
+                .buttonStyle(EditorialGhostButtonStyle(tint: palette.secondaryInk))
+
+                if quiz.highlightedCodeCheck != nil {
+                    Button {
+                        toggleAnimated { showCodeCheck.toggle() }
+                    } label: {
+                        Label(showCodeCheck ? "收起推演式" : "心算表达式", systemImage: "function")
+                    }
+                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+                }
+
+                if isAnswered {
+                    Button {
+                        toggleAnimated {
+                            store.quizAnswers.removeValue(forKey: quiz.quizId)
+                        }
+                    } label: {
+                        Label("重做", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(EditorialGhostButtonStyle())
+                }
+            }
+
+            if showHint {
+                HStack(alignment: .top, spacing: 10) {
+                    Rectangle()
+                        .fill(palette.vermilion)
+                        .frame(width: 2)
+                        .accessibilityHidden(true)
+
+                    Text(quiz.hint)
+                        .font(EditorialFonts.footnote)
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineSpacing(4.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 4)
+            }
+
+            if showCodeCheck, let highlightedCheck = quiz.highlightedCodeCheck {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(highlightedCheck)
+                        .font(EditorialFonts.readerCode(scale: fontScale))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if isAnswered {
+                HStack(alignment: .top, spacing: 12) {
+                    Rectangle()
+                        .fill(isCorrect ? palette.jade : palette.vermilion)
+                        .frame(width: 2.5)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(isCorrect ? "回答正确" : "对照解析")
+                            .font(EditorialFonts.captionProse.weight(.semibold))
+                            .foregroundStyle(isCorrect ? palette.jade : palette.vermilion)
+
+                        Text(quiz.explanation)
+                            .font(EditorialFonts.captionProse)
+                            .foregroundStyle(palette.ink.opacity(0.92))
+                            .lineSpacing(5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isCorrect ? palette.jadeTint : palette.vermilionTint)
+                )
+            }
+        }
+        .padding(.bottom, 22)
+        .overlay(alignment: .bottom) {
+            HairlineDivider()
+        }
+    }
+
+    private func toggleAnimated(_ action: () -> Void) {
+        if reduceMotion {
+            action()
+        } else {
+            withAnimation(EditorialMotion.snappy) {
+                action()
+            }
+        }
+    }
+}
+
+// MARK: - 6. Isolated Exercise Block (Zero Copy Buttons)
+
+private struct MonographExerciseBlockView: View {
+    let exercise: PreparedExercise
+    let fontScale: ReaderFontScale
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var showHint: Bool = false
+    @State private var showSolution: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(exercise.numberLabel)
+                    .font(EditorialFonts.monoNumeral)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 24, alignment: .leading)
+
+                Text(exercise.prompt)
+                    .font(EditorialFonts.readerBody(scale: fontScale))
+                    .foregroundStyle(palette.ink)
+                    .lineSpacing(5.5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    toggleAnimated { showHint.toggle() }
+                } label: {
+                    Label(showHint ? "隐藏思路" : "思路提示", systemImage: "lightbulb")
+                }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+
+                Button {
+                    toggleAnimated { showSolution.toggle() }
+                } label: {
+                    Label(showSolution ? "收起解答" : "参考解答", systemImage: showSolution ? "eye.slash" : "eye")
+                }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 36)
+
+            if showHint {
+                HStack(alignment: .top, spacing: 10) {
+                    Rectangle()
+                        .fill(palette.vermilion)
+                        .frame(width: 2)
+                        .accessibilityHidden(true)
+
+                    Text(exercise.hint)
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineSpacing(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.leading, 36)
+            }
+
+            if showSolution {
+                MonographCodePlateLeaf(plate: exercise.solutionPlate, fontScale: fontScale, palette: palette)
+                    .padding(.leading, 36)
+            }
+        }
+        .padding(.bottom, 20)
+        .overlay(alignment: .bottom) {
+            HairlineDivider()
+        }
+    }
+
+    private func toggleAnimated(_ action: () -> Void) {
+        if reduceMotion {
+            action()
+        } else {
+            withAnimation(EditorialMotion.snappy) {
+                action()
+            }
+        }
+    }
+}
+
+// MARK: - 7. Isolated Marginalia Notes & Pencil Scratchpad
+
+private struct MonographNotesSectionView: View {
+    let chapterId: Int
+    let hasSavedScratchpad: Bool
+    let fontScale: ReaderFontScale
+    let onOpenScratchpad: () -> Void
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    @State private var draftNote: String = ""
+    @State private var syncTask: Task<Void, Never>? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                HairlineDivider(structural: true)
+
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("注")
+                        .font(.system(size: 13, weight: .semibold, design: .serif))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .accessibilityHidden(true)
+
+                    Text("批注与草稿纸")
+                        .font(EditorialFonts.sectionHeading)
+                        .foregroundStyle(palette.ink)
+
+                    Spacer(minLength: 8)
+
+                    Button(action: onOpenScratchpad) {
+                        Label(
+                            hasSavedScratchpad ? "继续手写草稿" : "打开草稿纸",
+                            systemImage: "scribble.variable"
+                        )
+                    }
+                    .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                    .accessibilityLabel("打开第 \(chapterId) 章 Apple Pencil 草稿纸")
+                }
+            }
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $draftNote)
+                    .font(EditorialFonts.readerBody(scale: fontScale))
+                    .foregroundStyle(palette.ink)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 144)
+                    .padding(14)
+                    .accessibilityLabel("第 \(chapterId) 章学习笔记输入框")
+
+                if draftNote.isEmpty {
+                    Text("在此记录你的类型推导笔记或批注（支持 Apple Pencil Scribble 手写输入）…")
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.mutedInk)
+                        .padding(.horizontal, 19)
+                        .padding(.vertical, 22)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .fill(palette.folio)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.5)
+            )
+
+            HStack(spacing: 8) {
+                Image(systemName: hasSavedScratchpad ? "checkmark.circle.fill" : "applepencil")
+                    .font(.caption)
+                    .foregroundStyle(hasSavedScratchpad ? palette.jade : palette.mutedInk)
+                    .accessibilityHidden(true)
+
+                Text(
+                    hasSavedScratchpad
+                        ? "本章已保存 Apple Pencil 手写草稿"
+                        : "草稿纸按章节独立持久保存，支持导出 PNG"
+                )
+                .font(EditorialFonts.footnote)
+                .foregroundStyle(palette.mutedInk)
+
+                Spacer(minLength: 4)
+
+                if !draftNote.isEmpty {
+                    Text("\(draftNote.count) 字")
+                        .font(EditorialFonts.monoBadge)
+                        .foregroundStyle(palette.mutedInk)
+                }
+            }
+        }
+        .onAppear {
+            draftNote = store.chapterNotes[chapterId] ?? ""
+        }
+        .onChange(of: chapterId) { oldChapterId, newChapterId in
+            syncTask?.cancel()
+            store.saveChapterNote(draftNote, for: oldChapterId)
+            draftNote = store.chapterNotes[newChapterId] ?? ""
+        }
+        .onChange(of: draftNote) { _, newValue in
+            syncTask?.cancel()
+            let targetChapter = chapterId
+            syncTask = Task {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    store.saveChapterNote(newValue, for: targetChapter)
+                }
+            }
+        }
+        .onDisappear {
+            syncTask?.cancel()
+            store.saveChapterNote(draftNote, for: chapterId)
+        }
+    }
+}
+
+// MARK: - 8. Expressive Architectural Spread Footer
+
+private struct MonographChapterFooterView: View {
+    let footer: PreparedChapterFooter
+    let isWideDetail: Bool
+    let onNavigateChapter: (Int) -> Void
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        let isCompleted = store.completedChapterIds.contains(footer.chapterId)
+
+        VStack(alignment: .leading, spacing: 26) {
+            HairlineDivider(structural: true)
+
+            if let preview = footer.preview {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text("下一章预告")
+                            .font(EditorialFonts.monoBadge)
+                            .foregroundStyle(palette.accent)
+                        if let nextNum = preview.nextNumber {
+                            Text("第 \(nextNum) 章")
+                                .font(EditorialFonts.monoNumeral)
+                                .foregroundStyle(palette.mutedInk)
+                        }
+                    }
+
+                    if let nextTitle = preview.nextTitle {
+                        Text(nextTitle)
+                            .font(EditorialFonts.subheading)
+                            .foregroundStyle(palette.ink)
+                    }
+
+                    Text(preview.previewText)
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineSpacing(5.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button {
+                    store.toggleChapterCompleted(footer.chapterId, chapterTitle: footer.chapterTitle)
+                } label: {
+                    Label(
+                        isCompleted ? "已完成本章精读" : "标记本章已精读",
+                        systemImage: isCompleted ? "checkmark.circle.fill" : "checkmark.circle"
+                    )
+                }
+                .buttonStyle(
+                    EditorialOutlineButtonStyle(
+                        compact: false,
+                        tint: isCompleted ? palette.jade : palette.accent
+                    )
+                )
+                .accessibilityLabel(isCompleted ? "取消本章完成标记" : "标记第 \(footer.chapterId) 章精读完成")
+                Spacer()
+            }
+
+            // Asymmetric Architectural Prev / Next Spread
+            VStack(spacing: 0) {
+                HairlineDivider()
+
+                if isWideDetail {
+                    HStack(spacing: 0) {
+                        spreadCell(target: footer.previous, isNext: false)
+
+                        Rectangle()
+                            .fill(palette.hairline)
+                            .frame(width: 0.5)
+                            .padding(.vertical, 12)
+                            .accessibilityHidden(true)
+
+                        spreadCell(target: footer.next, isNext: true)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        if footer.previous != nil {
+                            spreadCell(target: footer.previous, isNext: false)
+                            HairlineDivider()
+                        }
+                        if footer.next != nil {
+                            spreadCell(target: footer.next, isNext: true)
+                        }
+                    }
+                }
+
+                HairlineDivider(structural: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func spreadCell(target: PreparedChapterNavTarget?, isNext: Bool) -> some View {
+        if let target {
+            Button {
+                onNavigateChapter(target.id)
+            } label: {
+                HStack(alignment: .center, spacing: 14) {
+                    if !isNext {
+                        Text(target.formattedNumber)
+                            .font(.system(size: 32, weight: .light, design: .serif).monospacedDigit())
+                            .foregroundStyle(palette.ink.opacity(0.22))
+                            .accessibilityHidden(true)
+                    }
+
+                    VStack(alignment: isNext ? .trailing : .leading, spacing: 4) {
+                        HStack(spacing: 5) {
+                            if !isNext {
+                                Image(systemName: "arrow.left")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                            }
+                            Text(isNext ? "下一章" : "上一章")
+                                .font(EditorialFonts.monoBadge)
+                                .foregroundStyle(palette.mutedInk)
+                            if isNext {
+                                Image(systemName: "arrow.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                            }
+                        }
+
+                        Text(target.title)
+                            .font(EditorialFonts.cardTitle)
+                            .foregroundStyle(palette.ink)
+                            .lineLimit(2)
+                            .multilineTextAlignment(isNext ? .trailing : .leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: isNext ? .trailing : .leading)
+
+                    if isNext {
+                        Text(target.formattedNumber)
+                            .font(.system(size: 32, weight: .light, design: .serif).monospacedDigit())
+                            .foregroundStyle(palette.accent.opacity(0.42))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 18)
+                .frame(maxWidth: .infinity, minHeight: 74)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityLabel("\(isNext ? "下一章" : "上一章")：第 \(target.id) 章 \(target.rawTitle)")
+        } else {
+            Color.clear
+                .frame(maxWidth: .infinity, minHeight: 1)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+// MARK: - Table of Contents / Outline Popover (Reads `scrollState` Only While Open)
 
 private struct ReaderOutlinePopoverView: View {
     let chapter: Chapter
     let hasAppendix: Bool
-    let readingProgress: Double
-    let activeSectionId: String?
+    let scrollState: ReaderScrollState
+    let fallbackSectionId: String?
     let onJump: (String) -> Void
 
     @Environment(\.editorialPalette) private var palette
+
+    private var readingProgress: Double {
+        scrollState.progress
+    }
+
+    private var activeSectionId: String? {
+        scrollState.activeSectionId ?? fallbackSectionId
+    }
 
     private var percentText: String {
         "\(Int((min(max(readingProgress, 0), 1) * 100).rounded()))%"
@@ -1791,10 +3263,9 @@ private struct ReaderOutlinePopoverView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Chapter Header + Live Reading Progress
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("第 \(chapter.formattedNumber) 章 · 本章大纲")
+                    Text("第 \(chapter.formattedNumber) 章 · 目录")
                         .font(EditorialFonts.monoBadge)
                         .foregroundStyle(palette.accent)
                     Spacer()
@@ -1863,7 +3334,6 @@ private struct ReaderOutlinePopoverView: View {
                         .hoverEffect(.highlight)
                     }
 
-                    // Quick Appendix / Study Anchors
                     let extras = extraJumpItems
                     if !extras.isEmpty {
                         HairlineDivider()
@@ -1899,7 +3369,7 @@ private struct ReaderOutlinePopoverView: View {
             }
             .frame(maxHeight: 380)
         }
-        .frame(width: 328)
+        .frame(width: 320)
         .background(palette.elevatedSurface)
     }
 
@@ -1909,639 +3379,13 @@ private struct ReaderOutlinePopoverView: View {
             items.append(("chapter-\(chapter.id)-appendix", "延伸典籍与 GHC 扩展", "books.vertical"))
         }
         if !chapter.quizzes.isEmpty {
-            items.append(("chapter-\(chapter.id)-quizzes", "互动概念测验（\(chapter.quizzes.count) 题）", "checkmark.seal"))
+            items.append(("chapter-\(chapter.id)-quizzes", "随堂概念检验（\(chapter.quizzes.count) 题）", "checkmark.seal"))
         }
         if !chapter.exercises.isEmpty {
             items.append(("chapter-\(chapter.id)-exercises", "章节实战练习（\(chapter.exercises.count) 题）", "chevron.left.forwardslash.chevron.right"))
         }
-        items.append(("chapter-\(chapter.id)-notes", "学习笔记与草稿纸", "pencil.and.outline"))
+        items.append(("chapter-\(chapter.id)-notes", "批注与草稿纸", "pencil.and.outline"))
         return items
-    }
-}
-
-// MARK: - Isolated Subview: Adaptive Contrast Code Pane (Matches Apple Docs Tonal Well)
-
-private struct ChapterContrastCodePane: View {
-    let label: String
-    let code: String
-    let isHaskell: Bool
-    let codeFont: Font
-
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var didCopy: Bool = false
-
-    var body: some View {
-        let rendered = isHaskell
-            ? HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark)
-            : AttributedString(code)
-
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(label)
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(isHaskell ? palette.codeAccent : palette.codeMuted)
-
-                Spacer(minLength: 4)
-
-                Button(action: copyCode) {
-                    Label(didCopy ? "已复制" : "复制", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(didCopy ? palette.verified : palette.codeMuted)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill(didCopy ? palette.verifiedTint : palette.canvas.opacity(palette.isDark ? 0.35 : 0.65))
-                        )
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("复制\(label)代码")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(palette.codeHeader)
-
-            HairlineDivider()
-
-            ScrollView(.horizontal, showsIndicators: true) {
-                Text(rendered)
-                    .font(codeFont)
-                    .foregroundStyle(palette.codeInk)
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.codeWell)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
-                .strokeBorder(
-                    isHaskell ? palette.accent.opacity(palette.isHighContrast ? 0.55 : 0.22) : palette.hairline,
-                    lineWidth: palette.isHighContrast ? 1.25 : 0.5
-                )
-        )
-        .draggable(code)
-    }
-
-    private func copyCode() {
-        UIPasteboard.general.string = code
-        if reduceMotion {
-            didCopy = true
-        } else {
-            withAnimation(EditorialMotion.quick) { didCopy = true }
-        }
-        Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await MainActor.run {
-                if reduceMotion {
-                    didCopy = false
-                } else {
-                    withAnimation(EditorialMotion.quick) { didCopy = false }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Isolated Subview: Takeaways Checklist
-
-private struct ChapterTakeawaysChecklistView: View {
-    let chapterId: Int
-    let takeaways: [String]
-    let fontScale: ReaderFontScale
-    let useSerif: Bool
-
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var checkedKeys: Set<String> = []
-
-    var body: some View {
-        let checkedCount = takeaways.indices.filter {
-            checkedKeys.contains("\(chapterId)::\($0)")
-        }.count
-
-        VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader(
-                eyebrow: "SELF-CHECK · 掌握度自测",
-                title: "本章核心收获清单"
-            ) {
-                EditorialBadge(
-                    "\(checkedCount) / \(takeaways.count)",
-                    tone: checkedCount == takeaways.count ? .verified : .neutral
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(takeaways.enumerated()), id: \.offset) { idx, takeaway in
-                    let key = "\(chapterId)::\(idx)"
-                    let isChecked = checkedKeys.contains(key)
-
-                    Button {
-                        if reduceMotion {
-                            toggle(key, currentlyChecked: isChecked)
-                        } else {
-                            withAnimation(EditorialMotion.quick) {
-                                toggle(key, currentlyChecked: isChecked)
-                            }
-                        }
-                    } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                                .font(.body)
-                                .foregroundStyle(isChecked ? palette.verified : palette.mutedInk)
-                                .padding(.top, 2)
-                                .accessibilityHidden(true)
-
-                            EditorialInlineText(
-                                takeaway,
-                                font: EditorialFonts.readerBody(scale: fontScale, useSerif: useSerif),
-                                color: isChecked ? palette.mutedInk : palette.ink,
-                                codePointSize: max(12.5, fontScale.codePointSize - 0.5),
-                                lineSpacing: 5
-                            )
-                            .strikethrough(isChecked, color: palette.mutedInk)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                            Spacer(minLength: 4)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .background(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
-                                .fill(isChecked ? palette.verifiedTint : palette.folio)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("收获项 \(idx + 1)：\(takeaway)，\(isChecked ? "已勾选掌握" : "未勾选")")
-                    .accessibilityAddTraits(isChecked ? .isSelected : [])
-                }
-            }
-        }
-    }
-
-    private func toggle(_ key: String, currentlyChecked: Bool) {
-        if currentlyChecked {
-            checkedKeys.remove(key)
-        } else {
-            checkedKeys.insert(key)
-        }
-    }
-}
-
-// MARK: - Isolated Subview: Quiz Card
-
-private struct ChapterQuizCardView: View {
-    let quiz: QuizQuestion
-    let number: Int
-    let fontScale: ReaderFontScale
-
-    @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var showHint: Bool = false
-    @State private var showCodeCheck: Bool = false
-    @State private var copiedCheck: Bool = false
-
-    private static let letters = ["A", "B", "C", "D", "E", "F"]
-
-    var body: some View {
-        let selectedIndex = store.quizAnswers[quiz.id]
-        let isAnswered = selectedIndex != nil
-        let isCorrect = selectedIndex == quiz.correctIndex
-
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                EditorialBadge("Q\(number)", tone: isAnswered ? (isCorrect ? .verified : .fault) : .accent)
-
-                EditorialInlineText(
-                    quiz.question,
-                    font: EditorialFonts.cardTitle,
-                    color: palette.ink,
-                    codePointSize: max(13.5, fontScale.codePointSize - 0.5),
-                    lineSpacing: 4
-                )
-                .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 4)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(quiz.options.enumerated()), id: \.offset) { optIdx, optionText in
-                    let isChosen = selectedIndex == optIdx
-                    let isOptionCorrect = optIdx == quiz.correctIndex
-
-                    let accentStroke: Color = {
-                        if isAnswered {
-                            if isOptionCorrect { return palette.verified }
-                            if isChosen && !isOptionCorrect { return palette.fault }
-                        }
-                        return Color.clear
-                    }()
-
-                    let fillColor: Color = {
-                        if isAnswered {
-                            if isOptionCorrect { return palette.verifiedTint }
-                            if isChosen && !isOptionCorrect { return palette.faultTint }
-                        }
-                        return palette.elevatedSurface
-                    }()
-
-                    Button {
-                        let newlyCorrect = (optIdx == quiz.correctIndex) && (selectedIndex != quiz.correctIndex)
-                        store.recordQuizAnswer(
-                            optIdx,
-                            for: quiz.id,
-                            isCorrect: newlyCorrect ? true : nil
-                        )
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            let letter = optIdx < Self.letters.count ? Self.letters[optIdx] : "\(optIdx + 1)"
-                            Text(letter)
-                                .font(EditorialFonts.monoBadge)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(
-                                    isAnswered && isOptionCorrect
-                                        ? palette.verified
-                                        : (isChosen ? palette.fault : palette.accent)
-                                )
-                                .frame(width: 24, height: 24)
-                                .background(palette.folio, in: Circle())
-
-                            EditorialInlineText(
-                                optionText,
-                                font: EditorialFonts.captionProse,
-                                color: palette.ink,
-                                codePointSize: max(13, fontScale.codePointSize - 0.5),
-                                lineSpacing: 3
-                            )
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 2)
-
-                            Spacer(minLength: 6)
-
-                            if isAnswered && isOptionCorrect {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(palette.verified)
-                                    .accessibilityHidden(true)
-                            } else if isAnswered && isChosen && !isOptionCorrect {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(palette.fault)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 11)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
-                                .fill(fillColor)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
-                                .strokeBorder(
-                                    accentStroke == .clear ? palette.hairline : accentStroke,
-                                    lineWidth: (isChosen || (isAnswered && isOptionCorrect)) ? 1.25 : 0.5
-                                )
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("选项 \(optIdx < Self.letters.count ? Self.letters[optIdx] : "\(optIdx + 1)")：\(optionText)")
-                    .accessibilityAddTraits(isChosen ? .isSelected : [])
-                }
-            }
-
-            // Quiet Action Controls
-            EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                Button {
-                    toggleAnimated { showHint.toggle() }
-                } label: {
-                    Label(showHint ? "隐藏提示" : "渐进提示", systemImage: "lightbulb")
-                }
-                .buttonStyle(EditorialGhostButtonStyle(tint: palette.secondaryInk))
-                .accessibilityLabel(showHint ? "隐藏本题提示" : "显示本题提示")
-
-                if let codeCheck = quiz.codeCheck, !codeCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button {
-                        toggleAnimated { showCodeCheck.toggle() }
-                    } label: {
-                        Label(showCodeCheck ? "收起推演式" : "心算推演表达式", systemImage: "function")
-                    }
-                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
-                    .accessibilityLabel(showCodeCheck ? "收起心算推演表达式" : "展开心算推演表达式")
-                }
-
-                if isAnswered {
-                    Button {
-                        store.quizAnswers.removeValue(forKey: quiz.id)
-                    } label: {
-                        Label("重做", systemImage: "arrow.counterclockwise")
-                    }
-                    .buttonStyle(EditorialGhostButtonStyle())
-                    .accessibilityLabel("清除本题作答记录")
-                }
-            }
-
-            if showHint {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "sparkle")
-                        .font(.caption)
-                        .foregroundStyle(palette.warn)
-                        .padding(.top, 3)
-                        .accessibilityHidden(true)
-
-                    EditorialInlineText(
-                        "提示：\(quiz.hint)",
-                        font: EditorialFonts.footnote,
-                        color: palette.secondaryInk,
-                        codePointSize: 12.5,
-                        lineSpacing: 4
-                    )
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.warnTint, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-            }
-
-            if showCodeCheck, let codeCheck = quiz.codeCheck, !codeCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                HStack(spacing: 10) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(HaskellSyntaxHighlighter.highlight(codeCheck, onDarkWell: palette.isDark))
-                            .font(EditorialFonts.readerCode(scale: fontScale))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    Button {
-                        UIPasteboard.general.string = codeCheck
-                        copiedCheck = true
-                        Task {
-                            try? await Task.sleep(nanoseconds: 1_500_000_000)
-                            await MainActor.run { copiedCheck = false }
-                        }
-                    } label: {
-                        Label(copiedCheck ? "已复制" : "复制", systemImage: copiedCheck ? "checkmark" : "doc.on.doc")
-                            .font(EditorialFonts.monoBadge)
-                            .foregroundStyle(copiedCheck ? palette.verified : palette.codeMuted)
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-            }
-
-            if isAnswered {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label(
-                        isCorrect ? "回答正确" : "再对照一下解析",
-                        systemImage: isCorrect ? "checkmark.circle.fill" : "info.circle.fill"
-                    )
-                    .font(EditorialFonts.captionProse.weight(.semibold))
-                    .foregroundStyle(isCorrect ? palette.verified : palette.fault)
-
-                    EditorialInlineText(
-                        quiz.explanation,
-                        font: EditorialFonts.captionProse,
-                        color: palette.ink.opacity(0.92),
-                        codePointSize: max(12.5, fontScale.codePointSize - 1),
-                        lineSpacing: 5
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                        .fill(isCorrect ? palette.verifiedTint : palette.faultTint)
-                )
-            }
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-    }
-
-    private func toggleAnimated(_ action: () -> Void) {
-        if reduceMotion {
-            action()
-        } else {
-            withAnimation(EditorialMotion.snappy) {
-                action()
-            }
-        }
-    }
-}
-
-// MARK: - Isolated Subview: Exercise Card
-
-private struct ChapterExerciseCardView: View {
-    let exercise: ChapterExercise
-    let number: Int
-    let fontScale: ReaderFontScale
-    let useSerif: Bool
-
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var showHint: Bool = false
-    @State private var showSolution: Bool = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                EditorialBadge("练习 \(number)", tone: .accent, systemImage: "chevron.left.forwardslash.chevron.right")
-
-                EditorialInlineText(
-                    exercise.prompt,
-                    font: EditorialFonts.readerBody(scale: fontScale, useSerif: useSerif),
-                    color: palette.ink,
-                    codePointSize: max(13, fontScale.codePointSize - 0.5),
-                    lineSpacing: 5
-                )
-                .fixedSize(horizontal: false, vertical: true)
-            }
-
-            EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                Button {
-                    toggleAnimated { showHint.toggle() }
-                } label: {
-                    Label(showHint ? "隐藏思路提示" : "查看思路提示", systemImage: "lightbulb")
-                }
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-
-                Button {
-                    toggleAnimated { showSolution.toggle() }
-                } label: {
-                    Label(showSolution ? "收起参考解答" : "展开参考解答", systemImage: showSolution ? "eye.slash" : "eye")
-                }
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
-            }
-
-            if showHint {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "lightbulb.fill")
-                        .font(.caption)
-                        .foregroundStyle(palette.warn)
-                        .padding(.top, 3)
-                        .accessibilityHidden(true)
-
-                    EditorialInlineText(
-                        exercise.hint,
-                        font: EditorialFonts.captionProse,
-                        color: palette.secondaryInk,
-                        codePointSize: max(12.5, fontScale.codePointSize - 1),
-                        lineSpacing: 5
-                    )
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.warnTint, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-            }
-
-            if showSolution {
-                CodePlateView(
-                    title: "参考解答",
-                    code: exercise.solution,
-                    codeFont: EditorialFonts.readerCode(scale: fontScale)
-                )
-            }
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-    }
-
-    private func toggleAnimated(_ action: () -> Void) {
-        if reduceMotion {
-            action()
-        } else {
-            withAnimation(EditorialMotion.snappy) {
-                action()
-            }
-        }
-    }
-}
-
-// MARK: - Isolated Subview: Study Notes & Pencil Scratchpad
-
-private struct ChapterNotesSectionView: View {
-    let chapterId: Int
-    let hasSavedScratchpad: Bool
-    let fontScale: ReaderFontScale
-    let useSerif: Bool
-    let onOpenScratchpad: () -> Void
-
-    @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-
-    @State private var draftNote: String = ""
-    @State private var syncTask: Task<Void, Never>? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader(
-                eyebrow: "MARGINALIA · 学习笔记与手写演算",
-                title: "学习笔记 & Apple Pencil 草稿纸",
-                subtitle: "文字笔记支持 Apple Pencil 随手写（Scribble）自动转文字；需要画归约树与类型图时可随时打开草稿纸。"
-            ) {
-                Button(action: onOpenScratchpad) {
-                    Label(
-                        hasSavedScratchpad ? "继续手写草稿" : "打开草稿纸",
-                        systemImage: "scribble.variable"
-                    )
-                }
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
-                .accessibilityLabel("打开第 \(chapterId) 章 Apple Pencil 草稿纸")
-            }
-
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: $draftNote)
-                    .font(EditorialFonts.readerBody(scale: fontScale, useSerif: useSerif))
-                    .foregroundStyle(palette.ink)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 150)
-                    .padding(14)
-                    .accessibilityLabel("第 \(chapterId) 章学习笔记输入框")
-
-                if draftNote.isEmpty {
-                    Text("在此记录你对本章的理解、类型推导心得或疑问（支持 Apple Pencil Scribble 手写输入）…")
-                        .font(EditorialFonts.captionProse)
-                        .foregroundStyle(palette.mutedInk)
-                        .padding(.horizontal, 19)
-                        .padding(.vertical, 22)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .fill(palette.folio)
-            )
-
-            HStack(spacing: 10) {
-                Image(systemName: hasSavedScratchpad ? "checkmark.circle.fill" : "applepencil")
-                    .font(.caption)
-                    .foregroundStyle(hasSavedScratchpad ? palette.verified : palette.mutedInk)
-                    .accessibilityHidden(true)
-
-                Text(
-                    hasSavedScratchpad
-                        ? "本章已保存 Apple Pencil 手写草稿"
-                        : "手写草稿纸按章节独立持久保存，支持导出 PNG"
-                )
-                .font(EditorialFonts.footnote)
-                .foregroundStyle(palette.mutedInk)
-
-                Spacer(minLength: 4)
-
-                if !draftNote.isEmpty {
-                    Text("\(draftNote.count) 字")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.mutedInk)
-                }
-            }
-        }
-        .onAppear {
-            draftNote = store.chapterNotes[chapterId] ?? ""
-        }
-        .onChange(of: chapterId) { oldChapterId, newChapterId in
-            syncTask?.cancel()
-            store.saveChapterNote(draftNote, for: oldChapterId)
-            draftNote = store.chapterNotes[newChapterId] ?? ""
-        }
-        .onChange(of: draftNote) { _, newValue in
-            syncTask?.cancel()
-            let targetChapter = chapterId
-            syncTask = Task {
-                try? await Task.sleep(nanoseconds: 300_000_000)
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    store.saveChapterNote(newValue, for: targetChapter)
-                }
-            }
-        }
-        .onDisappear {
-            syncTask?.cancel()
-            store.saveChapterNote(draftNote, for: chapterId)
-        }
     }
 }
 

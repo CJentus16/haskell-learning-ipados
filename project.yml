@@ -30,6 +30,7 @@ targets:
     platform: iOS
     deploymentTarget: "17.0"
     sources:
+      # Compiles all .swift sources and .metal shaders (including Shaders/StudioShaders.metal -> default.metallib)
       - path: HaskellLearning
         excludes:
           - Info.plist

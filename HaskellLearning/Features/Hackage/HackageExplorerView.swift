@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // MARK: - Hackage Sidebar View (Unified Native iPadOS Sidebar)
 
@@ -526,15 +525,13 @@ public struct HackageSidebarView: View {
     }
 }
 
-// MARK: - Hackage Detail View (Apple Developer Documentation Grade)
+// MARK: - Hackage Detail View (Swiss-Japanese Studio Reference)
 
 public struct HackageDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.openURL) private var openURL
-
-    @State private var copiedFeedback: Bool = false
 
     public init() {}
 
@@ -552,27 +549,6 @@ public struct HackageDetailView: View {
 
     private var selectedIndexPackage: HackageIndexPackage? {
         store.selectedIndexPackage ?? repository.hackageIndex.packages.first
-    }
-
-    private var toolbarCopyPayload: String? {
-        switch store.hackageScope {
-        case .curated:
-            guard let sig = selectedCurated else { return nil }
-            return HackageLabels.importStatement(module: sig.module, symbol: sig.name)
-        case .indexSignatures:
-            guard let item = selectedIndexSignature else { return nil }
-            return HackageLabels.importStatement(module: item.moduleName, symbol: item.symbolName)
-        case .packages:
-            guard let pkg = selectedIndexPackage else { return nil }
-            return "\(pkg.name) >= \(pkg.version)"
-        }
-    }
-
-    private var toolbarCopyLabel: String {
-        if copiedFeedback {
-            return "已复制"
-        }
-        return store.hackageScope == .packages ? "复制依赖" : "复制 import"
     }
 
     private var toolbarWebURL: URL? {
@@ -637,22 +613,12 @@ public struct HackageDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.canvas.ignoresSafeArea())
+        .background {
+            StudioCanvasBackdrop()
+        }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if let payload = toolbarCopyPayload {
-                    Button {
-                        copyToPasteboard(payload)
-                    } label: {
-                        Label(
-                            toolbarCopyLabel,
-                            systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
-                        )
-                    }
-                    .accessibilityLabel(toolbarCopyLabel)
-                }
-
-                if let url = toolbarWebURL {
+            if let url = toolbarWebURL {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         openURL(url)
                     } label: {
@@ -665,17 +631,6 @@ public struct HackageDetailView: View {
         .task {
             if store.hackageScope != .curated {
                 await repository.loadHackageIndexIfNeeded()
-            }
-        }
-    }
-
-    private func copyToPasteboard(_ text: String) {
-        UIPasteboard.general.string = text
-        copiedFeedback = true
-        Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await MainActor.run {
-                copiedFeedback = false
             }
         }
     }
@@ -702,7 +657,7 @@ public struct HackageDetailView: View {
     }
 }
 
-// MARK: - Apple Developer Docs View: Curated Signature
+// MARK: - Studio Reference View: Curated Signature
 
 private struct CuratedSignatureDocView: View {
     let signature: HackageSignature
@@ -715,70 +670,86 @@ private struct CuratedSignatureDocView: View {
         HackageLabels.importStatement(module: signature.module, symbol: signature.name)
     }
 
-    private var metadataParts: [String] {
+    private var isRegularWidth: Bool {
+        horizontalSizeClass == .regular
+    }
+
+    private var metadataLine: String {
         var parts: [String] = [
-            signature.module,
-            HackageLabels.curatedCategory(signature.category)
+            HackageLabels.curatedCategory(signature.category),
+            signature.module
         ]
         if let complexity = signature.complexity, !complexity.isEmpty {
-            parts.append(complexity)
+            parts.append(HackageLabels.conciseComplexity(complexity))
         }
-        return parts
+        return parts.joined(separator: "  ·  ")
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                // Hero Documentation Header
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("CURATED REFERENCE · \(HackageLabels.curatedCategory(signature.category))")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.accent)
-                        .tracking(0.6)
+            VStack(alignment: .leading, spacing: 34) {
+                // Sculpted Architectural Header & Hero Signature Plate
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Capsule()
+                                    .fill(palette.accent)
+                                    .frame(width: 14, height: 3)
+                                    .accessibilityHidden(true)
 
-                    Text(signature.name)
-                        .font(.system(size: horizontalSizeClass == .regular ? 36 : 28, weight: .bold, design: .monospaced))
-                        .foregroundStyle(palette.ink)
-                        .textSelection(.enabled)
+                                Text(metadataLine)
+                                    .font(EditorialFonts.footnote)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(palette.secondaryInk)
+                                    .lineLimit(1)
+                            }
 
-                    // Middle-dot separated clean metadata line (zero pill soup)
-                    Text(metadataParts.joined(separator: "  ·  "))
-                        .font(EditorialFonts.captionProse)
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineSpacing(4)
+                            Text(signature.name)
+                                .font(.system(size: isRegularWidth ? 42 : 30, weight: .bold, design: .monospaced))
+                                .foregroundStyle(palette.ink)
+                                .textSelection(.enabled)
+                        }
 
-                    // Hero Monospaced Declaration Block
+                        Spacer(minLength: 12)
+
+                        if isRegularWidth, let complexity = signature.complexity, !complexity.isEmpty {
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("复杂度")
+                                    .font(EditorialFonts.monoBadge)
+                                    .foregroundStyle(palette.mutedInk)
+                                Text(HackageLabels.conciseComplexity(complexity))
+                                    .font(EditorialFonts.codeInline)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(palette.accent)
+                            }
+                        }
+                    }
+
                     HeroDeclarationPlate(
                         declaration: signature.signature,
                         importLine: importStatement
                     )
-                    .padding(.top, 4)
                 }
 
-                // Semantics & Intuition (open editorial prose on canvas)
+                // 语义直觉 (Open editorial prose on studio canvas)
                 VStack(alignment: .leading, spacing: 12) {
-                    EditorialSectionHeader(
-                        eyebrow: "SEMANTICS & INTUITION",
-                        title: "语义与核心说明"
-                    )
+                    EditorialSectionHeader(title: "语义直觉")
 
                     EditorialInlineText(
                         signature.summary,
                         font: EditorialFonts.leadProse,
                         color: palette.ink.opacity(0.92),
                         codePointSize: 16,
-                        lineSpacing: 7
+                        lineSpacing: 7.5
                     )
                     .textSelection(.enabled)
                 }
 
-                // Optional Idiomatic Example
+                // 范式示例
                 if let example = signature.example, !example.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        EditorialSectionHeader(
-                            eyebrow: "IDIOMATIC USAGE",
-                            title: "地道用法示例"
-                        )
+                        EditorialSectionHeader(title: "范式示例")
 
                         CodePlateView(
                             title: "\(signature.name) 使用范式",
@@ -787,72 +758,84 @@ private struct CuratedSignatureDocView: View {
                     }
                 }
 
-                // Optional Engineering Pitfall
+                // 工程避坑
                 if let pitfall = signature.pitfall, !pitfall.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    PitfallCalloutView(
-                        title: "\(signature.name) 工程避坑",
-                        body: pitfall
-                    )
+                    VStack(alignment: .leading, spacing: 12) {
+                        EditorialSectionHeader(title: "工程避坑")
+
+                        PitfallCalloutView(
+                            title: signature.name,
+                            body: pitfall
+                        )
+                    }
                 }
 
-                // Algebraic Laws
+                // 代数定律 (Clean hairline-ruled Swiss specification rows)
                 if let laws = signature.laws, !laws.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
-                        EditorialSectionHeader(
-                            eyebrow: "ALGEBRAIC LAWS",
-                            title: "代数定律（\(laws.count) 条）"
-                        )
+                        EditorialSectionHeader(title: "代数定律（\(laws.count) 条）")
 
-                        VStack(alignment: .leading, spacing: 12) {
-                            ForEach(laws) { law in
-                                VStack(alignment: .leading, spacing: 10) {
-                                    EditorialInlineText(
-                                        law.name,
-                                        font: EditorialFonts.cardTitle,
-                                        color: palette.ink,
-                                        codePointSize: 15,
-                                        lineSpacing: 2,
-                                        showCodeBackground: false
-                                    )
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(laws.enumerated()), id: \.element.id) { index, law in
+                                HStack(alignment: .top, spacing: 16) {
+                                    Text(String(format: "%02d", index + 1))
+                                        .font(EditorialFonts.monoNumeral)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(palette.accent)
+                                        .frame(width: 24, alignment: .leading)
+                                        .padding(.top, 3)
 
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        Text(HaskellSyntaxHighlighter.highlight(law.equation, onDarkWell: palette.isDark))
-                                            .font(EditorialFonts.codeInline)
-                                            .foregroundStyle(palette.codeInk)
-                                            .textSelection(.enabled)
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 10)
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        EditorialInlineText(
+                                            law.name,
+                                            font: EditorialFonts.cardTitle,
+                                            color: palette.ink,
+                                            codePointSize: 15,
+                                            lineSpacing: 2,
+                                            showCodeBackground: false
+                                        )
+
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            Text(HaskellSyntaxHighlighter.highlight(law.equation, onDarkWell: palette.isDark))
+                                                .font(EditorialFonts.codeInline)
+                                                .foregroundStyle(palette.codeInk)
+                                                .textSelection(.enabled)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 10)
+                                        }
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .fill(palette.codeWell)
+                                        )
+
+                                        EditorialInlineText(
+                                            law.explanation,
+                                            font: EditorialFonts.captionProse,
+                                            color: palette.secondaryInk,
+                                            codePointSize: 13.5,
+                                            lineSpacing: 5
+                                        )
+                                        .textSelection(.enabled)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(palette.codeWell)
-                                    )
-
-                                    EditorialInlineText(
-                                        law.explanation,
-                                        font: EditorialFonts.captionProse,
-                                        color: palette.secondaryInk,
-                                        codePointSize: 13.5,
-                                        lineSpacing: 5
-                                    )
                                 }
-                                .padding(16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                                        .fill(palette.folio)
-                                )
+                                .padding(.vertical, 16)
+
+                                if index < laws.count - 1 {
+                                    HairlineDivider()
+                                }
                             }
                         }
                     }
                 }
 
-                // Subtle Cross-Navigation Footer
-                HairlineDivider()
+                // Quiet Cross-Navigation Footer
+                HairlineDivider(structural: true)
 
-                HStack {
-                    Text("想查看同名的全部模块导出与变体？")
+                HStack(spacing: 12) {
+                    Text("在 13,000+ 全量索引中查看同名符号与模块导出")
                         .font(EditorialFonts.footnote)
                         .foregroundStyle(palette.mutedInk)
 
@@ -861,20 +844,20 @@ private struct CuratedSignatureDocView: View {
                     Button {
                         onExploreFullIndex()
                     } label: {
-                        Label("在全量索引中检索 \(signature.name)", systemImage: "magnifyingglass")
+                        Label("检索 \(signature.name)", systemImage: "magnifyingglass")
                     }
                     .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
                 }
             }
-            .padding(.horizontal, horizontalSizeClass == .regular ? 44 : 20)
-            .padding(.vertical, 32)
-            .frame(maxWidth: 820, alignment: .leading)
+            .padding(.horizontal, isRegularWidth ? 44 : 20)
+            .padding(.vertical, 34)
+            .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 }
 
-// MARK: - Apple Developer Docs View: Full Index Signature
+// MARK: - Studio Reference View: Full Index Signature
 
 private struct IndexSignatureDocView: View {
     let item: HackageIndexSignature
@@ -882,6 +865,10 @@ private struct IndexSignatureDocView: View {
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var isRegularWidth: Bool {
+        horizontalSizeClass == .regular
+    }
 
     private var fullSignature: String {
         item.typeSignature.isEmpty
@@ -895,50 +882,52 @@ private struct IndexSignatureDocView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("HACKAGE FULL INDEX · \(item.kind.uppercased())")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.accent)
-                        .tracking(0.6)
+            VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Capsule()
+                                .fill(palette.accent)
+                                .frame(width: 14, height: 3)
+                                .accessibilityHidden(true)
 
-                    Text(item.symbolName)
-                        .font(.system(size: horizontalSizeClass == .regular ? 34 : 26, weight: .bold, design: .monospaced))
-                        .foregroundStyle(palette.ink)
-                        .textSelection(.enabled)
+                            Text("\(item.packageName)  ·  \(item.moduleName)  ·  \(HackageLabels.indexKindChinese(item.kind))")
+                                .font(EditorialFonts.footnote)
+                                .fontWeight(.medium)
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineLimit(1)
+                        }
 
-                    Text("\(item.packageName)  ·  \(item.moduleName)  ·  \(item.kind)")
-                        .font(EditorialFonts.captionProse)
-                        .foregroundStyle(palette.secondaryInk)
+                        Text(item.symbolName)
+                            .font(.system(size: isRegularWidth ? 38 : 28, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.ink)
+                            .textSelection(.enabled)
+                    }
 
                     HeroDeclarationPlate(
                         declaration: fullSignature,
                         importLine: importStatement
                     )
-                    .padding(.top, 4)
                 }
 
                 if let doc = item.docSummary, !doc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        EditorialSectionHeader(
-                            eyebrow: "HADDOCK SUMMARY",
-                            title: "文档摘要"
-                        )
+                        EditorialSectionHeader(title: "文档摘要")
 
                         EditorialInlineText(
                             doc,
                             font: EditorialFonts.leadProse,
                             color: palette.ink.opacity(0.92),
                             codePointSize: 15.5,
-                            lineSpacing: 7
+                            lineSpacing: 7.5
                         )
                         .textSelection(.enabled)
                     }
                 }
 
-                HairlineDivider()
+                HairlineDivider(structural: true)
 
-                HStack {
+                HStack(spacing: 12) {
                     Text("所属包：\(item.packageName)")
                         .font(EditorialFonts.footnote)
                         .foregroundStyle(palette.mutedInk)
@@ -953,15 +942,15 @@ private struct IndexSignatureDocView: View {
                     .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
                 }
             }
-            .padding(.horizontal, horizontalSizeClass == .regular ? 44 : 20)
-            .padding(.vertical, 32)
-            .frame(maxWidth: 820, alignment: .leading)
+            .padding(.horizontal, isRegularWidth ? 44 : 20)
+            .padding(.vertical, 34)
+            .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 }
 
-// MARK: - Apple Developer Docs View: Ecosystem Package
+// MARK: - Studio Reference View: Ecosystem Package
 
 private struct IndexPackageDocView: View {
     let package: HackageIndexPackage
@@ -969,6 +958,10 @@ private struct IndexPackageDocView: View {
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var isRegularWidth: Bool {
+        horizontalSizeClass == .regular
+    }
 
     private var cabalDependency: String {
         "\(package.name) >= \(package.version)"
@@ -985,23 +978,29 @@ private struct IndexPackageDocView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("HACKAGE ECOSYSTEM · PACKAGE")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.accent)
-                        .tracking(0.6)
+            VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 8) {
+                        Capsule()
+                            .fill(palette.accent)
+                            .frame(width: 14, height: 3)
+                            .accessibilityHidden(true)
 
-                    Text(package.name)
-                        .font(.system(size: horizontalSizeClass == .regular ? 36 : 28, weight: .bold, design: .monospaced))
-                        .foregroundStyle(palette.ink)
-                        .textSelection(.enabled)
+                        Text(metadataLine)
+                            .font(EditorialFonts.footnote)
+                            .fontWeight(.medium)
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineLimit(1)
+                    }
 
-                    Text(metadataLine)
-                        .font(EditorialFonts.captionProse)
-                        .foregroundStyle(palette.secondaryInk)
+                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+                        Text(package.name)
+                            .font(.system(size: isRegularWidth ? 40 : 30, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.ink)
+                            .textSelection(.enabled)
 
-                    HStack(spacing: 10) {
+                        Spacer(minLength: 12)
+
                         Button {
                             onBrowsePackageSignatures(package.name)
                         } label: {
@@ -1009,25 +1008,21 @@ private struct IndexPackageDocView: View {
                         }
                         .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
                     }
-                    .padding(.top, 4)
 
                     HairlineDivider(structural: true)
-                        .padding(.top, 6)
+                        .padding(.top, 4)
                 }
 
                 if !package.synopsis.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        EditorialSectionHeader(
-                            eyebrow: "SYNOPSIS",
-                            title: "包简介"
-                        )
+                        EditorialSectionHeader(title: "包简介")
 
                         EditorialInlineText(
                             package.synopsis,
                             font: EditorialFonts.leadProse,
                             color: palette.ink.opacity(0.92),
                             codePointSize: 16,
-                            lineSpacing: 7
+                            lineSpacing: 7.5
                         )
                         .textSelection(.enabled)
                     }
@@ -1040,104 +1035,75 @@ private struct IndexPackageDocView: View {
                 )
 
                 VStack(alignment: .leading, spacing: 12) {
-                    EditorialSectionHeader(
-                        eyebrow: "PACKAGE METADATA",
-                        title: "包元信息"
-                    )
+                    EditorialSectionHeader(title: "包规格")
 
-                    LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: 14),
-                            GridItem(.flexible(), spacing: 14)
-                        ],
-                        spacing: 14
-                    ) {
-                        metadataTile(label: "最新版本", value: "v\(package.version)")
-                        metadataTile(label: "历史发布", value: "\(package.versionCount) 个版本")
-                        metadataTile(label: "生态分类", value: package.category)
-                        metadataTile(label: "开源协议", value: package.license.isEmpty ? "BSD / MIT" : package.license)
+                    VStack(spacing: 0) {
+                        specRow(label: "最新版本", value: "v\(package.version)")
+                        HairlineDivider()
+                        specRow(label: "历史发布", value: "\(package.versionCount) 个版本")
+                        HairlineDivider()
+                        specRow(label: "生态分类", value: package.category)
+                        HairlineDivider()
+                        specRow(label: "开源协议", value: package.license.isEmpty ? "BSD / MIT" : package.license)
                     }
                 }
             }
-            .padding(.horizontal, horizontalSizeClass == .regular ? 44 : 20)
-            .padding(.vertical, 32)
-            .frame(maxWidth: 820, alignment: .leading)
+            .padding(.horizontal, isRegularWidth ? 44 : 20)
+            .padding(.vertical, 34)
+            .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
-    private func metadataTile(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func specRow(label: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
             Text(label)
-                .font(EditorialFonts.monoBadge)
+                .font(EditorialFonts.footnote)
                 .foregroundStyle(palette.mutedInk)
+                .frame(width: 88, alignment: .leading)
+
             Text(value)
-                .font(EditorialFonts.captionProse)
+                .font(EditorialFonts.codeInline)
                 .fontWeight(.medium)
                 .foregroundStyle(palette.ink)
-                .lineLimit(1)
+                .textSelection(.enabled)
+
+            Spacer(minLength: 8)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
+        .padding(.vertical, 12)
     }
 }
 
-// MARK: - Apple Developer Docs Hero Declaration Plate
+// MARK: - Sculpted Architectural Type Signature Hero Plate (Zero Copy-Button Clutter)
 
 private struct HeroDeclarationPlate: View {
     let declaration: String
     let importLine: String
 
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    @State private var didCopyDeclaration: Bool = false
 
     var body: some View {
         let highlighted = HaskellSyntaxHighlighter.highlight(declaration, onDarkWell: palette.isDark)
 
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(highlighted)
-                        .font(.system(size: 16.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(palette.codeInk)
-                        .lineSpacing(5)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.vertical, 16)
-                        .padding(.leading, 18)
-                }
-
-                Button {
-                    copyDeclaration()
-                } label: {
-                    Image(systemName: didCopyDeclaration ? "checkmark" : "doc.on.doc")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(didCopyDeclaration ? palette.verified : palette.codeMuted)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            Circle()
-                                .fill(didCopyDeclaration ? palette.verifiedTint : palette.canvas.opacity(palette.isDark ? 0.35 : 0.65))
-                        )
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .padding(.top, 10)
-                .padding(.trailing, 12)
-                .accessibilityLabel("复制类型签名")
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(highlighted)
+                    .font(.system(size: 17.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.codeInk)
+                    .lineSpacing(6)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 20)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HairlineDivider()
 
-            HStack(spacing: 8) {
-                Text("IMPORT")
+            HStack(spacing: 10) {
+                Text("导入")
                     .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.codeAccent)
+                    .foregroundStyle(palette.accent)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(importLine)
@@ -1147,35 +1113,27 @@ private struct HeroDeclarationPlate: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background(palette.codeHeader.opacity(0.6))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 11)
+            .background(palette.codeHeader.opacity(0.55))
         }
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.codeWell)
-        )
+        .padding(.leading, 3.5)
+        .background(palette.codeWell)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(palette.accent)
+                .frame(width: 3.5)
+                .accessibilityHidden(true)
+        }
+        .overlay {
+            SpectralSheenOverlay(angle: 0.28, intensity: 0.22)
+        }
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
         .draggable(declaration)
-    }
-
-    private func copyDeclaration() {
-        UIPasteboard.general.string = declaration
-        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-            didCopyDeclaration = true
-        }
-        Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await MainActor.run {
-                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-                    didCopyDeclaration = false
-                }
-            }
-        }
     }
 }
 
@@ -1193,6 +1151,15 @@ private enum HackageLabels {
         case "concurrency": return "并发与 STM"
         case "parsing": return "解析与序列化"
         case "optics": return "Optics / Lens"
+        default: return raw
+        }
+    }
+
+    static func indexKindChinese(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "function": return "函数"
+        case "typeclass": return "类型类"
+        case "data": return "数据类型"
         default: return raw
         }
     }

@@ -44,6 +44,9 @@ struct HaskellLearningApp: App {
     ///   -hideSidebar
     ///   -landscape
     ///   -chapter <1..18>
+    ///   -flipCard
+    ///   -selectFlashcard <0-based index>
+    ///   -showAppearancePopover
     @MainActor
     private static func applyDebugLaunchArguments(to store: AppStateStore) {
         let args = ProcessInfo.processInfo.arguments
@@ -69,6 +72,19 @@ struct HaskellLearningApp: App {
         if let chapterIndex = args.firstIndex(of: "-chapter"), chapterIndex + 1 < args.count,
            let chapterId = Int(args[chapterIndex + 1]), chapterId >= 1 {
             store.activeChapterId = chapterId
+        }
+
+        if args.contains("-flipCard") {
+            store.debugAutoFlipCard = true
+        }
+
+        if let cardIndexArg = args.firstIndex(of: "-selectFlashcard"), cardIndexArg + 1 < args.count,
+           let cardIndex = Int(args[cardIndexArg + 1]), cardIndex >= 0 {
+            store.debugFlashcardIndex = cardIndex
+        }
+
+        if args.contains("-showAppearancePopover") {
+            store.debugShowAppearancePopover = true
         }
     }
     #endif
@@ -183,7 +199,7 @@ private struct HaskellLearningCommands: Commands {
             Divider()
 
             Menu("外观主题") {
-                ForEach(ReaderAppearance.allCases) { appearance in
+                ForEach(ReaderAppearance.studioSwatches) { appearance in
                     Button {
                         store.readerAppearance = appearance
                     } label: {

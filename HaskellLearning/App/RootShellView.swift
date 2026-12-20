@@ -157,32 +157,13 @@ struct RootShellView: View {
             }
         }
 
-        // Non-reader modes get a compact Appearance Menu in the trailing bar;
-        // ChapterReaderView owns its own richer `aA` appearance & reading toolbar.
+        // Unified minimal Appearance Popover across all non-reader modes;
+        // ChapterReaderView places the exact same `StudioAppearanceButton()` inline with its reading tools.
         if store.activeMode != .reader {
             ToolbarItem(placement: .topBarTrailing) {
-                appearanceMenuButton
+                StudioAppearanceButton()
             }
         }
-    }
-
-    private var appearanceMenuButton: some View {
-        Menu {
-            ForEach(ReaderAppearance.allCases) { appearance in
-                Button {
-                    store.readerAppearance = appearance
-                } label: {
-                    if store.readerAppearance == appearance {
-                        Label(appearance.displayName, systemImage: "checkmark")
-                    } else {
-                        Label(appearance.displayName, systemImage: appearance.iconName)
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: store.readerAppearance.iconName)
-        }
-        .accessibilityLabel("外观主题：\(store.readerAppearance.displayName)")
     }
 
     // MARK: - Compact Width Layout (Slide Over & 1/3 Split View)
@@ -218,7 +199,7 @@ struct RootShellView: View {
                             compactDirectoryButton(for: .reduction, label: "归约场景目录")
                         }
                         ToolbarItem(placement: .topBarTrailing) {
-                            appearanceMenuButton
+                            StudioAppearanceButton()
                         }
                     }
             }
@@ -237,7 +218,7 @@ struct RootShellView: View {
                             compactDirectoryButton(for: .typeclass, label: "类型类与 Typed Holes 目录")
                         }
                         ToolbarItem(placement: .topBarTrailing) {
-                            appearanceMenuButton
+                            StudioAppearanceButton()
                         }
                     }
             }
@@ -252,7 +233,7 @@ struct RootShellView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            appearanceMenuButton
+                            StudioAppearanceButton()
                         }
                     }
                     .navigationDestination(for: AppMode.self) { mode in
@@ -572,13 +553,13 @@ private struct StudioModeSwitcherCapsule: View {
                         .font(.subheadline.weight(isSelected ? .semibold : .regular))
                 }
             }
-            .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-            .padding(.horizontal, style == .iconsOnly ? 10 : 12)
-            .padding(.vertical, 6)
+            .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+            .padding(.horizontal, style == .iconsOnly ? 10 : 13)
+            .padding(.vertical, 6.5)
             .background {
                 if isSelected {
                     Capsule()
-                        .fill(palette.accentTint)
+                        .fill(palette.accent)
                         .matchedGeometryEffect(id: "studioModeSelection", in: activeIndicatorNamespace)
                 }
             }
@@ -620,6 +601,6 @@ struct EditorialLoadingSplashView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.canvas.ignoresSafeArea())
+        .background(StudioCanvasBackdrop())
     }
 }

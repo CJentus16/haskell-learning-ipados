@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // MARK: - Unified Native Sidebar (`ReductionSidebarView`)
 
@@ -220,19 +219,16 @@ public struct ReductionSidebarView: View {
 // MARK: - Spacious Native Detail Workspace (`ReductionDetailView`)
 
 /// Full-width iPadOS Equational Reduction Studio workspace.
-/// Laser-focused on interactive Call-by-Need equational derivation with a calm 3-tier hierarchy
-/// and native detail toolbar actions (Copy full Markdown proof & Reset).
+/// Laser-focused on interactive Call-by-Need equational derivation with Metal spotlight craft,
+/// crisp Reset toolbar action, and unified Studio appearance (provided by `RootShellView`).
 public struct ReductionDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @State private var activeVariantIndex: Int = 0
     @State private var resetNonce: Int = 0
     @State private var canReset: Bool = false
-    @State private var didCopyProof: Bool = false
-    @State private var copyFeedbackTask: Task<Void, Never>? = nil
 
     public init() {}
 
@@ -245,64 +241,55 @@ public struct ReductionDetailView: View {
     }
 
     public var body: some View {
-        ScrollView {
-            if let scenario = activeScenario {
-                let category = ReductionScenarioClassifier.category(for: scenario.id)
-                let suggestedTypeclassId = ReductionScenarioClassifier.suggestedTypeclass(for: scenario.id)
-                let relatedChapter = repository.chapter(id: scenario.relatedChapterId)
-                let relatedTypeclass = suggestedTypeclassId.flatMap { repository.typeclassNode(id: $0) }
-                let chapterLinkTitle: String = {
-                    if let ch = relatedChapter {
-                        return "第 \(ch.formattedNumber) 章 · \(ch.title)"
-                    }
-                    return scenario.relatedChapterLabel
-                }()
+        ZStack {
+            // Static Metal paper / obsidian micro-grain backdrop (applied once behind ScrollView)
+            StudioCanvasBackdrop()
 
-                ReductionStepperView(
-                    scenario: scenario,
-                    categoryTitle: category.title,
-                    resetNonce: resetNonce,
-                    relatedChapterTitle: chapterLinkTitle,
-                    relatedTypeclassId: relatedTypeclass?.id,
-                    relatedTypeclassKind: relatedTypeclass?.kindShort,
-                    onActiveVariantChange: { idx in
-                        activeVariantIndex = idx
-                    },
-                    onCanResetChange: { resettable in
-                        if canReset != resettable {
-                            canReset = resettable
+            ScrollView {
+                if let scenario = activeScenario {
+                    let category = ReductionScenarioClassifier.category(for: scenario.id)
+                    let suggestedTypeclassId = ReductionScenarioClassifier.suggestedTypeclass(for: scenario.id)
+                    let relatedChapter = repository.chapter(id: scenario.relatedChapterId)
+                    let relatedTypeclass = suggestedTypeclassId.flatMap { repository.typeclassNode(id: $0) }
+                    let chapterLinkTitle: String = {
+                        if let ch = relatedChapter {
+                            return "第 \(ch.formattedNumber) 章 · \(ch.title)"
                         }
-                    },
-                    onJumpToChapter: { chapterId in
-                        store.jumpToChapter(chapterId)
-                    },
-                    onJumpToTypeclass: { typeclassId in
-                        store.jumpToTypeclass(typeclassId)
-                    }
-                )
-                .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
-                .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
-                .padding(.top, 20)
-                .padding(.bottom, 36)
-                .frame(maxWidth: .infinity, alignment: .center)
-            } else {
-                emptyDetailPlaceholder
+                        return scenario.relatedChapterLabel
+                    }()
+
+                    ReductionStepperView(
+                        scenario: scenario,
+                        categoryTitle: category.title,
+                        resetNonce: resetNonce,
+                        relatedChapterTitle: chapterLinkTitle,
+                        relatedTypeclassId: relatedTypeclass?.id,
+                        relatedTypeclassKind: relatedTypeclass?.kindShort,
+                        onActiveVariantChange: nil,
+                        onCanResetChange: { resettable in
+                            if canReset != resettable {
+                                canReset = resettable
+                            }
+                        },
+                        onJumpToChapter: { chapterId in
+                            store.jumpToChapter(chapterId)
+                        },
+                        onJumpToTypeclass: { typeclassId in
+                            store.jumpToTypeclass(typeclassId)
+                        }
+                    )
+                    .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
+                    .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
+                    .padding(.top, 20)
+                    .padding(.bottom, 36)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                } else {
+                    emptyDetailPlaceholder
+                }
             }
         }
-        .background(palette.canvas.ignoresSafeArea())
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    copyFullProof()
-                } label: {
-                    Label(
-                        didCopyProof ? "已复制推导" : "复制推导",
-                        systemImage: didCopyProof ? "checkmark" : "doc.on.doc"
-                    )
-                }
-                .disabled(activeScenario == nil)
-                .accessibilityLabel(didCopyProof ? "已复制完整等式推导" : "复制完整 Markdown 等式推导")
-
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     resetNonce &+= 1
                 } label: {
@@ -313,12 +300,7 @@ public struct ReductionDetailView: View {
             }
         }
         .onChange(of: store.selectedReductionId) { _, _ in
-            activeVariantIndex = 0
             canReset = false
-        }
-        .onDisappear {
-            copyFeedbackTask?.cancel()
-            copyFeedbackTask = nil
         }
     }
 
@@ -339,25 +321,6 @@ public struct ReductionDetailView: View {
         .padding(.top, 100)
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
-    }
-
-    private func copyFullProof() {
-        guard let scenario = activeScenario else { return }
-        let markdown = ReductionStepperView.formatFullProofMarkdown(
-            scenario: scenario,
-            variantIndex: activeVariantIndex
-        )
-        guard !markdown.isEmpty else { return }
-        UIPasteboard.general.string = markdown
-        didCopyProof = true
-        copyFeedbackTask?.cancel()
-        copyFeedbackTask = Task {
-            try? await Task.sleep(nanoseconds: 1_600_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                didCopyProof = false
-            }
-        }
     }
 }
 

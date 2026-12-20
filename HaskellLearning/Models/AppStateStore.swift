@@ -127,8 +127,6 @@ public final class AppStateStore {
     private enum StorageKey {
         static let readerAppearance = "haskell.readerAppearance"
         static let readerFontScale = "haskell.readerFontScale"
-        static let readerUseSerif = "haskell.readerUseSerif"
-        static let readerComfortableWidth = "haskell.readerComfortableWidth"
         static let legacyReaderTheme = "haskell.readerTheme"
         static let completedChapters = "haskell.completedChapterIds"
         static let chapterNotes = "haskell.chapterNotes"
@@ -145,6 +143,11 @@ public final class AppStateStore {
     // MARK: Root Navigation & Workspace State
     public var activeMode: AppMode = .reader
     public var initialHideSidebar: Bool = false
+
+    // MARK: QA / Simulator Launch Flags (Populated only under #if DEBUG)
+    public var debugAutoFlipCard: Bool = false
+    public var debugFlashcardIndex: Int? = nil
+    public var debugShowAppearancePopover: Bool = false
 
     // MARK: Reader State
     public var activeChapterId: Int = 1 {
@@ -202,25 +205,9 @@ public final class AppStateStore {
         }
     }
 
-    public var readerUseSerif: Bool = true {
-        didSet {
-            if oldValue != readerUseSerif {
-                defaults.set(readerUseSerif, forKey: StorageKey.readerUseSerif)
-            }
-        }
-    }
-
-    /// `true` = 专注栏宽 (680pt), `false` = 舒展栏宽 (780pt).
-    public var readerComfortableWidth: Bool = true {
-        didSet {
-            if oldValue != readerComfortableWidth {
-                defaults.set(readerComfortableWidth, forKey: StorageKey.readerComfortableWidth)
-            }
-        }
-    }
-
+    /// Curated default reading column width (views can also use `EditorialMetrics.adaptiveReadingWidth(for:)`).
     public var readerColumnMaxWidth: CGFloat {
-        readerComfortableWidth ? EditorialMetrics.proseFocusedWidth : EditorialMetrics.proseSpaciousWidth
+        EditorialMetrics.proseMaxWidth
     }
 
     // MARK: Persisted Study Progress
@@ -278,17 +265,8 @@ public final class AppStateStore {
             self.readerAppearance = (legacy == "ink") ? .dark : .light
         }
 
-        if let rawScale = defaults.string(forKey: StorageKey.readerFontScale),
-           let savedScale = ReaderFontScale(rawValue: rawScale) {
-            self.readerFontScale = savedScale
-        }
-
-        if defaults.object(forKey: StorageKey.readerUseSerif) != nil {
-            self.readerUseSerif = defaults.bool(forKey: StorageKey.readerUseSerif)
-        }
-
-        if defaults.object(forKey: StorageKey.readerComfortableWidth) != nil {
-            self.readerComfortableWidth = defaults.bool(forKey: StorageKey.readerComfortableWidth)
+        if let rawScale = defaults.string(forKey: StorageKey.readerFontScale) {
+            self.readerFontScale = ReaderFontScale.fromStored(rawScale)
         }
 
         let savedChapter = defaults.integer(forKey: StorageKey.activeChapterId)

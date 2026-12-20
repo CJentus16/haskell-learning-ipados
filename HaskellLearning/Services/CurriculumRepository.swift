@@ -16,7 +16,7 @@ public struct ChapterStageGroup: Identifiable, Hashable, Sendable {
 @MainActor
 @Observable
 public final class CurriculumRepository {
-    // Core eagerly loaded datasets
+    // Core eagerly loaded datasets (8 bundled JSON files)
     public private(set) var chapters: [Chapter] = []
     public private(set) var chapterKnowledge: [ChapterKnowledge] = []
     public private(set) var reductionScenarios: [ReductionScenario] = []
@@ -24,14 +24,11 @@ public final class CurriculumRepository {
     public private(set) var hackageSignatures: [HackageSignature] = []
     public private(set) var fpPatterns: [FPPatternItem] = []
     public private(set) var flashcards: [FlashcardItem] = []
-    public private(set) var animationsManifest: [AnimationManifestItem] = []
 
     // Pre-derived collections (computed once off the main thread)
     public private(set) var chapterStageGroups: [ChapterStageGroup] = []
     public private(set) var hackageCuratedCategories: [String] = []
     public private(set) var fpPatternCategories: [String] = []
-    public private(set) var lottieAnimations: [AnimationManifestItem] = []
-    public private(set) var videoAnimations: [AnimationManifestItem] = []
 
     // Lazily loaded large index (~2.8 MB)
     public private(set) var hackageIndex: HackageIndexDataset = .empty
@@ -53,8 +50,6 @@ public final class CurriculumRepository {
     @ObservationIgnored private var typeclassDescendantsById: [String: Set<String>] = [:]
     @ObservationIgnored private var hackageSignaturesById: [String: HackageSignature] = [:]
     @ObservationIgnored private var fpPatternsById: [String: FPPatternItem] = [:]
-    @ObservationIgnored private var animationsById: [String: AnimationManifestItem] = [:]
-    @ObservationIgnored private var animationsByChapterId: [Int: [AnimationManifestItem]] = [:]
     @ObservationIgnored private var flashcardsByChapterId: [Int: [FlashcardItem]] = [:]
 
     // Background-built lowercased search indexes for large Hackage catalog
@@ -134,13 +129,6 @@ public final class CurriculumRepository {
                 warnings: &warnings
             ) ?? []
 
-            let animationsManifest: [AnimationManifestItem] = Self.decodeResource(
-                "animations_manifest",
-                as: [AnimationManifestItem].self,
-                in: targetBundle,
-                warnings: &warnings
-            ) ?? []
-
             // Precompute all lookup maps and grouped structures off the main thread.
             let chaptersById = Dictionary(uniqueKeysWithValues: chapters.map { ($0.id, $0) })
             let knowledgeByChapterId = Dictionary(uniqueKeysWithValues: knowledge.map { ($0.chapterId, $0) })
@@ -149,7 +137,6 @@ public final class CurriculumRepository {
             let typeclassClustersById = Dictionary(uniqueKeysWithValues: typeclassGraph.clusters.map { ($0.id, $0) })
             let hackageSignaturesById = Dictionary(uniqueKeysWithValues: hackageSignatures.map { ($0.id, $0) })
             let fpPatternsById = Dictionary(uniqueKeysWithValues: fpPatterns.map { ($0.id, $0) })
-            let animationsById = Dictionary(uniqueKeysWithValues: animationsManifest.map { ($0.id, $0) })
 
             var stageOrder: [String] = []
             var stageLabels: [String: String] = [:]
@@ -207,13 +194,7 @@ public final class CurriculumRepository {
                 fpPatternCategories.append(item.category)
             }
 
-            // Group animations & flashcards by chapter
-            var animationsByChapterId: [Int: [AnimationManifestItem]] = [:]
-            for anim in animationsManifest {
-                if let chId = anim.relatedChapterId {
-                    animationsByChapterId[chId, default: []].append(anim)
-                }
-            }
+            // Group flashcards by chapter
             var flashcardsByChapterId: [Int: [FlashcardItem]] = [:]
             for card in flashcards {
                 flashcardsByChapterId[card.chapterId, default: []].append(card)
@@ -227,12 +208,9 @@ public final class CurriculumRepository {
                 hackageSignatures: hackageSignatures,
                 fpPatterns: fpPatterns,
                 flashcards: flashcards,
-                animationsManifest: animationsManifest,
                 chapterStageGroups: chapterStageGroups,
                 hackageCuratedCategories: hackageCuratedCategories,
                 fpPatternCategories: fpPatternCategories,
-                lottieAnimations: animationsManifest.filter { $0.isLottie },
-                videoAnimations: animationsManifest.filter { $0.isVideo },
                 chaptersById: chaptersById,
                 knowledgeByChapterId: knowledgeByChapterId,
                 reductionsById: reductionsById,
@@ -242,8 +220,6 @@ public final class CurriculumRepository {
                 typeclassDescendantsById: descendantsById,
                 hackageSignaturesById: hackageSignaturesById,
                 fpPatternsById: fpPatternsById,
-                animationsById: animationsById,
-                animationsByChapterId: animationsByChapterId,
                 flashcardsByChapterId: flashcardsByChapterId,
                 warnings: warnings
             )
@@ -256,13 +232,10 @@ public final class CurriculumRepository {
         self.hackageSignatures = loaded.hackageSignatures
         self.fpPatterns = loaded.fpPatterns
         self.flashcards = loaded.flashcards
-        self.animationsManifest = loaded.animationsManifest
 
         self.chapterStageGroups = loaded.chapterStageGroups
         self.hackageCuratedCategories = loaded.hackageCuratedCategories
         self.fpPatternCategories = loaded.fpPatternCategories
-        self.lottieAnimations = loaded.lottieAnimations
-        self.videoAnimations = loaded.videoAnimations
 
         self.chaptersById = loaded.chaptersById
         self.knowledgeByChapterId = loaded.knowledgeByChapterId
@@ -273,8 +246,6 @@ public final class CurriculumRepository {
         self.typeclassDescendantsById = loaded.typeclassDescendantsById
         self.hackageSignaturesById = loaded.hackageSignaturesById
         self.fpPatternsById = loaded.fpPatternsById
-        self.animationsById = loaded.animationsById
-        self.animationsByChapterId = loaded.animationsByChapterId
         self.flashcardsByChapterId = loaded.flashcardsByChapterId
 
         self.loadWarnings = loaded.warnings
@@ -297,7 +268,6 @@ public final class CurriculumRepository {
                 warnings: &localWarnings
             ) ?? .empty
 
-            // Pre-build lowercased search keys off the main thread for instant filtering.
             let indexedSigs = decoded.signatures.map { sig in
                 IndexedHackageSignature(
                     item: sig,
@@ -332,8 +302,6 @@ public final class CurriculumRepository {
 
     // MARK: - Fast Off-Main-Thread Hackage Search
 
-    /// Filters Hackage index signatures on a background thread using pre-lowercased keys.
-    /// Returns `(matches: [HackageIndexSignature], totalCount: Int)` capped to `limit`.
     public func searchHackageSignatures(
         query: String,
         package: String = "ALL",
@@ -363,8 +331,6 @@ public final class CurriculumRepository {
         }.value
     }
 
-    /// Filters Hackage packages on a background thread using pre-lowercased keys.
-    /// Returns `(matches: [HackageIndexPackage], totalCount: Int)` capped to `limit`.
     public func searchHackagePackages(
         query: String,
         category: String = "ALL",
@@ -434,26 +400,8 @@ public final class CurriculumRepository {
         fpPatternsById[id]
     }
 
-    public func animation(id: String) -> AnimationManifestItem? {
-        animationsById[id]
-    }
-
-    public func animations(forChapter chapterId: Int) -> [AnimationManifestItem] {
-        animationsByChapterId[chapterId] ?? []
-    }
-
     public func flashcards(forChapter chapterId: Int) -> [FlashcardItem] {
         flashcardsByChapterId[chapterId] ?? []
-    }
-
-    public func mediaURL(for resourceName: String, withExtension ext: String = "mp4") -> URL? {
-        let stripped = resourceName.hasSuffix(".\(ext)")
-            ? String(resourceName.dropLast(ext.count + 1))
-            : resourceName
-
-        return bundle.url(forResource: stripped, withExtension: ext, subdirectory: "Media")
-            ?? bundle.url(forResource: stripped, withExtension: ext, subdirectory: "Resources/Media")
-            ?? bundle.url(forResource: stripped, withExtension: ext)
     }
 
     // MARK: - Private JSON Loading
@@ -514,12 +462,9 @@ private struct CoreLoadPayload: Sendable {
     let hackageSignatures: [HackageSignature]
     let fpPatterns: [FPPatternItem]
     let flashcards: [FlashcardItem]
-    let animationsManifest: [AnimationManifestItem]
     let chapterStageGroups: [ChapterStageGroup]
     let hackageCuratedCategories: [String]
     let fpPatternCategories: [String]
-    let lottieAnimations: [AnimationManifestItem]
-    let videoAnimations: [AnimationManifestItem]
     let chaptersById: [Int: Chapter]
     let knowledgeByChapterId: [Int: ChapterKnowledge]
     let reductionsById: [String: ReductionScenario]
@@ -529,8 +474,6 @@ private struct CoreLoadPayload: Sendable {
     let typeclassDescendantsById: [String: Set<String>]
     let hackageSignaturesById: [String: HackageSignature]
     let fpPatternsById: [String: FPPatternItem]
-    let animationsById: [String: AnimationManifestItem]
-    let animationsByChapterId: [Int: [AnimationManifestItem]]
     let flashcardsByChapterId: [Int: [FlashcardItem]]
     let warnings: [String]
 }

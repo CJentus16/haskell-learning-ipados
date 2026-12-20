@@ -1,11 +1,22 @@
 import SwiftUI
+#if DEBUG
+import UIKit
+#endif
 
 // MARK: - Application Entry Point
 
 @main
 struct HaskellLearningApp: App {
-    @State private var store = AppStateStore()
+    @State private var store: AppStateStore
     @State private var repository = CurriculumRepository()
+
+    init() {
+        let initialStore = AppStateStore()
+        #if DEBUG
+        Self.applyDebugLaunchArguments(to: initialStore)
+        #endif
+        _store = State(initialValue: initialStore)
+    }
 
     var body: some Scene {
         // Primary iPadOS Workspace Scene
@@ -25,18 +36,56 @@ struct HaskellLearningApp: App {
             }
         }
     }
+
+    #if DEBUG
+    /// Supports deterministic QA & screenshot capture on iPad Simulator:
+    ///   -launchMode <reader|reduction|typeclass|hackage|patterns|flashcards>
+    ///   -appearance <system|light|paper|dark>
+    ///   -hideSidebar
+    ///   -landscape
+    ///   -chapter <1..18>
+    @MainActor
+    private static func applyDebugLaunchArguments(to store: AppStateStore) {
+        let args = ProcessInfo.processInfo.arguments
+
+        if let modeIndex = args.firstIndex(of: "-launchMode"), modeIndex + 1 < args.count {
+            let rawMode = args[modeIndex + 1].lowercased()
+            if let mode = AppMode(rawValue: rawMode) {
+                store.activeMode = mode
+            }
+        }
+
+        if let appearanceIndex = args.firstIndex(of: "-appearance"), appearanceIndex + 1 < args.count {
+            let rawAppearance = args[appearanceIndex + 1].lowercased()
+            if let appearance = ReaderAppearance(rawValue: rawAppearance) {
+                store.readerAppearance = appearance
+            }
+        }
+
+        if args.contains("-hideSidebar") {
+            store.initialHideSidebar = true
+        }
+
+        if let chapterIndex = args.firstIndex(of: "-chapter"), chapterIndex + 1 < args.count,
+           let chapterId = Int(args[chapterIndex + 1]), chapterId >= 1 {
+            store.activeChapterId = chapterId
+        }
+    }
+    #endif
 }
 
-// MARK: - Live Theme & Environment Wrapper
+// MARK: - Live Adaptive Studio Theme & Environment Wrapper
 
-/// Resolves a precomputed `EditorialPalette` dynamically per scene so `@Environment(\.colorSchemeContrast)`
-/// (iPadOS Increase Contrast) and `store.readerTheme` (Warm Paper / Deep Ink) update live with zero allocations.
 private struct EditorialSceneContainer<Content: View>: View {
     let store: AppStateStore
     let repository: CurriculumRepository
     private let content: Content
 
+    @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    #if DEBUG
+    @State private var didRequestDebugLandscape: Bool = false
+    #endif
 
     init(
         store: AppStateStore,
@@ -49,8 +98,9 @@ private struct EditorialSceneContainer<Content: View>: View {
     }
 
     private var resolvedPalette: EditorialPalette {
-        EditorialPalette.forTheme(
-            store.readerTheme,
+        EditorialPalette.forAppearance(
+            store.readerAppearance,
+            systemScheme: systemColorScheme,
             highContrast: colorSchemeContrast == .increased
         )
     }
@@ -62,12 +112,34 @@ private struct EditorialSceneContainer<Content: View>: View {
             .environment(store)
             .environment(repository)
             .environment(\.editorialPalette, palette)
-            .preferredColorScheme(store.readerTheme == .ink ? .dark : .light)
+            .preferredColorScheme(store.readerAppearance.preferredColorScheme)
             .tint(palette.accent)
             .task {
                 await repository.loadCoreDatasetsIfNeeded()
+                #if DEBUG
+                requestDebugLandscapeIfNeeded()
+                #endif
             }
+            #if DEBUG
+            .onAppear {
+                requestDebugLandscapeIfNeeded()
+            }
+            #endif
     }
+
+    #if DEBUG
+    @MainActor
+    private func requestDebugLandscapeIfNeeded() {
+        guard !didRequestDebugLandscape,
+              ProcessInfo.processInfo.arguments.contains("-landscape") else { return }
+        if let windowScene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first {
+            didRequestDebugLandscape = true
+            windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+        }
+    }
+    #endif
 }
 
 // MARK: - iPadOS Hardware Keyboard Commands (Cmd-Hold Overlay)
@@ -110,8 +182,18 @@ private struct HaskellLearningCommands: Commands {
 
             Divider()
 
-            Button(store.readerTheme == .paper ? "切换至深墨 Ink 主题" : "切换至暖纸 Paper 主题") {
-                store.readerTheme.toggle()
+            Menu("外观主题") {
+                ForEach(ReaderAppearance.allCases) { appearance in
+                    Button {
+                        store.readerAppearance = appearance
+                    } label: {
+                        Label(appearance.displayName, systemImage: appearance.iconName)
+                    }
+                }
+            }
+
+            Button("切换外观主题") {
+                store.readerAppearance.cycle()
             }
             .keyboardShortcut("t", modifiers: .command)
 
@@ -139,7 +221,6 @@ struct StandaloneChapterWindowView: View {
 
     @State private var currentChapterId: Int
     @State private var scrollTargetSectionId: String? = nil
-    @State private var showLocalScratchpad: Bool = false
 
     init(chapterId: Int) {
         _currentChapterId = State(initialValue: max(chapterId, 1))
@@ -192,29 +273,7 @@ struct StandaloneChapterWindowView: View {
                     .hoverEffect(.highlight)
                     .accessibilityLabel("下一章")
                 }
-
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        store.readerTheme.toggle()
-                    } label: {
-                        Image(systemName: store.readerTheme == .paper ? "moon.stars" : "sun.max")
-                    }
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel(store.readerTheme == .paper ? "切换至深墨 Ink 主题" : "切换至暖纸 Paper 主题")
-
-                    Button {
-                        showLocalScratchpad = true
-                    } label: {
-                        Image(systemName: "pencil.tip.crop.circle")
-                    }
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("打开本章 Apple Pencil 演算板")
-                }
             }
-        }
-        .sheet(isPresented: $showLocalScratchpad) {
-            PencilScratchpadView(chapterId: currentChapterId)
-                .presentationDetents([.large])
         }
     }
 }

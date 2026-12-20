@@ -1,76 +1,194 @@
 import SwiftUI
 
-// MARK: - Reader Theme
+// MARK: - Studio Appearance & Resolved Theme
 
-public enum ReaderTheme: String, CaseIterable, Codable, Sendable, Identifiable {
+/// User-selected appearance preference persisted in `AppStateStore`.
+public enum ReaderAppearance: String, CaseIterable, Codable, Sendable, Identifiable {
+    case system
+    case light
     case paper
-    case ink
+    case dark
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
+        case .system: return "跟随系统"
+        case .light: return "柔白"
+        case .paper: return "暖纸"
+        case .dark: return "墨夜"
+        }
+    }
+
+    public var shortName: String { displayName }
+
+    public var iconName: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .paper: return "book.pages"
+        case .dark: return "moon.stars"
+        }
+    }
+
+    /// Returns an explicit `ColorScheme` override, or `nil` when following iPadOS system appearance.
+    public var preferredColorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light, .paper: return .light
+        case .dark: return .dark
+        }
+    }
+
+    /// Resolves this preference against the current iPadOS environment `ColorScheme`.
+    public func resolvedTheme(for systemScheme: ColorScheme) -> ReaderTheme {
+        switch self {
+        case .system:
+            return systemScheme == .dark ? .dark : .light
+        case .light:
+            return .light
+        case .paper:
+            return .paper
+        case .dark:
+            return .dark
+        }
+    }
+
+    public mutating func cycle() {
+        switch self {
+        case .system: self = .light
+        case .light: self = .paper
+        case .paper: self = .dark
+        case .dark: self = .system
+        }
+    }
+}
+
+/// Concrete resolved surface theme used by `EditorialPalette`.
+public enum ReaderTheme: String, CaseIterable, Codable, Sendable, Identifiable {
+    case light
+    case paper
+    case dark
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .light: return "柔白 Studio"
         case .paper: return "暖纸 Paper"
-        case .ink: return "深墨 Ink"
+        case .dark: return "墨夜 Charcoal"
         }
     }
 
     public var shortName: String {
         switch self {
+        case .light: return "柔白"
         case .paper: return "暖纸"
-        case .ink: return "深墨"
+        case .dark: return "墨夜"
         }
     }
 
     public var iconName: String {
         switch self {
-        case .paper: return "sun.max"
-        case .ink: return "moon.stars"
+        case .light: return "sun.max"
+        case .paper: return "book.pages"
+        case .dark: return "moon.stars"
         }
     }
 
     public var preferredColorScheme: ColorScheme {
-        switch self {
-        case .paper: return .light
-        case .ink: return .dark
-        }
+        self == .dark ? .dark : .light
     }
 
     public var isDark: Bool {
-        self == .ink
-    }
-
-    public mutating func toggle() {
-        self = (self == .paper) ? .ink : .paper
+        self == .dark
     }
 }
 
-// MARK: - Editorial Palette
+/// User-selected reading typography scale for the Chapter Reader.
+public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiable {
+    case compact
+    case standard
+    case comfortable
+    case large
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .compact: return "小"
+        case .standard: return "标准"
+        case .comfortable: return "舒适"
+        case .large: return "大"
+        }
+    }
+
+    public var bodyPointSize: CGFloat {
+        switch self {
+        case .compact: return 15.5
+        case .standard: return 17.0
+        case .comfortable: return 18.5
+        case .large: return 20.5
+        }
+    }
+
+    public var codePointSize: CGFloat {
+        switch self {
+        case .compact: return 13.5
+        case .standard: return 14.5
+        case .comfortable: return 15.5
+        case .large: return 17.0
+        }
+    }
+
+    public var lineSpacing: CGFloat {
+        switch self {
+        case .compact: return 6.0
+        case .standard: return 7.5
+        case .comfortable: return 8.5
+        case .large: return 10.0
+        }
+    }
+
+    public var scaleFactor: CGFloat {
+        bodyPointSize / 17.0
+    }
+}
+
+// MARK: - Editorial Studio Palette (Apple Books / Craft / Developer Craft)
 
 public struct EditorialPalette: Sendable, Equatable {
     public let theme: ReaderTheme
     public let isHighContrast: Bool
 
-    // Surfaces
-    public let canvas: Color
-    public let folio: Color
-    public let linen: Color
+    // Tonal surfaces (layered without heavy CSS borders)
+    public let canvas: Color               // Primary reading / workspace canvas
+    public let sidebarBackground: Color    // Native NavigationSplitView sidebar surface
+    public let folio: Color                // Secondary tonal surface (cards, callouts, headers)
+    public let elevatedSurface: Color      // Elevated floating/popout surface
+    public let linen: Color                // Subtle inset tonal well (pills, badges, hover wells)
 
     // Typography inks
     public let ink: Color
     public let secondaryInk: Color
     public let mutedInk: Color
 
-    // Singular primary editorial accent
+    // Singular scholarly Apple Studio accent (Indigo-Cobalt)
     public let accent: Color
     public let accentDeep: Color
     public let accentTint: Color
+    public let accentForeground: Color
 
-    // Code well
+    // Tonal code well (adapts naturally to Light, Paper, and Dark like Apple Developer Docs)
     public let codeWell: Color
+    public let codeHeader: Color
     public let codeInk: Color
     public let codeMuted: Color
     public let codeAccent: Color
+
+    // Inline code span tokens (used by EditorialInlineText)
+    public let inlineCodeInk: Color
+    public let inlineCodeBackground: Color
 
     // Semantic pedagogical signals
     public let warn: Color
@@ -80,83 +198,147 @@ public struct EditorialPalette: Sendable, Equatable {
     public let verified: Color
     public let verifiedTint: Color
 
-    // Hairlines & structural rules
+    // Delicate 0.5pt Apple hairlines & structural rules
     public let hairline: Color
     public let structuralRule: Color
 
     public var isDark: Bool {
-        theme == .ink
+        theme == .dark
     }
 
-    // Precomputed static palettes (avoids repeated hex parsing in SwiftUI body passes)
+    public var isPaper: Bool {
+        theme == .paper
+    }
+
+    // Precomputed static palettes (zero repeated hex parsing inside SwiftUI `body`)
+    public static let light = EditorialPalette.build(.light, highContrast: false)
+    public static let lightHighContrast = EditorialPalette.build(.light, highContrast: true)
     public static let paper = EditorialPalette.build(.paper, highContrast: false)
     public static let paperHighContrast = EditorialPalette.build(.paper, highContrast: true)
-    public static let ink = EditorialPalette.build(.ink, highContrast: false)
-    public static let inkHighContrast = EditorialPalette.build(.ink, highContrast: true)
+    public static let dark = EditorialPalette.build(.dark, highContrast: false)
+    public static let darkHighContrast = EditorialPalette.build(.dark, highContrast: true)
 
     public static func forTheme(_ theme: ReaderTheme, highContrast: Bool = false) -> EditorialPalette {
         switch (theme, highContrast) {
+        case (.light, false): return .light
+        case (.light, true): return .lightHighContrast
         case (.paper, false): return .paper
         case (.paper, true): return .paperHighContrast
-        case (.ink, false): return .ink
-        case (.ink, true): return .inkHighContrast
+        case (.dark, false): return .dark
+        case (.dark, true): return .darkHighContrast
         }
+    }
+
+    public static func forAppearance(
+        _ appearance: ReaderAppearance,
+        systemScheme: ColorScheme,
+        highContrast: Bool = false
+    ) -> EditorialPalette {
+        forTheme(appearance.resolvedTheme(for: systemScheme), highContrast: highContrast)
     }
 
     private static func build(_ theme: ReaderTheme, highContrast: Bool) -> EditorialPalette {
         switch theme {
+        case .light:
+            // Refined Apple Studio Ivory / Pure Light (Apple Books + Craft + Apple Developer)
+            return EditorialPalette(
+                theme: .light,
+                isHighContrast: highContrast,
+                canvas: Color(hex: 0xFFFFFF),
+                sidebarBackground: Color(hex: 0xF5F5F7),
+                folio: Color(hex: 0xF7F8FA),
+                elevatedSurface: Color(hex: 0xFFFFFF),
+                linen: Color(hex: 0xEEF0F4),
+                ink: Color(hex: 0x1D1D1F),
+                secondaryInk: highContrast ? Color(hex: 0x2F3238) : Color(hex: 0x4C515C),
+                mutedInk: highContrast ? Color(hex: 0x4C515C) : Color(hex: 0x7D838F),
+                accent: highContrast ? Color(hex: 0x1C45B8) : Color(hex: 0x2B5CE6),
+                accentDeep: Color(hex: 0x1E46B8),
+                accentTint: Color(hex: 0x2B5CE6, alpha: highContrast ? 0.16 : 0.10),
+                accentForeground: Color(hex: 0xFFFFFF),
+                codeWell: Color(hex: 0xF5F6F9),
+                codeHeader: Color(hex: 0xECEEF3),
+                codeInk: Color(hex: 0x1D1D1F),
+                codeMuted: highContrast ? Color(hex: 0x4C515C) : Color(hex: 0x6E7582),
+                codeAccent: highContrast ? Color(hex: 0x1C45B8) : Color(hex: 0x2B5CE6),
+                inlineCodeInk: highContrast ? Color(hex: 0x183CA3) : Color(hex: 0x244BC0),
+                inlineCodeBackground: Color(hex: 0x2B5CE6, alpha: highContrast ? 0.14 : 0.08),
+                warn: highContrast ? Color(hex: 0x994900) : Color(hex: 0xB85C0B),
+                warnTint: Color(hex: 0xB85C0B, alpha: highContrast ? 0.14 : 0.08),
+                fault: highContrast ? Color(hex: 0xA81D26) : Color(hex: 0xC8323B),
+                faultTint: Color(hex: 0xC8323B, alpha: highContrast ? 0.14 : 0.08),
+                verified: highContrast ? Color(hex: 0x13683B) : Color(hex: 0x1F7E4B),
+                verifiedTint: Color(hex: 0x1F7E4B, alpha: highContrast ? 0.14 : 0.09),
+                hairline: Color(hex: 0x1D1D1F, alpha: highContrast ? 0.24 : 0.085),
+                structuralRule: Color(hex: 0x1D1D1F, alpha: highContrast ? 0.42 : 0.16)
+            )
+
         case .paper:
+            // Warm Apple Books Sepia / Editorial Monograph Paper
             return EditorialPalette(
                 theme: .paper,
                 isHighContrast: highContrast,
-                canvas: Color(hex: 0xF6F3EC),
-                folio: Color(hex: 0xFCFBF8),
-                linen: Color(hex: 0xEDE8DD),
-                ink: Color(hex: 0x1A1B1E),
-                secondaryInk: highContrast ? Color(hex: 0x31353E) : Color(hex: 0x4E535E),
-                mutedInk: highContrast ? Color(hex: 0x4E535E) : Color(hex: 0x767B86),
-                accent: highContrast ? Color(hex: 0x15433B) : Color(hex: 0x1E5A50),
-                accentDeep: Color(hex: 0x15433B),
-                accentTint: Color(hex: 0x1E5A50, alpha: highContrast ? 0.16 : 0.09),
-                codeWell: Color(hex: 0x181B20),
-                codeInk: Color(hex: 0xE8ECF2),
-                codeMuted: highContrast ? Color(hex: 0xB5BCC8) : Color(hex: 0x939BA8),
-                codeAccent: Color(hex: 0x74BFB2),
-                warn: highContrast ? Color(hex: 0x8A3E18) : Color(hex: 0xA85328),
-                warnTint: Color(hex: 0xA85328, alpha: highContrast ? 0.14 : 0.08),
-                fault: highContrast ? Color(hex: 0x8A2222) : Color(hex: 0xA63434),
-                faultTint: Color(hex: 0xA63434, alpha: highContrast ? 0.14 : 0.08),
-                verified: highContrast ? Color(hex: 0x1B5237) : Color(hex: 0x266A4A),
-                verifiedTint: Color(hex: 0x266A4A, alpha: highContrast ? 0.14 : 0.09),
-                hairline: Color(hex: 0x1A1B1E, alpha: highContrast ? 0.28 : 0.10),
-                structuralRule: Color(hex: 0x1A1B1E, alpha: highContrast ? 0.48 : 0.22)
+                canvas: Color(hex: 0xF8F4EB),
+                sidebarBackground: Color(hex: 0xF1ECE1),
+                folio: Color(hex: 0xF3EEE3),
+                elevatedSurface: Color(hex: 0xFCF9F2),
+                linen: Color(hex: 0xE9E2D3),
+                ink: Color(hex: 0x241F18),
+                secondaryInk: highContrast ? Color(hex: 0x3A3329) : Color(hex: 0x574E41),
+                mutedInk: highContrast ? Color(hex: 0x574E41) : Color(hex: 0x867B6B),
+                accent: highContrast ? Color(hex: 0x1E46A8) : Color(hex: 0x2A55BF),
+                accentDeep: Color(hex: 0x1E429E),
+                accentTint: Color(hex: 0x2A55BF, alpha: highContrast ? 0.16 : 0.10),
+                accentForeground: Color(hex: 0xFCF9F2),
+                codeWell: Color(hex: 0xEFE9DC),
+                codeHeader: Color(hex: 0xE7E0D0),
+                codeInk: Color(hex: 0x241F18),
+                codeMuted: highContrast ? Color(hex: 0x4C4438) : Color(hex: 0x746A5B),
+                codeAccent: highContrast ? Color(hex: 0x1E46A8) : Color(hex: 0x2A55BF),
+                inlineCodeInk: highContrast ? Color(hex: 0x1A3E96) : Color(hex: 0x234AA8),
+                inlineCodeBackground: Color(hex: 0x2A55BF, alpha: highContrast ? 0.14 : 0.085),
+                warn: highContrast ? Color(hex: 0x8F430C) : Color(hex: 0xAE5619),
+                warnTint: Color(hex: 0xAE5619, alpha: highContrast ? 0.15 : 0.09),
+                fault: highContrast ? Color(hex: 0x992020) : Color(hex: 0xB83333),
+                faultTint: Color(hex: 0xB83333, alpha: highContrast ? 0.15 : 0.09),
+                verified: highContrast ? Color(hex: 0x175E38) : Color(hex: 0x237348),
+                verifiedTint: Color(hex: 0x237348, alpha: highContrast ? 0.15 : 0.09),
+                hairline: Color(hex: 0x241F18, alpha: highContrast ? 0.25 : 0.095),
+                structuralRule: Color(hex: 0x241F18, alpha: highContrast ? 0.44 : 0.18)
             )
 
-        case .ink:
+        case .dark:
+            // Refined Deep Charcoal / Ink (Apple Studio Dark — neutral charcoal, never green)
             return EditorialPalette(
-                theme: .ink,
+                theme: .dark,
                 isHighContrast: highContrast,
-                canvas: Color(hex: 0x141518),
-                folio: Color(hex: 0x1C1E23),
-                linen: Color(hex: 0x24272E),
-                ink: Color(hex: 0xECEAE4),
-                secondaryInk: highContrast ? Color(hex: 0xC7CCD6) : Color(hex: 0xA9AEB8),
-                mutedInk: highContrast ? Color(hex: 0xA2A8B4) : Color(hex: 0x7C828E),
-                accent: highContrast ? Color(hex: 0x74BFB2) : Color(hex: 0x5CA99C),
-                accentDeep: Color(hex: 0x74BFB2),
-                accentTint: Color(hex: 0x5CA99C, alpha: highContrast ? 0.22 : 0.14),
-                codeWell: Color(hex: 0x0F1115),
-                codeInk: Color(hex: 0xE8ECF2),
-                codeMuted: highContrast ? Color(hex: 0xB5BCC8) : Color(hex: 0x8D95A3),
-                codeAccent: Color(hex: 0x74BFB2),
-                warn: highContrast ? Color(hex: 0xF0A277) : Color(hex: 0xDF8A5D),
-                warnTint: Color(hex: 0xDF8A5D, alpha: highContrast ? 0.18 : 0.12),
-                fault: highContrast ? Color(hex: 0xF19595) : Color(hex: 0xE27C7C),
-                faultTint: Color(hex: 0xE27C7C, alpha: highContrast ? 0.18 : 0.12),
-                verified: highContrast ? Color(hex: 0x81D1A7) : Color(hex: 0x65B98E),
-                verifiedTint: Color(hex: 0x65B98E, alpha: highContrast ? 0.18 : 0.12),
-                hairline: Color(hex: 0xECEAE4, alpha: highContrast ? 0.30 : 0.11),
-                structuralRule: Color(hex: 0xECEAE4, alpha: highContrast ? 0.50 : 0.24)
+                canvas: Color(hex: 0x121316),
+                sidebarBackground: Color(hex: 0x17181C),
+                folio: Color(hex: 0x1B1D22),
+                elevatedSurface: Color(hex: 0x21242B),
+                linen: Color(hex: 0x262932),
+                ink: Color(hex: 0xF2F3F7),
+                secondaryInk: highContrast ? Color(hex: 0xCED2DC) : Color(hex: 0xA8AEBC),
+                mutedInk: highContrast ? Color(hex: 0xA4AAB8) : Color(hex: 0x7C8291),
+                accent: highContrast ? Color(hex: 0x82ABFF) : Color(hex: 0x6494FF),
+                accentDeep: Color(hex: 0x4A7CF0),
+                accentTint: Color(hex: 0x6494FF, alpha: highContrast ? 0.24 : 0.15),
+                accentForeground: Color(hex: 0x0F1116),
+                codeWell: Color(hex: 0x181A20),
+                codeHeader: Color(hex: 0x1F2229),
+                codeInk: Color(hex: 0xECEEF4),
+                codeMuted: highContrast ? Color(hex: 0xB5BCCB) : Color(hex: 0x8B92A3),
+                codeAccent: highContrast ? Color(hex: 0x82ABFF) : Color(hex: 0x6494FF),
+                inlineCodeInk: highContrast ? Color(hex: 0x99BCFF) : Color(hex: 0x84ACFF),
+                inlineCodeBackground: Color(hex: 0x6494FF, alpha: highContrast ? 0.22 : 0.14),
+                warn: highContrast ? Color(hex: 0xFFB57A) : Color(hex: 0xF09B59),
+                warnTint: Color(hex: 0xF09B59, alpha: highContrast ? 0.20 : 0.13),
+                fault: highContrast ? Color(hex: 0xFF9A9E) : Color(hex: 0xEC7B80),
+                faultTint: Color(hex: 0xEC7B80, alpha: highContrast ? 0.20 : 0.13),
+                verified: highContrast ? Color(hex: 0x7CE0A8) : Color(hex: 0x5CC88D),
+                verifiedTint: Color(hex: 0x5CC88D, alpha: highContrast ? 0.20 : 0.13),
+                hairline: Color(hex: 0xF2F3F7, alpha: highContrast ? 0.26 : 0.095),
+                structuralRule: Color(hex: 0xF2F3F7, alpha: highContrast ? 0.44 : 0.19)
             )
         }
     }
@@ -165,7 +347,7 @@ public struct EditorialPalette: Sendable, Equatable {
 // MARK: - Color Hex Helper
 
 public extension Color {
-    /// Initializes a `Color` from a hex string such as `#F6F3EC`, `1E5A50`, or `#1E5A50CC`.
+    /// Initializes a `Color` from a hex string such as `#F8F4EB`, `2B5CE6`, or `#2B5CE6CC`.
     init(hex: String) {
         let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         var value: UInt64 = 0
@@ -206,10 +388,10 @@ public extension Color {
     }
 }
 
-// MARK: - Environment Keys (iPadOS 17.0 Compatible)
+// MARK: - Environment Keys (iPadOS 17.0+)
 
 private struct EditorialPaletteKey: EnvironmentKey {
-    static let defaultValue: EditorialPalette = .paper
+    static let defaultValue: EditorialPalette = .light
 }
 
 private struct WorkspaceActiveKey: EnvironmentKey {
@@ -223,7 +405,6 @@ public extension EnvironmentValues {
     }
 
     /// True when the enclosing root workspace mode is currently active and visible.
-    /// Background workspaces receive `false` so timers, canvases, and animations pause automatically.
     var isWorkspaceActive: Bool {
         get { self[WorkspaceActiveKey.self] }
         set { self[WorkspaceActiveKey.self] = newValue }
@@ -240,7 +421,7 @@ public extension View {
     }
 }
 
-// MARK: - Calibrated GPU-Friendly Motion Curves
+// MARK: - Calibrated Native iPadOS Motion Curves
 
 public enum EditorialMotion {
     /// Crisp spring for selection highlights, tabs, chips, and step transitions.
@@ -278,12 +459,12 @@ public enum EditorialFonts {
 
     /// Secondary heading / breakout plate title — scales with Dynamic Type `.title3`.
     public static var subheading: Font {
-        .system(.title3, design: .serif).weight(.medium)
+        .system(.title3, design: .default).weight(.semibold)
     }
 
     /// Editorial card or callout title — scales with Dynamic Type `.headline`.
     public static var cardTitle: Font {
-        .system(.headline, design: .serif)
+        .system(.headline, design: .default)
     }
 
     /// Lead paragraph / epigraph — scales with Dynamic Type `.title3`.
@@ -331,6 +512,28 @@ public enum EditorialFonts {
         .system(.caption2, design: .monospaced).weight(.medium)
     }
 
+    // MARK: Configurable Reader Typography Helpers
+
+    public static func readerTitle(scale: ReaderFontScale, useSerif: Bool) -> Font {
+        .system(size: round(32 * scale.scaleFactor), weight: .bold, design: useSerif ? .serif : .default)
+    }
+
+    public static func readerHeading(scale: ReaderFontScale, useSerif: Bool) -> Font {
+        .system(size: round(22 * scale.scaleFactor), weight: .semibold, design: useSerif ? .serif : .default)
+    }
+
+    public static func readerLead(scale: ReaderFontScale, useSerif: Bool) -> Font {
+        .system(size: round(19 * scale.scaleFactor), weight: .regular, design: useSerif ? .serif : .default)
+    }
+
+    public static func readerBody(scale: ReaderFontScale, useSerif: Bool) -> Font {
+        .system(size: scale.bodyPointSize, weight: .regular, design: useSerif ? .serif : .default)
+    }
+
+    public static func readerCode(scale: ReaderFontScale) -> Font {
+        .system(size: scale.codePointSize, weight: .regular, design: .monospaced)
+    }
+
     /// Resolves weight respecting iPadOS Bold Text accessibility preference.
     public static func weight(
         for legibilityWeight: LegibilityWeight?,
@@ -341,32 +544,40 @@ public enum EditorialFonts {
     }
 }
 
-// MARK: - Editorial Layout Metrics
+// MARK: - Studio Layout Metrics
 
 public enum EditorialMetrics {
-    /// Comfortable reading prose measure (~72ch).
+    /// Focused book-column reading measure (~66ch).
+    public static let proseFocusedWidth: CGFloat = 680
+
+    /// Spacious reading measure (~76ch).
+    public static let proseSpaciousWidth: CGFloat = 780
+
+    /// Default reading measure alias.
     public static let proseMaxWidth: CGFloat = 720
 
-    /// Breakout plate maximum width for reduction steppers, code contrasts, and motion plates.
-    public static let breakoutMaxWidth: CGFloat = 940
+    /// Breakout plate maximum width for reduction steppers and wide contrasts.
+    public static let breakoutMaxWidth: CGFloat = 960
 
-    /// Unified catalog/directory pane width across Reader, Reduction, Hackage, Typeclass, and Mastery.
-    public static let catalogWidth: CGFloat = 304
+    /// Unified native NavigationSplitView sidebar ideal width across all 6 modules.
+    public static let sidebarMinWidth: CGFloat = 272
+    public static let sidebarIdealWidth: CGFloat = 296
+    public static let sidebarMaxWidth: CGFloat = 340
 
-    /// Corner radius for folio plates and code wells.
-    public static let plateCornerRadius: CGFloat = 10
+    /// Corner radius for tonal plates and code wells.
+    public static let plateCornerRadius: CGFloat = 12
 
-    /// Corner radius for unified catalog rows.
-    public static let catalogRowCornerRadius: CGFloat = 10
+    /// Corner radius for unified sidebar rows.
+    public static let sidebarRowCornerRadius: CGFloat = 10
 
     /// Corner radius for badges and tactile chips.
-    public static let chipCornerRadius: CGFloat = 6
+    public static let chipCornerRadius: CGFloat = 8
 
     /// Minimum HIG touch target size.
     public static let minTapTarget: CGFloat = 44
 }
 
-// MARK: - Editorial Tactile Button Styles
+// MARK: - Native Apple Studio Button Styles
 
 public struct EditorialPrimaryButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
@@ -382,22 +593,24 @@ public struct EditorialPrimaryButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(compact ? EditorialFonts.captionProse : EditorialFonts.bodyProse)
-            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-            .foregroundStyle(palette.isDark ? Color(hex: 0x0F1115) : Color(hex: 0xFCFBF8))
-            .padding(.horizontal, compact ? 12 : 16)
+            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+            .foregroundStyle(palette.accentForeground)
+            .lineLimit(1)
+            .padding(.horizontal, compact ? 14 : 18)
             .padding(.vertical, compact ? 8 : 10)
             .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
             .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                Capsule()
                     .fill(configuration.isPressed ? palette.accentDeep : palette.accent)
             )
-            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.985 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.98 : 1.0)
+            .contentShape(Capsule())
             .hoverEffect(.highlight)
             .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
+/// Tonal Apple-style secondary button (no heavy Tailwind 1px outer frame unless High Contrast is active).
 public struct EditorialOutlineButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -413,25 +626,34 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         let fg = tint ?? palette.ink
-        let borderColor = tint ?? palette.structuralRule
+        let fillColor: Color = {
+            if let tint {
+                return tint.opacity(configuration.isPressed ? 0.18 : 0.11)
+            }
+            return configuration.isPressed ? palette.linen : palette.folio
+        }()
 
         return configuration.label
             .font(compact ? EditorialFonts.captionProse : EditorialFonts.bodyProse)
             .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
             .foregroundStyle(fg)
-            .padding(.horizontal, compact ? 10 : 14)
+            .lineLimit(1)
+            .padding(.horizontal, compact ? 12 : 15)
             .padding(.vertical, compact ? 7 : 9)
             .frame(minHeight: compact ? 34 : EditorialMetrics.minTapTarget)
             .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(configuration.isPressed ? palette.linen : palette.folio)
+                Capsule()
+                    .fill(fillColor)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: palette.isHighContrast ? 1.5 : 1)
+                Capsule()
+                    .strokeBorder(
+                        palette.isHighContrast ? (tint ?? palette.structuralRule) : palette.hairline,
+                        lineWidth: palette.isHighContrast ? 1.25 : 0.5
+                    )
             )
-            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.985 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.98 : 1.0)
+            .contentShape(Capsule())
             .hoverEffect(.highlight)
             .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
@@ -452,14 +674,15 @@ public struct EditorialGhostButtonStyle: ButtonStyle {
             .font(EditorialFonts.captionProse)
             .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
             .foregroundStyle(tint ?? palette.secondaryInk)
+            .lineLimit(1)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .frame(minHeight: 34)
             .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                Capsule()
                     .fill(configuration.isPressed ? palette.linen : Color.clear)
             )
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+            .contentShape(Capsule())
             .hoverEffect(.highlight)
     }
 }

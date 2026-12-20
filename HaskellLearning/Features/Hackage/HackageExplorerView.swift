@@ -1,52 +1,21 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Hackage Catalog Scope
+// MARK: - Hackage Sidebar View (Unified Native iPadOS Sidebar)
 
-private enum HackageCatalogScope: String, CaseIterable, Identifiable {
-    case curated
-    case signatures
-    case packages
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .curated: return "精选签名"
-        case .signatures: return "全量签名"
-        case .packages: return "热门包"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .curated: return "sparkles"
-        case .signatures: return "function"
-        case .packages: return "shippingbox"
-        }
-    }
-}
-
-// MARK: - Hackage Explorer View
-
-public struct HackageExplorerView: View {
+public struct HackageSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
 
-    // Catalog filter & search state (local to prevent store invalidations on every keystroke)
-    @State private var scopeId: String = HackageCatalogScope.curated.rawValue
+    // Local search & filter state (keeps keystrokes from invalidating the root store)
     @State private var searchText: String = ""
     @State private var selectedCuratedCategory: String = "ALL"
     @State private var selectedIndexPackage: String = "ALL"
     @State private var selectedIndexKind: String = "ALL"
     @State private var selectedPackageCategory: String = "ALL"
-    @State private var isCompactCatalogPresented: Bool = false
 
-    // Cached search results (never computed synchronously in body)
+    // Cached search results (never recomputed synchronously inside body)
     @State private var curatedResults: [HackageSignature] = []
     @State private var indexSignatureResults: [HackageIndexSignature] = []
     @State private var indexSignatureTotalCount: Int = 0
@@ -54,497 +23,397 @@ public struct HackageExplorerView: View {
     @State private var indexPackageTotalCount: Int = 0
     @State private var isSearchingIndex: Bool = false
 
-    // Active detail selections
-    @State private var selectedCuratedId: String? = nil
-    @State private var selectedIndexSignatureId: String? = nil
-    @State private var selectedIndexPackageId: String? = nil
-
     private static let renderLimit = 100
 
     public init() {}
 
-    private var activeScope: HackageCatalogScope {
-        HackageCatalogScope(rawValue: scopeId) ?? .curated
+    private var scopeBinding: Binding<HackageBrowseScope> {
+        Binding(
+            get: { store.hackageScope },
+            set: { store.hackageScope = $0 }
+        )
     }
 
-    private var selectedCuratedItem: HackageSignature? {
-        if let id = selectedCuratedId,
-           let matched = curatedResults.first(where: { $0.id == id }) {
-            return matched
-        }
-        if let id = selectedCuratedId,
-           let direct = repository.hackageSignature(id: id) {
-            return direct
-        }
-        return curatedResults.first ?? repository.hackageSignatures.first
-    }
-
-    private var selectedIndexSignatureItem: HackageIndexSignature? {
-        if let id = selectedIndexSignatureId,
-           let matched = indexSignatureResults.first(where: { $0.id == id }) {
-            return matched
-        }
-        return indexSignatureResults.first
-    }
-
-    private var selectedIndexPackageItem: HackageIndexPackage? {
-        if let id = selectedIndexPackageId,
-           let matched = indexPackageResults.first(where: { $0.id == id }) {
-            return matched
-        }
-        return indexPackageResults.first
-    }
-
-    private var compactSelectionTitle: String? {
-        switch activeScope {
+    private var searchPrompt: String {
+        switch store.hackageScope {
         case .curated:
-            return selectedCuratedItem?.name
-        case .signatures:
-            return selectedIndexSignatureItem?.symbolName
+            return "搜索函数名、签名或模块"
+        case .indexSignatures:
+            return "搜索函数名或类型，如 (a -> b)"
         case .packages:
-            return selectedIndexPackageItem?.name
+            return "搜索生态包名、简介或领域"
         }
     }
 
-    private var scopeOptions: [EditorialCatalogFilterOption] {
-        [
-            EditorialCatalogFilterOption(
-                id: HackageCatalogScope.curated.rawValue,
-                title: HackageCatalogScope.curated.title,
-                count: repository.hackageSignatures.count,
-                systemImage: HackageCatalogScope.curated.systemImage
-            ),
-            EditorialCatalogFilterOption(
-                id: HackageCatalogScope.signatures.rawValue,
-                title: HackageCatalogScope.signatures.title,
-                count: repository.isHackageIndexLoaded ? repository.hackageIndex.signatures.count : nil,
-                systemImage: HackageCatalogScope.signatures.systemImage
-            ),
-            EditorialCatalogFilterOption(
-                id: HackageCatalogScope.packages.rawValue,
-                title: HackageCatalogScope.packages.title,
-                count: repository.isHackageIndexLoaded ? repository.hackageIndex.packages.count : nil,
-                systemImage: HackageCatalogScope.packages.systemImage
-            )
-        ]
+    private var sidebarSubtitle: String {
+        switch store.hackageScope {
+        case .curated:
+            return "精选核心签名 · \(curatedResults.count) / \(repository.hackageSignatures.count)"
+        case .indexSignatures:
+            if !repository.isHackageIndexLoaded {
+                return "正在载入 13,000+ 全量签名…"
+            }
+            return "全量 Hoogle 索引 · \(indexSignatureTotalCount) 项"
+        case .packages:
+            if !repository.isHackageIndexLoaded {
+                return "正在载入 Hackage 生态包…"
+            }
+            return "热门生态包 · \(indexPackageTotalCount) 包"
+        }
     }
 
-    private var curatedCategoryOptions: [EditorialCatalogFilterOption] {
-        var options: [EditorialCatalogFilterOption] = [
-            EditorialCatalogFilterOption(id: "ALL", title: "全部分类")
+    private var curatedCategoryOptions: [StudioSidebarFilterOption] {
+        var options: [StudioSidebarFilterOption] = [
+            StudioSidebarFilterOption(id: "ALL", title: "全部")
         ]
         for category in repository.hackageCuratedCategories {
             options.append(
-                EditorialCatalogFilterOption(id: category, title: curatedCategoryLabel(category))
+                StudioSidebarFilterOption(id: category, title: HackageLabels.curatedCategory(category))
             )
         }
         return options
     }
 
-    private var corePackageFilterOptions: [EditorialCatalogFilterOption] {
-        let names: [String]
+    private var corePackageFilterOptions: [StudioSidebarFilterOption] {
         let fromDataset = repository.hackageIndex.corePackages.map(\.name)
-        if !fromDataset.isEmpty {
-            names = Array(fromDataset.prefix(12))
-        } else {
-            names = ["base", "containers", "text", "bytestring", "mtl", "transformers", "vector", "aeson"]
-        }
-        var options: [EditorialCatalogFilterOption] = [
-            EditorialCatalogFilterOption(id: "ALL", title: "全部包")
+        let names = fromDataset.isEmpty
+            ? ["base", "containers", "text", "bytestring", "mtl", "transformers", "vector", "aeson"]
+            : Array(fromDataset.prefix(12))
+
+        var options: [StudioSidebarFilterOption] = [
+            StudioSidebarFilterOption(id: "ALL", title: "全部包")
         ]
         for name in names {
-            options.append(EditorialCatalogFilterOption(id: name, title: name))
+            options.append(StudioSidebarFilterOption(id: name, title: name))
         }
         return options
     }
 
-    private var kindFilterOptions: [EditorialCatalogFilterOption] {
-        [
-            EditorialCatalogFilterOption(id: "ALL", title: "全种类"),
-            EditorialCatalogFilterOption(id: "function", title: "function"),
-            EditorialCatalogFilterOption(id: "typeclass", title: "typeclass"),
-            EditorialCatalogFilterOption(id: "data", title: "data")
-        ]
-    }
-
-    private var packageCategoryFilterOptions: [EditorialCatalogFilterOption] {
-        var options: [EditorialCatalogFilterOption] = [
-            EditorialCatalogFilterOption(id: "ALL", title: "全部分类")
+    private var packageCategoryFilterOptions: [StudioSidebarFilterOption] {
+        var options: [StudioSidebarFilterOption] = [
+            StudioSidebarFilterOption(id: "ALL", title: "全部分类")
         ]
         for cat in (repository.hackageIndex.categories ?? []).prefix(12) {
             options.append(
-                EditorialCatalogFilterOption(id: cat.category, title: cat.category, count: cat.count)
+                StudioSidebarFilterOption(id: cat.category, title: cat.category, count: cat.count)
             )
         }
         return options
     }
 
     private var searchTaskKey: String {
-        "\(scopeId)|\(searchText)|\(selectedCuratedCategory)|\(selectedIndexPackage)|\(selectedIndexKind)|\(selectedPackageCategory)|\(repository.hackageSignatures.count)|\(repository.isHackageIndexLoaded)"
+        "\(store.hackageScope.rawValue)|\(searchText)|\(selectedCuratedCategory)|\(selectedIndexPackage)|\(selectedIndexKind)|\(selectedPackageCategory)|\(repository.hackageSignatures.count)|\(repository.isHackageIndexLoaded)"
     }
 
     public var body: some View {
-        EditorialCatalogLayout(
-            compactTitle: "Hackage 目录",
-            compactSelectionTitle: compactSelectionTitle,
-            isCompactCatalogPresented: $isCompactCatalogPresented
-        ) {
-            catalogSidebar
-        } detail: {
-            detailPane
-        }
-        .task {
-            if !store.hackageSearchQuery.isEmpty && searchText != store.hackageSearchQuery {
-                searchText = store.hackageSearchQuery
+        List {
+            // Unified native header & filter controls section
+            Section {
+                StudioSidebarHeader(subtitle: sidebarSubtitle) {
+                    headerAccessory
+                } controls: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("索引范围", selection: scopeBinding) {
+                            ForEach(HackageBrowseScope.allCases) { scope in
+                                Text(scope.title).tag(scope)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+
+                        contextualFilterStrip
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 10))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             }
-            refreshCuratedResults(autoSelectFirst: selectedCuratedId == nil)
+
+            // Results section
+            resultsSection
+        }
+        .studioSidebarStyle(title: "Hackage 速查")
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: searchPrompt
+        )
+        .task {
+            consumeIncomingStoreQueryIfNeeded()
+            refreshCuratedResults(autoSelectFirst: store.selectedCuratedSignatureId == nil)
             await repository.loadHackageIndexIfNeeded()
         }
-        .onChange(of: store.hackageSearchQuery) { _, incoming in
-            let trimmed = incoming.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, trimmed != searchText else { return }
-            searchText = trimmed
-            selectedCuratedCategory = "ALL"
-            refreshCuratedResults(autoSelectFirst: true)
-            if !curatedResults.isEmpty {
-                scopeId = HackageCatalogScope.curated.rawValue
-                selectedCuratedId = curatedResults.first?.id
-            } else {
-                scopeId = HackageCatalogScope.signatures.rawValue
-            }
+        .onChange(of: store.hackageSearchQuery) { _, _ in
+            consumeIncomingStoreQueryIfNeeded()
         }
         .task(id: searchTaskKey) {
             await performDebouncedSearch()
         }
     }
 
-    // MARK: - Unified Catalog Sidebar
+    // MARK: - Header Accessory & Contextual Filters
 
-    private var catalogSidebar: some View {
-        VStack(spacing: 0) {
-            EditorialCatalogHeader(
-                eyebrow: "HACKAGE · HOOGLE INDEX",
-                title: "Hackage 速查目录",
-                subtitle: catalogSubtitle
-            ) {
-                if repository.isLoadingHackageIndex || isSearchingIndex {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(palette.accent)
-                } else {
-                    EditorialBadge(activeMatchBadge, tone: .accent)
+    @ViewBuilder
+    private var headerAccessory: some View {
+        if repository.isLoadingHackageIndex || isSearchingIndex {
+            ProgressView()
+                .controlSize(.small)
+                .tint(palette.accent)
+        } else if store.hackageScope == .indexSignatures {
+            Menu {
+                ForEach(["ALL", "function", "typeclass", "data"], id: \.self) { kind in
+                    Button {
+                        selectedIndexKind = kind
+                    } label: {
+                        if selectedIndexKind == kind {
+                            Label(kindLabel(kind), systemImage: "checkmark")
+                        } else {
+                            Text(kindLabel(kind))
+                        }
+                    }
                 }
-            } controls: {
-                VStack(spacing: 8) {
-                    EditorialCatalogFilterStrip(
-                        options: scopeOptions,
-                        selection: $scopeId
-                    )
-
-                    EditorialCatalogSearchBar(
-                        text: $searchText,
-                        placeholder: searchPlaceholder
-                    )
-
-                    contextualFilterControls
+            } label: {
+                HStack(spacing: 3) {
+                    Text(kindLabel(selectedIndexKind))
+                        .font(EditorialFonts.monoBadge)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
                 }
+                .foregroundStyle(selectedIndexKind == "ALL" ? palette.mutedInk : palette.accent)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule()
+                        .fill(selectedIndexKind == "ALL" ? palette.linen : palette.accentTint)
+                )
             }
-
-            HairlineDivider()
-
-            catalogListBody
-        }
-        .background(palette.folio)
-    }
-
-    private var catalogSubtitle: String {
-        switch activeScope {
-        case .curated:
-            return "Base & 现代生态核心签名、复杂度与代数定律"
-        case .signatures:
-            return repository.isHackageIndexLoaded
-                ? "\(repository.hackageIndex.signatures.count) 条 Hoogle 风格类型签名"
-                : "正在载入全量签名索引…"
-        case .packages:
-            return repository.isHackageIndexLoaded
-                ? "\(repository.hackageIndex.packages.count) 个 Hackage 热门生态包"
-                : "正在载入热门包目录…"
-        }
-    }
-
-    private var activeMatchBadge: String {
-        switch activeScope {
-        case .curated:
-            return "\(curatedResults.count) 条"
-        case .signatures:
-            return "\(indexSignatureTotalCount) 条"
-        case .packages:
-            return "\(indexPackageTotalCount) 包"
-        }
-    }
-
-    private var searchPlaceholder: String {
-        switch activeScope {
-        case .curated:
-            return "搜索函数名、签名、模块或定律…"
-        case .signatures:
-            return "搜索函数名或类型签名，如 (a -> b)…"
-        case .packages:
-            return "搜索包名、简介或领域分类…"
+            .accessibilityLabel("按符号种类筛选")
         }
     }
 
     @ViewBuilder
-    private var contextualFilterControls: some View {
-        switch activeScope {
+    private var contextualFilterStrip: some View {
+        switch store.hackageScope {
         case .curated:
-            EditorialCatalogFilterStrip(
+            StudioSidebarFilterStrip(
                 options: curatedCategoryOptions,
                 selection: $selectedCuratedCategory
             )
-        case .signatures:
-            VStack(spacing: 6) {
-                EditorialCatalogFilterStrip(
-                    options: corePackageFilterOptions,
-                    selection: $selectedIndexPackage
-                )
-                EditorialCatalogFilterStrip(
-                    options: kindFilterOptions,
-                    selection: $selectedIndexKind
-                )
-            }
+        case .indexSignatures:
+            StudioSidebarFilterStrip(
+                options: corePackageFilterOptions,
+                selection: $selectedIndexPackage
+            )
         case .packages:
-            EditorialCatalogFilterStrip(
+            StudioSidebarFilterStrip(
                 options: packageCategoryFilterOptions,
                 selection: $selectedPackageCategory
             )
         }
     }
 
+    // MARK: - Results Sections
+
     @ViewBuilder
-    private var catalogListBody: some View {
-        switch activeScope {
+    private var resultsSection: some View {
+        switch store.hackageScope {
         case .curated:
             if curatedResults.isEmpty {
-                EditorialEmptyCatalogState(
-                    systemImage: "books.vertical",
-                    title: "未找到精选签名",
-                    message: "尝试切换全量索引检索或清除筛选词。",
-                    resetLabel: searchText.isEmpty ? "重置分类" : "转到全量签名搜索"
-                ) {
-                    if searchText.isEmpty {
-                        selectedCuratedCategory = "ALL"
-                    } else {
-                        scopeId = HackageCatalogScope.signatures.rawValue
+                Section {
+                    StudioSidebarEmptyState(
+                        systemImage: "books.vertical",
+                        title: "未找到精选签名",
+                        message: "可切换到「全量」索引检索 13,000+ 条签名，或清除筛选词。",
+                        resetLabel: searchText.isEmpty ? "显示全部分类" : "转到全量索引"
+                    ) {
+                        if searchText.isEmpty {
+                            selectedCuratedCategory = "ALL"
+                        } else {
+                            store.hackageScope = .indexSignatures
+                        }
                     }
                 }
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        EditorialCatalogSectionHeader(
-                            selectedCuratedCategory == "ALL" ? "精选核心签名" : curatedCategoryLabel(selectedCuratedCategory),
-                            countText: "\(curatedResults.count) 项"
-                        )
-
-                        ForEach(curatedResults) { sig in
-                            let isSelected = selectedCuratedItem?.id == sig.id
-                            EditorialCatalogRow(
-                                title: sig.name,
-                                subtitle: sig.summary,
-                                tags: curatedTags(for: sig),
-                                isSelected: isSelected,
-                                isMonospacedTitle: true,
-                                action: {
-                                    selectedCuratedId = sig.id
-                                    isCompactCatalogPresented = false
+                Section {
+                    ForEach(curatedResults) { sig in
+                        let isSelected = activeCuratedId == sig.id
+                        StudioSidebarRow(
+                            title: sig.name,
+                            subtitle: curatedSubtitle(for: sig),
+                            isSelected: isSelected,
+                            isMonospacedTitle: true,
+                            action: {
+                                store.selectedCuratedSignatureId = sig.id
+                            },
+                            trailing: {
+                                if let lawCount = sig.laws?.count, lawCount > 0 {
+                                    Text("\(lawCount) 定律")
+                                        .font(EditorialFonts.monoBadge)
+                                        .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
                                 }
-                            )
-                        }
+                            }
+                        )
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
+                } header: {
+                    StudioSidebarSectionHeader(
+                        selectedCuratedCategory == "ALL"
+                            ? "精选核心签名"
+                            : HackageLabels.curatedCategory(selectedCuratedCategory),
+                        countText: "\(curatedResults.count)"
+                    )
                 }
             }
 
-        case .signatures:
+        case .indexSignatures:
             if !repository.isHackageIndexLoaded {
-                loadingCatalogState("正在后台解码 Hackage 全量签名索引…")
+                Section {
+                    loadingRow("正在后台解码 Hackage 全量签名索引…")
+                }
             } else if indexSignatureResults.isEmpty {
-                EditorialEmptyCatalogState(
-                    systemImage: "magnifyingglass",
-                    title: "未匹配到类型签名",
-                    message: "尝试缩短关键词或清除包与种类筛选。",
-                    resetLabel: "重置筛选"
-                ) {
-                    searchText = ""
-                    selectedIndexPackage = "ALL"
-                    selectedIndexKind = "ALL"
+                Section {
+                    StudioSidebarEmptyState(
+                        systemImage: "magnifyingglass",
+                        title: "未匹配到类型签名",
+                        message: "尝试缩短关键词或重置包与种类筛选。",
+                        resetLabel: "重置筛选"
+                    ) {
+                        searchText = ""
+                        store.hackageSearchQuery = ""
+                        selectedIndexPackage = "ALL"
+                        selectedIndexKind = "ALL"
+                    }
                 }
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        EditorialCatalogSectionHeader(
-                            indexSignatureTotalCount > Self.renderLimit
-                                ? "匹配前 \(Self.renderLimit) / \(indexSignatureTotalCount)"
-                                : "全量签名结果",
-                            countText: "\(indexSignatureResults.count) 项"
+                Section {
+                    ForEach(indexSignatureResults) { item in
+                        let isSelected = activeIndexSignatureId == item.id
+                        StudioSidebarRow(
+                            title: item.symbolName,
+                            subtitle: indexSignatureSubtitle(for: item),
+                            isSelected: isSelected,
+                            isMonospacedTitle: true,
+                            action: {
+                                store.selectedIndexSignature = item
+                            },
+                            trailing: {
+                                Text(shortKindTag(item.kind))
+                                    .font(EditorialFonts.monoBadge)
+                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                            }
                         )
-
-                        ForEach(indexSignatureResults) { item in
-                            let isSelected = selectedIndexSignatureItem?.id == item.id
-                            EditorialCatalogRow(
-                                title: item.symbolName,
-                                subtitle: item.typeSignature.isEmpty ? item.moduleName : item.typeSignature,
-                                tags: [item.packageName, item.kind],
-                                isSelected: isSelected,
-                                isMonospacedTitle: true,
-                                action: {
-                                    selectedIndexSignatureId = item.id
-                                    isCompactCatalogPresented = false
-                                }
-                            )
-                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
+                } header: {
+                    StudioSidebarSectionHeader(
+                        indexSignatureTotalCount > Self.renderLimit
+                            ? "前 \(Self.renderLimit) / \(indexSignatureTotalCount)"
+                            : "全量签名结果",
+                        countText: "\(indexSignatureResults.count)"
+                    )
                 }
             }
 
         case .packages:
             if !repository.isHackageIndexLoaded {
-                loadingCatalogState("正在后台解码 Hackage 热门包目录…")
+                Section {
+                    loadingRow("正在后台解码 Hackage 热门包目录…")
+                }
             } else if indexPackageResults.isEmpty {
-                EditorialEmptyCatalogState(
-                    systemImage: "shippingbox",
-                    title: "未找到匹配包",
-                    message: "尝试更换关键词或切换全部分类。",
-                    resetLabel: "重置筛选"
-                ) {
-                    searchText = ""
-                    selectedPackageCategory = "ALL"
+                Section {
+                    StudioSidebarEmptyState(
+                        systemImage: "shippingbox",
+                        title: "未找到匹配生态包",
+                        message: "尝试更换关键词或切换全部分类。",
+                        resetLabel: "重置筛选"
+                    ) {
+                        searchText = ""
+                        store.hackageSearchQuery = ""
+                        selectedPackageCategory = "ALL"
+                    }
                 }
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        EditorialCatalogSectionHeader(
-                            indexPackageTotalCount > Self.renderLimit
-                                ? "展示前 \(Self.renderLimit) / \(indexPackageTotalCount)"
-                                : "热门生态包",
-                            countText: "\(indexPackageResults.count) 包"
+                Section {
+                    ForEach(indexPackageResults) { pkg in
+                        let isSelected = activeIndexPackageId == pkg.id
+                        StudioSidebarRow(
+                            title: pkg.name,
+                            subtitle: pkg.synopsis.isEmpty ? pkg.category : pkg.synopsis,
+                            isSelected: isSelected,
+                            isMonospacedTitle: true,
+                            action: {
+                                store.selectedIndexPackage = pkg
+                            },
+                            trailing: {
+                                Text("v\(pkg.version)")
+                                    .font(EditorialFonts.monoBadge)
+                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                            }
                         )
-
-                        ForEach(indexPackageResults) { pkg in
-                            let isSelected = selectedIndexPackageItem?.id == pkg.id
-                            EditorialCatalogRow(
-                                title: pkg.name,
-                                subtitle: pkg.synopsis,
-                                tags: packageTags(for: pkg),
-                                isSelected: isSelected,
-                                isMonospacedTitle: true,
-                                action: {
-                                    selectedIndexPackageId = pkg.id
-                                    isCompactCatalogPresented = false
-                                }
-                            )
-                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
+                } header: {
+                    StudioSidebarSectionHeader(
+                        indexPackageTotalCount > Self.renderLimit
+                            ? "前 \(Self.renderLimit) / \(indexPackageTotalCount)"
+                            : "热门生态包",
+                        countText: "\(indexPackageResults.count)"
+                    )
                 }
             }
         }
     }
 
-    private func loadingCatalogState(_ text: String) -> some View {
-        VStack(spacing: 12) {
+    private func loadingRow(_ message: String) -> some View {
+        HStack(spacing: 10) {
             ProgressView()
+                .controlSize(.small)
                 .tint(palette.accent)
-            Text(text)
+            Text(message)
                 .font(EditorialFonts.footnote)
                 .foregroundStyle(palette.secondaryInk)
-                .multilineTextAlignment(.center)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 
-    // MARK: - Detail Canvas
+    // MARK: - Selection Resolution Helpers
 
-    @ViewBuilder
-    private var detailPane: some View {
-        switch activeScope {
-        case .curated:
-            if let item = selectedCuratedItem {
-                CuratedSignatureDetailView(
-                    signature: item,
-                    categoryLabel: curatedCategoryLabel(item.category),
-                    onOpenURL: { openURL($0) },
-                    onExploreFullIndex: {
-                        searchText = item.name
-                        scopeId = HackageCatalogScope.signatures.rawValue
-                    }
-                )
-                .id(item.id)
-            } else {
-                emptyDetailPlaceholder("从左侧目录选择任意签名以查看类型、定律与用法。")
-            }
-
-        case .signatures:
-            if let item = selectedIndexSignatureItem {
-                IndexSignatureDetailView(
-                    item: item,
-                    onOpenURL: { openURL($0) },
-                    onFilterPackage: { pkgName in
-                        selectedIndexPackage = pkgName
-                        searchText = ""
-                    }
-                )
-                .id(item.id)
-            } else if !repository.isHackageIndexLoaded {
-                loadingCatalogState("正在后台载入 Hackage 全量索引…")
-            } else {
-                emptyDetailPlaceholder("未找到匹配的签名记录。")
-            }
-
-        case .packages:
-            if let pkg = selectedIndexPackageItem {
-                IndexPackageDetailView(
-                    package: pkg,
-                    onOpenURL: { openURL($0) },
-                    onBrowsePackageSignatures: { pkgName in
-                        selectedIndexPackage = pkgName
-                        selectedIndexKind = "ALL"
-                        searchText = ""
-                        scopeId = HackageCatalogScope.signatures.rawValue
-                    }
-                )
-                .id(pkg.id)
-            } else if !repository.isHackageIndexLoaded {
-                loadingCatalogState("正在后台载入 Hackage 热门包目录…")
-            } else {
-                emptyDetailPlaceholder("未找到匹配的 Hackage 包。")
-            }
-        }
+    private var activeCuratedId: String? {
+        store.selectedCuratedSignatureId ?? curatedResults.first?.id
     }
 
-    private func emptyDetailPlaceholder(_ message: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "books.vertical")
-                .font(.largeTitle)
-                .foregroundStyle(palette.mutedInk)
-            Text(message)
-                .font(EditorialFonts.captionProse)
-                .foregroundStyle(palette.secondaryInk)
-                .multilineTextAlignment(.center)
-        }
-        .padding(32)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private var activeIndexSignatureId: String? {
+        store.selectedIndexSignature?.id ?? indexSignatureResults.first?.id
     }
 
-    // MARK: - Off-Main-Thread Debounced Search
+    private var activeIndexPackageId: String? {
+        store.selectedIndexPackage?.id ?? indexPackageResults.first?.id
+    }
+
+    // MARK: - Off-Main-Thread Debounced Search (130ms, 13,336+ Signatures)
+
+    private func consumeIncomingStoreQueryIfNeeded() {
+        let incoming = store.hackageSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !incoming.isEmpty else { return }
+
+        // Support special package filter deep-link prefix `pkg:<name>` from Detail view
+        if incoming.hasPrefix("pkg:") {
+            let pkgName = String(incoming.dropFirst(4))
+            selectedIndexPackage = pkgName
+            selectedIndexKind = "ALL"
+            searchText = ""
+            store.hackageScope = .indexSignatures
+            store.hackageSearchQuery = ""
+            return
+        }
+
+        guard incoming != searchText else { return }
+        searchText = incoming
+        selectedCuratedCategory = "ALL"
+        refreshCuratedResults(autoSelectFirst: true)
+        if store.hackageScope == .curated && curatedResults.isEmpty {
+            store.hackageScope = .indexSignatures
+        }
+    }
 
     private func performDebouncedSearch() async {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -553,11 +422,11 @@ public struct HackageExplorerView: View {
             guard !Task.isCancelled else { return }
         }
 
-        switch activeScope {
+        switch store.hackageScope {
         case .curated:
             refreshCuratedResults(autoSelectFirst: false)
 
-        case .signatures:
+        case .indexSignatures:
             guard repository.isHackageIndexLoaded else { return }
             isSearchingIndex = true
             let result = await repository.searchHackageSignatures(
@@ -569,8 +438,12 @@ public struct HackageExplorerView: View {
             guard !Task.isCancelled else { return }
             indexSignatureResults = result.matches
             indexSignatureTotalCount = result.totalCount
-            if selectedIndexSignatureId == nil || !result.matches.contains(where: { $0.id == selectedIndexSignatureId }) {
-                selectedIndexSignatureId = result.matches.first?.id
+            if let current = store.selectedIndexSignature {
+                if !result.matches.isEmpty && !result.matches.contains(where: { $0.id == current.id }) {
+                    store.selectedIndexSignature = result.matches.first
+                }
+            } else {
+                store.selectedIndexSignature = result.matches.first
             }
             isSearchingIndex = false
 
@@ -585,8 +458,12 @@ public struct HackageExplorerView: View {
             guard !Task.isCancelled else { return }
             indexPackageResults = result.matches
             indexPackageTotalCount = result.totalCount
-            if selectedIndexPackageId == nil || !result.matches.contains(where: { $0.id == selectedIndexPackageId }) {
-                selectedIndexPackageId = result.matches.first?.id
+            if let current = store.selectedIndexPackage {
+                if !result.matches.isEmpty && !result.matches.contains(where: { $0.id == current.id }) {
+                    store.selectedIndexPackage = result.matches.first
+                }
+            } else {
+                store.selectedIndexPackage = result.matches.first
             }
             isSearchingIndex = false
         }
@@ -607,151 +484,297 @@ public struct HackageExplorerView: View {
             return false
         }
         curatedResults = filtered
-        if autoSelectFirst || selectedCuratedId == nil || !filtered.contains(where: { $0.id == selectedCuratedId }) {
-            selectedCuratedId = filtered.first?.id
+        if autoSelectFirst || store.selectedCuratedSignatureId == nil || !filtered.contains(where: { $0.id == store.selectedCuratedSignatureId }) {
+            store.selectedCuratedSignatureId = filtered.first?.id
         }
     }
 
-    private func curatedTags(for sig: HackageSignature) -> [String] {
-        var tags: [String] = [sig.module]
-        if let laws = sig.laws, !laws.isEmpty {
-            tags.append("\(laws.count) 定律")
-        }
+    // MARK: - Concise 1-Line Metadata Formatters
+
+    private func curatedSubtitle(for sig: HackageSignature) -> String {
         if let complexity = sig.complexity, !complexity.isEmpty {
-            tags.append(complexity)
+            let shortComplexity = HackageLabels.conciseComplexity(complexity)
+            return "\(sig.module) · \(shortComplexity)"
         }
-        return tags
+        return sig.module
     }
 
-    private func packageTags(for pkg: HackageIndexPackage) -> [String] {
-        var tags = ["v\(pkg.version)", pkg.category]
-        if pkg.reverseDeps > 0 {
-            tags.append("\(pkg.reverseDeps) 依赖")
+    private func indexSignatureSubtitle(for item: HackageIndexSignature) -> String {
+        if item.typeSignature.isEmpty {
+            return "\(item.packageName) · \(item.moduleName)"
         }
-        return tags
+        return "\(item.packageName) · \(item.typeSignature)"
     }
 
-    private func curatedCategoryLabel(_ raw: String) -> String {
-        switch raw.lowercased() {
-        case "function": return "核心函数"
-        case "typeclass": return "类型类"
-        case "foldable": return "Foldable 折叠"
-        case "monad": return "Monad 与效应"
-        case "containers": return "Containers 容器"
-        case "text": return "Text / ByteString"
-        case "concurrency": return "并发与 STM"
-        case "parsing": return "解析与序列化"
-        case "optics": return "Optics / Lens"
-        default: return raw
+    private func kindLabel(_ kind: String) -> String {
+        switch kind {
+        case "ALL": return "全种类"
+        case "function": return "function"
+        case "typeclass": return "typeclass"
+        case "data": return "data"
+        default: return kind
+        }
+    }
+
+    private func shortKindTag(_ kind: String) -> String {
+        switch kind.lowercased() {
+        case "function": return "fn"
+        case "typeclass": return "class"
+        case "data": return "data"
+        default: return kind
         }
     }
 }
 
-// MARK: - Isolated Detail View: Curated Signature
+// MARK: - Hackage Detail View (Apple Developer Documentation Grade)
 
-private struct CuratedSignatureDetailView: View {
+public struct HackageDetailView: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.openURL) private var openURL
+
+    @State private var copiedFeedback: Bool = false
+
+    public init() {}
+
+    private var selectedCurated: HackageSignature? {
+        if let id = store.selectedCuratedSignatureId,
+           let direct = repository.hackageSignature(id: id) {
+            return direct
+        }
+        return repository.hackageSignatures.first
+    }
+
+    private var selectedIndexSignature: HackageIndexSignature? {
+        store.selectedIndexSignature ?? repository.hackageIndex.signatures.first
+    }
+
+    private var selectedIndexPackage: HackageIndexPackage? {
+        store.selectedIndexPackage ?? repository.hackageIndex.packages.first
+    }
+
+    private var toolbarCopyPayload: String? {
+        switch store.hackageScope {
+        case .curated:
+            guard let sig = selectedCurated else { return nil }
+            return HackageLabels.importStatement(module: sig.module, symbol: sig.name)
+        case .indexSignatures:
+            guard let item = selectedIndexSignature else { return nil }
+            return HackageLabels.importStatement(module: item.moduleName, symbol: item.symbolName)
+        case .packages:
+            guard let pkg = selectedIndexPackage else { return nil }
+            return "\(pkg.name) >= \(pkg.version)"
+        }
+    }
+
+    private var toolbarCopyLabel: String {
+        if copiedFeedback {
+            return "已复制"
+        }
+        return store.hackageScope == .packages ? "复制依赖" : "复制 import"
+    }
+
+    private var toolbarWebURL: URL? {
+        switch store.hackageScope {
+        case .curated:
+            return selectedCurated.flatMap { URL(string: $0.hackageUrl) }
+        case .indexSignatures:
+            return selectedIndexSignature.flatMap { URL(string: $0.hackageUrl) }
+        case .packages:
+            return selectedIndexPackage.flatMap { URL(string: $0.hackageUrl) }
+        }
+    }
+
+    public var body: some View {
+        Group {
+            switch store.hackageScope {
+            case .curated:
+                if let sig = selectedCurated {
+                    CuratedSignatureDocView(
+                        signature: sig,
+                        onExploreFullIndex: {
+                            store.hackageSearchQuery = sig.name
+                            store.hackageScope = .indexSignatures
+                        }
+                    )
+                    .id(sig.id)
+                } else {
+                    emptyDetailView("从左侧目录选择任意签名以查看类型声明、语义与代数定律。")
+                }
+
+            case .indexSignatures:
+                if let item = selectedIndexSignature {
+                    IndexSignatureDocView(
+                        item: item,
+                        onFilterPackage: { pkgName in
+                            store.hackageScope = .indexSignatures
+                            store.hackageSearchQuery = "pkg:\(pkgName)"
+                        }
+                    )
+                    .id(item.id)
+                } else if !repository.isHackageIndexLoaded {
+                    loadingDetailView("正在后台载入 Hackage 全量签名索引…")
+                } else {
+                    emptyDetailView("未找到匹配的签名记录。")
+                }
+
+            case .packages:
+                if let pkg = selectedIndexPackage {
+                    IndexPackageDocView(
+                        package: pkg,
+                        onBrowsePackageSignatures: { pkgName in
+                            store.hackageScope = .indexSignatures
+                            store.hackageSearchQuery = "pkg:\(pkgName)"
+                        }
+                    )
+                    .id(pkg.id)
+                } else if !repository.isHackageIndexLoaded {
+                    loadingDetailView("正在后台载入 Hackage 热门生态包目录…")
+                } else {
+                    emptyDetailView("未找到匹配的 Hackage 生态包。")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.canvas.ignoresSafeArea())
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if let payload = toolbarCopyPayload {
+                    Button {
+                        copyToPasteboard(payload)
+                    } label: {
+                        Label(
+                            toolbarCopyLabel,
+                            systemImage: copiedFeedback ? "checkmark" : "doc.on.doc"
+                        )
+                    }
+                    .accessibilityLabel(toolbarCopyLabel)
+                }
+
+                if let url = toolbarWebURL {
+                    Button {
+                        openURL(url)
+                    } label: {
+                        Label("Hackage 文档", systemImage: "safari")
+                    }
+                    .accessibilityLabel("在浏览器中打开 Hackage 文档")
+                }
+            }
+        }
+        .task {
+            if store.hackageScope != .curated {
+                await repository.loadHackageIndexIfNeeded()
+            }
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        UIPasteboard.general.string = text
+        copiedFeedback = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run {
+                copiedFeedback = false
+            }
+        }
+    }
+
+    private func loadingDetailView(_ message: String) -> some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .tint(palette.accent)
+            Text(message)
+                .font(EditorialFonts.captionProse)
+                .foregroundStyle(palette.secondaryInk)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func emptyDetailView(_ message: String) -> some View {
+        ContentUnavailableView {
+            Label("Hackage 参考手册", systemImage: "books.vertical")
+        } description: {
+            Text(message)
+        }
+        .foregroundStyle(palette.secondaryInk)
+    }
+}
+
+// MARK: - Apple Developer Docs View: Curated Signature
+
+private struct CuratedSignatureDocView: View {
     let signature: HackageSignature
-    let categoryLabel: String
-    let onOpenURL: (URL) -> Void
     let onExploreFullIndex: () -> Void
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @State private var copiedImport: Bool = false
-
     private var importStatement: String {
-        let symbol = signature.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isOperator = symbol.first.map { !($0.isLetter || $0 == "_") } ?? false
-        let formattedSymbol = isOperator && !symbol.hasPrefix("(") ? "(\(symbol))" : symbol
-        return "import \(signature.module) (\(formattedSymbol))"
+        HackageLabels.importStatement(module: signature.module, symbol: signature.name)
+    }
+
+    private var metadataParts: [String] {
+        var parts: [String] = [
+            signature.module,
+            HackageLabels.curatedCategory(signature.category)
+        ]
+        if let complexity = signature.complexity, !complexity.isEmpty {
+            parts.append(complexity)
+        }
+        return parts
     }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                // Header
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("CURATED HACKAGE REFERENCE")
-                        .font(EditorialFonts.monoNumeral)
+            VStack(alignment: .leading, spacing: 28) {
+                // Hero Documentation Header
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("CURATED REFERENCE · \(HackageLabels.curatedCategory(signature.category))")
+                        .font(EditorialFonts.monoBadge)
                         .foregroundStyle(palette.accent)
+                        .tracking(0.6)
 
                     Text(signature.name)
-                        .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
+                        .font(.system(size: horizontalSizeClass == .regular ? 36 : 28, weight: .bold, design: .monospaced))
                         .foregroundStyle(palette.ink)
                         .textSelection(.enabled)
 
-                    HStack(spacing: 8) {
-                        EditorialBadge(signature.module, tone: .accent)
-                        EditorialBadge(categoryLabel, tone: .neutral)
-                        if let complexity = signature.complexity, !complexity.isEmpty {
-                            EditorialBadge(complexity, tone: .verified, systemImage: "gauge.medium")
-                        }
-                    }
+                    // Middle-dot separated clean metadata line (zero pill soup)
+                    Text(metadataParts.joined(separator: "  ·  "))
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineSpacing(4)
 
-                    // Quick Action Strip
-                    HStack(spacing: 10) {
-                        Button {
-                            copyImport()
-                        } label: {
-                            Label(
-                                copiedImport ? "已复制 import" : "复制 import 语句",
-                                systemImage: copiedImport ? "checkmark" : "doc.on.doc"
-                            )
-                        }
-                        .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-
-                        if let url = URL(string: signature.hackageUrl) {
-                            Button {
-                                onOpenURL(url)
-                            } label: {
-                                Label("Hackage 文档", systemImage: "safari")
-                            }
-                            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                        }
-
-                        Button {
-                            onExploreFullIndex()
-                        } label: {
-                            Label("全量索引", systemImage: "magnifyingglass")
-                        }
-                        .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
-                    }
-
-                    HairlineDivider(structural: true)
+                    // Hero Monospaced Declaration Block
+                    HeroDeclarationPlate(
+                        declaration: signature.signature,
+                        importLine: importStatement
+                    )
+                    .padding(.top, 4)
                 }
 
-                // Type Signature Code Plate
-                CodePlateView(
-                    title: "\(signature.module) · 类型签名",
-                    code: signature.signature,
-                    description: importStatement
-                )
-
-                // Editorial Summary
-                VStack(alignment: .leading, spacing: 8) {
+                // Semantics & Intuition (open editorial prose on canvas)
+                VStack(alignment: .leading, spacing: 12) {
                     EditorialSectionHeader(
                         eyebrow: "SEMANTICS & INTUITION",
                         title: "语义与核心说明"
                     )
 
-                    Text(signature.summary)
-                        .font(EditorialFonts.bodyProse)
-                        .foregroundStyle(palette.ink.opacity(0.92))
-                        .lineSpacing(6)
-                        .textSelection(.enabled)
-                        .padding(16)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                                .strokeBorder(palette.hairline, lineWidth: 1)
-                        )
+                    EditorialInlineText(
+                        signature.summary,
+                        font: EditorialFonts.leadProse,
+                        color: palette.ink.opacity(0.92),
+                        codePointSize: 16,
+                        lineSpacing: 7
+                    )
+                    .textSelection(.enabled)
                 }
 
                 // Optional Idiomatic Example
                 if let example = signature.example, !example.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         EditorialSectionHeader(
                             eyebrow: "IDIOMATIC USAGE",
                             title: "地道用法示例"
@@ -764,7 +787,7 @@ private struct CuratedSignatureDetailView: View {
                     }
                 }
 
-                // Optional Pitfall Note
+                // Optional Engineering Pitfall
                 if let pitfall = signature.pitfall, !pitfall.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     PitfallCalloutView(
                         title: "\(signature.name) 工程避坑",
@@ -774,72 +797,91 @@ private struct CuratedSignatureDetailView: View {
 
                 // Algebraic Laws
                 if let laws = signature.laws, !laws.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 14) {
                         EditorialSectionHeader(
                             eyebrow: "ALGEBRAIC LAWS",
                             title: "代数定律（\(laws.count) 条）"
                         )
 
-                        ForEach(laws) { law in
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(law.name)
-                                    .font(EditorialFonts.cardTitle)
-                                    .foregroundStyle(palette.ink)
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(laws) { law in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    EditorialInlineText(
+                                        law.name,
+                                        font: EditorialFonts.cardTitle,
+                                        color: palette.ink,
+                                        codePointSize: 15,
+                                        lineSpacing: 2,
+                                        showCodeBackground: false
+                                    )
 
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    Text(HaskellSyntaxHighlighter.highlight(law.equation, onDarkWell: true))
-                                        .font(EditorialFonts.codeInline)
-                                        .textSelection(.enabled)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        Text(HaskellSyntaxHighlighter.highlight(law.equation, onDarkWell: palette.isDark))
+                                            .font(EditorialFonts.codeInline)
+                                            .foregroundStyle(palette.codeInk)
+                                            .textSelection(.enabled)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 10)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(palette.codeWell)
+                                    )
+
+                                    EditorialInlineText(
+                                        law.explanation,
+                                        font: EditorialFonts.captionProse,
+                                        color: palette.secondaryInk,
+                                        codePointSize: 13.5,
+                                        lineSpacing: 5
+                                    )
                                 }
+                                .padding(16)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                                Text(law.explanation)
-                                    .font(EditorialFonts.captionProse)
-                                    .foregroundStyle(palette.secondaryInk)
-                                    .lineSpacing(4)
+                                .background(
+                                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                                        .fill(palette.folio)
+                                )
                             }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                                    .strokeBorder(palette.hairline, lineWidth: 1)
-                            )
                         }
                     }
                 }
-            }
-            .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
-            .padding(.vertical, 24)
-            .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
-    }
 
-    private func copyImport() {
-        UIPasteboard.general.string = importStatement
-        copiedImport = true
-        Task {
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
-            await MainActor.run { copiedImport = false }
+                // Subtle Cross-Navigation Footer
+                HairlineDivider()
+
+                HStack {
+                    Text("想查看同名的全部模块导出与变体？")
+                        .font(EditorialFonts.footnote)
+                        .foregroundStyle(palette.mutedInk)
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        onExploreFullIndex()
+                    } label: {
+                        Label("在全量索引中检索 \(signature.name)", systemImage: "magnifyingglass")
+                    }
+                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+                }
+            }
+            .padding(.horizontal, horizontalSizeClass == .regular ? 44 : 20)
+            .padding(.vertical, 32)
+            .frame(maxWidth: 820, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 }
 
-// MARK: - Isolated Detail View: Full Index Signature
+// MARK: - Apple Developer Docs View: Full Index Signature
 
-private struct IndexSignatureDetailView: View {
+private struct IndexSignatureDocView: View {
     let item: HackageIndexSignature
-    let onOpenURL: (URL) -> Void
     let onFilterPackage: (String) -> Void
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
-    @State private var copiedImport: Bool = false
 
     private var fullSignature: String {
         item.typeSignature.isEmpty
@@ -848,136 +890,116 @@ private struct IndexSignatureDetailView: View {
     }
 
     private var importStatement: String {
-        let symbol = item.symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isOperator = symbol.first.map { !($0.isLetter || $0 == "_") } ?? false
-        let formattedSymbol = isOperator && !symbol.hasPrefix("(") ? "(\(symbol))" : symbol
-        return "import \(item.moduleName) (\(formattedSymbol))"
+        HackageLabels.importStatement(module: item.moduleName, symbol: item.symbolName)
     }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("HACKAGE FULL INDEX · SIGNATURE")
-                        .font(EditorialFonts.monoNumeral)
+            VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("HACKAGE FULL INDEX · \(item.kind.uppercased())")
+                        .font(EditorialFonts.monoBadge)
                         .foregroundStyle(palette.accent)
+                        .tracking(0.6)
 
                     Text(item.symbolName)
-                        .font(.system(.title, design: .monospaced).weight(.semibold))
+                        .font(.system(size: horizontalSizeClass == .regular ? 34 : 26, weight: .bold, design: .monospaced))
                         .foregroundStyle(palette.ink)
                         .textSelection(.enabled)
 
-                    HStack(spacing: 8) {
-                        EditorialBadge(item.packageName, tone: .accent, systemImage: "shippingbox")
-                        EditorialBadge(item.moduleName, tone: .neutral)
-                        EditorialBadge(item.kind, tone: .neutral)
-                    }
+                    Text("\(item.packageName)  ·  \(item.moduleName)  ·  \(item.kind)")
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.secondaryInk)
 
-                    HStack(spacing: 10) {
-                        Button {
-                            UIPasteboard.general.string = importStatement
-                            copiedImport = true
-                            Task {
-                                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                                await MainActor.run { copiedImport = false }
-                            }
-                        } label: {
-                            Label(copiedImport ? "已复制 import" : "复制 import", systemImage: copiedImport ? "checkmark" : "doc.on.doc")
-                        }
-                        .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-
-                        Button {
-                            onFilterPackage(item.packageName)
-                        } label: {
-                            Label("查看 \(item.packageName) 全部签名", systemImage: "line.3.horizontal.decrease.circle")
-                        }
-                        .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-
-                        if let url = URL(string: item.hackageUrl) {
-                            Button {
-                                onOpenURL(url)
-                            } label: {
-                                Label("Haddock 文档", systemImage: "safari")
-                            }
-                            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                        }
-                    }
-
-                    HairlineDivider(structural: true)
+                    HeroDeclarationPlate(
+                        declaration: fullSignature,
+                        importLine: importStatement
+                    )
+                    .padding(.top, 4)
                 }
 
-                CodePlateView(
-                    title: "\(item.moduleName) · 声明",
-                    code: fullSignature,
-                    description: importStatement
-                )
-
                 if let doc = item.docSummary, !doc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 12) {
                         EditorialSectionHeader(
                             eyebrow: "HADDOCK SUMMARY",
                             title: "文档摘要"
                         )
 
-                        Text(doc)
-                            .font(EditorialFonts.bodyProse)
-                            .foregroundStyle(palette.ink.opacity(0.92))
-                            .lineSpacing(6)
-                            .textSelection(.enabled)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                                    .strokeBorder(palette.hairline, lineWidth: 1)
-                            )
+                        EditorialInlineText(
+                            doc,
+                            font: EditorialFonts.leadProse,
+                            color: palette.ink.opacity(0.92),
+                            codePointSize: 15.5,
+                            lineSpacing: 7
+                        )
+                        .textSelection(.enabled)
                     }
                 }
+
+                HairlineDivider()
+
+                HStack {
+                    Text("所属包：\(item.packageName)")
+                        .font(EditorialFonts.footnote)
+                        .foregroundStyle(palette.mutedInk)
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        onFilterPackage(item.packageName)
+                    } label: {
+                        Label("筛选 \(item.packageName) 全部签名", systemImage: "line.3.horizontal.decrease.circle")
+                    }
+                    .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                }
             }
-            .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
-            .padding(.vertical, 24)
-            .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
+            .padding(.horizontal, horizontalSizeClass == .regular ? 44 : 20)
+            .padding(.vertical, 32)
+            .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 }
 
-// MARK: - Isolated Detail View: Full Index Package
+// MARK: - Apple Developer Docs View: Ecosystem Package
 
-private struct IndexPackageDetailView: View {
+private struct IndexPackageDocView: View {
     let package: HackageIndexPackage
-    let onOpenURL: (URL) -> Void
     let onBrowsePackageSignatures: (String) -> Void
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @State private var copiedDep: Bool = false
-
     private var cabalDependency: String {
         "\(package.name) >= \(package.version)"
     }
 
+    private var metadataLine: String {
+        var parts = ["v\(package.version)", package.category]
+        if package.reverseDeps > 0 {
+            parts.append("\(package.reverseDeps) 反向依赖")
+        }
+        parts.append(package.license.isEmpty ? "BSD / MIT" : package.license)
+        return parts.joined(separator: "  ·  ")
+    }
+
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 14) {
                     Text("HACKAGE ECOSYSTEM · PACKAGE")
-                        .font(EditorialFonts.monoNumeral)
+                        .font(EditorialFonts.monoBadge)
                         .foregroundStyle(palette.accent)
+                        .tracking(0.6)
 
                     Text(package.name)
-                        .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
+                        .font(.system(size: horizontalSizeClass == .regular ? 36 : 28, weight: .bold, design: .monospaced))
                         .foregroundStyle(palette.ink)
                         .textSelection(.enabled)
 
-                    HStack(spacing: 8) {
-                        EditorialBadge("v\(package.version)", tone: .accent)
-                        EditorialBadge(package.category, tone: .neutral)
-                        if package.reverseDeps > 0 {
-                            EditorialBadge("\(package.reverseDeps) 被依赖", tone: .verified)
-                        }
-                    }
+                    Text(metadataLine)
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.secondaryInk)
 
                     HStack(spacing: 10) {
                         Button {
@@ -986,62 +1008,38 @@ private struct IndexPackageDetailView: View {
                             Label("浏览包内签名", systemImage: "function")
                         }
                         .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-
-                        Button {
-                            UIPasteboard.general.string = cabalDependency
-                            copiedDep = true
-                            Task {
-                                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                                await MainActor.run { copiedDep = false }
-                            }
-                        } label: {
-                            Label(copiedDep ? "已复制依赖" : "复制 Cabal 依赖", systemImage: copiedDep ? "checkmark" : "doc.on.doc")
-                        }
-                        .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-
-                        if let url = URL(string: package.hackageUrl) {
-                            Button {
-                                onOpenURL(url)
-                            } label: {
-                                Label("Hackage 主页", systemImage: "safari")
-                            }
-                            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                        }
                     }
+                    .padding(.top, 4)
 
                     HairlineDivider(structural: true)
+                        .padding(.top, 6)
                 }
 
                 if !package.synopsis.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 12) {
                         EditorialSectionHeader(
                             eyebrow: "SYNOPSIS",
                             title: "包简介"
                         )
 
-                        Text(package.synopsis)
-                            .font(EditorialFonts.leadProse)
-                            .foregroundStyle(palette.ink.opacity(0.92))
-                            .lineSpacing(6)
-                            .textSelection(.enabled)
-                            .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                                    .strokeBorder(palette.hairline, lineWidth: 1)
-                            )
+                        EditorialInlineText(
+                            package.synopsis,
+                            font: EditorialFonts.leadProse,
+                            color: palette.ink.opacity(0.92),
+                            codePointSize: 16,
+                            lineSpacing: 7
+                        )
+                        .textSelection(.enabled)
                     }
                 }
 
                 CodePlateView(
-                    title: "build-depends 配置片段",
+                    title: "Cabal 依赖声明",
                     code: "build-depends:\n    base >= 4.18,\n    \(cabalDependency)",
                     languageLabel: "Cabal"
                 )
 
-                // Metadata Plate
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     EditorialSectionHeader(
                         eyebrow: "PACKAGE METADATA",
                         title: "包元信息"
@@ -1049,10 +1047,10 @@ private struct IndexPackageDetailView: View {
 
                     LazyVGrid(
                         columns: [
-                            GridItem(.flexible(), spacing: 12),
-                            GridItem(.flexible(), spacing: 12)
+                            GridItem(.flexible(), spacing: 14),
+                            GridItem(.flexible(), spacing: 14)
                         ],
-                        spacing: 12
+                        spacing: 14
                     ) {
                         metadataTile(label: "最新版本", value: "v\(package.version)")
                         metadataTile(label: "历史发布", value: "\(package.versionCount) 个版本")
@@ -1061,9 +1059,9 @@ private struct IndexPackageDetailView: View {
                     }
                 }
             }
-            .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
-            .padding(.vertical, 24)
-            .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
+            .padding(.horizontal, horizontalSizeClass == .regular ? 44 : 20)
+            .padding(.vertical, 32)
+            .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
     }
@@ -1079,12 +1077,148 @@ private struct IndexPackageDetailView: View {
                 .foregroundStyle(palette.ink)
                 .lineLimit(1)
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 1)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
         )
+    }
+}
+
+// MARK: - Apple Developer Docs Hero Declaration Plate
+
+private struct HeroDeclarationPlate: View {
+    let declaration: String
+    let importLine: String
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var didCopyDeclaration: Bool = false
+
+    var body: some View {
+        let highlighted = HaskellSyntaxHighlighter.highlight(declaration, onDarkWell: palette.isDark)
+
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(highlighted)
+                        .font(.system(size: 16.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(palette.codeInk)
+                        .lineSpacing(5)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.vertical, 16)
+                        .padding(.leading, 18)
+                }
+
+                Button {
+                    copyDeclaration()
+                } label: {
+                    Image(systemName: didCopyDeclaration ? "checkmark" : "doc.on.doc")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(didCopyDeclaration ? palette.verified : palette.codeMuted)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            Circle()
+                                .fill(didCopyDeclaration ? palette.verifiedTint : palette.canvas.opacity(palette.isDark ? 0.35 : 0.65))
+                        )
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .padding(.top, 10)
+                .padding(.trailing, 12)
+                .accessibilityLabel("复制类型签名")
+            }
+
+            HairlineDivider()
+
+            HStack(spacing: 8) {
+                Text("IMPORT")
+                    .font(EditorialFonts.monoBadge)
+                    .foregroundStyle(palette.codeAccent)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(importLine)
+                        .font(EditorialFonts.codeCaption)
+                        .foregroundStyle(palette.codeMuted)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .background(palette.codeHeader.opacity(0.6))
+        }
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.codeWell)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+        )
+        .draggable(declaration)
+    }
+
+    private func copyDeclaration() {
+        UIPasteboard.general.string = declaration
+        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+            didCopyDeclaration = true
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run {
+                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+                    didCopyDeclaration = false
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Hackage Formatting Helpers
+
+private enum HackageLabels {
+    static func curatedCategory(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "function": return "核心函数"
+        case "typeclass": return "类型类"
+        case "foldable": return "Foldable 折叠"
+        case "monad": return "Monad 与效应"
+        case "containers": return "Containers 容器"
+        case "text": return "Text / ByteString"
+        case "concurrency": return "并发与 STM"
+        case "parsing": return "解析与序列化"
+        case "optics": return "Optics / Lens"
+        default: return raw
+        }
+    }
+
+    static func conciseComplexity(_ raw: String) -> String {
+        if let range = raw.range(of: "（") {
+            return String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+        }
+        if let range = raw.range(of: "("), range.lowerBound > raw.index(raw.startIndex, offsetBy: min(3, raw.count)) {
+            // Keep O(n) intact; only strip trailing parenthetical notes like "O(n) (fused)"
+            let prefix = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+            if prefix.contains(")") {
+                return prefix
+            }
+        }
+        return raw
+    }
+
+    static func importStatement(module: String, symbol: String) -> String {
+        let primaryModule = module
+            .split(separator: "/")
+            .first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? module
+        let cleanedSymbol = symbol.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isOperator = cleanedSymbol.first.map { !($0.isLetter || $0 == "_") } ?? false
+        let formattedSymbol = isOperator && !cleanedSymbol.hasPrefix("(") ? "(\(cleanedSymbol))" : cleanedSymbol
+        return "import \(primaryModule) (\(formattedSymbol))"
     }
 }

@@ -5,28 +5,25 @@ import UIKit
 // MARK: - Scratchpad Paper Style
 
 private enum ScratchpadPaperStyle: String, CaseIterable, Identifiable {
+    case blank
     case dotGrid
     case squareGrid
-    case lined
-    case blank
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
+        case .blank: return "空白"
         case .dotGrid: return "点阵"
         case .squareGrid: return "方格"
-        case .lined: return "横线"
-        case .blank: return "空白"
         }
     }
 
     var systemImage: String {
         switch self {
+        case .blank: return "rectangle"
         case .dotGrid: return "circle.grid.3x3"
         case .squareGrid: return "grid"
-        case .lined: return "line.3.horizontal"
-        case .blank: return "rectangle"
         }
     }
 }
@@ -113,11 +110,13 @@ public struct PencilScratchpadView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var canvasController = PencilCanvasController()
     @State private var paperStyle: ScratchpadPaperStyle = .dotGrid
+    @State private var pencilOnlyInput: Bool = false
     @State private var isEraserActive: Bool = false
     @State private var canUndo: Bool = false
     @State private var canRedo: Bool = false
@@ -134,16 +133,17 @@ public struct PencilScratchpadView: View {
     public var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
-                // Paper / Ink surface + subtle grid or lined paper texture (GPU-cached & Equatable)
+                // Paper / Ink surface + subtle grid texture (GPU-cached & Equatable)
                 ScratchpadPaperBackground(style: paperStyle, palette: palette)
                     .equatable()
                     .ignoresSafeArea(edges: .bottom)
 
-                // PencilKit drawing surface
+                // Native PencilKit drawing surface
                 PencilKitCanvasRepresentable(
                     chapterId: chapterId,
                     controller: canvasController,
                     isDarkTheme: palette.isDark,
+                    pencilOnlyInput: pencilOnlyInput,
                     isEraserActive: $isEraserActive,
                     canUndo: $canUndo,
                     canRedo: $canRedo,
@@ -162,47 +162,28 @@ public struct PencilScratchpadView: View {
                         Text("在此自由演算类型签名、λ 归约树或草图")
                             .font(EditorialFonts.captionProse)
                             .foregroundStyle(palette.mutedInk.opacity(0.85))
-                        Text("支持 Apple Pencil（双击切换橡皮擦）与手指书写 · 自动按章节本地保存")
+                        Text("支持 Apple Pencil（双击切换橡皮擦）· 自动按章节本地保存")
                             .font(EditorialFonts.footnote)
                             .foregroundStyle(palette.mutedInk.opacity(0.65))
                     }
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 16)
-                    .padding(.top, 28)
+                    .padding(.top, 32)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
 
-                // Ephemeral copy/export status pill
+                // Ephemeral native material/glass status toast
                 if let toastMessage {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(palette.verified)
-                        Text(toastMessage)
-                            .font(EditorialFonts.captionProse)
-                            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-                            .foregroundStyle(palette.ink)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(
-                        Capsule()
-                            .fill(palette.folio)
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(palette.verified.opacity(palette.isHighContrast ? 0.8 : 0.45), lineWidth: 1.25)
-                    )
-                    .padding(.top, 14)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                    .accessibilityLabel(toastMessage)
+                    scratchpadToast(toastMessage)
+                        .padding(.top, 14)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                        .accessibilityLabel(toastMessage)
                 }
             }
             .navigationTitle("第 \(String(format: "%02d", chapterId)) 章 · 草稿纸")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(palette.folio, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
@@ -228,35 +209,67 @@ public struct PencilScratchpadView: View {
                     Button {
                         canvasController.togglePenEraser(isDarkTheme: palette.isDark)
                     } label: {
-                        Label(
-                            isEraserActive ? "橡皮擦" : "钢笔",
-                            systemImage: isEraserActive ? "eraser.fill" : "pencil.tip"
-                        )
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(isEraserActive ? palette.warn : palette.accent)
+                        Image(systemName: isEraserActive ? "eraser.fill" : "pencil.tip")
+                            .foregroundStyle(isEraserActive ? palette.warn : palette.accent)
                     }
                     .hoverEffect(.highlight)
                     .accessibilityLabel(isEraserActive ? "当前为橡皮擦，轻点切换回钢笔" : "当前为钢笔，轻点切换至橡皮擦")
+                }
 
-                    Menu {
-                        ForEach(ScratchpadPaperStyle.allCases) { style in
-                            Button {
-                                paperStyle = style
-                            } label: {
-                                Label(
-                                    style.label,
-                                    systemImage: paperStyle == style ? "checkmark" : style.systemImage
-                                )
+                if horizontalSizeClass == .regular {
+                    ToolbarItem(placement: .principal) {
+                        Picker("纸面底纹", selection: $paperStyle) {
+                            ForEach(ScratchpadPaperStyle.allCases) { style in
+                                Text(style.label).tag(style)
                             }
                         }
-                    } label: {
-                        Image(systemName: paperStyle.systemImage)
+                        .pickerStyle(.segmented)
+                        .frame(width: 210)
+                        .accessibilityLabel("背景网格样式")
                     }
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("切换纸张底纹，当前为\(paperStyle.label)")
                 }
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if horizontalSizeClass != .regular {
+                        Menu {
+                            Picker("纸面底纹", selection: $paperStyle) {
+                                ForEach(ScratchpadPaperStyle.allCases) { style in
+                                    Label(style.label, systemImage: style.systemImage).tag(style)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: paperStyle.systemImage)
+                        }
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("切换纸面底纹，当前为\(paperStyle.label)")
+                    }
+
+                    Menu {
+                        Toggle(isOn: $pencilOnlyInput) {
+                            Label("仅 Apple Pencil 书写", systemImage: "applepencil")
+                        }
+
+                        Divider()
+
+                        Button {
+                            copyDrawingAsPNG()
+                        } label: {
+                            Label("复制为 PNG 图片", systemImage: "doc.on.doc")
+                        }
+                        .disabled(strokeCount == 0)
+
+                        Button {
+                            prepareSharePNG()
+                        } label: {
+                            Label("导出 / 分享 PNG", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(strokeCount == 0)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("画布选项与导出")
+
                     Button(role: .destructive) {
                         showClearConfirmation = true
                     } label: {
@@ -265,25 +278,6 @@ public struct PencilScratchpadView: View {
                     .disabled(strokeCount == 0)
                     .hoverEffect(.highlight)
                     .accessibilityLabel("清空本章草稿纸")
-
-                    Menu {
-                        Button {
-                            copyDrawingAsPNG()
-                        } label: {
-                            Label("复制为 PNG 图片", systemImage: "doc.on.doc")
-                        }
-
-                        Button {
-                            prepareSharePNG()
-                        } label: {
-                            Label("导出 / 分享 PNG", systemImage: "square.and.arrow.up")
-                        }
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .disabled(strokeCount == 0)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("导出或复制草稿 PNG")
 
                     Button {
                         canvasController.saveNow(for: chapterId)
@@ -319,6 +313,28 @@ public struct PencilScratchpadView: View {
                 toastDismissTask?.cancel()
                 canvasController.saveNow(for: chapterId)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func scratchpadToast(_ message: String) -> some View {
+        let label = HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(palette.verified)
+            Text(message)
+                .font(EditorialFonts.captionProse)
+                .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
+                .foregroundStyle(palette.ink)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+
+        if #available(iOS 26.0, *) {
+            label.glassEffect(.regular, in: Capsule())
+        } else {
+            label
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
         }
     }
 
@@ -391,7 +407,7 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-// MARK: - Paper / Ink Grid & Lined Background
+// MARK: - Paper / Ink Grid Background (Equatable & GPU-Cached)
 
 private struct ScratchpadPaperBackground: View, Equatable {
     let style: ScratchpadPaperStyle
@@ -438,27 +454,6 @@ private struct ScratchpadPaperBackground: View, Equatable {
                         }
                         context.stroke(path, with: .color(ruleColor), lineWidth: 0.75)
 
-                    case .lined:
-                        let step: CGFloat = 34
-                        var path = Path()
-                        var y: CGFloat = step * 1.5
-                        while y < size.height {
-                            path.move(to: CGPoint(x: 24, y: y))
-                            path.addLine(to: CGPoint(x: size.width - 24, y: y))
-                            y += step
-                        }
-                        context.stroke(path, with: .color(ruleColor), lineWidth: 0.85)
-
-                        // Subtle editorial left margin rule
-                        var marginPath = Path()
-                        marginPath.move(to: CGPoint(x: 56, y: 0))
-                        marginPath.addLine(to: CGPoint(x: 56, y: size.height))
-                        context.stroke(
-                            marginPath,
-                            with: .color(palette.accent.opacity(palette.isDark ? 0.20 : 0.16)),
-                            lineWidth: 1.0
-                        )
-
                     case .blank:
                         break
                     }
@@ -474,7 +469,7 @@ private struct ScratchpadPaperBackground: View, Equatable {
 @MainActor
 private final class PencilCanvasController {
     weak var canvasView: PKCanvasView?
-    var lastInkingTool: PKTool = PKInkingTool(.pen, color: UIColor(red: 0.10, green: 0.11, blue: 0.12, alpha: 1), width: 3.5)
+    var lastInkingTool: PKTool = PKInkingTool(.pen, color: UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1), width: 3.5)
     var onStateSync: (@MainActor () -> Void)?
     var onCancelPendingSave: (() -> Void)?
 
@@ -512,8 +507,8 @@ private final class PencilCanvasController {
                 lastInkingTool = canvasView.tool
             } else {
                 let inkColor: UIColor = isDarkTheme
-                    ? UIColor(red: 0.925, green: 0.918, blue: 0.894, alpha: 1)
-                    : UIColor(red: 0.102, green: 0.106, blue: 0.118, alpha: 1)
+                    ? UIColor(red: 0.94, green: 0.95, blue: 0.97, alpha: 1)
+                    : UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
                 lastInkingTool = PKInkingTool(.pen, color: inkColor, width: 3.5)
             }
             canvasView.tool = PKEraserTool(.vector)
@@ -528,12 +523,14 @@ private final class PencilCanvasController {
     ) -> UIImage? {
         guard let canvasView else { return nil }
         let drawing = canvasView.drawing
-        guard !drawing.strokes.isEmpty else { return nil }
+        guard !drawing.strokes.isEmpty, !drawing.bounds.isEmpty else { return nil }
 
         let bounds = canvasView.bounds.isEmpty
             ? CGRect(origin: .zero, size: CGSize(width: 1024, height: 768))
             : canvasView.bounds
         let exportRect = bounds.union(drawing.bounds.insetBy(dx: -32, dy: -32))
+        guard exportRect.width > 0, exportRect.height > 0 else { return nil }
+
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = true
@@ -547,7 +544,6 @@ private final class PencilCanvasController {
             bgColor.setFill()
             cg.fill(CGRect(origin: .zero, size: exportRect.size))
 
-            // Draw matching paper texture
             cg.setStrokeColor(ruleColor.cgColor)
             cg.setFillColor(ruleColor.cgColor)
             switch paperStyle {
@@ -578,16 +574,6 @@ private final class PencilCanvasController {
                     y += step
                 }
                 cg.strokePath()
-            case .lined:
-                let step: CGFloat = 34
-                cg.setLineWidth(0.85)
-                var y: CGFloat = step * 1.5
-                while y < exportRect.height {
-                    cg.move(to: CGPoint(x: 24, y: y))
-                    cg.addLine(to: CGPoint(x: exportRect.width - 24, y: y))
-                    y += step
-                }
-                cg.strokePath()
             case .blank:
                 break
             }
@@ -598,12 +584,13 @@ private final class PencilCanvasController {
     }
 }
 
-// MARK: - PencilKit UIViewRepresentable
+// MARK: - PencilKit UIViewRepresentable (Canonical Single PKToolPicker Lifecycle)
 
 private struct PencilKitCanvasRepresentable: UIViewRepresentable {
     let chapterId: Int
     let controller: PencilCanvasController
     let isDarkTheme: Bool
+    let pencilOnlyInput: Bool
     @Binding var isEraserActive: Bool
     @Binding var canUndo: Bool
     @Binding var canRedo: Bool
@@ -617,27 +604,25 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
         let canvas = PKCanvasView()
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
-        canvas.drawingPolicy = .anyInput
+        canvas.drawingPolicy = pencilOnlyInput ? .pencilOnly : .anyInput
         canvas.alwaysBounceVertical = false
         canvas.alwaysBounceHorizontal = false
         canvas.overrideUserInterfaceStyle = isDarkTheme ? .dark : .light
 
         let defaultInkColor: UIColor = isDarkTheme
-            ? UIColor(red: 0.925, green: 0.918, blue: 0.894, alpha: 1)
-            : UIColor(red: 0.102, green: 0.106, blue: 0.118, alpha: 1)
+            ? UIColor(red: 0.94, green: 0.95, blue: 0.97, alpha: 1)
+            : UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
         let defaultTool = PKInkingTool(.pen, color: defaultInkColor, width: 3.5)
         canvas.tool = defaultTool
         controller.lastInkingTool = defaultTool
 
-        // Attach delegate before async restore
         canvas.delegate = context.coordinator
 
-        // Attach Apple Pencil double-tap interaction
         let pencilInteraction = UIPencilInteraction()
         pencilInteraction.delegate = context.coordinator
         canvas.addInteraction(pencilInteraction)
 
-        // Attach PKToolPicker (iPadOS 17+ retained instance)
+        // Single retained PKToolPicker attached as observer BEFORE becoming first responder
         let toolPicker = context.coordinator.toolPicker
         toolPicker.addObserver(canvas)
         toolPicker.addObserver(context.coordinator)
@@ -660,11 +645,12 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
                 await ScratchpadStorage.loadDrawingAsync(for: targetChapterId)
             }.value
             guard !Task.isCancelled, let canvas, let coordinator else { return }
-            if let loaded, canvas.drawing.strokes.isEmpty {
+            if let loaded, canvas.drawing != loaded, canvas.drawing.strokes.isEmpty {
                 coordinator.isApplyingLoadedDrawing = true
                 canvas.drawing = loaded
                 coordinator.isApplyingLoadedDrawing = false
             }
+            coordinator.toolPicker.setVisible(true, forFirstResponder: canvas)
             canvas.becomeFirstResponder()
             coordinator.syncState(from: canvas)
         }
@@ -677,6 +663,10 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
         let desiredStyle: UIUserInterfaceStyle = isDarkTheme ? .dark : .light
         if uiView.overrideUserInterfaceStyle != desiredStyle {
             uiView.overrideUserInterfaceStyle = desiredStyle
+        }
+        let desiredPolicy: PKCanvasViewDrawingPolicy = pencilOnlyInput ? .pencilOnly : .anyInput
+        if uiView.drawingPolicy != desiredPolicy {
+            uiView.drawingPolicy = desiredPolicy
         }
     }
 
@@ -737,7 +727,6 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
             let drawing = canvasView.drawing
             let isEmpty = drawing.strokes.isEmpty
 
-            // Debounce disk I/O off the main thread so Apple Pencil strokes stay zero-latency
             pendingSaveTask?.cancel()
             pendingSaveTask = Task {
                 try? await Task.sleep(nanoseconds: 450_000_000)

@@ -3,7 +3,7 @@
 Deterministic Xcode 26.6 project generator for HaskellLearning (iPadOS 17.0+).
 
 Scans `HaskellLearning/` for all `.swift` sources, `Assets.xcassets`, `Info.plist`,
-and `Resources/{Data,Lottie,Media}` folder references, then generates:
+and `Resources/Data` folder references, then generates:
   - `HaskellLearning.xcodeproj/project.pbxproj` (objectVersion = 56, LastUpgradeCheck = 2660)
   - `HaskellLearning.xcodeproj/xcshareddata/xcschemes/HaskellLearning.xcscheme`
   - `HaskellLearning.xcodeproj/project.xcworkspace/contents.xcworkspacedata`
@@ -124,6 +124,7 @@ class XcodeProjectBuilder:
         self.resource_build_files: List[Tuple[str, str]] = []
         self.discovered_swift_files: List[Path] = []
         self.discovered_resource_entries: List[str] = []
+        self.development_team: Optional[str] = self._detect_existing_development_team()
 
         # Fixed structural UUIDs
         self.project_uuid = self.uuids.get("PBXProject::root")
@@ -140,6 +141,17 @@ class XcodeProjectBuilder:
         self.project_release_uuid = self.uuids.get("XCBuildConfiguration::Project::Release")
         self.target_debug_uuid = self.uuids.get("XCBuildConfiguration::Target::Debug")
         self.target_release_uuid = self.uuids.get("XCBuildConfiguration::Target::Release")
+
+    def _detect_existing_development_team(self) -> Optional[str]:
+        pbxproj = self.repo_root / f"{PROJECT_NAME}.xcodeproj" / "project.pbxproj"
+        if not pbxproj.is_file():
+            return None
+        try:
+            text = pbxproj.read_text(encoding="utf-8")
+            m = re.search(r"DEVELOPMENT_TEAM\s*=\s*\"?([A-Za-z0-9]+)\"?;", text)
+            return m.group(1) if m else None
+        except Exception:
+            return None
 
     def scan(self) -> None:
         if not self.app_root.is_dir():
@@ -276,10 +288,9 @@ class XcodeProjectBuilder:
 
     def _scan_resources_directory(self, res_dir: Path, rel_prefix: str) -> GroupEntry:
         """
-        Registers each top-level folder under `HaskellLearning/Resources/` (Data, Lottie, Media)
+        Registers each top-level folder under `HaskellLearning/Resources/` (e.g., Data)
         as a blue folder reference (`lastKnownFileType = folder`) in PBXResourcesBuildPhase so Xcode
-        preserves subdirectories in the app bundle (`App.app/Data`, `App.app/Lottie`,
-        `App.app/Media`) and avoids any filename collisions.
+        preserves subdirectories in the app bundle (`App.app/Data`) and avoids filename collisions.
         """
         group_uuid = self.uuids.get(f"PBXGroup::{rel_prefix}")
         children: List[Tuple[str, str]] = []
@@ -555,6 +566,8 @@ class XcodeProjectBuilder:
             ("SWIFT_VERSION", SWIFT_VERSION),
             ("TARGETED_DEVICE_FAMILY", '"2"'),
         ]
+        if self.development_team:
+            settings.append(("DEVELOPMENT_TEAM", self.development_team))
         if is_release:
             settings.extend(
                 [
@@ -608,6 +621,8 @@ class XcodeProjectBuilder:
             ("SWIFT_VERSION", SWIFT_VERSION),
             ("TARGETED_DEVICE_FAMILY", '"2"'),
         ]
+        if self.development_team:
+            settings.append(("DEVELOPMENT_TEAM", self.development_team))
         if is_release:
             settings.append(("SWIFT_COMPILATION_MODE", "wholemodule"))
             settings.append(("SWIFT_OPTIMIZATION_LEVEL", '"-O"'))

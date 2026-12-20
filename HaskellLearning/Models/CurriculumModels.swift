@@ -122,7 +122,11 @@ public struct ChapterSection: Codable, Hashable, Sendable, Identifiable {
     public let code: CodeSnippet?
     public let extraCodes: [CodeSnippet]?
     public let embedReduction: String?
-    public let embedAnimation: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, heading, lead, content, imperativeContrast, derivation
+        case keyPoints, pitfall, code, extraCodes, embedReduction
+    }
 
     public init(
         id: String,
@@ -135,8 +139,7 @@ public struct ChapterSection: Codable, Hashable, Sendable, Identifiable {
         pitfall: PitfallCallout? = nil,
         code: CodeSnippet? = nil,
         extraCodes: [CodeSnippet]? = nil,
-        embedReduction: String? = nil,
-        embedAnimation: String? = nil
+        embedReduction: String? = nil
     ) {
         self.id = id
         self.heading = heading
@@ -149,7 +152,6 @@ public struct ChapterSection: Codable, Hashable, Sendable, Identifiable {
         self.code = code
         self.extraCodes = extraCodes
         self.embedReduction = embedReduction
-        self.embedAnimation = embedAnimation
     }
 }
 
@@ -222,7 +224,6 @@ public struct Chapter: Codable, Hashable, Sendable, Identifiable {
     public let epigraph: Epigraph?
     public let learningGoals: [String]
     public let relatedReduction: String?
-    public let relatedAnimation: String?
     public let relatedLab: String?
     public let hackageRefs: [String]
     public let sections: [ChapterSection]
@@ -239,7 +240,7 @@ public struct Chapter: Codable, Hashable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, slug, partNumber, lyahTitle, title, subtitle, stage, stageLabel
         case difficulty, readingMinutes, summary, epigraph, learningGoals
-        case relatedReduction, relatedAnimation, relatedLab, hackageRefs
+        case relatedReduction, relatedLab, hackageRefs
         case sections, pitfallsSummary, takeaways, nextChapterPreview, quizzes, exercises
     }
 
@@ -259,7 +260,6 @@ public struct Chapter: Codable, Hashable, Sendable, Identifiable {
         self.epigraph = try c.decodeIfPresent(Epigraph.self, forKey: .epigraph)
         self.learningGoals = try c.decodeIfPresent([String].self, forKey: .learningGoals) ?? []
         self.relatedReduction = try c.decodeIfPresent(String.self, forKey: .relatedReduction)
-        self.relatedAnimation = try c.decodeIfPresent(String.self, forKey: .relatedAnimation)
         self.relatedLab = try c.decodeIfPresent(String.self, forKey: .relatedLab)
         self.hackageRefs = try c.decodeIfPresent([String].self, forKey: .hackageRefs) ?? []
         self.sections = try c.decodeIfPresent([ChapterSection].self, forKey: .sections) ?? []
@@ -759,21 +759,4 @@ public struct FlashcardItem: Codable, Hashable, Sendable, Identifiable {
         case id, chapterId, stageLabel, category, frontTitle, frontPrompt
         case frontCode, backAnswer, backCode, intuitionNote
     }
-}
-
-// MARK: - 9. Animations Manifest (`animations_manifest.json` -> `[AnimationManifestItem]`)
-
-public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public let title: String
-    public let subtitle: String
-    public let description: String
-    public let kind: String
-    public let resourceName: String
-    public let durationLabel: String
-    public let concepts: [String]
-    public let relatedChapterId: Int?
-
-    public var isLottie: Bool { kind.lowercased() == "lottie" }
-    public var isVideo: Bool { kind.lowercased() == "video" }
 }

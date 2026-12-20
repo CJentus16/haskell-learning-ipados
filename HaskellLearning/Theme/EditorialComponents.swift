@@ -1,9 +1,235 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Cached O(n) Inline Markdown Renderer (Zero Raw Backticks)
+
+/// Thread-safe, cache-backed O(n) inline Markdown parser supporting `` `inline code` `` and `**bold**`.
+/// Intentionally leaves single `*` untouched so Haskell kind signatures (`* -> *`) and multiplication stay pristine.
+public enum EditorialInlineMarkdown {
+    private struct CacheKey: Hashable, Sendable {
+        let text: String
+        let theme: ReaderTheme
+        let isHighContrast: Bool
+        let codeSizeBucket: Int
+        let showCodeBackground: Bool
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        let lock = NSLock()
+        var entries: [CacheKey: AttributedString] = [:]
+    }
+
+    private static let cache = CacheBox()
+    private static let maxEntries = 1024
+
+    public static func render(
+        _ text: String,
+        palette: EditorialPalette,
+        codePointSize: CGFloat = 14.5,
+        showCodeBackground: Bool = true
+    ) -> AttributedString {
+        guard !text.isEmpty else { return AttributedString("") }
+
+        // Fast path: if text has neither backtick nor `**`, skip tokenization and cache overhead.
+        if !text.contains("`") && !text.contains("**") {
+            return AttributedString(text)
+        }
+
+        let key = CacheKey(
+            text: text,
+            theme: palette.theme,
+            isHighContrast: palette.isHighContrast,
+            codeSizeBucket: Int((codePointSize * 2).rounded()),
+            showCodeBackground: showCodeBackground
+        )
+
+        cache.lock.lock()
+        if let hit = cache.entries[key] {
+            cache.lock.unlock()
+            return hit
+        }
+        cache.lock.unlock()
+
+        let built = buildAttributed(
+            text,
+            palette: palette,
+            codePointSize: codePointSize,
+            showCodeBackground: showCodeBackground
+        )
+
+        cache.lock.lock()
+        if cache.entries.count >= maxEntries {
+            cache.entries.removeAll(keepingCapacity: true)
+        }
+        cache.entries[key] = built
+        cache.lock.unlock()
+
+        return built
+    }
+
+    private static func buildAttributed(
+        _ input: String,
+        palette: EditorialPalette,
+        codePointSize: CGFloat,
+        showCodeBackground: Bool
+    ) -> AttributedString {
+        let chars = Array(input)
+        let n = chars.count
+        var result = AttributedString()
+        var plainBuffer = ""
+        var i = 0
+
+        func flushPlain(bold: Bool = false) {
+            guard !plainBuffer.isEmpty else { return }
+            var run = AttributedString(plainBuffer)
+            if bold {
+                run.inlinePresentationIntent = .stronglyEmphasized
+            }
+            result.append(run)
+            plainBuffer.removeAll(keepingCapacity: true)
+        }
+
+        func appendCode(_ code: String, bold: Bool = false) {
+            // Use narrow no-breaking space + word joiners so CoreText never orphans a colored space on the previous line.
+            let content = showCodeBackground ? "\u{202F}\u{2060}\(code)\u{2060}\u{202F}" : code
+            var run = AttributedString(content)
+            run.font = .system(
+                size: codePointSize,
+                weight: bold ? .semibold : .medium,
+                design: .monospaced
+            )
+            run.foregroundColor = palette.inlineCodeInk
+            if showCodeBackground {
+                run.backgroundColor = palette.inlineCodeBackground
+            }
+            result.append(run)
+        }
+
+        while i < n {
+            let c = chars[i]
+
+            // Inline code span: `...`
+            if c == "`" {
+                var j = i + 1
+                while j < n && chars[j] != "`" {
+                    j += 1
+                }
+                if j < n && j > i + 1 {
+                    flushPlain()
+                    let codeText = String(chars[(i + 1)..<j])
+                    appendCode(codeText)
+                    i = j + 1
+                    continue
+                }
+            }
+
+            // Bold span: **...** (supports nested `code` inside bold)
+            if c == "*", i + 1 < n, chars[i + 1] == "*" {
+                var j = i + 2
+                var foundClose = false
+                while j + 1 < n {
+                    if chars[j] == "*" && chars[j + 1] == "*" {
+                        foundClose = true
+                        break
+                    }
+                    j += 1
+                }
+                if foundClose && j > i + 2 {
+                    flushPlain()
+                    var k = i + 2
+                    var boldPlain = ""
+                    while k < j {
+                        if chars[k] == "`" {
+                            var endTick = k + 1
+                            while endTick < j && chars[endTick] != "`" {
+                                endTick += 1
+                            }
+                            if endTick < j && endTick > k + 1 {
+                                if !boldPlain.isEmpty {
+                                    var bRun = AttributedString(boldPlain)
+                                    bRun.inlinePresentationIntent = .stronglyEmphasized
+                                    result.append(bRun)
+                                    boldPlain.removeAll(keepingCapacity: true)
+                                }
+                                appendCode(String(chars[(k + 1)..<endTick]), bold: true)
+                                k = endTick + 1
+                                continue
+                            }
+                        }
+                        boldPlain.append(chars[k])
+                        k += 1
+                    }
+                    if !boldPlain.isEmpty {
+                        var bRun = AttributedString(boldPlain)
+                        bRun.inlinePresentationIntent = .stronglyEmphasized
+                        result.append(bRun)
+                    }
+                    i = j + 2
+                    continue
+                }
+            }
+
+            plainBuffer.append(c)
+            i += 1
+        }
+
+        flushPlain()
+        return result
+    }
+}
+
+/// Drop-in SwiftUI text component that renders `` `inline code` `` and `**bold**` cleanly with O(n) caching.
+public struct EditorialInlineText: View {
+    @Environment(\.editorialPalette) private var palette
+
+    public let text: String
+    public var font: Font
+    public var color: Color?
+    public var codePointSize: CGFloat
+    public var lineSpacing: CGFloat
+    public var lineLimit: Int?
+    public var alignment: TextAlignment
+    public var showCodeBackground: Bool
+
+    public init(
+        _ text: String,
+        font: Font = EditorialFonts.bodyProse,
+        color: Color? = nil,
+        codePointSize: CGFloat = 14.5,
+        lineSpacing: CGFloat = 4,
+        lineLimit: Int? = nil,
+        alignment: TextAlignment = .leading,
+        showCodeBackground: Bool = true
+    ) {
+        self.text = text
+        self.font = font
+        self.color = color
+        self.codePointSize = codePointSize
+        self.lineSpacing = lineSpacing
+        self.lineLimit = lineLimit
+        self.alignment = alignment
+        self.showCodeBackground = showCodeBackground
+    }
+
+    public var body: some View {
+        Text(
+            EditorialInlineMarkdown.render(
+                text,
+                palette: palette,
+                codePointSize: codePointSize,
+                showCodeBackground: showCodeBackground
+            )
+        )
+        .font(font)
+        .foregroundStyle(color ?? palette.ink)
+        .lineSpacing(lineSpacing)
+        .lineLimit(lineLimit)
+        .multilineTextAlignment(alignment)
+    }
+}
+
 // MARK: - Static Editorial Brand Mark (Zero Idle Animation)
 
-/// Calm, static geometric `λ` editorial medallion replacing spinning/pulsing entry animations.
 public struct EditorialStaticBrandMark: View {
     @Environment(\.editorialPalette) private var palette
 
@@ -15,10 +241,8 @@ public struct EditorialStaticBrandMark: View {
 
     public var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
                 .fill(palette.accentTint)
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .strokeBorder(palette.accent.opacity(palette.isHighContrast ? 0.72 : 0.34), lineWidth: 1)
             Text("λ")
                 .font(.system(size: size * 0.56, weight: .semibold, design: .serif))
                 .foregroundStyle(palette.accent)
@@ -29,148 +253,49 @@ public struct EditorialStaticBrandMark: View {
     }
 }
 
-// MARK: - Unified iPadOS Editorial Catalog / Directory System
+// MARK: - Unified Native iPadOS Sidebar Primitives (`.listStyle(.sidebar)`)
 
-/// Unified master-detail split layout used across Reduction, Hackage, Typeclass, and Mastery
-/// so every directory in the app shares identical proportions, surfaces, and compact-mode ergonomics.
-public struct EditorialCatalogLayout<Sidebar: View, Detail: View>: View {
+public struct StudioSidebarStyleModifier: ViewModifier {
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    public let title: String
 
-    public let sidebarWidth: CGFloat
-    public let compactTitle: String
-    public let compactSelectionTitle: String?
-    private let externalSheetPresented: Binding<Bool>?
-    private let sidebar: Sidebar
-    private let detail: Detail
-
-    @State private var internalSheetPresented: Bool = false
-
-    public init(
-        sidebarWidth: CGFloat = EditorialMetrics.catalogWidth,
-        compactTitle: String = "目录",
-        compactSelectionTitle: String? = nil,
-        isCompactCatalogPresented: Binding<Bool>? = nil,
-        @ViewBuilder sidebar: () -> Sidebar,
-        @ViewBuilder detail: () -> Detail
-    ) {
-        self.sidebarWidth = sidebarWidth
-        self.compactTitle = compactTitle
-        self.compactSelectionTitle = compactSelectionTitle
-        self.externalSheetPresented = isCompactCatalogPresented
-        self.sidebar = sidebar()
-        self.detail = detail()
+    public init(title: String) {
+        self.title = title
     }
 
-    private var sheetBinding: Binding<Bool> {
-        externalSheetPresented ?? $internalSheetPresented
-    }
-
-    public var body: some View {
-        if horizontalSizeClass == .regular {
-            HStack(spacing: 0) {
-                sidebar
-                    .frame(width: sidebarWidth)
-                    .frame(maxHeight: .infinity)
-                    .background(palette.folio)
-
-                Rectangle()
-                    .fill(palette.hairline)
-                    .frame(width: palette.isHighContrast ? 1.5 : 1)
-                    .accessibilityHidden(true)
-
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(palette.canvas)
-            }
-        } else {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Button {
-                        sheetBinding.wrappedValue = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "sidebar.left")
-                                .font(.caption.weight(.semibold))
-                            Text(compactTitle)
-                                .font(EditorialFonts.captionProse)
-                                .fontWeight(.semibold)
-                        }
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                                .strokeBorder(palette.accent.opacity(0.32), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-
-                    if let selection = compactSelectionTitle, !selection.isEmpty {
-                        Text(selection)
-                            .font(EditorialFonts.captionProse)
-                            .fontWeight(.medium)
-                            .foregroundStyle(palette.ink)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(palette.folio)
-
-                HairlineDivider()
-
-                detail
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(palette.canvas)
-            }
-            .sheet(isPresented: sheetBinding) {
-                NavigationStack {
-                    sidebar
-                        .background(palette.folio.ignoresSafeArea())
-                        .navigationTitle(compactTitle)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarTrailing) {
-                                Button("完成") {
-                                    sheetBinding.wrappedValue = false
-                                }
-                                .hoverEffect(.highlight)
-                            }
-                        }
-                }
-                .presentationDetents([.medium, .large])
-            }
-        }
+    public func body(content: Content) -> some View {
+        content
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
+            .background(palette.sidebarBackground.ignoresSafeArea())
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// Unified header bar pinned at the top of every catalog/directory pane.
-public struct EditorialCatalogHeader<Accessory: View, Controls: View>: View {
+public extension View {
+    /// Applies the unified native iPadOS sidebar styling used identically across all 6 workspace sidebars.
+    func studioSidebarStyle(title: String) -> some View {
+        modifier(StudioSidebarStyleModifier(title: title))
+    }
+}
+
+/// Compact summary/controls header block placed in the first ungrouped section of a unified native sidebar.
+public struct StudioSidebarHeader<Accessory: View, Controls: View>: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    public let eyebrow: String?
-    public let title: String
     public let subtitle: String?
     public let progress: Double?
     private let accessory: Accessory
     private let controls: Controls
 
     public init(
-        eyebrow: String? = nil,
-        title: String,
         subtitle: String? = nil,
         progress: Double? = nil,
         @ViewBuilder accessory: () -> Accessory,
         @ViewBuilder controls: () -> Controls
     ) {
-        self.eyebrow = eyebrow
-        self.title = title
         self.subtitle = subtitle
         self.progress = progress
         self.accessory = accessory()
@@ -179,38 +304,25 @@ public struct EditorialCatalogHeader<Accessory: View, Controls: View>: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    if let eyebrow, !eyebrow.isEmpty {
-                        Text(eyebrow)
-                            .font(EditorialFonts.monoBadge)
-                            .foregroundStyle(palette.accent)
-                            .textCase(.uppercase)
-                            .lineLimit(1)
-                    }
-
-                    Text(title)
-                        .font(EditorialFonts.cardTitle)
-                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-
+            if subtitle != nil || Accessory.self != EmptyView.self {
+                HStack(alignment: .center, spacing: 8) {
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
                             .font(EditorialFonts.footnote)
+                            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold))
                             .foregroundStyle(palette.mutedInk)
                             .lineLimit(1)
                     }
+
+                    Spacer(minLength: 4)
+
+                    accessory
                 }
-
-                Spacer(minLength: 6)
-
-                accessory
             }
 
             if let progress {
+                let clamped = min(max(progress, 0.0), 1.0)
                 GeometryReader { proxy in
-                    let clamped = min(max(progress, 0.0), 1.0)
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(palette.linen)
@@ -219,108 +331,44 @@ public struct EditorialCatalogHeader<Accessory: View, Controls: View>: View {
                             .frame(width: max(0, proxy.size.width * clamped))
                     }
                 }
-                .frame(height: 3.5)
+                .frame(height: 3)
                 .accessibilityHidden(true)
             }
 
             controls
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(palette.folio)
+        .padding(.vertical, 2)
     }
 }
 
-public extension EditorialCatalogHeader where Accessory == EmptyView, Controls == EmptyView {
-    init(eyebrow: String? = nil, title: String, subtitle: String? = nil, progress: Double? = nil) {
-        self.init(eyebrow: eyebrow, title: title, subtitle: subtitle, progress: progress, accessory: { EmptyView() }, controls: { EmptyView() })
+public extension StudioSidebarHeader where Accessory == EmptyView, Controls == EmptyView {
+    init(subtitle: String? = nil, progress: Double? = nil) {
+        self.init(subtitle: subtitle, progress: progress, accessory: { EmptyView() }, controls: { EmptyView() })
     }
 }
 
-public extension EditorialCatalogHeader where Controls == EmptyView {
+public extension StudioSidebarHeader where Controls == EmptyView {
     init(
-        eyebrow: String? = nil,
-        title: String,
         subtitle: String? = nil,
         progress: Double? = nil,
         @ViewBuilder accessory: () -> Accessory
     ) {
-        self.init(eyebrow: eyebrow, title: title, subtitle: subtitle, progress: progress, accessory: accessory, controls: { EmptyView() })
+        self.init(subtitle: subtitle, progress: progress, accessory: accessory, controls: { EmptyView() })
     }
 }
 
-public extension EditorialCatalogHeader where Accessory == EmptyView {
+public extension StudioSidebarHeader where Accessory == EmptyView {
     init(
-        eyebrow: String? = nil,
-        title: String,
         subtitle: String? = nil,
         progress: Double? = nil,
         @ViewBuilder controls: () -> Controls
     ) {
-        self.init(eyebrow: eyebrow, title: title, subtitle: subtitle, progress: progress, accessory: { EmptyView() }, controls: controls)
+        self.init(subtitle: subtitle, progress: progress, accessory: { EmptyView() }, controls: controls)
     }
 }
 
-/// Unified crisp search input for all catalog/directory views.
-public struct EditorialCatalogSearchBar: View {
-    @Environment(\.editorialPalette) private var palette
-
-    @Binding public var text: String
-    public let placeholder: String
-
-    @FocusState private var isFocused: Bool
-
-    public init(text: Binding<String>, placeholder: String = "搜索…") {
-        self._text = text
-        self.placeholder = placeholder
-    }
-
-    public var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(isFocused ? palette.accent : palette.mutedInk)
-                .accessibilityHidden(true)
-
-            TextField(placeholder, text: $text)
-                .font(EditorialFonts.footnote)
-                .foregroundStyle(palette.ink)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled(true)
-                .submitLabel(.search)
-                .focused($isFocused)
-
-            if !text.isEmpty {
-                Button {
-                    text = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(palette.mutedInk)
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(palette.canvas)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(
-                    isFocused ? palette.accent : palette.hairline,
-                    lineWidth: isFocused ? 1.25 : 1
-                )
-        )
-    }
-}
-
-/// Filter option descriptor for `EditorialCatalogFilterStrip`.
-public struct EditorialCatalogFilterOption: Identifiable, Hashable, Sendable {
+/// Filter option descriptor for `StudioSidebarFilterStrip`.
+public struct StudioSidebarFilterOption: Identifiable, Hashable, Sendable {
     public let id: String
     public let title: String
     public let count: Int?
@@ -334,8 +382,8 @@ public struct EditorialCatalogFilterOption: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Single tactile filter chip used inside catalog headers and toolbars.
-public struct EditorialCatalogFilterChip: View {
+/// Borderless Apple-native tonal filter chip.
+public struct StudioSidebarFilterChip: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
@@ -386,19 +434,15 @@ public struct EditorialCatalogFilterChip: View {
                 if let count {
                     Text("\(count)")
                         .font(EditorialFonts.monoBadge)
-                        .opacity(isSelected ? 0.9 : 0.72)
+                        .opacity(isSelected ? 0.88 : 0.68)
                 }
             }
-            .foregroundStyle(isSelected ? (palette.isDark ? Color(hex: 0x0F1115) : Color(hex: 0xFCFBF8)) : palette.secondaryInk)
+            .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(
                 Capsule()
                     .fill(isSelected ? palette.accent : palette.linen)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(isSelected ? Color.clear : palette.hairline, lineWidth: 0.75)
             )
             .contentShape(Capsule())
         }
@@ -408,12 +452,12 @@ public struct EditorialCatalogFilterChip: View {
     }
 }
 
-/// Horizontal scrollable strip of unified catalog filter pills.
-public struct EditorialCatalogFilterStrip: View {
-    public let options: [EditorialCatalogFilterOption]
+/// Horizontal scrollable strip of unified sidebar filter chips.
+public struct StudioSidebarFilterStrip: View {
+    public let options: [StudioSidebarFilterOption]
     @Binding public var selection: String
 
-    public init(options: [EditorialCatalogFilterOption], selection: Binding<String>) {
+    public init(options: [StudioSidebarFilterOption], selection: Binding<String>) {
         self.options = options
         self._selection = selection
     }
@@ -422,7 +466,7 @@ public struct EditorialCatalogFilterStrip: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(options) { option in
-                    EditorialCatalogFilterChip(
+                    StudioSidebarFilterChip(
                         title: option.title,
                         count: option.count,
                         systemImage: option.systemImage,
@@ -432,12 +476,13 @@ public struct EditorialCatalogFilterStrip: View {
                     }
                 }
             }
+            .padding(.vertical, 1)
         }
     }
 }
 
-/// Unified uppercase section header inside every catalog list.
-public struct EditorialCatalogSectionHeader: View {
+/// Unified native section header inside every sidebar `List`.
+public struct StudioSidebarSectionHeader: View {
     @Environment(\.editorialPalette) private var palette
 
     public let title: String
@@ -451,9 +496,8 @@ public struct EditorialCatalogSectionHeader: View {
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title)
-                .font(EditorialFonts.monoBadge)
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.mutedInk)
-                .textCase(.uppercase)
                 .lineLimit(1)
 
             Spacer(minLength: 4)
@@ -464,23 +508,20 @@ public struct EditorialCatalogSectionHeader: View {
                     .foregroundStyle(palette.mutedInk)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 3)
+        .textCase(nil)
     }
 }
 
-/// Signature unified catalog/directory row shared across RootShell, Reader, Reduction, Hackage, Typeclass, and Mastery.
-/// Features a 3pt active accent bookmark bar, optional leading slot, crisp title/subtitle/tags, optional trailing slot,
-/// zero shadows, zero blur layers, and native iPadOS hover feedback.
-public struct EditorialCatalogRow<Leading: View, Trailing: View>: View {
+/// Unified native iPadOS sidebar row shared identically across all 6 workspace sidebars.
+/// Soft tonal selection highlight, inline-markdown title (zero raw backticks), concise 1-line subtitle,
+/// zero CSS borders, zero shadows, zero blur layers.
+public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let title: String
     public let subtitle: String?
-    public let tags: [String]
     public let isSelected: Bool
     public let isMonospacedTitle: Bool
     public let action: () -> Void
@@ -490,7 +531,6 @@ public struct EditorialCatalogRow<Leading: View, Trailing: View>: View {
     public init(
         title: String,
         subtitle: String? = nil,
-        tags: [String] = [],
         isSelected: Bool,
         isMonospacedTitle: Bool = false,
         action: @escaping () -> Void,
@@ -499,7 +539,6 @@ public struct EditorialCatalogRow<Leading: View, Trailing: View>: View {
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.tags = tags
         self.isSelected = isSelected
         self.isMonospacedTitle = isMonospacedTitle
         self.action = action
@@ -518,50 +557,45 @@ public struct EditorialCatalogRow<Leading: View, Trailing: View>: View {
             }
         } label: {
             HStack(alignment: .center, spacing: 10) {
-                // Active 3pt editorial bookmark indicator
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(isSelected ? palette.accent : Color.clear)
-                    .frame(width: 3)
-                    .padding(.vertical, 4)
-                    .accessibilityHidden(true)
-
                 leading
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(isMonospacedTitle ? EditorialFonts.codeInline : EditorialFonts.captionProse)
-                        .fontWeight(EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isSelected ? .semibold : .medium,
-                            bold: .bold
-                        ))
-                        .foregroundStyle(isSelected ? palette.ink : palette.secondaryInk)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                VStack(alignment: .leading, spacing: 2.5) {
+                    if isMonospacedTitle {
+                        Text(title)
+                            .font(EditorialFonts.codeInline)
+                            .fontWeight(EditorialFonts.weight(
+                                for: legibilityWeight,
+                                regular: isSelected ? .semibold : .medium,
+                                bold: .bold
+                            ))
+                            .foregroundStyle(isSelected ? palette.accent : palette.ink)
                             .lineLimit(1)
-                            .multilineTextAlignment(.leading)
+                    } else {
+                        EditorialInlineText(
+                            title,
+                            font: EditorialFonts.captionProse.weight(EditorialFonts.weight(
+                                for: legibilityWeight,
+                                regular: isSelected ? .semibold : .medium,
+                                bold: .bold
+                            )),
+                            color: isSelected ? palette.accent : palette.ink,
+                            codePointSize: 13.0,
+                            lineSpacing: 1.5,
+                            lineLimit: 2,
+                            showCodeBackground: false
+                        )
                     }
 
-                    if !tags.isEmpty {
-                        HStack(spacing: 5) {
-                            ForEach(tags.prefix(3), id: \.self) { tag in
-                                Text(tag)
-                                    .font(EditorialFonts.monoBadge)
-                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 2)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(isSelected ? palette.folio.opacity(0.75) : palette.linen)
-                                    )
-                            }
-                        }
-                        .padding(.top, 1)
+                    if let subtitle, !subtitle.isEmpty {
+                        EditorialInlineText(
+                            subtitle,
+                            font: .caption,
+                            color: isSelected ? palette.secondaryInk : palette.mutedInk,
+                            codePointSize: 11.5,
+                            lineSpacing: 1,
+                            lineLimit: 1,
+                            showCodeBackground: false
+                        )
                     }
                 }
 
@@ -569,34 +603,28 @@ public struct EditorialCatalogRow<Leading: View, Trailing: View>: View {
 
                 trailing
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 10)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.catalogRowCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
                     .fill(isSelected ? palette.accentTint : Color.clear)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.catalogRowCornerRadius, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? palette.accent.opacity(palette.isHighContrast ? 0.80 : 0.36) : Color.clear,
-                        lineWidth: 1
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.catalogRowCornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
+        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-public extension EditorialCatalogRow where Leading == EmptyView, Trailing == EmptyView {
+public extension StudioSidebarRow where Leading == EmptyView, Trailing == EmptyView {
     init(
         title: String,
         subtitle: String? = nil,
-        tags: [String] = [],
         isSelected: Bool,
         isMonospacedTitle: Bool = false,
         action: @escaping () -> Void
@@ -604,7 +632,6 @@ public extension EditorialCatalogRow where Leading == EmptyView, Trailing == Emp
         self.init(
             title: title,
             subtitle: subtitle,
-            tags: tags,
             isSelected: isSelected,
             isMonospacedTitle: isMonospacedTitle,
             action: action,
@@ -614,11 +641,10 @@ public extension EditorialCatalogRow where Leading == EmptyView, Trailing == Emp
     }
 }
 
-public extension EditorialCatalogRow where Trailing == EmptyView {
+public extension StudioSidebarRow where Trailing == EmptyView {
     init(
         title: String,
         subtitle: String? = nil,
-        tags: [String] = [],
         isSelected: Bool,
         isMonospacedTitle: Bool = false,
         action: @escaping () -> Void,
@@ -627,7 +653,6 @@ public extension EditorialCatalogRow where Trailing == EmptyView {
         self.init(
             title: title,
             subtitle: subtitle,
-            tags: tags,
             isSelected: isSelected,
             isMonospacedTitle: isMonospacedTitle,
             action: action,
@@ -637,11 +662,10 @@ public extension EditorialCatalogRow where Trailing == EmptyView {
     }
 }
 
-public extension EditorialCatalogRow where Leading == EmptyView {
+public extension StudioSidebarRow where Leading == EmptyView {
     init(
         title: String,
         subtitle: String? = nil,
-        tags: [String] = [],
         isSelected: Bool,
         isMonospacedTitle: Bool = false,
         action: @escaping () -> Void,
@@ -650,7 +674,6 @@ public extension EditorialCatalogRow where Leading == EmptyView {
         self.init(
             title: title,
             subtitle: subtitle,
-            tags: tags,
             isSelected: isSelected,
             isMonospacedTitle: isMonospacedTitle,
             action: action,
@@ -660,8 +683,8 @@ public extension EditorialCatalogRow where Leading == EmptyView {
     }
 }
 
-/// Compact monospace numeral/code badge for the leading slot of `EditorialCatalogRow` (e.g., "01", "P1", "λ").
-public struct EditorialCatalogIndexBadge: View {
+/// Compact tabular monospace index badge for `StudioSidebarRow` (e.g., "01", "P1", "λ").
+public struct StudioSidebarIndexBadge: View {
     @Environment(\.editorialPalette) private var palette
 
     public let text: String
@@ -680,7 +703,7 @@ public struct EditorialCatalogIndexBadge: View {
             .fontWeight(.semibold)
             .foregroundStyle(
                 isSelected
-                    ? palette.accent
+                    ? palette.accentForeground
                     : (isCompleted ? palette.verified : palette.mutedInk)
             )
             .frame(minWidth: 26, minHeight: 24)
@@ -689,15 +712,15 @@ public struct EditorialCatalogIndexBadge: View {
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(
                         isSelected
-                            ? palette.folio
+                            ? palette.accent
                             : (isCompleted ? palette.verifiedTint : palette.linen)
                     )
             )
     }
 }
 
-/// Unified empty state view for catalog search/filter misses.
-public struct EditorialEmptyCatalogState: View {
+/// Unified empty state for sidebar search/filter misses.
+public struct StudioSidebarEmptyState: View {
     @Environment(\.editorialPalette) private var palette
 
     public let systemImage: String
@@ -743,15 +766,16 @@ public struct EditorialEmptyCatalogState: View {
                     .padding(.top, 4)
             }
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 }
 
-// MARK: - Cached Lightweight Haskell Syntax Highlighter
+// MARK: - Cached Lightweight Haskell Syntax Highlighter (Xcode Light & Dark Inspired)
 
-/// Thread-safe, cache-backed Haskell syntax highlighter.
-/// Avoids running regex or tokenizers repeatedly inside `var body` during scrolling.
 public enum HaskellSyntaxHighlighter {
     private final class CacheBox: @unchecked Sendable {
         let lock = NSLock()
@@ -760,7 +784,7 @@ public enum HaskellSyntaxHighlighter {
     }
 
     private static let cache = CacheBox()
-    private static let maxEntries = 320
+    private static let maxEntries = 384
 
     private static let keywords: Set<String> = [
         "module", "where", "import", "qualified", "as", "hiding",
@@ -795,12 +819,13 @@ public enum HaskellSyntaxHighlighter {
     }
 
     private static func buildHighlighted(_ code: String, onDarkWell: Bool) -> AttributedString {
-        let baseColor = onDarkWell ? Color(hex: 0xE8ECF2) : Color(hex: 0x1A1B1E)
-        let keywordColor = onDarkWell ? Color(hex: 0x74BFB2) : Color(hex: 0x1E5A50)
-        let typeColor = onDarkWell ? Color(hex: 0xE7B882) : Color(hex: 0x9B4B22)
-        let stringColor = onDarkWell ? Color(hex: 0x98D2A4) : Color(hex: 0x266A4A)
-        let commentColor = onDarkWell ? Color(hex: 0x8690A0) : Color(hex: 0x767B86)
-        let numberColor = onDarkWell ? Color(hex: 0xC8A8F0) : Color(hex: 0x6A3D9A)
+        // Xcode / Apple Developer Documentation calibrated Light & Dark syntax colors
+        let baseColor = onDarkWell ? Color(hex: 0xECEEF4) : Color(hex: 0x1D1D1F)
+        let keywordColor = onDarkWell ? Color(hex: 0xFC7AA8) : Color(hex: 0x9B2393)
+        let typeColor = onDarkWell ? Color(hex: 0x7AC4FF) : Color(hex: 0x1C4EB5)
+        let stringColor = onDarkWell ? Color(hex: 0xF58972) : Color(hex: 0xB82E26)
+        let commentColor = onDarkWell ? Color(hex: 0x7D8596) : Color(hex: 0x6E7582)
+        let numberColor = onDarkWell ? Color(hex: 0xD0B6FF) : Color(hex: 0x6B42C1)
 
         var result = AttributedString(code)
         result.foregroundColor = baseColor
@@ -887,7 +912,7 @@ public enum HaskellSyntaxHighlighter {
     }
 }
 
-// MARK: - Editorial Badge
+// MARK: - Editorial Badge (Soft Tonal Pill — No Boxy CSS Borders)
 
 public enum EditorialBadgeTone: Sendable {
     case neutral
@@ -920,17 +945,18 @@ public struct EditorialBadge: View {
             Text(text)
                 .font(EditorialFonts.monoBadge)
                 .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
+                .lineLimit(1)
         }
         .foregroundStyle(foregroundColor)
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.vertical, 3.5)
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+            Capsule()
                 .fill(backgroundColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: palette.isHighContrast ? 1.25 : 0.75)
+            Capsule()
+                .strokeBorder(palette.isHighContrast ? foregroundColor.opacity(0.55) : Color.clear, lineWidth: 1)
         )
     }
 
@@ -953,19 +979,9 @@ public struct EditorialBadge: View {
         case .verified: return palette.verifiedTint
         }
     }
-
-    private var borderColor: Color {
-        switch tone {
-        case .neutral: return palette.hairline
-        case .accent: return palette.accent.opacity(palette.isHighContrast ? 0.65 : 0.30)
-        case .warn: return palette.warn.opacity(palette.isHighContrast ? 0.65 : 0.32)
-        case .fault: return palette.fault.opacity(palette.isHighContrast ? 0.65 : 0.32)
-        case .verified: return palette.verified.opacity(palette.isHighContrast ? 0.65 : 0.32)
-        }
-    }
 }
 
-// MARK: - Hairline Divider
+// MARK: - Delicate 0.5pt Apple Hairline Divider
 
 public struct HairlineDivider: View {
     @Environment(\.editorialPalette) private var palette
@@ -979,7 +995,7 @@ public struct HairlineDivider: View {
     public var body: some View {
         Rectangle()
             .fill(structural ? palette.structuralRule : palette.hairline)
-            .frame(height: palette.isHighContrast ? 1.5 : 1.0)
+            .frame(height: palette.isHighContrast ? 1.0 : 0.5)
             .accessibilityHidden(true)
     }
 }
@@ -1008,20 +1024,25 @@ public struct EditorialSectionHeader<Accessory: View>: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     if let eyebrow, !eyebrow.isEmpty {
                         Text(eyebrow)
-                            .font(EditorialFonts.monoNumeral)
-                            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
+                            .font(EditorialFonts.monoBadge)
+                            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
                             .foregroundStyle(palette.accent)
                             .textCase(.uppercase)
                     }
 
-                    Text(title)
-                        .font(EditorialFonts.sectionHeading)
-                        .foregroundStyle(palette.ink)
+                    EditorialInlineText(
+                        title,
+                        font: EditorialFonts.sectionHeading,
+                        color: palette.ink,
+                        codePointSize: 18,
+                        lineSpacing: 2,
+                        showCodeBackground: false
+                    )
                 }
 
                 Spacer(minLength: 8)
@@ -1030,13 +1051,17 @@ public struct EditorialSectionHeader<Accessory: View>: View {
             }
 
             if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(EditorialFonts.captionProse)
-                    .foregroundStyle(palette.secondaryInk)
+                EditorialInlineText(
+                    subtitle,
+                    font: EditorialFonts.captionProse,
+                    color: palette.secondaryInk,
+                    codePointSize: 13.5,
+                    lineSpacing: 3
+                )
             }
 
             HairlineDivider()
-                .padding(.top, 2)
+                .padding(.top, 4)
         }
     }
 }
@@ -1049,7 +1074,7 @@ public extension EditorialSectionHeader where Accessory == EmptyView {
     }
 }
 
-// MARK: - Code Plate View
+// MARK: - Code Plate View (Apple Developer Documentation Tonal Well)
 
 public struct CodePlateView: View {
     @Environment(\.editorialPalette) private var palette
@@ -1063,6 +1088,7 @@ public struct CodePlateView: View {
     public let expectedOutput: String?
     public let typeQuery: String?
     public let languageLabel: String
+    public let codeFont: Font?
 
     @State private var didCopy: Bool = false
 
@@ -1073,7 +1099,8 @@ public struct CodePlateView: View {
         description: String? = nil,
         expectedOutput: String? = nil,
         typeQuery: String? = nil,
-        languageLabel: String = "Haskell"
+        languageLabel: String = "Haskell",
+        codeFont: Font? = nil
     ) {
         self.title = title
         self.code = code
@@ -1082,9 +1109,10 @@ public struct CodePlateView: View {
         self.expectedOutput = expectedOutput
         self.typeQuery = typeQuery
         self.languageLabel = languageLabel
+        self.codeFont = codeFont
     }
 
-    public init(snippet: CodeSnippet) {
+    public init(snippet: CodeSnippet, codeFont: Font? = nil) {
         self.init(
             title: snippet.title,
             code: snippet.code,
@@ -1092,7 +1120,8 @@ public struct CodePlateView: View {
             description: snippet.description,
             expectedOutput: snippet.expectedOutput,
             typeQuery: snippet.typeQuery,
-            languageLabel: "Haskell"
+            languageLabel: "Haskell",
+            codeFont: codeFont
         )
     }
 
@@ -1105,44 +1134,44 @@ public struct CodePlateView: View {
 
     public var body: some View {
         let highlighted = languageLabel.lowercased().contains("haskell")
-            ? HaskellSyntaxHighlighter.highlight(visibleCode, onDarkWell: true)
+            ? HaskellSyntaxHighlighter.highlight(visibleCode, onDarkWell: palette.isDark)
             : AttributedString(visibleCode)
 
         VStack(alignment: .leading, spacing: 0) {
-            // Plate Header Bar
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Text(languageLabel)
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.codeAccent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(palette.codeAccent.opacity(0.16))
-                        )
+            // Quiet tonal header bar
+            HStack(spacing: 8) {
+                Text(languageLabel.uppercased())
+                    .font(EditorialFonts.monoBadge)
+                    .foregroundStyle(palette.codeAccent)
+                    .tracking(0.4)
 
-                    if let title, !title.isEmpty {
-                        Text(title)
-                            .font(EditorialFonts.captionProse)
-                            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-                            .foregroundStyle(palette.codeInk)
-                            .lineLimit(1)
-                    }
+                if let title, !title.isEmpty {
+                    Text("·")
+                        .font(EditorialFonts.footnote)
+                        .foregroundStyle(palette.codeMuted)
+
+                    EditorialInlineText(
+                        title,
+                        font: EditorialFonts.footnote.weight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold)),
+                        color: palette.secondaryInk,
+                        codePointSize: 12,
+                        lineSpacing: 1,
+                        lineLimit: 1,
+                        showCodeBackground: false
+                    )
                 }
 
                 Spacer(minLength: 8)
 
-                // Copy action
                 Button(action: copyCode) {
                     Label(didCopy ? "已复制" : "复制", systemImage: didCopy ? "checkmark" : "doc.on.doc")
                         .font(EditorialFonts.codeCaption)
-                        .foregroundStyle(didCopy ? palette.codeAccent : palette.codeMuted)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
+                        .foregroundStyle(didCopy ? palette.verified : palette.codeMuted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
                         .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Color.white.opacity(0.07))
+                            Capsule()
+                                .fill(didCopy ? palette.verifiedTint : palette.canvas.opacity(palette.isDark ? 0.35 : 0.65))
                         )
                 }
                 .buttonStyle(.plain)
@@ -1150,18 +1179,17 @@ public struct CodePlateView: View {
                 .accessibilityLabel(didCopy ? "已复制代码" : "复制代码")
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color.white.opacity(0.035))
+            .padding(.vertical, 9)
+            .background(palette.codeHeader)
 
-            Rectangle()
-                .fill(Color.white.opacity(palette.isHighContrast ? 0.24 : 0.10))
-                .frame(height: 1)
+            HairlineDivider()
 
             // Horizontally scrollable code well
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(highlighted)
-                    .font(EditorialFonts.codeBody)
+                    .font(codeFont ?? EditorialFonts.codeBody)
                     .foregroundStyle(palette.codeInk)
+                    .lineSpacing(4)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 16)
@@ -1169,12 +1197,10 @@ public struct CodePlateView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Optional expected output, type note, or explanation footer
+            // Optional expected output or concise description footer
             if (expectedOutput != nil && !(expectedOutput?.isEmpty ?? true)) ||
                 (description != nil && !(description?.isEmpty ?? true)) {
-                Rectangle()
-                    .fill(Color.white.opacity(palette.isHighContrast ? 0.20 : 0.08))
-                    .frame(height: 1)
+                HairlineDivider()
 
                 VStack(alignment: .leading, spacing: 6) {
                     if let expectedOutput, !expectedOutput.isEmpty {
@@ -1182,24 +1208,29 @@ public struct CodePlateView: View {
                             Text("输出")
                                 .font(EditorialFonts.monoBadge)
                                 .foregroundStyle(palette.codeAccent)
+                                .padding(.top, 2)
                             ScrollView(.horizontal, showsIndicators: false) {
                                 Text(expectedOutput)
                                     .font(EditorialFonts.codeCaption)
-                                    .foregroundStyle(palette.codeInk.opacity(0.92))
+                                    .foregroundStyle(palette.codeInk.opacity(0.9))
                                     .textSelection(.enabled)
                             }
                         }
                     }
 
                     if let description, !description.isEmpty {
-                        Text(description)
-                            .font(EditorialFonts.footnote)
-                            .foregroundStyle(palette.codeMuted)
+                        EditorialInlineText(
+                            description,
+                            font: EditorialFonts.footnote,
+                            color: palette.codeMuted,
+                            codePointSize: 12.5,
+                            lineSpacing: 3
+                        )
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.white.opacity(0.02))
+                .background(palette.codeHeader.opacity(0.45))
             }
         }
         .background(
@@ -1209,12 +1240,7 @@ public struct CodePlateView: View {
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(
-                    palette.isDark
-                        ? palette.structuralRule
-                        : Color(hex: 0x1A1B1E, alpha: palette.isHighContrast ? 0.45 : 0.18),
-                    lineWidth: palette.isHighContrast ? 1.5 : 1
-                )
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
         .draggable(code)
         .contextMenu {
@@ -1248,7 +1274,7 @@ public struct CodePlateView: View {
     }
 }
 
-// MARK: - Pitfall Callout View
+// MARK: - Pitfall Callout View (Editorial 3pt Accent Bar — Zero Heavy Box Frame)
 
 public struct PitfallCalloutView: View {
     @Environment(\.editorialPalette) private var palette
@@ -1289,38 +1315,42 @@ public struct PitfallCalloutView: View {
                 .fill(palette.warn)
                 .frame(width: 3)
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.subheadline)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
                         .foregroundStyle(palette.warn)
                         .accessibilityHidden(true)
 
-                    Text("易错点 · \(title)")
-                        .font(EditorialFonts.cardTitle)
-                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
-                        .foregroundStyle(palette.ink)
+                    EditorialInlineText(
+                        "易错点 · \(title)",
+                        font: EditorialFonts.cardTitle.weight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold)),
+                        color: palette.ink,
+                        codePointSize: 14,
+                        lineSpacing: 2,
+                        showCodeBackground: false
+                    )
                 }
 
-                Text(bodyText)
-                    .font(EditorialFonts.bodyProse)
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineSpacing(5)
+                EditorialInlineText(
+                    bodyText,
+                    font: EditorialFonts.bodyProse,
+                    color: palette.secondaryInk,
+                    codePointSize: 14.5,
+                    lineSpacing: 5
+                )
 
                 if hasContrastCode {
                     contrastCodeSection
+                        .padding(.top, 2)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(palette.folio)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
-        )
+        .background(palette.warnTint)
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
     }
 
     private var hasContrastCode: Bool {
@@ -1356,7 +1386,7 @@ public struct PitfallCalloutView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label(label, systemImage: isWrong ? "xmark.circle" : "checkmark.circle")
+                Label(label, systemImage: isWrong ? "xmark.circle.fill" : "checkmark.circle.fill")
                     .font(EditorialFonts.codeCaption)
                     .fontWeight(.semibold)
                     .foregroundStyle(accent)
@@ -1383,7 +1413,7 @@ public struct PitfallCalloutView: View {
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
+                Text(HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark))
                     .font(EditorialFonts.codeInline)
                     .foregroundStyle(palette.ink)
                     .textSelection(.enabled)
@@ -1396,15 +1426,11 @@ public struct PitfallCalloutView: View {
             RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
                 .fill(tint)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                .strokeBorder(accent.opacity(palette.isHighContrast ? 0.65 : 0.28), lineWidth: palette.isHighContrast ? 1.25 : 1)
-        )
         .draggable(code)
     }
 }
 
-// MARK: - Celebration Toast Banner
+// MARK: - Celebration Toast Banner (Native Liquid Glass / Material Pill)
 
 public struct CelebrationToastBanner: View {
     @Environment(\.editorialPalette) private var palette
@@ -1420,52 +1446,47 @@ public struct CelebrationToastBanner: View {
     }
 
     public var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(palette.verifiedTint)
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(palette.verified)
-            }
-            .frame(width: 36, height: 36)
-            .accessibilityHidden(true)
+        let content = HStack(spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(palette.verified)
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("验证达成")
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.verified)
-
-                Text(message)
-                    .font(EditorialFonts.captionProse)
-                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(2)
-            }
+            Text(message)
+                .font(EditorialFonts.captionProse)
+                .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
+                .foregroundStyle(palette.ink)
+                .lineLimit(2)
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.mutedInk)
-                    .frame(width: 28, height: 28)
+                    .frame(width: 24, height: 24)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .hoverEffect(.highlight)
             .accessibilityLabel("关闭提示")
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(palette.verified.opacity(palette.isHighContrast ? 0.80 : 0.42), lineWidth: palette.isHighContrast ? 1.5 : 1.25)
-        )
+
+        Group {
+            if #available(iOS 26.0, *) {
+                content
+                    .glassEffect(.regular, in: Capsule())
+            } else {
+                content
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
+            }
+        }
         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("验证达成：\(message)")
+        .accessibilityLabel("已完成：\(message)")
     }
 }

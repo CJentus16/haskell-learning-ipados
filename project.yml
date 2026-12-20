@@ -40,12 +40,6 @@ targets:
       - path: HaskellLearning/Resources/Data
         type: folder
         buildPhase: resources
-      - path: HaskellLearning/Resources/Lottie
-        type: folder
-        buildPhase: resources
-      - path: HaskellLearning/Resources/Media
-        type: folder
-        buildPhase: resources
     info:
       path: HaskellLearning/Info.plist
     settings:

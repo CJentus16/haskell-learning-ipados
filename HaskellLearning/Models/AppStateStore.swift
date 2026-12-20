@@ -70,6 +70,54 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
     }
 }
 
+// MARK: - Cross-Column Workspace Selection Enums
+
+public enum TypeclassSubmode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case graph
+    case typedHoles
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .graph: return "代数图谱"
+        case .typedHoles: return "Typed Holes"
+        }
+    }
+}
+
+public enum HackageBrowseScope: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case curated
+    case indexSignatures
+    case packages
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .curated: return "精选"
+        case .indexSignatures: return "全量"
+        case .packages: return "生态包"
+        }
+    }
+}
+
+public enum FlashcardFilterMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case all
+    case unmastered
+    case mastered
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all: return "全部"
+        case .unmastered: return "待巩固"
+        case .mastered: return "已掌握"
+        }
+    }
+}
+
 // MARK: - App State Store
 
 @MainActor
@@ -77,7 +125,11 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
 public final class AppStateStore {
     // MARK: Persistence Keys
     private enum StorageKey {
-        static let readerTheme = "haskell.readerTheme"
+        static let readerAppearance = "haskell.readerAppearance"
+        static let readerFontScale = "haskell.readerFontScale"
+        static let readerUseSerif = "haskell.readerUseSerif"
+        static let readerComfortableWidth = "haskell.readerComfortableWidth"
+        static let legacyReaderTheme = "haskell.readerTheme"
         static let completedChapters = "haskell.completedChapterIds"
         static let chapterNotes = "haskell.chapterNotes"
         static let bookmarkedChapters = "haskell.bookmarkedChapterIds"
@@ -90,9 +142,11 @@ public final class AppStateStore {
     @ObservationIgnored private var celebrationDismissTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSaveTasks: [String: Task<Void, Never>] = [:]
 
-    // MARK: Navigation & Workspace State
+    // MARK: Root Navigation & Workspace State
     public var activeMode: AppMode = .reader
+    public var initialHideSidebar: Bool = false
 
+    // MARK: Reader State
     public var activeChapterId: Int = 1 {
         didSet {
             let clamped = max(activeChapterId, 1)
@@ -106,19 +160,67 @@ public final class AppStateStore {
         }
     }
 
-    public var selectedReductionId: String? = "lazy-sharing"
-    public var selectedTypeclassId: String? = "Monad"
-    public var selectedPatternId: String? = nil
-    public var hackageSearchQuery: String = ""
     public var showScratchpad: Bool = false
 
-    // MARK: Reading Theme
-    public var readerTheme: ReaderTheme = .paper {
+    // MARK: Reduction State
+    public var selectedReductionId: String? = "lazy-sharing"
+
+    // MARK: Typeclass & Typed Holes State
+    public var typeclassSubmode: TypeclassSubmode = .graph
+    public var selectedTypeclassId: String? = "Monad"
+    public var selectedTypedHoleId: String? = nil
+
+    // MARK: Hackage Explorer State
+    public var hackageScope: HackageBrowseScope = .curated
+    public var hackageSearchQuery: String = ""
+    public var selectedCuratedSignatureId: String? = nil
+    public var selectedIndexSignature: HackageIndexSignature? = nil
+    public var selectedIndexPackage: HackageIndexPackage? = nil
+
+    // MARK: FP Patterns State
+    public var selectedPatternId: String? = nil
+
+    // MARK: Flashcards State
+    public var selectedFlashcardDeckChapterId: Int? = nil
+    public var selectedFlashcardId: String? = nil
+    public var flashcardFilterMode: FlashcardFilterMode = .all
+
+    // MARK: Reader Typography & Surface Preferences (Persisted)
+    public var readerAppearance: ReaderAppearance = .system {
         didSet {
-            if oldValue != readerTheme {
-                defaults.set(readerTheme.rawValue, forKey: StorageKey.readerTheme)
+            if oldValue != readerAppearance {
+                defaults.set(readerAppearance.rawValue, forKey: StorageKey.readerAppearance)
             }
         }
+    }
+
+    public var readerFontScale: ReaderFontScale = .standard {
+        didSet {
+            if oldValue != readerFontScale {
+                defaults.set(readerFontScale.rawValue, forKey: StorageKey.readerFontScale)
+            }
+        }
+    }
+
+    public var readerUseSerif: Bool = true {
+        didSet {
+            if oldValue != readerUseSerif {
+                defaults.set(readerUseSerif, forKey: StorageKey.readerUseSerif)
+            }
+        }
+    }
+
+    /// `true` = 专注栏宽 (680pt), `false` = 舒展栏宽 (780pt).
+    public var readerComfortableWidth: Bool = true {
+        didSet {
+            if oldValue != readerComfortableWidth {
+                defaults.set(readerComfortableWidth, forKey: StorageKey.readerComfortableWidth)
+            }
+        }
+    }
+
+    public var readerColumnMaxWidth: CGFloat {
+        readerComfortableWidth ? EditorialMetrics.proseFocusedWidth : EditorialMetrics.proseSpaciousWidth
     }
 
     // MARK: Persisted Study Progress
@@ -157,7 +259,7 @@ public final class AppStateStore {
         }
     }
 
-    // Precomputed O(1) counts so shell badges never scan dictionaries during body evaluation.
+    // Precomputed O(1) counts so shell & sidebar badges never scan dictionaries during body evaluation.
     public private(set) var completedChapterCount: Int = 0
     public private(set) var masteredFlashcardCount: Int = 0
 
@@ -169,9 +271,24 @@ public final class AppStateStore {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
-        if let rawTheme = defaults.string(forKey: StorageKey.readerTheme),
-           let savedTheme = ReaderTheme(rawValue: rawTheme) {
-            self.readerTheme = savedTheme
+        if let rawAppearance = defaults.string(forKey: StorageKey.readerAppearance),
+           let savedAppearance = ReaderAppearance(rawValue: rawAppearance) {
+            self.readerAppearance = savedAppearance
+        } else if let legacy = defaults.string(forKey: StorageKey.legacyReaderTheme) {
+            self.readerAppearance = (legacy == "ink") ? .dark : .light
+        }
+
+        if let rawScale = defaults.string(forKey: StorageKey.readerFontScale),
+           let savedScale = ReaderFontScale(rawValue: rawScale) {
+            self.readerFontScale = savedScale
+        }
+
+        if defaults.object(forKey: StorageKey.readerUseSerif) != nil {
+            self.readerUseSerif = defaults.bool(forKey: StorageKey.readerUseSerif)
+        }
+
+        if defaults.object(forKey: StorageKey.readerComfortableWidth) != nil {
+            self.readerComfortableWidth = defaults.bool(forKey: StorageKey.readerComfortableWidth)
         }
 
         let savedChapter = defaults.integer(forKey: StorageKey.activeChapterId)
@@ -214,12 +331,20 @@ public final class AppStateStore {
     }
 
     public func jumpToTypeclass(_ id: String) {
+        typeclassSubmode = .graph
         selectedTypeclassId = id
+        activeMode = .typeclass
+    }
+
+    public func jumpToTypedHole(_ id: String) {
+        typeclassSubmode = .typedHoles
+        selectedTypedHoleId = id
         activeMode = .typeclass
     }
 
     public func jumpToHackage(query: String) {
         hackageSearchQuery = query
+        hackageScope = .curated
         activeMode = .hackage
     }
 
@@ -231,6 +356,11 @@ public final class AppStateStore {
     public func jumpToPattern(_ id: String) {
         selectedPatternId = id
         activeMode = .patterns
+    }
+
+    public func jumpToFlashcards(chapterId: Int? = nil) {
+        selectedFlashcardDeckChapterId = chapterId
+        activeMode = .flashcards
     }
 
     // MARK: - Study Progress Helpers

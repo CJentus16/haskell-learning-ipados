@@ -13,14 +13,12 @@ Checks:
      - Balanced delimiters, zero dangling 24-hex UUID references.
      - Every `.swift` file on disk is registered in `PBXSourcesBuildPhase`.
      - `Info.plist` is NOT in `PBXResourcesBuildPhase`.
-     - `Assets.xcassets` and `Data`/`Lottie`/`Media` are in `PBXResourcesBuildPhase`.
+     - `Assets.xcassets` and `Data` are in `PBXResourcesBuildPhase`.
      - Required Xcode 26.6 / iPadOS 17.0 / Swift 5.0 build settings are present.
      - Shared `.xcscheme` is valid XML matching the `PBXNativeTarget` UUID.
-  3. Bundled JSON, Lottie, and Media resources:
-     - All JSON files under `Resources/Data/` and `Resources/Lottie/` parse cleanly.
-     - Every Lottie animation referenced in Swift code or `animations_manifest.json`
-       exists under `Resources/Lottie/`.
-     - Every video in `animations_manifest.json` exists under `Resources/Media/`.
+  3. Bundled JSON resources:
+     - All 8 JSON datasets under `Resources/Data/` parse cleanly.
+     - Zero leftover Cinema/Lottie/AVPlayer/double-sidebar `EditorialCatalogLayout` references.
   4. `Info.plist` parsed with `plistlib`:
      - `UIRequiresFullScreen == False`
      - `UIApplicationSupportsMultipleScenes == True`
@@ -44,12 +42,9 @@ from typing import Dict, List, Set, Tuple
 
 
 ALLOWED_IMPORTS: Set[str] = {
-    "AVFoundation",
-    "AVKit",
     "Combine",
     "CoreGraphics",
     "Foundation",
-    "Lottie",  # guarded via #if canImport(Lottie)
     "Observation",
     "OSLog",
     "PencilKit",
@@ -59,6 +54,12 @@ ALLOWED_IMPORTS: Set[str] = {
     "UniformTypeIdentifiers",
     "os",
 }
+
+FORBIDDEN_LEGACY_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
+    ("removed EditorialCatalogLayout double-sidebar", re.compile(r"\bEditorialCatalogLayout\b")),
+    ("removed Lottie reference", re.compile(r"\bLottie(?:PlayerView|AnimationView|InteractivePlateView)\b")),
+    ("removed AVPlayer reference", re.compile(r"\bAVPlayer\b")),
+]
 
 FORBIDDEN_IOS18_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("iOS 18 Tab(...) API", re.compile(r"\bTab\s*\(")),
@@ -293,12 +294,18 @@ def audit_swift_files(repo_root: Path, report: AuditReport) -> Tuple[List[Path],
                 report.error(f"{rel}: Unexpected import '{mod}' (not in iPadOS 17 standard allowlist)")
 
         # Unguarded iOS 18+/26+ API check
-        has_ios18_guard = bool(re.search(r"#available\s*\(\s*iOS\s+(?:18|19|26)", cleaned))
+        has_ios18_guard = bool(re.search(r"#available\s*\(\s*iOS\s+(?:18|19|26|27)", cleaned))
         for label, pattern in FORBIDDEN_IOS18_PATTERNS:
             for match in pattern.finditer(cleaned):
                 if not has_ios18_guard:
                     line_no = cleaned.count("\n", 0, match.start()) + 1
                     report.error(f"{rel}:{line_no}: Unguarded {label} detected (deployment target is iPadOS 17.0)")
+
+        # Removed legacy patterns check (Cinema/Lottie/AVPlayer/double-sidebar)
+        for label, pattern in FORBIDDEN_LEGACY_PATTERNS:
+            for match in pattern.finditer(cleaned):
+                line_no = cleaned.count("\n", 0, match.start()) + 1
+                report.error(f"{rel}:{line_no}: Forbidden {label} detected")
 
         # Collect literal Lottie animation names referenced in Swift code
         for m in lottie_ref_re.finditer(text):
@@ -408,9 +415,13 @@ def audit_xcodeproj(repo_root: Path, swift_files: List[Path], report: AuditRepor
     if "Info.plist" in registered_resource_names:
         report.error("Info.plist must NOT be in PBXResourcesBuildPhase (causes duplicate output error in Xcode)")
 
-    for required_res in ["Assets.xcassets", "Data", "Lottie", "Media"]:
+    for required_res in ["Assets.xcassets", "Data"]:
         if required_res not in registered_resource_names:
             report.error(f"Required resource '{required_res}' missing from PBXResourcesBuildPhase")
+
+    for removed_res in ["Lottie", "Media"]:
+        if removed_res in registered_resource_names:
+            report.error(f"Removed resource folder '{removed_res}' should not be in PBXResourcesBuildPhase")
 
     # 4. Critical build settings
     required_settings = [
@@ -462,56 +473,31 @@ def audit_xcodeproj(repo_root: Path, swift_files: List[Path], report: AuditRepor
 def audit_resources(repo_root: Path, referenced_lotties: Set[str], report: AuditReport) -> None:
     res_root = repo_root / "HaskellLearning" / "Resources"
     data_dir = res_root / "Data"
-    lottie_dir = res_root / "Lottie"
-    media_dir = res_root / "Media"
 
     # Parse all Data JSON files
     data_jsons = sorted(data_dir.glob("*.json")) if data_dir.is_dir() else []
-    if not data_jsons:
-        report.error("No JSON datasets found in HaskellLearning/Resources/Data/")
-    manifest_data = None
+    if len(data_jsons) < 8:
+        report.error(f"Expected 8 JSON datasets in HaskellLearning/Resources/Data/, found {len(data_jsons)}")
     for jf in data_jsons:
+        if jf.name == "animations_manifest.json":
+            report.error("Removed animations_manifest.json still exists in Resources/Data/")
+            continue
         try:
-            parsed = json.loads(jf.read_text(encoding="utf-8"))
-            if jf.name == "animations_manifest.json":
-                manifest_data = parsed
+            json.loads(jf.read_text(encoding="utf-8"))
         except Exception as exc:
             report.error(f"Invalid JSON in {jf.relative_to(repo_root)}: {exc}")
 
-    # Parse all Lottie JSON files
-    lottie_jsons = sorted(lottie_dir.glob("*.json")) if lottie_dir.is_dir() else []
-    available_lotties: Set[str] = set()
-    for lf in lottie_jsons:
-        try:
-            parsed = json.loads(lf.read_text(encoding="utf-8"))
-            if not isinstance(parsed, dict) or "layers" not in parsed:
-                report.error(f"Lottie file missing 'layers' key: {lf.relative_to(repo_root)}")
-            available_lotties.add(lf.stem)
-        except Exception as exc:
-            report.error(f"Invalid Lottie JSON in {lf.relative_to(repo_root)}: {exc}")
+    for removed_dir_name in ["Lottie", "Media"]:
+        if (res_root / removed_dir_name).exists():
+            report.error(f"Removed directory Resources/{removed_dir_name}/ still exists")
 
-    # Cross-check Swift Lottie references
-    missing_lotties = sorted(referenced_lotties - available_lotties)
-    for name in missing_lotties:
-        report.error(f"Swift code references Lottie '{name}', but Resources/Lottie/{name}.json does not exist")
+    if (repo_root / "HaskellLearning" / "LottieEngine").exists():
+        report.error("Removed directory HaskellLearning/LottieEngine/ still exists")
 
-    # Cross-check animations_manifest.json entries
-    if isinstance(manifest_data, list):
-        for item in manifest_data:
-            kind = str(item.get("kind", "")).lower()
-            rname = str(item.get("resourceName", ""))
-            stem = rname[:-5] if rname.endswith(".json") else (rname[:-4] if rname.endswith(".mp4") else rname)
-            if kind == "lottie" and stem not in available_lotties:
-                report.error(f"animations_manifest.json references missing Lottie '{stem}'")
-            elif kind == "video":
-                video_path = media_dir / f"{stem}.mp4"
-                if not video_path.is_file() or video_path.stat().st_size == 0:
-                    report.error(f"animations_manifest.json references missing/empty video '{video_path.relative_to(repo_root)}'")
+    if referenced_lotties:
+        report.error(f"Swift code still references removed Lottie assets: {', '.join(sorted(referenced_lotties))}")
 
-    report.ok(
-        f"Bundled resources validated ({len(data_jsons)} Data JSONs, {len(lottie_jsons)} Lottie JSONs, "
-        f"{len(referenced_lotties)} Swift Lottie refs matched)"
-    )
+    report.ok(f"Bundled resources validated ({len(data_jsons)} Data JSONs, zero Cinema/Lottie/Media remnants)")
 
 
 def audit_info_plist(repo_root: Path, report: AuditReport) -> None:

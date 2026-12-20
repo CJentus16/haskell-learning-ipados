@@ -8,9 +8,10 @@ import SwiftUI
 /// Architecture & 120fps Performance:
 /// - Precomputes O(n) Light/Dark syntax highlights, redex-to-contractum diffs, and semantic rule
 ///   presentations ONCE per scenario load (never inside `body`).
-/// - Elevates the Hero Equational Stage with `ConstellationShaderSurface` Metal lighting tracking
-///   the active redex smoothly on step changes (zero idle timer).
-/// - Isolates Hero Stage, GPU-scaled Scrubber, single-row Transport Bar, Step Insight, and
+/// - Presents the Hero Equational Stage on an ultra-clean, recessed architectural tonal plate
+///   (`palette.codeWell`, 0.5pt hairline border, 2.5pt semantic left rail — zero distracting graphics).
+/// - Responds smoothly to global `@Environment(\.studioFontScale)` across every text tier while
+///   isolating Hero Stage, GPU-scaled Scrubber, single-row Transport Bar, Step Insight, and
 ///   Lazy Proof Ledger into `.equatable()` subviews with zero shadows/blurs.
 public struct ReductionStepperView: View {
     public let scenario: ReductionScenario
@@ -28,6 +29,7 @@ public struct ReductionStepperView: View {
     private let onJumpToTypeclass: ((String) -> Void)?
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
@@ -42,6 +44,7 @@ public struct ReductionStepperView: View {
     @State private var autoPlayTask: Task<Void, Never>? = nil
     @State private var isWideCanvas: Bool = true
     @State private var isWideTransport: Bool = true
+    @State private var isWideTransportLarge: Bool = true
 
     /// Primary public initializer (fully source-compatible with embedded `ChapterReaderView`).
     public init(scenario: ReductionScenario, compact: Bool = false) {
@@ -146,7 +149,7 @@ public struct ReductionStepperView: View {
                     .accessibilityLabel("切换归约对比变体")
                 }
 
-                // Tier 1 — Hero Equational Stage (Metal Spotlight Mathematical Instrument)
+                // Tier 1 — Hero Equational Stage (Clean Architectural Recessed Tonal Stage)
                 ReductionHeroStage(
                     variantId: variant.id,
                     step: step,
@@ -154,6 +157,7 @@ public struct ReductionStepperView: View {
                     stepDirection: stepDirection,
                     compact: compact,
                     palette: palette,
+                    fontScale: fontScale,
                     reduceMotion: reduceMotion
                 )
                 .equatable()
@@ -165,6 +169,7 @@ public struct ReductionStepperView: View {
                         steps: steps,
                         currentIndex: safeStepIndex,
                         palette: palette,
+                        fontScale: fontScale,
                         reduceMotion: reduceMotion,
                         onJump: { idx in
                             jumpToStep(idx, fromScrub: false)
@@ -181,7 +186,7 @@ public struct ReductionStepperView: View {
                         isAutoPlaying: isAutoPlaying,
                         playbackSpeed: playbackSpeed,
                         compact: compact,
-                        showButtonTitles: !compact && isWideTransport,
+                        showButtonTitles: !compact && (fontScale == .large ? isWideTransportLarge : isWideTransport),
                         palette: palette,
                         reduceMotion: reduceMotion,
                         onReset: resetSteps,
@@ -200,6 +205,7 @@ public struct ReductionStepperView: View {
                         variantSummary: variant.summary,
                         compact: true,
                         palette: palette,
+                        fontScale: fontScale,
                         legibilityWeight: legibilityWeight
                     )
                     .equatable()
@@ -220,6 +226,10 @@ public struct ReductionStepperView: View {
             let nextWideTransport = width >= 460
             if isWideTransport != nextWideTransport {
                 isWideTransport = nextWideTransport
+            }
+            let nextWideTransportLarge = width >= 500
+            if isWideTransportLarge != nextWideTransportLarge {
+                isWideTransportLarge = nextWideTransportLarge
             }
         }
         .onChange(of: scenario) { _, newScenario in
@@ -257,15 +267,14 @@ public struct ReductionStepperView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(prepared.num)
-                    .font(.system(size: 32, weight: .light, design: .serif).monospacedDigit())
+                    .font(EditorialFonts.scaled(32, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.accent)
                     .fixedSize()
 
                 VStack(alignment: .leading, spacing: 5) {
                     if let categoryTitle, !categoryTitle.isEmpty {
                         Text(categoryTitle)
-                            .font(EditorialFonts.footnote)
-                            .fontWeight(.semibold)
+                            .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                             .foregroundStyle(palette.accent)
                     }
 
@@ -308,7 +317,7 @@ public struct ReductionStepperView: View {
                         .foregroundStyle(palette.accent)
                         .accessibilityHidden(true)
                     Text(variant.label)
-                        .font(EditorialFonts.codeInline)
+                        .font(EditorialFonts.scaledCodeInline(fontScale))
                         .foregroundStyle(palette.secondaryInk)
                         .lineLimit(1)
                 }
@@ -325,6 +334,7 @@ public struct ReductionStepperView: View {
             variantSummary: variant.summary,
             compact: false,
             palette: palette,
+            fontScale: fontScale,
             legibilityWeight: legibilityWeight
         )
         .equatable()
@@ -334,6 +344,7 @@ public struct ReductionStepperView: View {
                 steps: steps,
                 currentIndex: safeStepIndex,
                 palette: palette,
+                fontScale: fontScale,
                 legibilityWeight: legibilityWeight,
                 onSelectStep: { idx in
                     jumpToStep(idx, fromScrub: false)
@@ -374,8 +385,7 @@ public struct ReductionStepperView: View {
                             .foregroundStyle(palette.accent)
                             .accessibilityHidden(true)
                         Text(relatedChapterTitle ?? scenario.relatedChapterLabel)
-                            .font(EditorialFonts.footnote)
-                            .fontWeight(.medium)
+                            .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                             .foregroundStyle(palette.secondaryInk)
                             .lineLimit(1)
                         Image(systemName: "chevron.right")
@@ -398,13 +408,12 @@ public struct ReductionStepperView: View {
                             .foregroundStyle(palette.accent)
                             .accessibilityHidden(true)
                         Text(typeclassId)
-                            .font(EditorialFonts.codeCaption)
-                            .fontWeight(.semibold)
+                            .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
                             .foregroundStyle(palette.secondaryInk)
                             .lineLimit(1)
                         if let kind = relatedTypeclassKind, !kind.isEmpty {
                             Text(kind)
-                                .font(EditorialFonts.monoBadge)
+                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.mutedInk)
                                 .lineLimit(1)
                         }
@@ -429,7 +438,7 @@ public struct ReductionStepperView: View {
                 .foregroundStyle(palette.mutedInk)
                 .accessibilityHidden(true)
             Text("当前归约场景暂无可用步骤。")
-                .font(EditorialFonts.captionProse)
+                .font(EditorialFonts.scaledCaption(fontScale))
                 .foregroundStyle(palette.secondaryInk)
         }
         .padding(.vertical, 12)
@@ -945,7 +954,7 @@ private enum HaskellExpressionHighlighter {
     }
 }
 
-// MARK: - Tier 1: Hero Equational Stage (Metal Spotlight Mathematical Instrument)
+// MARK: - Tier 1: Hero Equational Stage (Clean Architectural Recessed Tonal Plate)
 
 private struct ReductionHeroStage: View, Equatable {
     let variantId: String
@@ -954,6 +963,7 @@ private struct ReductionHeroStage: View, Equatable {
     let stepDirection: Int
     let compact: Bool
     let palette: EditorialPalette
+    let fontScale: ReaderFontScale
     let reduceMotion: Bool
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -963,6 +973,7 @@ private struct ReductionHeroStage: View, Equatable {
             && lhs.stepDirection == rhs.stepDirection
             && lhs.compact == rhs.compact
             && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
             && lhs.reduceMotion == rhs.reduceMotion
     }
 
@@ -977,33 +988,34 @@ private struct ReductionHeroStage: View, Equatable {
         )
     }
 
+    /// Calibrated studio monospace progression: `19pt -> 21pt -> 24pt` (compact: `15pt -> 16.5pt -> 19pt`).
+    private var expressionPointSize: CGFloat {
+        if compact {
+            switch fontScale {
+            case .compact: return 15.0
+            case .standard: return 16.5
+            case .large: return 19.0
+            }
+        } else {
+            switch fontScale {
+            case .compact: return 19.0
+            case .standard: return 21.0
+            case .large: return 24.0
+            }
+        }
+    }
+
     private var expressionFont: Font {
-        compact
-            ? .system(size: 16.5, weight: .regular, design: .monospaced)
-            : .system(size: 22, weight: .regular, design: .monospaced)
+        .system(size: expressionPointSize, weight: .regular, design: .monospaced)
     }
 
     private var redexFont: Font {
-        compact
-            ? .system(size: 16.5, weight: .semibold, design: .monospaced)
-            : .system(size: 22, weight: .semibold, design: .monospaced)
-    }
-
-    /// Normalized 0...1 focus coordinate tracking the active redex smoothly inside the Metal spotlight shader.
-    private var redexFocusPoint: CGPoint {
-        let total = max(step.before.count + step.redex.count + step.after.count, 1)
-        guard !step.redex.isEmpty else {
-            return CGPoint(x: 0.5, y: 0.44)
-        }
-        let midpoint = Double(step.before.count) + Double(step.redex.count) * 0.5
-        let normalizedX = min(max(midpoint / Double(total), 0.16), 0.84)
-        return CGPoint(x: normalizedX, y: 0.44)
+        .system(size: expressionPointSize, weight: .semibold, design: .monospaced)
     }
 
     var body: some View {
         let style = step.presentation
         let redexAccent = style.accentColor(in: palette)
-        let secondaryAccent = step.isFinalStep ? palette.accent : palette.vermilion
         let cornerRadius = EditorialMetrics.plateCornerRadius + 4
 
         VStack(alignment: .leading, spacing: 0) {
@@ -1011,12 +1023,12 @@ private struct ReductionHeroStage: View, Equatable {
             if let prev = previousStep {
                 HStack(spacing: 8) {
                     Text("=")
-                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale))
                         .foregroundStyle(palette.codeMuted)
                         .accessibilityHidden(true)
 
                     Text(prev.fullExpression)
-                        .font(EditorialFonts.codeCaption)
+                        .font(EditorialFonts.scaledCodeCaption(fontScale))
                         .foregroundStyle(palette.codeMuted)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -1047,7 +1059,7 @@ private struct ReductionHeroStage: View, Equatable {
                                 .padding(.vertical, compact ? 3 : 5)
                                 .background(
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(redexAccent.opacity(palette.isDark ? 0.28 : 0.14))
+                                        .fill(redexAccent.opacity(palette.isDark ? 0.24 : 0.13))
                                 )
                                 .overlay(alignment: .bottom) {
                                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -1094,17 +1106,17 @@ private struct ReductionHeroStage: View, Equatable {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             Text(outgoing.fromRedex)
-                                .font(EditorialFonts.codeCaption.weight(.medium))
+                                .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
                                 .foregroundStyle(redexAccent)
                                 .fixedSize(horizontal: true, vertical: false)
 
                             Text("⟹")
-                                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
                                 .foregroundStyle(palette.codeMuted)
                                 .accessibilityHidden(true)
 
                             Text(outgoing.toContractum)
-                                .font(EditorialFonts.codeCaption.weight(.semibold))
+                                .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
                                 .foregroundStyle(palette.jade)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
@@ -1119,8 +1131,7 @@ private struct ReductionHeroStage: View, Equatable {
                             .foregroundStyle(palette.jade)
                             .accessibilityHidden(true)
                         Text("已达范式 · 无可继续归约子项")
-                            .font(EditorialFonts.footnote)
-                            .fontWeight(.medium)
+                            .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
                             .foregroundStyle(palette.jade)
                             .lineLimit(1)
                     }
@@ -1134,7 +1145,7 @@ private struct ReductionHeroStage: View, Equatable {
                         .frame(width: 6.5, height: 6.5)
                         .accessibilityHidden(true)
                     Text(style.semanticBadgeTitle)
-                        .font(EditorialFonts.monoBadge)
+                        .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
                         .foregroundStyle(redexAccent)
                         .lineLimit(1)
                 }
@@ -1144,26 +1155,25 @@ private struct ReductionHeroStage: View, Equatable {
             .padding(.vertical, compact ? 10 : 13)
             .background(palette.codeHeader.opacity(palette.isDark ? 0.52 : 0.65))
         }
-        .background {
-            // Sculpted Metal spotlight + delicate interference rings tracking the active redex at 120fps
-            ConstellationShaderSurface(
-                focus: redexFocusPoint,
-                accentColor: redexAccent,
-                secondaryColor: secondaryAccent,
-                baseColor: palette.codeWell,
-                phase: Double(step.index) * 0.65
-            )
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
-                value: step.index
-            )
+        .padding(.leading, 2.5)
+        .background(palette.codeWell)
+        .overlay(alignment: .leading) {
+            // Refined 2.5pt semantic vertical left rail (zero circular rings or distracting target graphics)
+            Rectangle()
+                .fill(redexAccent)
+                .frame(width: 2.5)
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
+                    value: step.index
+                )
+                .accessibilityHidden(true)
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(
                     palette.isHighContrast ? palette.structuralRule : palette.hairline,
-                    lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                    lineWidth: palette.isHighContrast ? 1.25 : 0.5
                 )
         )
         .draggable(step.fullExpression)
@@ -1178,6 +1188,7 @@ private struct ReductionProgressScrubber: View, Equatable {
     let steps: [PreparedReductionStep]
     let currentIndex: Int
     let palette: EditorialPalette
+    let fontScale: ReaderFontScale
     let reduceMotion: Bool
     let onJump: (Int) -> Void
     let onScrub: (Int) -> Void
@@ -1189,6 +1200,7 @@ private struct ReductionProgressScrubber: View, Equatable {
         lhs.variantId == rhs.variantId
             && lhs.currentIndex == rhs.currentIndex
             && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
             && lhs.reduceMotion == rhs.reduceMotion
             && lhs.steps.count == rhs.steps.count
     }
@@ -1257,11 +1269,10 @@ private struct ReductionProgressScrubber: View, Equatable {
             HStack(alignment: .firstTextBaseline) {
                 HStack(spacing: 4) {
                     Text("步骤")
-                        .font(EditorialFonts.footnote)
+                        .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.mutedInk)
                     Text("\(currentIndex + 1) / \(count)")
-                        .font(EditorialFonts.monoNumeral)
-                        .fontWeight(.semibold)
+                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(isAtLastStep ? palette.verified : palette.ink)
                         .contentTransition(.numericText())
                         .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: currentIndex)
@@ -1272,12 +1283,12 @@ private struct ReductionProgressScrubber: View, Equatable {
 
                 if isAtLastStep {
                     Label("已达范式", systemImage: "checkmark.seal.fill")
-                        .font(EditorialFonts.footnote)
+                        .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.jade)
                         .lineLimit(1)
                 } else if let currentStep = steps[safe: currentIndex] {
                     Text(currentStep.rule)
-                        .font(EditorialFonts.footnote)
+                        .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.mutedInk)
                         .lineLimit(1)
                 }
@@ -1432,6 +1443,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
     let variantSummary: String
     let compact: Bool
     let palette: EditorialPalette
+    let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -1439,6 +1451,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
             && lhs.variantSummary == rhs.variantSummary
             && lhs.compact == rhs.compact
             && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
             && lhs.legibilityWeight == rhs.legibilityWeight
     }
 
@@ -1456,7 +1469,11 @@ private struct ReductionStepInsightPanel: View, Equatable {
 
                     EditorialInlineText(
                         step.rule,
-                        font: EditorialFonts.cardTitle.weight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold)),
+                        font: EditorialFonts.scaled(
+                            16.5,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        ),
                         color: palette.ink,
                         codePointSize: 14,
                         lineSpacing: 2,
@@ -1493,15 +1510,15 @@ private struct ReductionStepInsightPanel: View, Equatable {
                                     .foregroundStyle(accent)
                                     .accessibilityHidden(true)
                                 Text("堆与求值状态")
-                                    .font(EditorialFonts.monoBadge)
+                                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
                                     .foregroundStyle(accent)
                             }
 
                             EditorialInlineText(
                                 heapNote,
-                                font: EditorialFonts.codeCaption,
+                                font: EditorialFonts.scaledCode(13, scale: fontScale),
                                 color: palette.ink,
-                                codePointSize: 12.5,
+                                codePointSize: 13,
                                 lineSpacing: 3.5,
                                 showCodeBackground: false
                             )
@@ -1532,7 +1549,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
             if !compact && !variantSummary.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("观察要点")
-                        .font(.caption.weight(.semibold))
+                        .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
                         .foregroundStyle(palette.mutedInk)
 
                     EditorialInlineText(
@@ -1556,12 +1573,14 @@ private struct ReductionProofLedger: View, Equatable {
     let steps: [PreparedReductionStep]
     let currentIndex: Int
     let palette: EditorialPalette
+    let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
     let onSelectStep: (Int) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.currentIndex == rhs.currentIndex
             && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
             && lhs.legibilityWeight == rhs.legibilityWeight
             && lhs.steps == rhs.steps
     }
@@ -1570,14 +1589,17 @@ private struct ReductionProofLedger: View, Equatable {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 Text("等式推导记录")
-                    .font(EditorialFonts.cardTitle)
-                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+                    .font(EditorialFonts.scaled(
+                        16.5,
+                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                        scale: fontScale
+                    ))
                     .foregroundStyle(palette.ink)
 
                 Spacer(minLength: 8)
 
                 Text("共 \(steps.count) 步 · 轻点直达")
-                    .font(EditorialFonts.footnote)
+                    .font(EditorialFonts.scaledFootnote(fontScale))
                     .foregroundStyle(palette.mutedInk)
             }
             .padding(.horizontal, 4)
@@ -1589,6 +1611,7 @@ private struct ReductionProofLedger: View, Equatable {
                         isCurrent: step.index == currentIndex,
                         isVisited: step.index < currentIndex,
                         palette: palette,
+                        fontScale: fontScale,
                         onSelect: { onSelectStep(step.index) }
                     )
                     .equatable()
@@ -1613,6 +1636,7 @@ private struct ReductionLedgerRow: View, Equatable {
     let isCurrent: Bool
     let isVisited: Bool
     let palette: EditorialPalette
+    let fontScale: ReaderFontScale
     let onSelect: () -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -1620,6 +1644,7 @@ private struct ReductionLedgerRow: View, Equatable {
             && lhs.isCurrent == rhs.isCurrent
             && lhs.isVisited == rhs.isVisited
             && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
     }
 
     var body: some View {
@@ -1636,20 +1661,19 @@ private struct ReductionLedgerRow: View, Equatable {
                     .accessibilityHidden(true)
 
                 Text(step.stepNumberLabel)
-                    .font(EditorialFonts.monoNumeral)
-                    .fontWeight(isCurrent ? .semibold : .regular)
+                    .font(EditorialFonts.scaledCode(12.5, weight: isCurrent ? .semibold : .regular, scale: fontScale).monospacedDigit())
                     .foregroundStyle(isCurrent ? indicatorColor : (isVisited ? palette.secondaryInk : palette.mutedInk))
-                    .frame(width: 22, alignment: .leading)
+                    .frame(width: max(22, fontScale.scaledCodePoints(22)), alignment: .leading)
                     .padding(.top, 1)
 
                 VStack(alignment: .leading, spacing: 3) {
                     composedExpressionText
-                        .font(EditorialFonts.codeCaption)
+                        .font(EditorialFonts.scaledCode(13, scale: fontScale))
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text("\(style.semanticBadgeTitle) · \(step.rule)")
-                        .font(.caption2)
+                        .font(EditorialFonts.scaled(11.5, scale: fontScale))
                         .foregroundStyle(isCurrent ? palette.secondaryInk : palette.mutedInk)
                         .lineLimit(1)
                 }

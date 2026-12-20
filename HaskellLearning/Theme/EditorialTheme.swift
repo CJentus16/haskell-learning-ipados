@@ -126,9 +126,9 @@ public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiab
 
     /// Gracefully decodes legacy persisted values (e.g. `"comfortable"` -> `.standard`).
     public static func fromStored(_ raw: String) -> ReaderFontScale {
-        switch raw {
-        case "compact": return .compact
-        case "large": return .large
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "compact", "small": return .compact
+        case "large", "big": return .large
         default: return .standard
         }
     }
@@ -169,6 +169,34 @@ public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiab
         case .standard: return 9.5
         case .large: return 11.5
         }
+    }
+
+    /// Calibrated global typography multiplier shared across all 6 studio modules (`小 / 标准 / 大`).
+    public var scaleMultiplier: CGFloat {
+        switch self {
+        case .compact: return 0.88
+        case .standard: return 1.00
+        case .large: return 1.15
+        }
+    }
+
+    /// Calibrated monospace / code typography multiplier (`小 / 标准 / 大`).
+    public var codeScaleMultiplier: CGFloat {
+        switch self {
+        case .compact: return 0.90
+        case .standard: return 1.00
+        case .large: return 1.12
+        }
+    }
+
+    /// Scales a base UI/prose point size and aligns to crisp 0.5pt Retina increments.
+    public func scaledPoints(_ baseSize: CGFloat) -> CGFloat {
+        (baseSize * scaleMultiplier * 2.0).rounded() / 2.0
+    }
+
+    /// Scales a base monospace/code point size and aligns to crisp 0.5pt Retina increments.
+    public func scaledCodePoints(_ baseSize: CGFloat) -> CGFloat {
+        (baseSize * codeScaleMultiplier * 2.0).rounded() / 2.0
     }
 
     public var scaleFactor: CGFloat {
@@ -495,6 +523,10 @@ private struct WorkspaceActiveKey: EnvironmentKey {
     static let defaultValue: Bool = true
 }
 
+private struct StudioFontScaleKey: EnvironmentKey {
+    static let defaultValue: ReaderFontScale = .standard
+}
+
 public extension EnvironmentValues {
     var editorialPalette: EditorialPalette {
         get { self[EditorialPaletteKey.self] }
@@ -506,6 +538,12 @@ public extension EnvironmentValues {
         get { self[WorkspaceActiveKey.self] }
         set { self[WorkspaceActiveKey.self] = newValue }
     }
+
+    /// Global app-wide typography scale (`小 / 标准 / 大`) injected at root and observed by every module.
+    var studioFontScale: ReaderFontScale {
+        get { self[StudioFontScaleKey.self] }
+        set { self[StudioFontScaleKey.self] = newValue }
+    }
 }
 
 public extension View {
@@ -515,6 +553,10 @@ public extension View {
 
     func workspaceActive(_ active: Bool) -> some View {
         environment(\.isWorkspaceActive, active)
+    }
+
+    func studioFontScale(_ scale: ReaderFontScale) -> some View {
+        environment(\.studioFontScale, scale)
     }
 }
 
@@ -526,6 +568,9 @@ public enum EditorialMotion {
 
     /// Fluid editorial spring for panels, cards, Metal spotlight glides, and graph focus transitions.
     public static let smooth: Animation = .spring(response: 0.38, dampingFraction: 0.86)
+
+    /// Silky, weighted spring choreography tuned specifically for collapsible disclosures, hints, and media drawers.
+    public static let disclosure: Animation = .spring(response: 0.42, dampingFraction: 0.86)
 
     /// Physical 3D flip spring for tactile flashcards.
     public static let flip: Animation = .spring(response: 0.46, dampingFraction: 0.82)
@@ -615,6 +660,93 @@ public enum EditorialFonts {
     /// Compact monospace pill badge.
     public static var monoBadge: Font {
         .system(.caption2, design: .monospaced).weight(.medium)
+    }
+
+    // MARK: Global Scaled Studio Typography Helpers
+
+    public static func scaled(
+        _ baseSize: CGFloat,
+        weight: Font.Weight = .regular,
+        design: Font.Design = .default,
+        scale: ReaderFontScale
+    ) -> Font {
+        .system(size: scale.scaledPoints(baseSize), weight: weight, design: design)
+    }
+
+    public static func scaledCode(
+        _ baseSize: CGFloat,
+        weight: Font.Weight = .regular,
+        scale: ReaderFontScale
+    ) -> Font {
+        .system(size: scale.scaledCodePoints(baseSize), weight: weight, design: .monospaced)
+    }
+
+    public static func scaledTitle(_ scale: ReaderFontScale, design: Font.Design = .serif) -> Font {
+        scaled(28, weight: .semibold, design: design, scale: scale)
+    }
+
+    public static func scaledHeading(_ scale: ReaderFontScale, design: Font.Design = .serif) -> Font {
+        scaled(22, weight: .semibold, design: design, scale: scale)
+    }
+
+    public static func scaledSubhead(_ scale: ReaderFontScale, design: Font.Design = .default) -> Font {
+        scaled(18.5, weight: .semibold, design: design, scale: scale)
+    }
+
+    public static func scaledCardTitle(_ scale: ReaderFontScale) -> Font {
+        scaled(16.5, weight: .semibold, design: .default, scale: scale)
+    }
+
+    public static func scaledLead(_ scale: ReaderFontScale) -> Font {
+        scaled(18.5, weight: .regular, design: .default, scale: scale)
+    }
+
+    public static func scaledBody(_ scale: ReaderFontScale) -> Font {
+        scaled(16.5, weight: .regular, design: .default, scale: scale)
+    }
+
+    public static func scaledCaption(_ scale: ReaderFontScale) -> Font {
+        scaled(14.5, weight: .regular, design: .default, scale: scale)
+    }
+
+    public static func scaledFootnote(_ scale: ReaderFontScale) -> Font {
+        scaled(13, weight: .regular, design: .default, scale: scale)
+    }
+
+    public static func scaledCodeBody(_ scale: ReaderFontScale) -> Font {
+        scaledCode(14.5, weight: .regular, scale: scale)
+    }
+
+    public static func scaledCodeInline(_ scale: ReaderFontScale) -> Font {
+        scaledCode(14, weight: .regular, scale: scale)
+    }
+
+    public static func scaledCodeCaption(_ scale: ReaderFontScale) -> Font {
+        scaledCode(12.5, weight: .regular, scale: scale)
+    }
+
+    /// Maps standard static `EditorialFonts` / SwiftUI text-style tokens to their `studioFontScale`-aware
+    /// equivalents while leaving already-scaled custom fonts untouched (prevents double-scaling).
+    public static func resolveScaled(_ font: Font, scale: ReaderFontScale) -> Font {
+        if font == displayTitle { return scaled(32, weight: .semibold, design: .serif, scale: scale) }
+        if font == chapterTitle { return scaledTitle(scale) }
+        if font == sectionHeading { return scaledHeading(scale) }
+        if font == subheading { return scaledSubhead(scale) }
+        if font == cardTitle { return scaledCardTitle(scale) }
+        if font == leadProse { return scaledLead(scale) }
+        if font == bodyProse || font == .body { return scaledBody(scale) }
+        if font == captionProse || font == .subheadline { return scaledCaption(scale) }
+        if font == footnote || font == .footnote { return scaledFootnote(scale) }
+        if font == .headline { return scaledCardTitle(scale) }
+        if font == .title3 { return scaledSubhead(scale) }
+        if font == .title2 { return scaledHeading(scale) }
+        if font == .title { return scaledTitle(scale) }
+        if font == .caption { return scaled(12, weight: .regular, design: .default, scale: scale) }
+        if font == .caption2 { return scaled(11, weight: .regular, design: .default, scale: scale) }
+        if font == codeBody { return scaledCodeBody(scale) }
+        if font == codeInline { return scaledCodeInline(scale) }
+        if font == codeCaption { return scaledCodeCaption(scale) }
+        return font
     }
 
     // MARK: Curated Reader Typography Helpers (Single Harmonious Pairing)

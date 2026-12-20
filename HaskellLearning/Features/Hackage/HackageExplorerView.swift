@@ -6,6 +6,7 @@ public struct HackageSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
 
     // Local search & filter state (keeps keystrokes from invalidating the root store)
     @State private var searchText: String = ""
@@ -173,7 +174,7 @@ public struct HackageSidebarView: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(kindLabel(selectedIndexKind))
-                        .font(EditorialFonts.monoBadge)
+                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 9, weight: .semibold))
                         .accessibilityHidden(true)
@@ -251,7 +252,7 @@ public struct HackageSidebarView: View {
                             trailing: {
                                 if let lawCount = sig.laws?.count, lawCount > 0 {
                                     Text("\(lawCount) 定律")
-                                        .font(EditorialFonts.monoBadge)
+                                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                         .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
                                 }
                             }
@@ -300,7 +301,7 @@ public struct HackageSidebarView: View {
                             },
                             trailing: {
                                 Text(shortKindTag(item.kind))
-                                    .font(EditorialFonts.monoBadge)
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                     .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
                             }
                         )
@@ -347,7 +348,7 @@ public struct HackageSidebarView: View {
                             },
                             trailing: {
                                 Text("v\(pkg.version)")
-                                    .font(EditorialFonts.monoBadge)
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                     .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
                             }
                         )
@@ -370,7 +371,7 @@ public struct HackageSidebarView: View {
                 .controlSize(.small)
                 .tint(palette.accent)
             Text(message)
-                .font(EditorialFonts.footnote)
+                .font(EditorialFonts.scaledFootnote(fontScale))
                 .foregroundStyle(palette.secondaryInk)
         }
         .padding(.vertical, 20)
@@ -536,6 +537,7 @@ public struct HackageDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.openURL) private var openURL
 
     public init() {}
@@ -645,7 +647,7 @@ public struct HackageDetailView: View {
             ProgressView()
                 .tint(palette.accent)
             Text(message)
-                .font(EditorialFonts.captionProse)
+                .font(EditorialFonts.scaledCaption(fontScale))
                 .foregroundStyle(palette.secondaryInk)
         }
         .padding(32)
@@ -669,6 +671,7 @@ private struct CuratedSignatureDocView: View {
     let onExploreFullIndex: () -> Void
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var importStatement: String {
@@ -715,14 +718,13 @@ private struct CuratedSignatureDocView: View {
                                     .accessibilityHidden(true)
 
                                 Text(metadataLine)
-                                    .font(EditorialFonts.footnote)
-                                    .fontWeight(.medium)
+                                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                                     .foregroundStyle(palette.secondaryInk)
                                     .lineLimit(1)
                             }
 
                             Text(signature.name)
-                                .font(.system(size: heroTitleSize, weight: .bold, design: .monospaced))
+                                .font(EditorialFonts.scaledCode(heroTitleSize, weight: .bold, scale: fontScale))
                                 .foregroundStyle(palette.ink)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -733,11 +735,10 @@ private struct CuratedSignatureDocView: View {
                         if isRegularWidth, let complexity = signature.complexity, !complexity.isEmpty {
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text("复杂度")
-                                    .font(EditorialFonts.monoBadge)
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                     .foregroundStyle(palette.mutedInk)
                                 Text(HackageLabels.conciseComplexity(complexity))
-                                    .font(EditorialFonts.codeInline)
-                                    .fontWeight(.semibold)
+                                    .font(EditorialFonts.scaledCode(14, weight: .semibold, scale: fontScale))
                                     .foregroundStyle(palette.accent)
                             }
                             .fixedSize(horizontal: true, vertical: false)
@@ -797,10 +798,9 @@ private struct CuratedSignatureDocView: View {
                             ForEach(Array(laws.enumerated()), id: \.element.id) { index, law in
                                 HStack(alignment: .top, spacing: 16) {
                                     Text(String(format: "%02d", index + 1))
-                                        .font(EditorialFonts.monoNumeral)
-                                        .fontWeight(.semibold)
+                                        .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale).monospacedDigit())
                                         .foregroundStyle(palette.accent)
-                                        .frame(width: 24, alignment: .leading)
+                                        .frame(width: max(24, fontScale.scaledCodePoints(24)), alignment: .leading)
                                         .padding(.top, 3)
 
                                     VStack(alignment: .leading, spacing: 10) {
@@ -815,7 +815,7 @@ private struct CuratedSignatureDocView: View {
 
                                         ScrollView(.horizontal, showsIndicators: false) {
                                             Text(HaskellSyntaxHighlighter.highlight(law.equation, onDarkWell: palette.isDark))
-                                                .font(EditorialFonts.codeInline)
+                                                .font(EditorialFonts.scaledCodeInline(fontScale))
                                                 .foregroundStyle(palette.codeInk)
                                                 .textSelection(.enabled)
                                                 .fixedSize(horizontal: true, vertical: false)
@@ -858,7 +858,7 @@ private struct CuratedSignatureDocView: View {
 
                 HStack(spacing: 12) {
                     Text("在 13,000+ 全量索引中查看同名符号与模块导出")
-                        .font(EditorialFonts.footnote)
+                        .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.mutedInk)
 
                     Spacer(minLength: 8)
@@ -886,6 +886,7 @@ private struct IndexSignatureDocView: View {
     let onFilterPackage: (String) -> Void
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var isRegularWidth: Bool {
@@ -925,14 +926,13 @@ private struct IndexSignatureDocView: View {
                                 .accessibilityHidden(true)
 
                             Text("\(item.packageName)  ·  \(item.moduleName)  ·  \(HackageLabels.indexKindChinese(item.kind))")
-                                .font(EditorialFonts.footnote)
-                                .fontWeight(.medium)
+                                .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.secondaryInk)
                                 .lineLimit(1)
                         }
 
                         Text(item.symbolName)
-                            .font(.system(size: heroSymbolSize, weight: .bold, design: .monospaced))
+                            .font(EditorialFonts.scaledCode(heroSymbolSize, weight: .bold, scale: fontScale))
                             .foregroundStyle(palette.ink)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -963,7 +963,7 @@ private struct IndexSignatureDocView: View {
 
                 HStack(spacing: 12) {
                     Text("所属包：\(item.packageName)")
-                        .font(EditorialFonts.footnote)
+                        .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.mutedInk)
 
                     Spacer(minLength: 8)
@@ -991,6 +991,7 @@ private struct IndexPackageDocView: View {
     let onBrowsePackageSignatures: (String) -> Void
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var isRegularWidth: Bool {
@@ -1028,8 +1029,7 @@ private struct IndexPackageDocView: View {
                             .accessibilityHidden(true)
 
                         Text(metadataLine)
-                            .font(EditorialFonts.footnote)
-                            .fontWeight(.medium)
+                            .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                             .foregroundStyle(palette.secondaryInk)
                             .lineLimit(1)
                     }
@@ -1037,7 +1037,7 @@ private struct IndexPackageDocView: View {
                     if isRegularWidth {
                         HStack(alignment: .firstTextBaseline, spacing: 16) {
                             Text(package.name)
-                                .font(.system(size: heroPackageSize, weight: .bold, design: .monospaced))
+                                .font(EditorialFonts.scaledCode(heroPackageSize, weight: .bold, scale: fontScale))
                                 .foregroundStyle(palette.ink)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1055,7 +1055,7 @@ private struct IndexPackageDocView: View {
                     } else {
                         VStack(alignment: .leading, spacing: 12) {
                             Text(package.name)
-                                .font(.system(size: heroPackageSize, weight: .bold, design: .monospaced))
+                                .font(EditorialFonts.scaledCode(heroPackageSize, weight: .bold, scale: fontScale))
                                 .foregroundStyle(palette.ink)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1118,13 +1118,12 @@ private struct IndexPackageDocView: View {
     private func specRow(label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             Text(label)
-                .font(EditorialFonts.footnote)
+                .font(EditorialFonts.scaledFootnote(fontScale))
                 .foregroundStyle(palette.mutedInk)
-                .frame(width: 88, alignment: .leading)
+                .frame(width: fontScale == .large ? 104 : 88, alignment: .leading)
 
             Text(value)
-                .font(EditorialFonts.codeInline)
-                .fontWeight(.medium)
+                .font(EditorialFonts.scaledCode(14, weight: .medium, scale: fontScale))
                 .foregroundStyle(palette.ink)
                 .textSelection(.enabled)
 
@@ -1141,6 +1140,7 @@ private struct HeroDeclarationPlate: View {
     let importLine: String
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
 
     var body: some View {
         let highlighted = HaskellSyntaxHighlighter.highlight(declaration, onDarkWell: palette.isDark)
@@ -1148,9 +1148,9 @@ private struct HeroDeclarationPlate: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(highlighted)
-                    .font(.system(size: 17.5, weight: .medium, design: .monospaced))
+                    .font(EditorialFonts.scaledCode(17.5, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.codeInk)
-                    .lineSpacing(6)
+                    .lineSpacing(6 * fontScale.codeScaleMultiplier)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 20)
@@ -1162,12 +1162,12 @@ private struct HeroDeclarationPlate: View {
 
             HStack(spacing: 10) {
                 Text("导入")
-                    .font(EditorialFonts.monoBadge)
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.accent)
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(importLine)
-                        .font(EditorialFonts.codeCaption)
+                        .font(EditorialFonts.scaledCodeCaption(fontScale))
                         .foregroundStyle(palette.codeMuted)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: true, vertical: false)

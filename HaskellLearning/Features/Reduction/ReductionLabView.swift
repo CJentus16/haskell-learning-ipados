@@ -9,6 +9,7 @@ public struct ReductionSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var searchQuery: String = ""
@@ -135,7 +136,7 @@ public struct ReductionSidebarView: View {
                                 },
                                 trailing: {
                                     Text("\(item.variants.count) 变体")
-                                        .font(EditorialFonts.monoBadge)
+                                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                         .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
                                         .fixedSize()
                                 }
@@ -219,16 +220,19 @@ public struct ReductionSidebarView: View {
 // MARK: - Spacious Native Detail Workspace (`ReductionDetailView`)
 
 /// Full-width iPadOS Equational Reduction Studio workspace.
-/// Laser-focused on interactive Call-by-Need equational derivation with Metal spotlight craft,
-/// crisp Reset toolbar action, and unified Studio appearance (provided by `RootShellView`).
+/// Laser-focused on interactive Call-by-Need equational derivation on a clean recessed stage,
+/// with optional collapsed-by-default Manim/Lottie concept figures, crisp Reset toolbar action,
+/// global `\.studioFontScale` typography, and unified Studio appearance (provided by `RootShellView`).
 public struct ReductionDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var resetNonce: Int = 0
     @State private var canReset: Bool = false
+    @State private var isConceptMediaExpanded: Bool = false
 
     public init() {}
 
@@ -251,6 +255,7 @@ public struct ReductionDetailView: View {
                     let suggestedTypeclassId = ReductionScenarioClassifier.suggestedTypeclass(for: scenario.id)
                     let relatedChapter = repository.chapter(id: scenario.relatedChapterId)
                     let relatedTypeclass = suggestedTypeclassId.flatMap { repository.typeclassNode(id: $0) }
+                    let conceptAnimations = repository.conceptAnimations(forReductionScenarioId: scenario.id)
                     let chapterLinkTitle: String = {
                         if let ch = relatedChapter {
                             return "第 \(ch.formattedNumber) 章 · \(ch.title)"
@@ -258,26 +263,35 @@ public struct ReductionDetailView: View {
                         return scenario.relatedChapterLabel
                     }()
 
-                    ReductionStepperView(
-                        scenario: scenario,
-                        categoryTitle: category.title,
-                        resetNonce: resetNonce,
-                        relatedChapterTitle: chapterLinkTitle,
-                        relatedTypeclassId: relatedTypeclass?.id,
-                        relatedTypeclassKind: relatedTypeclass?.kindShort,
-                        onActiveVariantChange: nil,
-                        onCanResetChange: { resettable in
-                            if canReset != resettable {
-                                canReset = resettable
+                    VStack(alignment: .leading, spacing: 20) {
+                        ReductionStepperView(
+                            scenario: scenario,
+                            categoryTitle: category.title,
+                            resetNonce: resetNonce,
+                            relatedChapterTitle: chapterLinkTitle,
+                            relatedTypeclassId: relatedTypeclass?.id,
+                            relatedTypeclassKind: relatedTypeclass?.kindShort,
+                            onActiveVariantChange: nil,
+                            onCanResetChange: { resettable in
+                                if canReset != resettable {
+                                    canReset = resettable
+                                }
+                            },
+                            onJumpToChapter: { chapterId in
+                                store.jumpToChapter(chapterId)
+                            },
+                            onJumpToTypeclass: { typeclassId in
+                                store.jumpToTypeclass(typeclassId)
                             }
-                        },
-                        onJumpToChapter: { chapterId in
-                            store.jumpToChapter(chapterId)
-                        },
-                        onJumpToTypeclass: { typeclassId in
-                            store.jumpToTypeclass(typeclassId)
+                        )
+
+                        if !conceptAnimations.isEmpty {
+                            ReductionConceptMediaDrawer(
+                                animations: conceptAnimations,
+                                isExpanded: $isConceptMediaExpanded
+                            )
                         }
-                    )
+                    }
                     .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
                     .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
                     .padding(.top, 24)
@@ -301,6 +315,7 @@ public struct ReductionDetailView: View {
         }
         .onChange(of: store.selectedReductionId) { _, _ in
             canReset = false
+            isConceptMediaExpanded = false
         }
     }
 
@@ -311,10 +326,10 @@ public struct ReductionDetailView: View {
                 .foregroundStyle(palette.mutedInk)
                 .accessibilityHidden(true)
             Text("请选择一组等式归约场景")
-                .font(EditorialFonts.subheading)
+                .font(EditorialFonts.scaledSubhead(fontScale))
                 .foregroundStyle(palette.ink)
             Text("从左侧目录任选一个 Haskell 求值模型，观察每一步 Redex 归约与堆状态演进。")
-                .font(EditorialFonts.captionProse)
+                .font(EditorialFonts.scaledCaption(fontScale))
                 .foregroundStyle(palette.secondaryInk)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
@@ -322,6 +337,87 @@ public struct ReductionDetailView: View {
         .padding(.top, 100)
         .padding(.horizontal, 24)
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Quiet On-Demand Concept Media Disclosure (Collapsed by Default, Zero Idle Overhead)
+
+private struct ReductionConceptMediaDrawer: View {
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let animations: [AnimationManifestItem]
+    @Binding var isExpanded: Bool
+
+    private var summarySubtitle: String {
+        let hasVideo = animations.contains { $0.isVideo }
+        let hasLottie = animations.contains { $0.isLottie }
+        if hasVideo && hasLottie {
+            return "Manim 概念短片 · 交互动态图解（按需展开）"
+        } else if hasVideo {
+            return "Manim 概念短片（按需展开）"
+        } else {
+            return "交互动态图解（按需展开）"
+        }
+    }
+
+    var body: some View {
+        EditorialFluidDisclosure(
+            isExpanded: $isExpanded,
+            showChevron: true,
+            chevronTint: palette.mutedInk,
+            headerPadding: EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16),
+            contentSpacing: 0,
+            showDividerWhenExpanded: true,
+            accessibilityExpandLabel: "展开原理动态演示",
+            accessibilityCollapseLabel: "收起原理动态演示"
+        ) {
+            HStack(spacing: 10) {
+                Image(systemName: "play.circle")
+                    .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.accent)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("原理动态演示")
+                        .font(EditorialFonts.scaled(
+                            14.5,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        ))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+
+                    Text(summarySubtitle)
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                }
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(animations) { item in
+                    EditorialConceptMediaCard(
+                        item: item,
+                        mediaURL: item.isVideo ? repository.mediaURL(forResource: item.resourceName) : nil,
+                        showDescription: true,
+                        compact: false
+                    )
+                }
+            }
+            .padding(16)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+        )
     }
 }
 

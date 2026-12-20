@@ -568,6 +568,161 @@ public struct TypeclassGraphDataset: Codable, Hashable, Sendable {
     public static let empty = TypeclassGraphDataset(clusters: [], nodes: [], edges: [], typedHoles: [])
 }
 
+// MARK: - 4a. Pre-Warmed Typed Holes Render Models (0ms Instant Tab Switch)
+
+public struct PreparedTypedHoleCandidate: Identifiable, Sendable {
+    public let candidate: TypedHoleCandidate
+    public let highlightedCode: AttributedString
+    public let highlightedTypeSignature: AttributedString
+    public let renderedExplanation: AttributedString
+
+    public var id: String { candidate.id }
+
+    public init(
+        candidate: TypedHoleCandidate,
+        highlightedCode: AttributedString,
+        highlightedTypeSignature: AttributedString,
+        renderedExplanation: AttributedString
+    ) {
+        self.candidate = candidate
+        self.highlightedCode = highlightedCode
+        self.highlightedTypeSignature = highlightedTypeSignature
+        self.renderedExplanation = renderedExplanation
+    }
+}
+
+public struct PreparedTypedHoleStep: Identifiable, Sendable {
+    public let step: TypedHoleStep
+    public let highlightedConstraint: AttributedString
+    public let renderedDetail: AttributedString
+
+    public var id: Int { step.id }
+
+    public init(
+        step: TypedHoleStep,
+        highlightedConstraint: AttributedString,
+        renderedDetail: AttributedString
+    ) {
+        self.step = step
+        self.highlightedConstraint = highlightedConstraint
+        self.renderedDetail = renderedDetail
+    }
+}
+
+public struct PreparedTypedHole: Identifiable, Sendable {
+    public let cacheKey: String
+    public let hole: TypedHoleChallenge
+    public let renderedTitle: AttributedString
+    public let highlightedExprBefore: AttributedString
+    public let highlightedExprAfter: AttributedString
+    public let highlightedInferredType: AttributedString
+    public let diagnosticText: AttributedString
+    public let candidates: [PreparedTypedHoleCandidate]
+    public let candidatesById: [String: PreparedTypedHoleCandidate]
+    public let unificationSteps: [PreparedTypedHoleStep]
+
+    public var id: String { hole.id }
+
+    public init(
+        cacheKey: String,
+        hole: TypedHoleChallenge,
+        renderedTitle: AttributedString,
+        highlightedExprBefore: AttributedString,
+        highlightedExprAfter: AttributedString,
+        highlightedInferredType: AttributedString,
+        diagnosticText: AttributedString,
+        candidates: [PreparedTypedHoleCandidate],
+        unificationSteps: [PreparedTypedHoleStep]
+    ) {
+        self.cacheKey = cacheKey
+        self.hole = hole
+        self.renderedTitle = renderedTitle
+        self.highlightedExprBefore = highlightedExprBefore
+        self.highlightedExprAfter = highlightedExprAfter
+        self.highlightedInferredType = highlightedInferredType
+        self.diagnosticText = diagnosticText
+        self.candidates = candidates
+        self.candidatesById = Dictionary(uniqueKeysWithValues: candidates.map { ($0.id, $0) })
+        self.unificationSteps = unificationSteps
+    }
+}
+
+/// Thread-safe off-main-thread builder for `PreparedTypedHole` instances.
+public enum PreparedTypedHoleBuilder {
+    public static func cacheKey(paletteKey: String, fontScale: ReaderFontScale) -> String {
+        "\(paletteKey)::\(fontScale.rawValue)"
+    }
+
+    public static func build(
+        hole: TypedHoleChallenge,
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale
+    ) -> PreparedTypedHole {
+        let onDark = palette.isDark
+        let titleCodeSize = fontScale.scaledCodePoints(22)
+        let explanationCodeSize = fontScale.scaledCodePoints(14)
+        let detailCodeSize = fontScale.scaledCodePoints(13)
+
+        let renderedTitle = EditorialInlineMarkdown.render(
+            hole.title,
+            palette: palette,
+            codePointSize: titleCodeSize,
+            showCodeBackground: false
+        )
+        let exprBefore = HaskellSyntaxHighlighter.highlight(hole.exprBefore, onDarkWell: onDark)
+        let exprAfter = HaskellSyntaxHighlighter.highlight(hole.exprAfter, onDarkWell: onDark)
+        let inferredType = HaskellSyntaxHighlighter.highlight(hole.inferredHoleType, onDarkWell: onDark)
+        let diagnostic = AttributedString(hole.ghcHoleDiagnostic)
+
+        let preparedCandidates = hole.candidates.map { candidate in
+            PreparedTypedHoleCandidate(
+                candidate: candidate,
+                highlightedCode: HaskellSyntaxHighlighter.highlight(candidate.code, onDarkWell: onDark),
+                highlightedTypeSignature: HaskellSyntaxHighlighter.highlight(candidate.typeSignature, onDarkWell: onDark),
+                renderedExplanation: EditorialInlineMarkdown.render(
+                    candidate.explanation,
+                    palette: palette,
+                    codePointSize: explanationCodeSize,
+                    showCodeBackground: true
+                )
+            )
+        }
+
+        let preparedSteps = hole.unificationSteps.map { step in
+            PreparedTypedHoleStep(
+                step: step,
+                highlightedConstraint: HaskellSyntaxHighlighter.highlight(step.constraint, onDarkWell: onDark),
+                renderedDetail: EditorialInlineMarkdown.render(
+                    step.detail,
+                    palette: palette,
+                    codePointSize: detailCodeSize,
+                    showCodeBackground: true
+                )
+            )
+        }
+
+        return PreparedTypedHole(
+            cacheKey: cacheKey(paletteKey: palette.cacheKey, fontScale: fontScale),
+            hole: hole,
+            renderedTitle: renderedTitle,
+            highlightedExprBefore: exprBefore,
+            highlightedExprAfter: exprAfter,
+            highlightedInferredType: inferredType,
+            diagnosticText: diagnostic,
+            candidates: preparedCandidates,
+            unificationSteps: preparedSteps
+        )
+    }
+
+    public static func buildAll(
+        holes: [TypedHoleChallenge],
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale
+    ) -> [PreparedTypedHole] {
+        holes.map { build(hole: $0, palette: palette, fontScale: fontScale) }
+    }
+}
+
 // MARK: - 4b. Precomputed Off-Main-Thread Typeclass DAG Layout Geometry
 
 public struct PrecomputedTypeclassCluster: Identifiable, Equatable, Sendable {
@@ -1504,5 +1659,49 @@ public struct FlashcardItem: Codable, Hashable, Sendable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, chapterId, stageLabel, category, frontTitle, frontPrompt
         case frontCode, backAnswer, backCode, intuitionNote
+    }
+}
+
+// MARK: - 9. Concept Animations & Manim Videos (`animations_manifest.json` -> `[AnimationManifestItem]`)
+
+public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let subtitle: String
+    public let description: String
+    public let kind: String
+    public let resourceName: String
+    public let durationLabel: String
+    public let concepts: [String]
+    public let relatedChapterId: Int?
+
+    public var isLottie: Bool { kind.lowercased() == "lottie" }
+    public var isVideo: Bool { kind.lowercased() == "video" }
+
+    /// Excludes decorative masthead/brand pulse assets from chapter and reduction concept cards.
+    public var isMastheadOrChromeAsset: Bool {
+        resourceName == "lambda_masthead_pulse" || id == "lottie-lambda-masthead-pulse"
+    }
+
+    public init(
+        id: String,
+        title: String,
+        subtitle: String,
+        description: String,
+        kind: String,
+        resourceName: String,
+        durationLabel: String,
+        concepts: [String] = [],
+        relatedChapterId: Int? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.description = description
+        self.kind = kind
+        self.resourceName = resourceName
+        self.durationLabel = durationLabel
+        self.concepts = concepts
+        self.relatedChapterId = relatedChapterId
     }
 }

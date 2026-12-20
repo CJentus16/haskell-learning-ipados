@@ -16,7 +16,7 @@ public struct ChapterStageGroup: Identifiable, Hashable, Sendable {
 @MainActor
 @Observable
 public final class CurriculumRepository {
-    // Core eagerly loaded datasets (8 bundled JSON files)
+    // Core eagerly loaded datasets (8 bundled JSON files including animations_manifest.json)
     public private(set) var chapters: [Chapter] = []
     public private(set) var chapterKnowledge: [ChapterKnowledge] = []
     public private(set) var reductionScenarios: [ReductionScenario] = []
@@ -24,11 +24,14 @@ public final class CurriculumRepository {
     public private(set) var hackageSignatures: [HackageSignature] = []
     public private(set) var fpPatterns: [FPPatternItem] = []
     public private(set) var flashcards: [FlashcardItem] = []
+    public private(set) var animationsManifest: [AnimationManifestItem] = []
 
     // Pre-derived collections (computed once off the main thread)
     public private(set) var chapterStageGroups: [ChapterStageGroup] = []
     public private(set) var hackageCuratedCategories: [String] = []
     public private(set) var fpPatternCategories: [String] = []
+    public private(set) var lottieAnimations: [AnimationManifestItem] = []
+    public private(set) var videoAnimations: [AnimationManifestItem] = []
     public private(set) var precomputedTypeclassLayout: PrecomputedTypeclassLayout = .empty
 
     // Lazily loaded large index (~2.8 MB)
@@ -53,6 +56,11 @@ public final class CurriculumRepository {
     @ObservationIgnored private var hackageSignaturesById: [String: HackageSignature] = [:]
     @ObservationIgnored private var fpPatternsById: [String: FPPatternItem] = [:]
     @ObservationIgnored private var flashcardsByChapterId: [Int: [FlashcardItem]] = [:]
+    @ObservationIgnored private var animationsById: [String: AnimationManifestItem] = [:]
+    @ObservationIgnored private var animationsByChapterId: [Int: [AnimationManifestItem]] = [:]
+    @ObservationIgnored private var conceptAnimationsByChapterId: [Int: [AnimationManifestItem]] = [:]
+    @ObservationIgnored private var preparedTypedHolesByCacheKey: [String: [PreparedTypedHole]] = [:]
+    @ObservationIgnored private var preparedTypedHolesMapByCacheKey: [String: [String: PreparedTypedHole]] = [:]
 
     // Background-built lowercased search indexes for large Hackage catalog
     @ObservationIgnored private var indexedHackageSignatures: [IndexedHackageSignature] = []
@@ -131,6 +139,13 @@ public final class CurriculumRepository {
                 warnings: &warnings
             ) ?? []
 
+            let animationsManifest: [AnimationManifestItem] = Self.decodeResource(
+                "animations_manifest",
+                as: [AnimationManifestItem].self,
+                in: targetBundle,
+                warnings: &warnings
+            ) ?? []
+
             // Precompute all lookup maps and grouped structures off the main thread.
             let chaptersById = Dictionary(uniqueKeysWithValues: chapters.map { ($0.id, $0) })
             let knowledgeByChapterId = Dictionary(uniqueKeysWithValues: knowledge.map { ($0.chapterId, $0) })
@@ -139,6 +154,7 @@ public final class CurriculumRepository {
             let typeclassClustersById = Dictionary(uniqueKeysWithValues: typeclassGraph.clusters.map { ($0.id, $0) })
             let hackageSignaturesById = Dictionary(uniqueKeysWithValues: hackageSignatures.map { ($0.id, $0) })
             let fpPatternsById = Dictionary(uniqueKeysWithValues: fpPatterns.map { ($0.id, $0) })
+            let animationsById = Dictionary(uniqueKeysWithValues: animationsManifest.map { ($0.id, $0) })
 
             var stageOrder: [String] = []
             var stageLabels: [String: String] = [:]
@@ -207,10 +223,46 @@ public final class CurriculumRepository {
                 fpPatternCategories.append(item.category)
             }
 
-            // Group flashcards by chapter
+            // Group flashcards & concept animations by chapter
             var flashcardsByChapterId: [Int: [FlashcardItem]] = [:]
             for card in flashcards {
                 flashcardsByChapterId[card.chapterId, default: []].append(card)
+            }
+
+            var animationsByChapterId: [Int: [AnimationManifestItem]] = [:]
+            var conceptAnimationsByChapterId: [Int: [AnimationManifestItem]] = [:]
+            for anim in animationsManifest {
+                if let chId = anim.relatedChapterId {
+                    animationsByChapterId[chId, default: []].append(anim)
+                    if !anim.isMastheadOrChromeAsset {
+                        conceptAnimationsByChapterId[chId, default: []].append(anim)
+                    }
+                }
+            }
+            // Place Manim HD video figures before companion Lottie diagrams when a chapter has both
+            for (chId, items) in conceptAnimationsByChapterId {
+                conceptAnimationsByChapterId[chId] = items.sorted { lhs, rhs in
+                    if lhs.isVideo != rhs.isVideo { return lhs.isVideo }
+                    return false
+                }
+            }
+
+            // Pre-warm ALL Typed Holes syntax highlighting & inline markdown off-main-thread
+            // across Light/Dark × Compact/Standard/Large so switching to Typed Holes has 0ms lag.
+            var preparedTypedHolesByCacheKey: [String: [PreparedTypedHole]] = [:]
+            var preparedTypedHolesMapByCacheKey: [String: [String: PreparedTypedHole]] = [:]
+            let prewarmPalettes: [EditorialPalette] = [.light, .dark]
+            for pal in prewarmPalettes {
+                for scale in ReaderFontScale.allCases {
+                    let key = PreparedTypedHoleBuilder.cacheKey(paletteKey: pal.cacheKey, fontScale: scale)
+                    let built = PreparedTypedHoleBuilder.buildAll(
+                        holes: typeclassGraph.typedHoles,
+                        palette: pal,
+                        fontScale: scale
+                    )
+                    preparedTypedHolesByCacheKey[key] = built
+                    preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
+                }
             }
 
             return CoreLoadPayload(
@@ -221,9 +273,12 @@ public final class CurriculumRepository {
                 hackageSignatures: hackageSignatures,
                 fpPatterns: fpPatterns,
                 flashcards: flashcards,
+                animationsManifest: animationsManifest,
                 chapterStageGroups: chapterStageGroups,
                 hackageCuratedCategories: hackageCuratedCategories,
                 fpPatternCategories: fpPatternCategories,
+                lottieAnimations: animationsManifest.filter { $0.isLottie && !$0.isMastheadOrChromeAsset },
+                videoAnimations: animationsManifest.filter { $0.isVideo },
                 chaptersById: chaptersById,
                 knowledgeByChapterId: knowledgeByChapterId,
                 reductionsById: reductionsById,
@@ -236,6 +291,11 @@ public final class CurriculumRepository {
                 hackageSignaturesById: hackageSignaturesById,
                 fpPatternsById: fpPatternsById,
                 flashcardsByChapterId: flashcardsByChapterId,
+                animationsById: animationsById,
+                animationsByChapterId: animationsByChapterId,
+                conceptAnimationsByChapterId: conceptAnimationsByChapterId,
+                preparedTypedHolesByCacheKey: preparedTypedHolesByCacheKey,
+                preparedTypedHolesMapByCacheKey: preparedTypedHolesMapByCacheKey,
                 warnings: warnings
             )
         }.value
@@ -247,10 +307,13 @@ public final class CurriculumRepository {
         self.hackageSignatures = loaded.hackageSignatures
         self.fpPatterns = loaded.fpPatterns
         self.flashcards = loaded.flashcards
+        self.animationsManifest = loaded.animationsManifest
 
         self.chapterStageGroups = loaded.chapterStageGroups
         self.hackageCuratedCategories = loaded.hackageCuratedCategories
         self.fpPatternCategories = loaded.fpPatternCategories
+        self.lottieAnimations = loaded.lottieAnimations
+        self.videoAnimations = loaded.videoAnimations
         self.precomputedTypeclassLayout = loaded.precomputedTypeclassLayout
 
         self.chaptersById = loaded.chaptersById
@@ -264,6 +327,11 @@ public final class CurriculumRepository {
         self.hackageSignaturesById = loaded.hackageSignaturesById
         self.fpPatternsById = loaded.fpPatternsById
         self.flashcardsByChapterId = loaded.flashcardsByChapterId
+        self.animationsById = loaded.animationsById
+        self.animationsByChapterId = loaded.animationsByChapterId
+        self.conceptAnimationsByChapterId = loaded.conceptAnimationsByChapterId
+        self.preparedTypedHolesByCacheKey = loaded.preparedTypedHolesByCacheKey
+        self.preparedTypedHolesMapByCacheKey = loaded.preparedTypedHolesMapByCacheKey
 
         self.loadWarnings = loaded.warnings
         self.isCoreLoaded = true
@@ -429,6 +497,112 @@ public final class CurriculumRepository {
         flashcardsByChapterId[chapterId] ?? []
     }
 
+    // MARK: - Pre-Warmed Typed Holes Queries (0ms Main-Thread Lookup)
+
+    public func preparedTypedHoles(
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale
+    ) -> [PreparedTypedHole] {
+        let key = PreparedTypedHoleBuilder.cacheKey(paletteKey: palette.cacheKey, fontScale: fontScale)
+        if let hit = preparedTypedHolesByCacheKey[key] {
+            return hit
+        }
+        let built = PreparedTypedHoleBuilder.buildAll(
+            holes: typeclassGraph.typedHoles,
+            palette: palette,
+            fontScale: fontScale
+        )
+        preparedTypedHolesByCacheKey[key] = built
+        preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
+        return built
+    }
+
+    public func preparedTypedHole(
+        id: String,
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale
+    ) -> PreparedTypedHole? {
+        let key = PreparedTypedHoleBuilder.cacheKey(paletteKey: palette.cacheKey, fontScale: fontScale)
+        if let hit = preparedTypedHolesMapByCacheKey[key]?[id] {
+            return hit
+        }
+        let all = preparedTypedHoles(palette: palette, fontScale: fontScale)
+        return all.first { $0.id == id }
+    }
+
+    public func prewarmTypedHoles(
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale
+    ) async {
+        let key = PreparedTypedHoleBuilder.cacheKey(paletteKey: palette.cacheKey, fontScale: fontScale)
+        guard preparedTypedHolesByCacheKey[key] == nil else { return }
+        let holes = typeclassGraph.typedHoles
+        guard !holes.isEmpty else { return }
+
+        let built = await Task.detached(priority: .userInitiated) {
+            PreparedTypedHoleBuilder.buildAll(holes: holes, palette: palette, fontScale: fontScale)
+        }.value
+
+        preparedTypedHolesByCacheKey[key] = built
+        preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
+    }
+
+    // MARK: - Concept Animations & Manim Media Queries
+
+    public func animation(id: String) -> AnimationManifestItem? {
+        animationsById[id]
+    }
+
+    public func animations(forChapter chapterId: Int) -> [AnimationManifestItem] {
+        animationsByChapterId[chapterId] ?? []
+    }
+
+    /// Returns chapter concept figures (Manim HD videos + interactive Lottie diagrams),
+    /// strictly excluding `lambda_masthead_pulse` so no spinning header icon ever appears.
+    public func chapterConceptAnimations(forChapter chapterId: Int) -> [AnimationManifestItem] {
+        conceptAnimationsByChapterId[chapterId] ?? []
+    }
+
+    /// Returns curated Manim / Lottie concept animations paired with a Reduction Lab scenario ID.
+    public func conceptAnimations(forReductionScenarioId scenarioId: String) -> [AnimationManifestItem] {
+        let ids: [String]
+        let lower = scenarioId.lowercased()
+        if lower.contains("lazy") {
+            ids = ["lottie-lazy-thunk-sharing"]
+        } else if lower.contains("fold") {
+            ids = ["video-fold-reduction", "lottie-fold-reduction-flow"]
+        } else if lower.contains("monad") || lower.contains("applicative") {
+            ids = ["video-functor-applicative-monad", "lottie-functor-applicative-monad"]
+        } else if lower.contains("zipper") {
+            ids = ["video-zipper-navigation", "lottie-zipper-tree-focus"]
+        } else {
+            ids = []
+        }
+        return ids.compactMap { animationsById[$0] }.filter { !$0.isMastheadOrChromeAsset }
+    }
+
+    public func mediaURL(forResource resourceName: String, withExtension ext: String = "mp4") -> URL? {
+        Self.resolveMediaURL(forResource: resourceName, withExtension: ext, in: bundle)
+    }
+
+    public func mediaURL(for resourceName: String, withExtension ext: String = "mp4") -> URL? {
+        Self.resolveMediaURL(forResource: resourceName, withExtension: ext, in: bundle)
+    }
+
+    public nonisolated static func resolveMediaURL(
+        forResource resourceName: String,
+        withExtension ext: String = "mp4",
+        in bundle: Bundle = .main
+    ) -> URL? {
+        let stripped = resourceName.hasSuffix(".\(ext)")
+            ? String(resourceName.dropLast(ext.count + 1))
+            : resourceName
+
+        return bundle.url(forResource: stripped, withExtension: ext, subdirectory: "Media")
+            ?? bundle.url(forResource: stripped, withExtension: ext, subdirectory: "Resources/Media")
+            ?? bundle.url(forResource: stripped, withExtension: ext)
+    }
+
     // MARK: - Private JSON Loading
 
     private nonisolated static func locateJSON(named name: String, in bundle: Bundle) -> URL? {
@@ -487,9 +661,12 @@ private struct CoreLoadPayload: Sendable {
     let hackageSignatures: [HackageSignature]
     let fpPatterns: [FPPatternItem]
     let flashcards: [FlashcardItem]
+    let animationsManifest: [AnimationManifestItem]
     let chapterStageGroups: [ChapterStageGroup]
     let hackageCuratedCategories: [String]
     let fpPatternCategories: [String]
+    let lottieAnimations: [AnimationManifestItem]
+    let videoAnimations: [AnimationManifestItem]
     let chaptersById: [Int: Chapter]
     let knowledgeByChapterId: [Int: ChapterKnowledge]
     let reductionsById: [String: ReductionScenario]
@@ -502,5 +679,10 @@ private struct CoreLoadPayload: Sendable {
     let hackageSignaturesById: [String: HackageSignature]
     let fpPatternsById: [String: FPPatternItem]
     let flashcardsByChapterId: [Int: [FlashcardItem]]
+    let animationsById: [String: AnimationManifestItem]
+    let animationsByChapterId: [Int: [AnimationManifestItem]]
+    let conceptAnimationsByChapterId: [Int: [AnimationManifestItem]]
+    let preparedTypedHolesByCacheKey: [String: [PreparedTypedHole]]
+    let preparedTypedHolesMapByCacheKey: [String: [String: PreparedTypedHole]]
     let warnings: [String]
 }

@@ -108,6 +108,7 @@ public struct PencilScratchpadView: View {
     public let chapterId: Int
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -161,10 +162,10 @@ public struct PencilScratchpadView: View {
                             .font(.title2)
                             .foregroundStyle(palette.secondaryInk.opacity(0.75))
                         Text("在此自由演算类型签名、λ 归约树或草图")
-                            .font(EditorialFonts.captionProse)
+                            .font(EditorialFonts.scaledCaption(fontScale))
                             .foregroundStyle(palette.secondaryInk.opacity(0.88))
                         Text("支持 Apple Pencil（双击切换橡皮擦）· 自动按章节本地保存")
-                            .font(EditorialFonts.footnote)
+                            .font(EditorialFonts.scaledFootnote(fontScale))
                             .foregroundStyle(palette.mutedInk)
                     }
                     .multilineTextAlignment(.center)
@@ -317,8 +318,13 @@ public struct PencilScratchpadView: View {
                 .foregroundStyle(palette.verified)
                 .accessibilityHidden(true)
             Text(message)
-                .font(EditorialFonts.captionProse)
-                .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
+                .font(
+                    EditorialFonts.scaled(
+                        14.5,
+                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold),
+                        scale: fontScale
+                    )
+                )
                 .foregroundStyle(palette.ink)
         }
         .padding(.horizontal, 14)

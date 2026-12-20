@@ -52,9 +52,51 @@ static inline float studioValueNoise(float2 p) {
     return half4(half3(shifted * alpha), color.a);
 }
 
-// MARK: - 2. Architectural Constellation & Equational Spotlight Field
-// Interactive multi-pole studio lighting + spring-tracked focus spotlight + delicate interference rings.
+// MARK: - 2. Clean Architectural Studio Wash (Zero Concentric Circles / Zero Bullseyes)
+// Ultra-subtle directional ambient studio tone gradient with anti-banding micro-dither.
+// Strictly architectural and flat: zero concentric rings, zero circular radial target spotlights.
 
+[[ stitchable ]] half4 architecturalField(
+    float2 position,
+    half4 color,
+    float2 size,
+    float4 accentRGBA,
+    float4 secondaryRGBA,
+    float isDark
+) {
+    if (color.a <= 0.001h) {
+        return color;
+    }
+
+    float2 safeSize = max(size, float2(1.0f, 1.0f));
+    float2 uv = clamp(position / safeSize, float2(0.0f), float2(1.0f));
+
+    float darkFactor = clamp(isDark, 0.0f, 1.0f);
+    float alpha = float(color.a);
+    float3 base = float3(color.rgb) / max(alpha, 0.001f);
+
+    float3 accent = accentRGBA.rgb;
+    float3 secondary = secondaryRGBA.rgb;
+
+    // Gentle, linear directional architectural plane wash (top-left to bottom-right)
+    float diagPrimary = clamp(1.0f - (uv.x * 0.62f + uv.y * 0.58f), 0.0f, 1.0f);
+    float diagCounter = clamp((uv.x * 0.52f + uv.y * 0.68f) - 0.25f, 0.0f, 1.0f);
+
+    float primaryStrength = mix(0.014f, 0.036f, darkFactor);
+    float secondaryStrength = mix(0.008f, 0.020f, darkFactor);
+
+    float3 result = base;
+    result = mix(result, accent, diagPrimary * primaryStrength);
+    result = mix(result, secondary, diagCounter * secondaryStrength);
+
+    // Subtle luminance micro-dither to eliminate 8-bit banding on wide P3 iPad Pro displays
+    float dither = (studioHash21(position) - 0.5f) * (1.25f / 255.0f);
+    result = clamp(result + float3(dither), 0.0f, 1.0f);
+
+    return half4(half3(result * alpha), color.a);
+}
+
+// Backwards-compatible alias delegating strictly to the clean, ring-free architectural wash.
 [[ stitchable ]] half4 constellationField(
     float2 position,
     half4 color,
@@ -65,83 +107,9 @@ static inline float studioValueNoise(float2 p) {
     float isDark,
     float phase
 ) {
-    if (color.a <= 0.001h) {
-        return color;
-    }
-
-    float2 safeSize = max(size, float2(1.0f, 1.0f));
-    float2 uv = position / safeSize;
-    float aspect = safeSize.x / safeSize.y;
-
-    float2 focusUV = clamp(focus, float2(0.05f), float2(0.95f));
-    float2 delta = uv - focusUV;
-    delta.x *= aspect;
-    float dist = length(delta);
-
-    float darkFactor = clamp(isDark, 0.0f, 1.0f);
-    float alpha = float(color.a);
-    float3 base = float3(color.rgb) / max(alpha, 0.001f);
-
-    float3 accent = accentRGBA.rgb;
-    float3 secondary = secondaryRGBA.rgb;
-
-    // 1. Soft multi-pole architectural ambient studio wash
-    float2 topPole = uv - float2(0.18f, 0.14f);
-    topPole.x *= aspect;
-    float ambientPrimary = exp(-dot(topPole, topPole) * 1.45f);
-
-    float2 counterPole = uv - float2(0.86f, 0.84f);
-    counterPole.x *= aspect;
-    float ambientSecondary = exp(-dot(counterPole, counterPole) * 1.85f);
-
-    // 2. Smooth radial spotlight anchored to the active Typeclass node / Redex focus
-    float focusCore = exp(-(dist * dist) * 5.8f);
-    float focusHalo = exp(-(dist * dist) * 1.65f);
-
-    // 3. Delicate precision interference contour rings radiating softly around focus
-    float ringFreq = 30.0f;
-    float ringWave = 0.5f + 0.5f * cos(dist * ringFreq - phase * 2.2f);
-    float ringLine = smoothstep(0.925f, 0.996f, ringWave);
-    float ringEnvelope = smoothstep(0.042f, 0.105f, dist) * exp(-dist * 2.95f);
-    float contourRings = ringLine * ringEnvelope;
-
-    // 4. Precision architectural lattice dots revealed subtly inside the focal halo
-    float2 latticeCell = fract(position / 28.0f) - 0.5f;
-    float latticeDist = length(latticeCell * 28.0f);
-    float latticeDot = (1.0f - smoothstep(0.50f, 1.28f, latticeDist)) * focusHalo;
-
-    // Calibrated chromatic restraint strictly for 2 surfaces:
-    //   - Light (#FAF9F6): airy indigo-sumi archival wash with crisp blueprint contour rings
-    //   - Dark (#0D0F13): deep velvety obsidian depth with luminous astrolabe focus spotlight
-    float primaryStrength = mix(0.046f, 0.132f, darkFactor);
-    float secondaryStrength = mix(0.024f, 0.068f, darkFactor);
-    float haloStrength = mix(0.068f, 0.182f, darkFactor);
-    float coreStrength = mix(0.072f, 0.225f, darkFactor);
-    float ringStrength = mix(0.078f, 0.148f, darkFactor);
-    float latticeStrength = mix(0.052f, 0.098f, darkFactor);
-
-    float3 result = base;
-    result = mix(result, accent, clamp(ambientPrimary * primaryStrength, 0.0f, 0.22f));
-    result = mix(result, secondary, clamp(ambientSecondary * secondaryStrength, 0.0f, 0.15f));
-    result = mix(result, accent, clamp(focusHalo * haloStrength, 0.0f, 0.28f));
-
-    // Luminous inner focus bloom
-    float3 coreTint = mix(accent, float3(1.0f), mix(0.16f, 0.30f, darkFactor));
-    if (darkFactor > 0.5f) {
-        result += coreTint * (focusCore * coreStrength * 0.62f);
-        result += accent * (contourRings * ringStrength);
-        result += mix(accent, float3(1.0f), 0.35f) * (latticeDot * latticeStrength);
-    } else {
-        result = mix(result, coreTint, clamp(focusCore * coreStrength * 0.56f, 0.0f, 0.14f));
-        result = mix(result, accent, clamp(contourRings * ringStrength, 0.0f, 0.14f));
-        result = mix(result, accent, clamp(latticeDot * latticeStrength, 0.0f, 0.10f));
-    }
-
-    // Subtle organic micro-tooth to eliminate 8-bit gradient banding on wide iPad Pro displays
-    float dither = (studioHash21(position) - 0.5f) * (1.35f / 255.0f);
-    result = clamp(result + float3(dither), 0.0f, 1.0f);
-
-    return half4(half3(result * alpha), color.a);
+    (void)focus;
+    (void)phase;
+    return architecturalField(position, color, size, accentRGBA, secondaryRGBA, isDark);
 }
 
 // MARK: - 3. Tactile Physical Refractive Sheen (Flashcards & Hero Surfaces)

@@ -341,6 +341,7 @@ public struct FlashcardsDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
@@ -366,15 +367,16 @@ public struct FlashcardsDetailView: View {
         stageGeometry.isWideCanvas
     }
 
-    /// Dynamically scales the bounded card height from measured viewport height so long backs
-    /// (e.g. `fc-25` in portrait with sidebar open) show full `核心直觉` breathing room while
-    /// strictly preserving 0px bottom-dock occlusion on every viewport size.
+    /// Dynamically scales the bounded card height from measured viewport height and active `studioFontScale`
+    /// so long backs (e.g. `fc-25` at `.large`) scroll cleanly INSIDE the card while strictly preserving
+    /// 0px bottom-dock occlusion on every viewport size and orientation.
     private var resolvedMaxCardHeight: CGFloat {
-        let ceiling: CGFloat = isWideCanvas ? 590 : 570
+        let ceiling: CGFloat = isWideCanvas ? 640 : 620
+        let chromeReserve: CGFloat = fontScale == .large ? 220 : 204
         guard stageGeometry.stageHeight > 0 else {
             return isWideCanvas ? 560 : 540
         }
-        let availableBudget = max(stageGeometry.stageHeight - 200, 360)
+        let availableBudget = max(stageGeometry.stageHeight - chromeReserve, 320)
         return min(availableBudget, ceiling)
     }
 
@@ -425,12 +427,13 @@ public struct FlashcardsDetailView: View {
                     ProgressView()
                         .tint(palette.accent)
                     Text("正在载入概念卡片…")
-                        .font(EditorialFonts.captionProse)
+                        .font(EditorialFonts.scaledCaption(fontScale))
                         .foregroundStyle(palette.secondaryInk)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                // Full-height 3-zone flex VStack — guarantees ZERO overlap between card and bottom dock on every card.
+                // Full-height 3-zone flex VStack — pinned top/bottom chrome claim layout priority first,
+                // guaranteeing ZERO overlap between card and bottom dock on every card & font scale.
                 VStack(spacing: 0) {
                     masteryProgressStrip
 
@@ -441,25 +444,28 @@ public struct FlashcardsDetailView: View {
                         sessionCompletionStage
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if let card = currentCard {
-                        // Zone 1: Compact top context header
+                        // Zone 1: Compact top context header (fixed intrinsic height)
                         topContextStrip(for: card)
                             .frame(maxWidth: Self.stageMaxWidth)
                             .padding(.horizontal, isWideCanvas ? 36 : 18)
                             .padding(.top, isWideCanvas ? 8 : 4)
                             .padding(.bottom, 6)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
 
                         // Zone 2: Flexible bounded physical card stage (front & back scroll strictly INSIDE the card!)
                         boundedPhysicalCardStage(for: card)
                             .frame(maxWidth: Self.stageMaxWidth, maxHeight: .infinity)
                             .padding(.horizontal, isWideCanvas ? 36 : 18)
-                            .layoutPriority(1)
 
-                        // Zone 3: Dedicated, permanently visible, non-overlapping bottom dock
+                        // Zone 3: Dedicated, permanently visible, non-overlapping bottom dock (fixed intrinsic height)
                         bottomControlDock(for: card)
                             .frame(maxWidth: Self.stageMaxWidth)
                             .padding(.horizontal, isWideCanvas ? 36 : 18)
                             .padding(.top, 10)
                             .padding(.bottom, 16)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .layoutPriority(1)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -535,13 +541,12 @@ public struct FlashcardsDetailView: View {
         HStack(alignment: .center, spacing: 10) {
             HStack(spacing: 8) {
                 Text(String(format: "%02d", currentIndex + 1))
-                    .font(EditorialFonts.monoNumeral)
-                    .fontWeight(.bold)
+                    .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.accent)
                     .contentTransition(.numericText())
 
                 Text("/ \(String(format: "%02d", activeDeck.count))")
-                    .font(EditorialFonts.monoNumeral)
+                    .font(EditorialFonts.scaledCode(13, weight: .regular, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.mutedInk)
 
                 Text("·")
@@ -549,7 +554,7 @@ public struct FlashcardsDetailView: View {
                     .accessibilityHidden(true)
 
                 Text(deckScopeLabel)
-                    .font(EditorialFonts.footnote)
+                    .font(EditorialFonts.scaledFootnote(fontScale))
                     .foregroundStyle(palette.secondaryInk)
                     .lineLimit(1)
             }
@@ -663,8 +668,7 @@ public struct FlashcardsDetailView: View {
             // Pinned card top index bar
             HStack(alignment: .center, spacing: 8) {
                 Text(card.category)
-                    .font(EditorialFonts.footnote)
-                    .fontWeight(.semibold)
+                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.accent)
                     .lineLimit(1)
 
@@ -673,7 +677,7 @@ public struct FlashcardsDetailView: View {
                     .accessibilityHidden(true)
 
                 Text(card.stageLabel)
-                    .font(EditorialFonts.footnote)
+                    .font(EditorialFonts.scaledFootnote(fontScale))
                     .foregroundStyle(palette.mutedInk)
                     .lineLimit(1)
 
@@ -734,14 +738,14 @@ public struct FlashcardsDetailView: View {
                     .accessibilityHidden(true)
 
                 Text("轻点卡片或按 Space 查看解析")
-                    .font(EditorialFonts.footnote)
+                    .font(EditorialFonts.scaledFootnote(fontScale))
                     .foregroundStyle(palette.secondaryInk)
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
 
                 Text("正面 · 思考")
-                    .font(EditorialFonts.monoBadge)
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.mutedInk)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -784,8 +788,7 @@ public struct FlashcardsDetailView: View {
                     .accessibilityHidden(true)
 
                 Text("答案与核心直觉")
-                    .font(EditorialFonts.footnote)
-                    .fontWeight(.semibold)
+                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.jade)
                     .lineLimit(1)
 
@@ -837,8 +840,7 @@ public struct FlashcardsDetailView: View {
 
                         VStack(alignment: .leading, spacing: 5) {
                             Text("核心直觉")
-                                .font(EditorialFonts.footnote)
-                                .fontWeight(.semibold)
+                                .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                                 .foregroundStyle(palette.accent)
 
                             EditorialInlineText(
@@ -882,7 +884,7 @@ public struct FlashcardsDetailView: View {
                 Spacer(minLength: 8)
 
                 Text("背面 · 解析")
-                    .font(EditorialFonts.monoBadge)
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.mutedInk)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -914,7 +916,7 @@ public struct FlashcardsDetailView: View {
                 .frame(width: 6.5, height: 6.5)
                 .accessibilityHidden(true)
             Text(FlashcardDeckQuery.masteryLabel(for: level))
-                .font(EditorialFonts.monoBadge)
+                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                 .foregroundStyle(palette.secondaryInk)
                 .lineLimit(1)
         }
@@ -1023,12 +1025,15 @@ public struct FlashcardsDetailView: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Text(title)
-                    .font(EditorialFonts.captionProse)
-                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+                    .font(EditorialFonts.scaled(
+                        14,
+                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                        scale: fontScale
+                    ))
                     .lineLimit(1)
 
                 Text(shortcutLabel)
-                    .font(EditorialFonts.monoBadge)
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
                     .background(Capsule().fill(tint.opacity(0.16)))
@@ -1058,11 +1063,11 @@ public struct FlashcardsDetailView: View {
             .accessibilityHidden(true)
 
             Text("完成本轮卡片复习")
-                .font(EditorialFonts.chapterTitle)
+                .font(EditorialFonts.scaledTitle(fontScale))
                 .foregroundStyle(palette.ink)
 
             Text("本轮已评估 \(reviewedIdsInSession.count) 张概念卡片，当前累计掌握 \(masteredTotalCount) / \(allCards.count) 张核心概念。")
-                .font(EditorialFonts.bodyProse)
+                .font(EditorialFonts.scaledBody(fontScale))
                 .foregroundStyle(palette.secondaryInk)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 460)
@@ -1258,14 +1263,15 @@ private struct FlashcardCodeWell: View {
     let code: String
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
 
     var body: some View {
         let highlighted = HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark)
 
         Text(highlighted)
-            .font(.system(.footnote, design: .monospaced))
+            .font(EditorialFonts.scaledCode(13.5, scale: fontScale))
             .foregroundStyle(palette.codeInk)
-            .lineSpacing(4.5)
+            .lineSpacing(4.5 * fontScale.codeScaleMultiplier)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 15)

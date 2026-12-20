@@ -41,6 +41,8 @@ struct HaskellLearningApp: App {
     /// Supports deterministic QA & screenshot capture on iPad Simulator:
     ///   -launchMode <reader|reduction|typeclass|hackage|patterns|flashcards>
     ///   -appearance <light|dark> (legacy "paper" / "system" cleanly map to .light)
+    ///   -fontScale <compact|standard|large>
+    ///   -typeclassSubmode <graph|typedHoles>
     ///   -hideSidebar
     ///   -landscape
     ///   -chapter <1..18>
@@ -62,6 +64,23 @@ struct HaskellLearningApp: App {
         if let appearanceIndex = args.firstIndex(of: "-appearance"), appearanceIndex + 1 < args.count {
             let rawAppearance = args[appearanceIndex + 1]
             store.readerAppearance = ReaderAppearance.fromStored(rawAppearance)
+        }
+
+        if let fontScaleIndex = args.firstIndex(of: "-fontScale"), fontScaleIndex + 1 < args.count {
+            let rawScale = args[fontScaleIndex + 1]
+            store.readerFontScale = ReaderFontScale.fromStored(rawScale)
+        }
+
+        if let submodeIndex = args.firstIndex(of: "-typeclassSubmode"), submodeIndex + 1 < args.count {
+            let rawSubmode = args[submodeIndex + 1].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch rawSubmode {
+            case "typedholes", "typed_holes", "holes":
+                store.typeclassSubmode = .typedHoles
+            case "graph":
+                store.typeclassSubmode = .graph
+            default:
+                break
+            }
         }
 
         if args.contains("-hideSidebar") {
@@ -129,6 +148,7 @@ private struct EditorialSceneContainer<Content: View>: View {
             .environment(store)
             .environment(repository)
             .environment(\.editorialPalette, palette)
+            .environment(\.studioFontScale, store.readerFontScale)
             .preferredColorScheme(store.readerAppearance.preferredColorScheme)
             .tint(palette.accent)
             .task {

@@ -1,4 +1,5 @@
 import Observation
+import QuartzCore
 import SwiftUI
 
 // MARK: - Cross-Column Typeclass Studio State (Scoped to Typeclass Module)
@@ -31,6 +32,14 @@ private final class TypeclassStudioCoordinator {
         focusRequestNodeId = nodeId
         focusRequestToken += 1
     }
+}
+
+/// Narrowly-scoped observable telemetry so live 120fps pinch zoom percentages update ONLY the
+/// single `TypeclassZoomPercentReadout` leaf text without re-evaluating `TypeclassDetailView`.
+@MainActor
+@Observable
+private final class TypeclassCameraHUDState {
+    var zoomPercent: Int = 100
 }
 
 private enum TypedHoleFilter: String, CaseIterable, Identifiable {
@@ -86,26 +95,9 @@ private enum TypeclassClusterStyle {
             return palette.accent
         }
     }
-
-    static func secondaryShaderColor(for clusterId: String, palette: EditorialPalette) -> Color {
-        switch clusterId {
-        case "container-effect":
-            return palette.jade
-        case "value-algebra":
-            return palette.accent
-        case "mtl-effects":
-            return palette.accent
-        case "traversal-dual":
-            return palette.jade
-        case "generalised-morphism":
-            return palette.accent
-        default:
-            return palette.vermilion
-        }
-    }
 }
 
-// MARK: - Layout-Stable Tactile Button Style (Zero Bounds Shift)
+// MARK: - Layout-Stable Tactile Button Styles (Zero Bounds Shift)
 
 private struct ConstellationTactileButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -122,6 +114,25 @@ private struct ConstellationTactileButtonStyle: ButtonStyle {
     }
 }
 
+/// Weighted Apple-native tactile spring press style (GPU-only scale + opacity, zero layout shift)
+/// calibrated for primary floating specimen actions.
+private struct ConstellationWeightedButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var pressedScale: CGFloat = 0.965
+    var pressedOpacity: Double = 0.88
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
+            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
+    }
+}
+
 // MARK: - Unified Native Sidebar (`TypeclassSidebarView`)
 
 /// Native iPadOS sidebar for the Typeclass Graph & Typed Holes studio.
@@ -130,6 +141,7 @@ public struct TypeclassSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var studio = TypeclassStudioCoordinator.shared
@@ -155,16 +167,18 @@ public struct TypeclassSidebarView: View {
         )
     }
 
+    /// Deliberately avoids animated `List` structural diffing across 30+ rows when toggling
+    /// between `代数图谱` and `Typed Holes` — `UISegmentedControl` still animates its own pill
+    /// natively while the sidebar swaps instantaneously in a single frame.
     private var submodeBinding: Binding<TypeclassSubmode> {
         Binding(
             get: { store.typeclassSubmode },
             set: { newMode in
-                if reduceMotion {
+                guard store.typeclassSubmode != newMode else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
                     store.typeclassSubmode = newMode
-                } else {
-                    withAnimation(EditorialMotion.quick) {
-                        store.typeclassSubmode = newMode
-                    }
                 }
             }
         )
@@ -389,7 +403,7 @@ public struct TypeclassSidebarView: View {
                             leading: {
                                 RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                     .fill(TypeclassClusterStyle.color(for: node.cluster, palette: palette))
-                                    .frame(width: 3.5, height: 14)
+                                    .frame(width: 3.5, height: max(14, round(14 * fontScale.scaleMultiplier)))
                                     .accessibilityHidden(true)
                             },
                             trailing: {
@@ -449,7 +463,7 @@ public struct TypeclassSidebarView: View {
                         trailing: {
                             if isSolved {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .font(.caption.weight(.semibold))
+                                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
                                     .foregroundStyle(palette.jade)
                                     .accessibilityLabel("已验证")
                             }
@@ -477,29 +491,54 @@ public struct TypeclassSidebarView: View {
     }
 }
 
-// MARK: - Full-Bleed Spatial Constellation Instrument & Typed Holes Detail (`TypeclassDetailView`)
+// MARK: - Isolated 120fps Zoom Readout Leaf
 
-/// Full-bleed iPadOS spatial studio for the Typeclassopedia Algebraic Constellation:
-/// - Zero right-side inspector sidebar: 100% edge-to-edge living canvas with Metal `ConstellationShaderSurface`.
-/// - O(1) off-main-thread `PrecomputedTypeclassLayout` + 120fps GPU pan/pinch & spring spotlight tracking.
-/// - Floating Spatial Specimen Card + Camera Control Pill dock paired via `ViewThatFits` (zero collision).
-/// - Native iPadOS detent `.sheet` (`.medium` / `.large`, background interaction up through `.medium`).
+private struct TypeclassZoomPercentReadout: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let hud: TypeclassCameraHUDState
+
+    var body: some View {
+        Text("\(hud.zoomPercent)%")
+            .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
+            .foregroundStyle(palette.secondaryInk)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 38)
+            .accessibilityLabel("当前缩放比例 \(hud.zoomPercent)%")
+    }
+}
+
+// MARK: - Full-Bleed Spatial Graph Studio & Zero-Lag Typed Holes Detail (`TypeclassDetailView`)
+
+/// Full-bleed iPadOS spatial studio for the Typeclassopedia Algebraic Graph & Typed Holes Workbench:
+/// - Clean architectural world-space infinite drafting dot grid over matte `StudioCanvasBackdrop` (ZERO circular rings).
+/// - Apple Freeform / Maps-grade 1:1 pixel-locked pan, two-finger focal-point pinch zoom & damped inertial deceleration.
+/// - Keep-alive lazy-mounted `ZStack` + pre-warmed `PreparedTypedHole` cache for 0ms instant `代数图谱 <-> Typed Holes` switching.
+/// - Weighted spring specimen card / spatial sheet & `EditorialFluidDisclosure` GHC diagnostics with full `\.studioFontScale` scaling.
 public struct TypeclassDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var studio = TypeclassStudioCoordinator.shared
+    @State private var cameraHUD = TypeclassCameraHUDState()
 
     private static let sheetMediumDetent: PresentationDetent = .fraction(0.64)
 
-    // Full-bleed constellation camera & spatial sheet state
+    // Keep-alive submode mount flags (each submode mounts once on first visit and stays warm with 0ms toggle cost)
+    @State private var hasMountedGraph: Bool = false
+    @State private var hasMountedTypedHoles: Bool = false
+
+    // Full-bleed graph camera & spatial sheet state
     @State private var showConceptualEdges: Bool = true
     @State private var cameraRequest: GraphCameraRequest? = nil
-    @State private var currentZoomPercent: Int = 100
     @State private var pendingFocusNodeId: String? = nil
     @State private var presentedSheet: TypeclassSheetDestination? = nil
     @State private var sheetDetent: PresentationDetent = TypeclassDetailView.sheetMediumDetent
@@ -508,12 +547,9 @@ public struct TypeclassDetailView: View {
     @State private var lastTappedNodeId: String? = nil
     @State private var lastNodeTapTime: Date = .distantPast
 
-    // Typed Holes responsive split breakpoint
-    @State private var isWideHolesCanvas: Bool = false
-
     public init() {}
 
-    // MARK: - O(1) Derived Lookups (Zero Main-Thread Layout Computation)
+    // MARK: - O(1) Derived Lookups (Zero Main-Thread Layout or Parsing)
 
     private var dataset: TypeclassGraphDataset {
         repository.typeclassGraph
@@ -554,17 +590,47 @@ public struct TypeclassDetailView: View {
         return dataset.typedHoles.first
     }
 
+    private var activePreparedHole: PreparedTypedHole? {
+        guard let hole = activeHole else { return nil }
+        return repository.preparedTypedHole(id: hole.id, palette: palette, fontScale: fontScale)
+    }
+
     // MARK: - Body
 
     public var body: some View {
-        Group {
-            switch store.typeclassSubmode {
-            case .graph:
-                graphStudioStage
-            case .typedHoles:
-                typedHolesWorkbench
+        let isGraphActive = store.typeclassSubmode == .graph
+        let isHolesActive = store.typeclassSubmode == .typedHoles
+        let shouldMountGraph = hasMountedGraph || isGraphActive
+        let shouldMountHoles = hasMountedTypedHoles || isHolesActive
+
+        ZStack {
+            if shouldMountGraph {
+                graphStudioStage(isActive: isGraphActive && isWorkspaceActive)
+                    .opacity(isGraphActive ? 1 : 0)
+                    .allowsHitTesting(isGraphActive)
+                    .accessibilityHidden(!isGraphActive)
+                    .zIndex(isGraphActive ? 1 : 0)
+            }
+
+            if shouldMountHoles {
+                TypedHolesWorkbenchView(
+                    hole: activeHole,
+                    preparedHole: activePreparedHole,
+                    isActive: isHolesActive && isWorkspaceActive,
+                    onSelectCandidate: { candidate, hole in
+                        testCandidate(candidate, for: hole)
+                    }
+                )
+                .opacity(isHolesActive ? 1 : 0)
+                .allowsHitTesting(isHolesActive)
+                .accessibilityHidden(!isHolesActive)
+                .zIndex(isHolesActive ? 1 : 0)
             }
         }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
+            value: store.typeclassSubmode
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.canvas.ignoresSafeArea())
         .toolbar {
@@ -598,6 +664,7 @@ public struct TypeclassDetailView: View {
                 }
             )
             .environment(\.editorialPalette, palette)
+            .environment(\.studioFontScale, fontScale)
             .preferredColorScheme(palette.theme.preferredColorScheme)
             .presentationDetents([Self.sheetMediumDetent, .large], selection: $sheetDetent)
             .presentationBackgroundInteraction(.enabled(upThrough: Self.sheetMediumDetent))
@@ -605,8 +672,12 @@ public struct TypeclassDetailView: View {
             .presentationCornerRadius(24)
             .presentationBackground(palette.folio)
         }
+        .task(id: "\(palette.cacheKey)::\(fontScale.rawValue)") {
+            await repository.prewarmTypedHoles(palette: palette, fontScale: fontScale)
+        }
         .onAppear {
             syncInitialSelections()
+            recordMountedSubmode(store.typeclassSubmode)
             consumeDebugSheetFlagIfNeeded()
         }
         .onChange(of: store.debugOpenTypeclassSheet) { _, shouldOpen in
@@ -615,6 +686,7 @@ public struct TypeclassDetailView: View {
             }
         }
         .onChange(of: store.typeclassSubmode) { _, newMode in
+            recordMountedSubmode(newMode)
             if newMode != .graph && presentedSheet != nil {
                 presentedSheet = nil
             }
@@ -649,7 +721,7 @@ public struct TypeclassDetailView: View {
         }
     }
 
-    // MARK: - Native Detail Toolbar (ZERO Inspector Sidebar Toggle — Appearance Owned by RootShellView)
+    // MARK: - Native Detail Toolbar
 
     @ToolbarContentBuilder
     private var detailToolbarItems: some ToolbarContent {
@@ -660,7 +732,9 @@ public struct TypeclassDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     selectNode(relatedTC, focusOnCanvas: true)
-                    withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
                         store.typeclassSubmode = .graph
                     }
                 } label: {
@@ -671,10 +745,10 @@ public struct TypeclassDetailView: View {
         }
     }
 
-    // MARK: - Full-Bleed Spatial Constellation Stage
+    // MARK: - Full-Bleed Architectural Graph Stage
 
     @ViewBuilder
-    private var graphStudioStage: some View {
+    private func graphStudioStage(isActive: Bool) -> some View {
         if dataset.nodes.isEmpty {
             ContentUnavailableView(
                 "正在载入 Typeclassopedia 代数图谱",
@@ -682,35 +756,39 @@ public struct TypeclassDetailView: View {
                 description: Text("核心类型类节点与超类关系即将就绪。")
             )
         } else {
+            let isSheetOpen = presentedSheet != nil
+
             ZStack {
                 TypeclassGraphStageView(
                     layout: activeLayout,
                     selectedNodeId: selectedNode?.id,
-                    selectedClusterId: selectedNode?.cluster,
                     ancestors: activeAncestors,
                     descendants: activeDescendants,
                     companions: activeCompanions,
                     showConceptualEdges: showConceptualEdges,
-                    isDetailSheetOpen: presentedSheet != nil,
+                    isDetailSheetOpen: isSheetOpen,
+                    isStageActive: isActive,
+                    cameraHUD: cameraHUD,
                     cameraRequest: $cameraRequest,
-                    reportedZoomPercent: $currentZoomPercent,
                     onTapNode: { nodeId in
                         handleNodeTap(nodeId)
                     }
                 )
                 .ignoresSafeArea(edges: .bottom)
 
-                // Floating Spatial Specimen Card + Camera Control Pill (Hidden while Spatial Sheet is open to avoid duplication)
+                // Floating Spatial Specimen Card + Camera Control Pill (smooth weighted spring hide/reveal with sheet)
                 VStack {
                     Spacer(minLength: 0)
-                    floatingBottomDock
+                    floatingBottomDock(isSheetOpen: isSheetOpen)
                 }
-                .opacity(presentedSheet == nil ? 1 : 0)
-                .allowsHitTesting(presentedSheet == nil)
-                .accessibilityHidden(presentedSheet != nil)
+                .opacity(isSheetOpen ? 0 : 1)
+                .offset(y: reduceMotion ? 0 : (isSheetOpen ? 22 : 0))
+                .scaleEffect(reduceMotion ? 1.0 : (isSheetOpen ? 0.96 : 1.0), anchor: .bottom)
+                .allowsHitTesting(!isSheetOpen)
+                .accessibilityHidden(isSheetOpen)
                 .animation(
-                    EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
-                    value: presentedSheet != nil
+                    EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+                    value: isSheetOpen
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -720,13 +798,16 @@ public struct TypeclassDetailView: View {
     // MARK: - Floating Spatial Specimen Dock + Camera Pill (`ViewThatFits` Guaranteed Zero Overlap)
 
     @ViewBuilder
-    private var floatingBottomDock: some View {
+    private func floatingBottomDock(isSheetOpen: Bool) -> some View {
+        let wideCardMax: CGFloat = fontScale == .large ? 464 : 420
+        let medCardMax: CGFloat = fontScale == .large ? 412 : 380
+
         let dockContent = ViewThatFits(in: .horizontal) {
             // 1. Wide (Full-bleed portrait >= 780pt & Landscape): Specimen Card leading + full-label Camera Pill trailing
             HStack(alignment: .bottom, spacing: 10) {
                 if let node = selectedNode {
-                    floatingSpecimenCard(for: node, compact: false)
-                        .frame(minWidth: 356, idealWidth: 400, maxWidth: 420, alignment: .leading)
+                    floatingSpecimenCard(for: node, compact: false, isSheetOpen: isSheetOpen)
+                        .frame(minWidth: 356, idealWidth: wideCardMax - 16, maxWidth: wideCardMax, alignment: .leading)
                 }
                 Spacer(minLength: 6)
                 floatingCameraControlPill(compactLabels: false, iconOnlyConceptual: false)
@@ -735,8 +816,8 @@ public struct TypeclassDetailView: View {
             // 2. Medium (~650pt...779pt): Compact Specimen Card leading + icon-led Camera Pill trailing
             HStack(alignment: .bottom, spacing: 8) {
                 if let node = selectedNode {
-                    floatingSpecimenCard(for: node, compact: true)
-                        .frame(minWidth: 304, idealWidth: 340, maxWidth: 380, alignment: .leading)
+                    floatingSpecimenCard(for: node, compact: true, isSheetOpen: isSheetOpen)
+                        .frame(minWidth: 304, idealWidth: medCardMax - 18, maxWidth: medCardMax, alignment: .leading)
                 }
                 Spacer(minLength: 6)
                 floatingCameraControlPill(compactLabels: true, iconOnlyConceptual: false)
@@ -745,7 +826,7 @@ public struct TypeclassDetailView: View {
             // 3. Narrow Split / Sidebar Open (~390pt...649pt): Clean vertical stack with 12pt glass-halo clearance
             VStack(alignment: .trailing, spacing: 12) {
                 if let node = selectedNode {
-                    floatingSpecimenCard(for: node, compact: false)
+                    floatingSpecimenCard(for: node, compact: false, isSheetOpen: isSheetOpen)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 floatingCameraControlPill(compactLabels: false, iconOnlyConceptual: false)
@@ -755,7 +836,7 @@ public struct TypeclassDetailView: View {
             // 4. Compact Slide Over (< 390pt): Compact Specimen Card + compact icon-only Camera Pill with 12pt clearance
             VStack(alignment: .trailing, spacing: 12) {
                 if let node = selectedNode {
-                    floatingSpecimenCard(for: node, compact: true)
+                    floatingSpecimenCard(for: node, compact: true, isSheetOpen: isSheetOpen)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 floatingCameraControlPill(compactLabels: true, iconOnlyConceptual: true)
@@ -787,7 +868,11 @@ public struct TypeclassDetailView: View {
         return "\(node.laws.count) 条定律"
     }
 
-    private func floatingSpecimenCard(for node: TypeclassNode, compact: Bool) -> some View {
+    private func floatingSpecimenCard(
+        for node: TypeclassNode,
+        compact: Bool,
+        isSheetOpen: Bool
+    ) -> some View {
         let clusterColor = TypeclassClusterStyle.color(for: node.cluster, palette: palette)
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let lineageText = specimenLineageReadout(for: node)
@@ -801,17 +886,17 @@ public struct TypeclassDetailView: View {
                         .accessibilityHidden(true)
 
                     Text(node.id)
-                        .font(.system(size: compact ? 15.5 : 16.5, weight: .bold, design: .monospaced))
+                        .font(EditorialFonts.scaledCode(compact ? 15.5 : 16.5, weight: .bold, scale: fontScale))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.84)
+                        .minimumScaleFactor(0.82)
                         .layoutPriority(2)
 
                     Text(node.kindShort)
-                        .font(EditorialFonts.monoBadge)
+                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                         .foregroundStyle(clusterColor)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        .minimumScaleFactor(0.80)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
                         .background(
@@ -822,16 +907,16 @@ public struct TypeclassDetailView: View {
 
                     if !compact {
                         Text(lineageText)
-                            .font(EditorialFonts.footnote.monospacedDigit())
+                            .font(EditorialFonts.scaled(12.5, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.secondaryInk)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.84)
+                            .minimumScaleFactor(0.80)
                     }
                 }
 
                 EditorialInlineText(
                     node.intuition,
-                    font: EditorialFonts.footnote,
+                    font: EditorialFonts.scaledFootnote(fontScale),
                     color: palette.secondaryInk,
                     codePointSize: 12,
                     lineSpacing: 1,
@@ -840,20 +925,31 @@ public struct TypeclassDetailView: View {
                 )
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion), value: node.id)
 
-            // Tactile Primary Capsule Action (>= 44pt tap target) opening the Spatial Detail Sheet
+            // Weighted Spring Primary Capsule Action (>= 44pt tap target) opening the Spatial Detail Sheet
             Button {
                 openDetailSheet()
             } label: {
                 HStack(spacing: 4) {
                     Text("定律与定义")
-                        .font(EditorialFonts.footnote)
-                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+                        .font(
+                            EditorialFonts.scaled(
+                                13,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
+                        )
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
 
                     Image(systemName: "chevron.up")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: max(10, round(10 * fontScale.scaleMultiplier)), weight: .bold))
+                        .rotationEffect(.degrees(isSheetOpen ? 180 : 0))
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+                            value: isSheetOpen
+                        )
                         .accessibilityHidden(true)
                 }
                 .foregroundStyle(palette.accentForeground)
@@ -865,7 +961,7 @@ public struct TypeclassDetailView: View {
                 )
                 .contentShape(Capsule())
             }
-            .buttonStyle(ConstellationTactileButtonStyle(pressedOpacity: 0.84))
+            .buttonStyle(ConstellationWeightedButtonStyle())
             .hoverEffect(.highlight)
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel("查看 \(node.id) 的定律与定义")
@@ -901,6 +997,9 @@ public struct TypeclassDetailView: View {
         compactLabels: Bool,
         iconOnlyConceptual: Bool
     ) -> some View {
+        let controlLabelFont = EditorialFonts.scaled(12, weight: .medium, scale: fontScale)
+        let activeLabelFont = EditorialFonts.scaled(12, weight: .semibold, scale: fontScale)
+
         let controlsRow = HStack(spacing: 1) {
             // Conceptual edges toggle (>= 44x44pt hit target)
             Button {
@@ -921,13 +1020,14 @@ public struct TypeclassDetailView: View {
 
                     if !iconOnlyConceptual {
                         Text("概念边")
-                            .font(.caption.weight(showConceptualEdges ? .semibold : .medium))
+                            .font(showConceptualEdges ? activeLabelFont : controlLabelFont)
                             .foregroundStyle(showConceptualEdges ? palette.vermilion : palette.secondaryInk)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.86)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
-                .padding(.horizontal, iconOnlyConceptual ? 10 : 10)
+                .padding(.horizontal, 10)
                 .frame(height: 34)
                 .background(
                     Capsule()
@@ -957,14 +1057,8 @@ public struct TypeclassDetailView: View {
             .hoverEffect(.highlight)
             .accessibilityLabel("缩小图谱")
 
-            // Zoom percentage readout (static telemetry — not interactive)
-            Text("\(currentZoomPercent)%")
-                .font(EditorialFonts.monoNumeral)
-                .foregroundStyle(palette.secondaryInk)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 36)
-                .accessibilityLabel("当前缩放比例 \(currentZoomPercent)%")
+            // Isolated 120fps zoom percentage readout leaf
+            TypeclassZoomPercentReadout(hud: cameraHUD)
 
             // Zoom in (>= 44x44pt hit target)
             Button {
@@ -993,8 +1087,9 @@ public struct TypeclassDetailView: View {
                             .accessibilityHidden(!compactLabels)
                         if !compactLabels {
                             Text("聚焦")
-                                .font(.caption.weight(.medium))
+                                .font(controlLabelFont)
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.86)
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
@@ -1018,8 +1113,9 @@ public struct TypeclassDetailView: View {
                         .accessibilityHidden(!compactLabels)
                     if !compactLabels {
                         Text("全景")
-                            .font(.caption.weight(.medium))
+                            .font(controlLabelFont)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.86)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
@@ -1067,501 +1163,16 @@ public struct TypeclassDetailView: View {
             .accessibilityHidden(true)
     }
 
-    // MARK: - Clean Sculptural Typed Holes Workbench (Zero Copy Buttons, Zero Web Kickers)
-
-    @ViewBuilder
-    private var typedHolesWorkbench: some View {
-        if let hole = activeHole {
-            let selectedCandidateId = studio.selectedCandidateByHole[hole.id]
-            let selectedCandidate = hole.candidates.first(where: { $0.id == selectedCandidateId })
-
-            ZStack {
-                StudioCanvasBackdrop()
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        typedHoleHeader(hole: hole)
-                        typedHoleExpressionPlate(hole: hole, selectedCandidate: selectedCandidate)
-
-                        if isWideHolesCanvas {
-                            HStack(alignment: .top, spacing: 26) {
-                                VStack(alignment: .leading, spacing: 20) {
-                                    candidateListSection(hole: hole, selectedCandidate: selectedCandidate)
-                                    if let candidate = selectedCandidate {
-                                        candidateVerificationPanel(candidate: candidate)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-
-                                VStack(alignment: .leading, spacing: 20) {
-                                    ghcHintDisclosurePanel(hole: hole)
-                                    unificationDerivationSection(hole: hole)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        } else {
-                            candidateListSection(hole: hole, selectedCandidate: selectedCandidate)
-                            if let candidate = selectedCandidate {
-                                candidateVerificationPanel(candidate: candidate)
-                            }
-                            ghcHintDisclosurePanel(hole: hole)
-                            unificationDerivationSection(hole: hole)
-                        }
-                    }
-                    .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
-                    .padding(.horizontal, isWideHolesCanvas ? 32 : 18)
-                    .padding(.vertical, 26)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-            }
-            .onGeometryChange(for: Bool.self) { proxy in
-                proxy.size.width >= 760
-            } action: { wide in
-                isWideHolesCanvas = wide
-            }
-        } else {
-            ContentUnavailableView(
-                "暂无 Typed Holes 挑战",
-                systemImage: "questionmark.square.dashed",
-                description: Text("请从左侧目录选择一道类型推导题。")
-            )
-        }
-    }
-
-    private func typedHoleHeader(hole: TypedHoleChallenge) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                EditorialBadge(hole.conceptTag, tone: .accent, systemImage: "questionmark.square.dashed")
-                EditorialBadge("_ :: \(hole.inferredHoleType)", tone: .neutral)
-                if studio.solvedHoleIds.contains(hole.id) {
-                    EditorialBadge("已验证", tone: .verified, systemImage: "checkmark.circle.fill")
-                }
-            }
-
-            EditorialInlineText(
-                hole.title,
-                font: EditorialFonts.chapterTitle,
-                color: palette.ink,
-                codePointSize: 24,
-                lineSpacing: 3,
-                showCodeBackground: false
-            )
-        }
-    }
-
-    private func typedHoleExpressionPlate(
-        hole: TypedHoleChallenge,
-        selectedCandidate: TypedHoleCandidate?
-    ) -> some View {
-        let holeText = selectedCandidate?.code ?? hole.holeDisplay
-        let holeAccent: Color = {
-            guard let candidate = selectedCandidate else { return palette.vermilion }
-            return candidate.isValid ? palette.jade : palette.vermilion
-        }()
-        let holeFillTint: Color = {
-            guard let candidate = selectedCandidate else { return palette.vermilionTint }
-            return candidate.isValid ? palette.jadeTint : palette.vermilionTint
-        }()
-        let statusTitle: String = {
-            guard let candidate = selectedCandidate else { return "类型空洞推导式" }
-            return candidate.isValid ? "类型统一成功" : "类型不匹配"
-        }()
-        let filledExpression = "\(hole.exprBefore)\(holeText)\(hole.exprAfter)"
-
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(holeAccent)
-                        .frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
-
-                    Text(statusTitle)
-                        .font(EditorialFonts.codeCaption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(holeAccent)
-                }
-
-                Spacer(minLength: 8)
-
-                if selectedCandidate != nil {
-                    Button {
-                        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-                            _ = studio.selectedCandidateByHole.removeValue(forKey: hole.id)
-                        }
-                    } label: {
-                        Label("恢复 _ 空洞", systemImage: "arrow.counterclockwise")
-                            .font(EditorialFonts.codeCaption)
-                            .foregroundStyle(palette.secondaryInk)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(palette.canvas.opacity(palette.isDark ? 0.50 : 0.85), in: Capsule())
-                            .frame(minHeight: EditorialMetrics.minTapTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ConstellationTactileButtonStyle())
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("重置表达式为空洞占位符")
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, selectedCandidate != nil ? 2 : 10)
-            .background(palette.codeHeader)
-
-            HairlineDivider()
-
-            ScrollView(.horizontal, showsIndicators: true) {
-                HStack(alignment: .center, spacing: 0) {
-                    if !hole.exprBefore.isEmpty {
-                        Text(HaskellSyntaxHighlighter.highlight(hole.exprBefore, onDarkWell: palette.isDark))
-                            .font(.system(.title3, design: .monospaced))
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-
-                    Text(holeText)
-                        .font(.system(.title3, design: .monospaced).weight(.bold))
-                        .foregroundStyle(holeAccent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(holeFillTint)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(holeAccent.opacity(0.75), lineWidth: 1.5)
-                        )
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 4)
-
-                    if !hole.exprAfter.isEmpty {
-                        Text(HaskellSyntaxHighlighter.highlight(hole.exprAfter, onDarkWell: palette.isDark))
-                            .font(.system(.title3, design: .monospaced))
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 22)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.codeWell)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(
-                    selectedCandidate != nil ? holeAccent.opacity(0.45) : palette.hairline,
-                    lineWidth: selectedCandidate != nil ? 1.25 : 0.5
-                )
-        )
-        .draggable(filledExpression)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Typed Hole 表达式：\(filledExpression)，空洞推断类型 \(hole.inferredHoleType)")
-    }
-
-    private func candidateListSection(
-        hole: TypedHoleChallenge,
-        selectedCandidate: TypedHoleCandidate?
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            EditorialSectionHeader(
-                title: "选择候选表达式填入 `_`",
-                subtitle: "合法候选项展示求值结果，冲突项展示真实 GHC 类型检查诊断。"
-            )
-
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(hole.candidates) { candidate in
-                    let isChosen = selectedCandidate?.id == candidate.id
-                    let surfaceColor: Color = {
-                        guard isChosen else { return palette.folio }
-                        return candidate.isValid ? palette.jadeTint : palette.vermilionTint
-                    }()
-                    let statusColor: Color = candidate.isValid ? palette.jade : palette.vermilion
-
-                    Button {
-                        testCandidate(candidate, for: hole)
-                    } label: {
-                        HStack(alignment: .center, spacing: 12) {
-                            Image(
-                                systemName: isChosen
-                                    ? (candidate.isValid ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                    : "circle"
-                            )
-                            .font(.title3)
-                            .foregroundStyle(isChosen ? statusColor : palette.mutedInk)
-                            .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(HaskellSyntaxHighlighter.highlight(candidate.code, onDarkWell: palette.isDark))
-                                    .font(EditorialFonts.codeBody)
-                                    .fontWeight(.semibold)
-                                    .multilineTextAlignment(.leading)
-
-                                Text(":: \(candidate.typeSignature)")
-                                    .font(EditorialFonts.codeCaption)
-                                    .foregroundStyle(palette.secondaryInk)
-                                    .multilineTextAlignment(.leading)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            if isChosen {
-                                EditorialBadge(
-                                    candidate.isValid ? "类型匹配" : "类型冲突",
-                                    tone: candidate.isValid ? .verified : .fault
-                                )
-                            } else {
-                                Text("验证")
-                                    .font(EditorialFonts.monoBadge)
-                                    .foregroundStyle(palette.accent)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
-                                    .background(palette.accentTint, in: Capsule())
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .frame(minHeight: EditorialMetrics.minTapTarget)
-                        .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .fill(surfaceColor)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                .strokeBorder(
-                                    isChosen ? statusColor.opacity(0.55) : palette.hairline,
-                                    lineWidth: isChosen ? 1.25 : 0.5
-                                )
-                        )
-                    }
-                    .buttonStyle(ConstellationTactileButtonStyle(pressedOpacity: 0.80))
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("候选表达式 \(candidate.code)，类型 \(candidate.typeSignature)")
-                    .accessibilityValue(isChosen ? (candidate.isValid ? "已验证通过" : "类型不匹配") : "未检验")
-                    .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : [.isButton])
-                }
-            }
-        }
-    }
-
-    private func candidateVerificationPanel(
-        candidate: TypedHoleCandidate
-    ) -> some View {
-        let accent = candidate.isValid ? palette.jade : palette.vermilion
-        let tint = candidate.isValid ? palette.jadeTint : palette.vermilionTint
-
-        return HStack(alignment: .top, spacing: 0) {
-            Rectangle()
-                .fill(accent)
-                .frame(width: 3)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: candidate.isValid ? "checkmark.seal.fill" : "exclamationmark.octagon.fill")
-                        .font(.headline)
-                        .foregroundStyle(accent)
-                        .accessibilityHidden(true)
-
-                    Text(candidate.isValid ? "Hindley-Milner 类型统一成功" : "GHC 类型检查拒绝此候选项")
-                        .font(EditorialFonts.cardTitle)
-                        .foregroundStyle(accent)
-
-                    Spacer(minLength: 8)
-                }
-
-                if candidate.isValid, let evalResult = candidate.evalResult, !evalResult.isEmpty {
-                    HStack(spacing: 8) {
-                        Text("求值结果")
-                            .font(EditorialFonts.monoBadge)
-                            .foregroundStyle(palette.jade)
-                        Text(evalResult)
-                            .font(EditorialFonts.codeBody)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(palette.ink)
-                            .textSelection(.enabled)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-
-                if !candidate.isValid, let ghcError = candidate.ghcError, !ghcError.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(ghcError)
-                            .font(EditorialFonts.codeCaption)
-                            .foregroundStyle(palette.vermilion)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(12)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-
-                EditorialInlineText(
-                    candidate.explanation,
-                    font: EditorialFonts.bodyProse,
-                    color: palette.ink,
-                    codePointSize: 14,
-                    lineSpacing: 5
-                )
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(tint)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-    }
-
-    private func ghcHintDisclosurePanel(hole: TypedHoleChallenge) -> some View {
-        let isRevealed = studio.showGhcHintByHole[hole.id] ?? true
-
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-                    studio.showGhcHintByHole[hole.id] = !isRevealed
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "terminal")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.codeAccent)
-                        .accessibilityHidden(true)
-
-                    Text("GHC 编译器空洞诊断")
-                        .font(EditorialFonts.codeCaption)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(palette.ink)
-
-                    Spacer(minLength: 8)
-
-                    Image(systemName: isRevealed ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.mutedInk)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: EditorialMetrics.minTapTarget)
-                .background(palette.codeHeader)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(ConstellationTactileButtonStyle())
-            .hoverEffect(.highlight)
-            .accessibilityLabel(isRevealed ? "收起 GHC 编译器提示" : "展开 GHC 编译器提示")
-
-            if isRevealed {
-                HairlineDivider()
-
-                ScrollView(.horizontal, showsIndicators: true) {
-                    Text(hole.ghcHoleDiagnostic)
-                        .font(EditorialFonts.codeCaption)
-                        .foregroundStyle(palette.codeInk)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .lineSpacing(4)
-                        .padding(14)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.codeWell)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.5)
-        )
-    }
-
-    private func unificationDerivationSection(hole: TypedHoleChallenge) -> some View {
-        let total = hole.unificationSteps.count
-        let revealedCount = studio.revealedStepsCountByHole[hole.id] ?? total
-
-        return VStack(alignment: .leading, spacing: 12) {
-            EditorialSectionHeader(
-                title: "逐步类型统一推导（\(revealedCount)/\(total)）",
-                subtitle: "观察 Hindley-Milner 如何从外层上下文逐步收窄 `_` 空洞类型。"
-            ) {
-                HStack(spacing: 6) {
-                    if revealedCount < total {
-                        Button {
-                            withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-                                studio.revealedStepsCountByHole[hole.id] = min(revealedCount + 1, total)
-                            }
-                        } label: {
-                            Label("下一步", systemImage: "plus.circle")
-                        }
-                        .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
-                    }
-
-                    Button {
-                        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
-                            studio.revealedStepsCountByHole[hole.id] = (revealedCount == total && total > 1) ? 1 : total
-                        }
-                    } label: {
-                        Text(revealedCount == total ? "单步演练" : "显示全部")
-                    }
-                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(hole.unificationSteps.prefix(revealedCount).enumerated()), id: \.element.id) { idx, step in
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(spacing: 4) {
-                            Text("\(step.step)")
-                                .font(EditorialFonts.monoNumeral)
-                                .fontWeight(.bold)
-                                .foregroundStyle(palette.accentForeground)
-                                .frame(width: 24, height: 24)
-                                .background(palette.accent, in: Circle())
-
-                            if idx < revealedCount - 1 {
-                                Rectangle()
-                                    .fill(palette.accent.opacity(0.28))
-                                    .frame(width: 2)
-                                    .frame(minHeight: 26)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
-                                EditorialBadge(step.source, tone: .accent)
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    Text(HaskellSyntaxHighlighter.highlight(step.constraint, onDarkWell: palette.isDark))
-                                        .font(EditorialFonts.codeCaption)
-                                        .fontWeight(.semibold)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                            }
-
-                            EditorialInlineText(
-                                step.detail,
-                                font: EditorialFonts.captionProse,
-                                color: palette.secondaryInk,
-                                codePointSize: 13,
-                                lineSpacing: 4
-                            )
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.folio, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(palette.hairline, lineWidth: 0.5)
-                        )
-                    }
-                }
-            }
-        }
-    }
-
     // MARK: - Actions & Helpers
+
+    private func recordMountedSubmode(_ mode: TypeclassSubmode) {
+        switch mode {
+        case .graph:
+            if !hasMountedGraph { hasMountedGraph = true }
+        case .typedHoles:
+            if !hasMountedTypedHoles { hasMountedTypedHoles = true }
+        }
+    }
 
     private func syncInitialSelections() {
         if store.selectedTypeclassId == nil {
@@ -1586,7 +1197,13 @@ public struct TypeclassDetailView: View {
 
     private func openDetailSheet() {
         sheetDetent = Self.sheetMediumDetent
-        presentedSheet = .specimen
+        if reduceMotion {
+            presentedSheet = .specimen
+        } else {
+            withAnimation(EditorialMotion.disclosure) {
+                presentedSheet = .specimen
+            }
+        }
     }
 
     /// Returns all transitive superclass ancestors in canonical root-to-parent topological order
@@ -1630,7 +1247,7 @@ public struct TypeclassDetailView: View {
     }
 
     private func testCandidate(_ candidate: TypedHoleCandidate, for hole: TypedHoleChallenge) {
-        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+        withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
             studio.selectedCandidateByHole[hole.id] = candidate.id
         }
         if candidate.isValid {
@@ -1652,10 +1269,563 @@ public struct TypeclassGraphView: View {
     }
 }
 
+// MARK: - Zero-Lag Pre-Warmed Typed Holes Workbench (`TypedHolesWorkbenchView`)
+
+/// Isolated keep-alive workbench consuming off-main-thread `PreparedTypedHole` instances.
+/// Zero synchronous `HaskellSyntaxHighlighter` or `EditorialInlineMarkdown` calls on tab switch;
+/// silky `EditorialFluidDisclosure` GHC diagnostics & full `@Environment(\.studioFontScale)` typography.
+private struct TypedHolesWorkbenchView: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    @State private var studio = TypeclassStudioCoordinator.shared
+    @State private var isWideCanvas: Bool = false
+
+    let hole: TypedHoleChallenge?
+    let preparedHole: PreparedTypedHole?
+    let isActive: Bool
+    let onSelectCandidate: (TypedHoleCandidate, TypedHoleChallenge) -> Void
+
+    var body: some View {
+        if let hole {
+            let prepared = preparedHole ?? PreparedTypedHoleBuilder.build(
+                hole: hole,
+                palette: palette,
+                fontScale: fontScale
+            )
+            let selectedCandidateId = studio.selectedCandidateByHole[hole.id]
+            let selectedPreparedCandidate = selectedCandidateId.flatMap { prepared.candidatesById[$0] }
+
+            ZStack {
+                StudioCanvasBackdrop()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 26) {
+                        typedHoleHeader(prepared: prepared)
+                        typedHoleExpressionPlate(
+                            prepared: prepared,
+                            selectedCandidate: selectedPreparedCandidate
+                        )
+
+                        if isWideCanvas {
+                            HStack(alignment: .top, spacing: 26) {
+                                VStack(alignment: .leading, spacing: 20) {
+                                    candidateListSection(
+                                        prepared: prepared,
+                                        selectedCandidate: selectedPreparedCandidate
+                                    )
+                                    EditorialFluidReveal(isExpanded: selectedPreparedCandidate != nil) {
+                                        if let candidate = selectedPreparedCandidate {
+                                            candidateVerificationPanel(preparedCandidate: candidate)
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                VStack(alignment: .leading, spacing: 20) {
+                                    ghcHintDisclosurePanel(prepared: prepared)
+                                    unificationDerivationSection(prepared: prepared)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        } else {
+                            candidateListSection(
+                                prepared: prepared,
+                                selectedCandidate: selectedPreparedCandidate
+                            )
+                            EditorialFluidReveal(isExpanded: selectedPreparedCandidate != nil) {
+                                if let candidate = selectedPreparedCandidate {
+                                    candidateVerificationPanel(preparedCandidate: candidate)
+                                }
+                            }
+                            ghcHintDisclosurePanel(prepared: prepared)
+                            unificationDerivationSection(prepared: prepared)
+                        }
+                    }
+                    .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
+                    .padding(.horizontal, isWideCanvas ? 32 : 18)
+                    .padding(.vertical, 26)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width >= 760
+            } action: { wide in
+                if isWideCanvas != wide {
+                    isWideCanvas = wide
+                }
+            }
+        } else {
+            ContentUnavailableView(
+                "暂无 Typed Holes 挑战",
+                systemImage: "questionmark.square.dashed",
+                description: Text("请从左侧目录选择一道类型推导题。")
+            )
+        }
+    }
+
+    private func typedHoleHeader(prepared: PreparedTypedHole) -> some View {
+        let hole = prepared.hole
+        return VStack(alignment: .leading, spacing: 10) {
+            TypeclassChipFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
+                EditorialBadge(hole.conceptTag, tone: .accent, systemImage: "questionmark.square.dashed")
+                EditorialBadge("_ :: \(hole.inferredHoleType)", tone: .neutral)
+                if studio.solvedHoleIds.contains(hole.id) {
+                    EditorialBadge("已验证", tone: .verified, systemImage: "checkmark.circle.fill")
+                }
+            }
+
+            Text(prepared.renderedTitle)
+                .font(EditorialFonts.scaledTitle(fontScale))
+                .foregroundStyle(palette.ink)
+                .lineSpacing(3 * fontScale.scaleMultiplier)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func typedHoleExpressionPlate(
+        prepared: PreparedTypedHole,
+        selectedCandidate: PreparedTypedHoleCandidate?
+    ) -> some View {
+        let hole = prepared.hole
+        let candidate = selectedCandidate?.candidate
+        let holeText = candidate?.code ?? hole.holeDisplay
+        let holeAccent: Color = {
+            guard let candidate else { return palette.vermilion }
+            return candidate.isValid ? palette.jade : palette.vermilion
+        }()
+        let holeFillTint: Color = {
+            guard let candidate else { return palette.vermilionTint }
+            return candidate.isValid ? palette.jadeTint : palette.vermilionTint
+        }()
+        let statusTitle: String = {
+            guard let candidate else { return "类型空洞推导式" }
+            return candidate.isValid ? "类型统一成功" : "类型不匹配"
+        }()
+        let filledExpression = "\(hole.exprBefore)\(holeText)\(hole.exprAfter)"
+        let exprFont = EditorialFonts.scaledCode(19.5, scale: fontScale)
+        let exprBoldFont = EditorialFonts.scaledCode(19.5, weight: .bold, scale: fontScale)
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(holeAccent)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+
+                    Text(statusTitle)
+                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(holeAccent)
+                }
+
+                Spacer(minLength: 8)
+
+                if candidate != nil {
+                    Button {
+                        withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
+                            _ = studio.selectedCandidateByHole.removeValue(forKey: hole.id)
+                        }
+                    } label: {
+                        Label("恢复 _ 空洞", systemImage: "arrow.counterclockwise")
+                            .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(palette.canvas.opacity(palette.isDark ? 0.50 : 0.85), in: Capsule())
+                            .frame(minHeight: EditorialMetrics.minTapTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ConstellationTactileButtonStyle())
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("重置表达式为空洞占位符")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, candidate != nil ? 2 : 10)
+            .background(palette.codeHeader)
+
+            HairlineDivider()
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                HStack(alignment: .center, spacing: 0) {
+                    if !hole.exprBefore.isEmpty {
+                        Text(prepared.highlightedExprBefore)
+                            .font(exprFont)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    Text(holeText)
+                        .font(exprBoldFont)
+                        .foregroundStyle(holeAccent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(holeFillTint)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(holeAccent.opacity(0.75), lineWidth: 1.5)
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 4)
+                        .contentTransition(.opacity)
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: holeText
+                        )
+
+                    if !hole.exprAfter.isEmpty {
+                        Text(prepared.highlightedExprAfter)
+                            .font(exprFont)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 22)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.codeWell)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(
+                    candidate != nil ? holeAccent.opacity(0.45) : palette.hairline,
+                    lineWidth: candidate != nil ? 1.25 : 0.5
+                )
+        )
+        .draggable(filledExpression)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Typed Hole 表达式：\(filledExpression)，空洞推断类型 \(hole.inferredHoleType)")
+    }
+
+    private func candidateListSection(
+        prepared: PreparedTypedHole,
+        selectedCandidate: PreparedTypedHoleCandidate?
+    ) -> some View {
+        let hole = prepared.hole
+
+        return VStack(alignment: .leading, spacing: 12) {
+            EditorialSectionHeader(
+                title: "选择候选表达式填入 `_`",
+                subtitle: "合法候选项展示求值结果，冲突项展示真实 GHC 类型检查诊断。"
+            )
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(prepared.candidates) { item in
+                    let candidate = item.candidate
+                    let isChosen = selectedCandidate?.id == candidate.id
+                    let surfaceColor: Color = {
+                        guard isChosen else { return palette.folio }
+                        return candidate.isValid ? palette.jadeTint : palette.vermilionTint
+                    }()
+                    let statusColor: Color = candidate.isValid ? palette.jade : palette.vermilion
+
+                    Button {
+                        onSelectCandidate(candidate, hole)
+                    } label: {
+                        HStack(alignment: .center, spacing: 12) {
+                            Image(
+                                systemName: isChosen
+                                    ? (candidate.isValid ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                    : "circle"
+                            )
+                            .font(EditorialFonts.scaled(19, scale: fontScale))
+                            .foregroundStyle(isChosen ? statusColor : palette.mutedInk)
+                            .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(item.highlightedCode)
+                                    .font(EditorialFonts.scaledCode(14.5, weight: .semibold, scale: fontScale))
+                                    .multilineTextAlignment(.leading)
+
+                                Text(":: \(item.highlightedTypeSignature)")
+                                    .font(EditorialFonts.scaledCodeCaption(fontScale))
+                                    .foregroundStyle(palette.secondaryInk)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if isChosen {
+                                EditorialBadge(
+                                    candidate.isValid ? "类型匹配" : "类型冲突",
+                                    tone: candidate.isValid ? .verified : .fault
+                                )
+                            } else {
+                                Text("验证")
+                                    .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(palette.accentTint, in: Capsule())
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .frame(minHeight: EditorialMetrics.minTapTarget)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(surfaceColor)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .strokeBorder(
+                                    isChosen ? statusColor.opacity(0.55) : palette.hairline,
+                                    lineWidth: isChosen ? 1.25 : 0.5
+                                )
+                        )
+                    }
+                    .buttonStyle(ConstellationTactileButtonStyle(pressedOpacity: 0.80))
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("候选表达式 \(candidate.code)，类型 \(candidate.typeSignature)")
+                    .accessibilityValue(isChosen ? (candidate.isValid ? "已验证通过" : "类型不匹配") : "未检验")
+                    .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : [.isButton])
+                }
+            }
+        }
+    }
+
+    private func candidateVerificationPanel(
+        preparedCandidate: PreparedTypedHoleCandidate
+    ) -> some View {
+        let candidate = preparedCandidate.candidate
+        let accent = candidate.isValid ? palette.jade : palette.vermilion
+        let tint = candidate.isValid ? palette.jadeTint : palette.vermilionTint
+
+        return HStack(alignment: .top, spacing: 0) {
+            Rectangle()
+                .fill(accent)
+                .frame(width: 3)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: candidate.isValid ? "checkmark.seal.fill" : "exclamationmark.octagon.fill")
+                        .font(EditorialFonts.scaled(16.5, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(accent)
+                        .accessibilityHidden(true)
+
+                    Text(candidate.isValid ? "Hindley-Milner 类型统一成功" : "GHC 类型检查拒绝此候选项")
+                        .font(EditorialFonts.scaledCardTitle(fontScale))
+                        .foregroundStyle(accent)
+
+                    Spacer(minLength: 8)
+                }
+
+                if candidate.isValid, let evalResult = candidate.evalResult, !evalResult.isEmpty {
+                    HStack(spacing: 8) {
+                        Text("求值结果")
+                            .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.jade)
+                        Text(evalResult)
+                            .font(EditorialFonts.scaledCode(14.5, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.ink)
+                            .textSelection(.enabled)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
+                if !candidate.isValid, let ghcError = candidate.ghcError, !ghcError.isEmpty {
+                    Text(ghcError)
+                        .font(EditorialFonts.scaledCodeCaption(fontScale))
+                        .foregroundStyle(palette.vermilion)
+                        .multilineTextAlignment(.leading)
+                        .lineSpacing(3.5 * fontScale.scaleMultiplier)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
+                Text(preparedCandidate.renderedExplanation)
+                    .font(EditorialFonts.scaledBody(fontScale))
+                    .foregroundStyle(palette.ink)
+                    .lineSpacing(5 * fontScale.scaleMultiplier)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(tint)
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+    }
+
+    private func ghcHintDisclosurePanel(prepared: PreparedTypedHole) -> some View {
+        let holeId = prepared.hole.id
+        let isRevealedBinding = Binding<Bool>(
+            get: { studio.showGhcHintByHole[holeId] ?? true },
+            set: { studio.showGhcHintByHole[holeId] = $0 }
+        )
+
+        return EditorialFluidDisclosure(
+            isExpanded: isRevealedBinding,
+            showChevron: true,
+            chevronTint: palette.mutedInk,
+            headerPadding: EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
+            contentSpacing: 0,
+            showDividerWhenExpanded: true,
+            accessibilityExpandLabel: "展开 GHC 编译器提示",
+            accessibilityCollapseLabel: "收起 GHC 编译器提示"
+        ) {
+            HStack(spacing: 8) {
+                Image(systemName: "terminal")
+                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.codeAccent)
+                    .accessibilityHidden(true)
+
+                Text("GHC 9.10 编译器空洞诊断")
+                    .font(
+                        EditorialFonts.scaledCode(
+                            12.5,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        )
+                    )
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+            }
+        } content: {
+            Text(prepared.diagnosticText)
+                .font(EditorialFonts.scaledCodeCaption(fontScale))
+                .foregroundStyle(palette.codeInk)
+                .multilineTextAlignment(.leading)
+                .textSelection(.enabled)
+                .lineSpacing(4 * fontScale.scaleMultiplier)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.codeWell)
+        }
+        .background(palette.codeHeader)
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 0.5)
+        )
+    }
+
+    private func unificationDerivationSection(prepared: PreparedTypedHole) -> some View {
+        let hole = prepared.hole
+        let total = prepared.unificationSteps.count
+        let revealedCount = min(studio.revealedStepsCountByHole[hole.id] ?? total, total)
+        let badgeDiameter = max(24, ceil(24 * fontScale.scaleMultiplier))
+
+        return VStack(alignment: .leading, spacing: 12) {
+            EditorialSectionHeader(
+                title: "逐步类型统一推导（\(revealedCount)/\(total)）",
+                subtitle: "观察 Hindley-Milner 如何从外层上下文逐步收窄 `_` 空洞类型。"
+            ) {
+                HStack(spacing: 6) {
+                    if revealedCount < total {
+                        Button {
+                            withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
+                                studio.revealedStepsCountByHole[hole.id] = min(revealedCount + 1, total)
+                            }
+                        } label: {
+                            Label("下一步", systemImage: "plus.circle")
+                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                    }
+
+                    Button {
+                        withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
+                            studio.revealedStepsCountByHole[hole.id] = (revealedCount == total && total > 1) ? 1 : total
+                        }
+                    } label: {
+                        Text(revealedCount == total ? "单步演练" : "显示全部")
+                    }
+                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(prepared.unificationSteps.prefix(revealedCount).enumerated()), id: \.element.id) { idx, item in
+                    let step = item.step
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 4) {
+                            Text("\(step.step)")
+                                .font(EditorialFonts.scaledCode(12, weight: .bold, scale: fontScale).monospacedDigit())
+                                .foregroundStyle(palette.accentForeground)
+                                .frame(width: badgeDiameter, height: badgeDiameter)
+                                .background(palette.accent, in: Circle())
+
+                            if idx < revealedCount - 1 {
+                                Rectangle()
+                                    .fill(palette.accent.opacity(0.28))
+                                    .frame(width: 2)
+                                    .frame(minHeight: 26)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .center, spacing: 8) {
+                                    EditorialBadge(step.source, tone: .accent)
+                                    Text(item.highlightedConstraint)
+                                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
+
+                                VStack(alignment: .leading, spacing: 5) {
+                                    EditorialBadge(step.source, tone: .accent)
+                                    Text(item.highlightedConstraint)
+                                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
+                                        .multilineTextAlignment(.leading)
+                                        .lineSpacing(3 * fontScale.scaleMultiplier)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Text(item.renderedDetail)
+                                .font(EditorialFonts.scaledCaption(fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineSpacing(4 * fontScale.scaleMultiplier)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.folio, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                    }
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .offset(y: -6))
+                    )
+                }
+            }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+                value: revealedCount
+            )
+        }
+    }
+}
+
 // MARK: - Native Spatial Detent Monograph Sheet (`TypeclassSpecimenSheetView`)
 
 private struct TypeclassSpecimenSheetView: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.dismiss) private var dismiss
 
@@ -1695,7 +1865,8 @@ private struct TypeclassSpecimenSheetView: View {
                 let relatedHoles = dataset.typedHoles.filter { $0.relatedTypeclass == node.id }
                 let relatedPatterns = matchingPatterns(for: node)
                 let hasExtendedDescendants = activeDescendantsCount > node.subclasses.count
-                let lineageLabelWidth: CGFloat = hasExtendedDescendants ? 54 : 34
+                let baseLabelWidth: CGFloat = hasExtendedDescendants ? 58 : 36
+                let lineageLabelWidth: CGFloat = ceil(baseLabelWidth * fontScale.scaleMultiplier)
 
                 ScrollViewReader { scrollProxy in
                     ScrollView {
@@ -1715,8 +1886,7 @@ private struct TypeclassSpecimenSheetView: View {
                                     HStack(spacing: 6) {
                                         if let cluster = repository.typeclassCluster(id: node.cluster) {
                                             Text(cluster.labelZh)
-                                                .font(EditorialFonts.footnote)
-                                                .fontWeight(.semibold)
+                                                .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                                                 .foregroundStyle(clusterColor)
                                         }
 
@@ -1725,7 +1895,7 @@ private struct TypeclassSpecimenSheetView: View {
                                             .accessibilityHidden(true)
 
                                         Text(node.module)
-                                            .font(EditorialFonts.codeCaption)
+                                            .font(EditorialFonts.scaledCodeCaption(fontScale))
                                             .foregroundStyle(palette.secondaryInk)
                                             .lineLimit(1)
                                     }
@@ -1750,14 +1920,13 @@ private struct TypeclassSpecimenSheetView: View {
 
                                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                                     Text(node.id)
-                                        .font(.system(size: 28, weight: .bold, design: .monospaced))
+                                        .font(EditorialFonts.scaledCode(28, weight: .bold, scale: fontScale))
                                         .foregroundStyle(palette.ink)
                                         .lineLimit(1)
                                         .minimumScaleFactor(0.75)
 
                                     Text(node.kindShort)
-                                        .font(EditorialFonts.codeCaption)
-                                        .fontWeight(.semibold)
+                                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
                                         .foregroundStyle(clusterColor)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 3.5)
@@ -1771,40 +1940,39 @@ private struct TypeclassSpecimenSheetView: View {
 
                                 if node.kind != node.kindShort {
                                     Text(node.kind)
-                                        .font(EditorialFonts.codeCaption)
+                                        .font(EditorialFonts.scaledCodeCaption(fontScale))
                                         .foregroundStyle(palette.mutedInk)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
 
                                 EditorialInlineText(
                                     node.intuition,
-                                    font: EditorialFonts.bodyProse,
+                                    font: EditorialFonts.scaledBody(fontScale),
                                     color: palette.secondaryInk,
                                     codePointSize: 14,
-                                    lineSpacing: 5
+                                    lineSpacing: 5 * fontScale.scaleMultiplier
                                 )
                                 .fixedSize(horizontal: false, vertical: true)
                             }
 
-                            // 2. Interactive Wrapping Lineage Matrix (Tapping glides the live constellation behind the sheet)
+                            // 2. Interactive Wrapping Lineage Matrix (Tapping glides the live graph behind the sheet)
                             if !orderedAncestors.isEmpty || !node.subclasses.isEmpty || !(node.companions?.isEmpty ?? true) {
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                                         Text("关系谱系")
-                                            .font(EditorialFonts.footnote)
-                                            .fontWeight(.semibold)
+                                            .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                                             .foregroundStyle(palette.ink)
 
                                         if let summary = lineageHeaderSummary(for: node) {
                                             Text(summary)
-                                                .font(EditorialFonts.monoBadge)
+                                                .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
                                                 .foregroundStyle(palette.mutedInk)
                                         }
 
                                         Spacer(minLength: 4)
 
-                                        Text("轻点联动上方星图")
-                                            .font(EditorialFonts.footnote)
+                                        Text("轻点联动上方图谱")
+                                            .font(EditorialFonts.scaledFootnote(fontScale))
                                             .foregroundStyle(palette.mutedInk)
                                     }
 
@@ -1844,7 +2012,7 @@ private struct TypeclassSpecimenSheetView: View {
                                 )
                             }
 
-                            // 3. Minimal Complete Definition & Core Class Definition (Zero Clipping, Zero Copy Buttons)
+                            // 3. Minimal Complete Definition & Core Class Definition
                             VStack(alignment: .leading, spacing: 14) {
                                 if !node.minimalDefinition.isEmpty {
                                     monographCodePlate(
@@ -1871,7 +2039,7 @@ private struct TypeclassSpecimenSheetView: View {
                                     ForEach(Array(node.laws.enumerated()), id: \.element.id) { idx, law in
                                         VStack(alignment: .leading, spacing: 8) {
                                             Text(law.name)
-                                                .font(EditorialFonts.cardTitle)
+                                                .font(EditorialFonts.scaledCardTitle(fontScale))
                                                 .foregroundStyle(palette.accent)
 
                                             HStack(spacing: 0) {
@@ -1881,8 +2049,8 @@ private struct TypeclassSpecimenSheetView: View {
                                                     .accessibilityHidden(true)
 
                                                 Text(HaskellSyntaxHighlighter.highlight(law.equation, onDarkWell: palette.isDark))
-                                                    .font(EditorialFonts.codeInline)
-                                                    .lineSpacing(4)
+                                                    .font(EditorialFonts.scaledCodeInline(fontScale))
+                                                    .lineSpacing(4 * fontScale.scaleMultiplier)
                                                     .multilineTextAlignment(.leading)
                                                     .textSelection(.enabled)
                                                     .fixedSize(horizontal: false, vertical: true)
@@ -1899,10 +2067,10 @@ private struct TypeclassSpecimenSheetView: View {
 
                                             EditorialInlineText(
                                                 law.explanation,
-                                                font: EditorialFonts.captionProse,
+                                                font: EditorialFonts.scaledCaption(fontScale),
                                                 color: palette.secondaryInk,
                                                 codePointSize: 13,
-                                                lineSpacing: 4.5
+                                                lineSpacing: 4.5 * fontScale.scaleMultiplier
                                             )
                                             .fixedSize(horizontal: false, vertical: true)
                                         }
@@ -1922,24 +2090,23 @@ private struct TypeclassSpecimenSheetView: View {
                                     ForEach(Array(node.instances.enumerated()), id: \.element.id) { idx, inst in
                                         VStack(alignment: .leading, spacing: 6) {
                                             Text(inst.typeName)
-                                                .font(EditorialFonts.codeInline)
-                                                .fontWeight(.semibold)
+                                                .font(EditorialFonts.scaledCode(14, weight: .semibold, scale: fontScale))
                                                 .foregroundStyle(palette.ink)
                                                 .fixedSize(horizontal: false, vertical: true)
 
                                             EditorialInlineText(
                                                 inst.behavior,
-                                                font: EditorialFonts.captionProse,
+                                                font: EditorialFonts.scaledCaption(fontScale),
                                                 color: palette.secondaryInk,
                                                 codePointSize: 13,
-                                                lineSpacing: 4.5
+                                                lineSpacing: 4.5 * fontScale.scaleMultiplier
                                             )
                                             .fixedSize(horizontal: false, vertical: true)
 
                                             if let example = inst.example, !example.isEmpty {
                                                 Text(HaskellSyntaxHighlighter.highlight(example, onDarkWell: palette.isDark))
-                                                    .font(EditorialFonts.codeCaption)
-                                                    .lineSpacing(4)
+                                                    .font(EditorialFonts.scaledCodeCaption(fontScale))
+                                                    .lineSpacing(4 * fontScale.scaleMultiplier)
                                                     .multilineTextAlignment(.leading)
                                                     .textSelection(.enabled)
                                                     .fixedSize(horizontal: false, vertical: true)
@@ -1985,7 +2152,7 @@ private struct TypeclassSpecimenSheetView: View {
                                 }
 
                                 Text(node.chapterLabel)
-                                    .font(EditorialFonts.footnote)
+                                    .font(EditorialFonts.scaledFootnote(fontScale))
                                     .foregroundStyle(palette.mutedInk)
 
                                 if let firstHole = relatedHoles.first {
@@ -1997,6 +2164,7 @@ private struct TypeclassSpecimenSheetView: View {
                                                 .font(.caption.weight(.semibold))
                                                 .accessibilityHidden(true)
                                             Text("演练 Typed Hole：\(firstHole.title)")
+                                                .font(EditorialFonts.scaledCaption(fontScale))
                                                 .lineLimit(1)
                                             Spacer(minLength: 4)
                                             Image(systemName: "chevron.right")
@@ -2036,7 +2204,7 @@ private struct TypeclassSpecimenSheetView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .onChange(of: node.id) { _, _ in
-                        withAnimation(.easeOut(duration: 0.22)) {
+                        withAnimation(EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion)) {
                             scrollProxy.scrollTo("specimen-top", anchor: .top)
                         }
                     }
@@ -2055,11 +2223,11 @@ private struct TypeclassSpecimenSheetView: View {
     private func sheetSectionHeader(_ title: String, count: Int?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
-                .font(EditorialFonts.subheading)
+                .font(EditorialFonts.scaledSubhead(fontScale))
                 .foregroundStyle(palette.ink)
             if let count {
                 Text("\(count)")
-                    .font(EditorialFonts.monoNumeral)
+                    .font(EditorialFonts.scaledCode(12.5, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.mutedInk)
             }
             Spacer(minLength: 4)
@@ -2080,7 +2248,13 @@ private struct TypeclassSpecimenSheetView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Text(title)
-                        .font(EditorialFonts.footnote.weight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold)))
+                        .font(
+                            EditorialFonts.scaled(
+                                13,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
+                        )
                         .foregroundStyle(palette.secondaryInk)
                         .lineLimit(1)
 
@@ -2093,9 +2267,9 @@ private struct TypeclassSpecimenSheetView: View {
                 HairlineDivider()
 
                 Text(HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark))
-                    .font(EditorialFonts.codeInline)
+                    .font(EditorialFonts.scaledCodeInline(fontScale))
                     .foregroundStyle(palette.codeInk)
-                    .lineSpacing(4.5)
+                    .lineSpacing(4.5 * fontScale.scaleMultiplier)
                     .multilineTextAlignment(.leading)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2124,7 +2298,7 @@ private struct TypeclassSpecimenSheetView: View {
     ) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Text(title)
-                .font(EditorialFonts.monoBadge)
+                .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
                 .foregroundStyle(palette.mutedInk)
                 .frame(width: labelWidth, alignment: .leading)
                 .padding(.top, 6)
@@ -2166,8 +2340,13 @@ private struct TypeclassSpecimenSheetView: View {
         }()
 
         return Text(text)
-            .font(EditorialFonts.codeCaption)
-            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+            .font(
+                EditorialFonts.scaledCode(
+                    12.5,
+                    weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                    scale: fontScale
+                )
+            )
             .foregroundStyle(fg)
             .lineLimit(1)
             .padding(.horizontal, 10)
@@ -2176,7 +2355,10 @@ private struct TypeclassSpecimenSheetView: View {
             .background(Capsule().fill(bg))
             .overlay(
                 Capsule()
-                    .strokeBorder(palette.isHighContrast ? fg.opacity(0.6) : fg.opacity(0.22), lineWidth: palette.isHighContrast ? 1.25 : 0.6)
+                    .strokeBorder(
+                        palette.isHighContrast ? fg.opacity(0.6) : fg.opacity(0.22),
+                        lineWidth: palette.isHighContrast ? 1.25 : 0.6
+                    )
             )
             .contentShape(Capsule())
     }
@@ -2264,166 +2446,424 @@ private enum GraphCameraRequest: Equatable {
     case zoomBy(CGFloat)
 }
 
-// MARK: - Isolated GPU-Accelerated Full-Bleed Constellation Stage (120fps Pan, Zoom & Metal Spotlight)
+// MARK: - Infinite World-Space Architectural Drafting Dot Grid (Apple Freeform / Figma Grade)
+
+/// Lightweight single-Canvas infinite world-space drafting dot grid aligned 1:1 with the
+/// `.topLeading` graph camera transform (`screen = world * scale + offset`).
+/// Conforms to `Animatable` so the dot grid glides in sub-pixel lockstep during momentum deceleration,
+/// `focusNode`, `fitToScreen`, and `+`/`-` zoom transitions. Zero concentric circles or rings.
+private struct TypeclassDraftingGridCanvas: View, Animatable {
+    var scale: CGFloat
+    var offsetX: CGFloat
+    var offsetY: CGFloat
+    let palette: EditorialPalette
+
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(scale, AnimatablePair(offsetX, offsetY)) }
+        set {
+            scale = newValue.first
+            offsetX = newValue.second.first
+            offsetY = newValue.second.second
+        }
+    }
+
+    private static let minorWorldStep: CGFloat = 32.0
+    private static let majorMultiplier: Int = 4
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 1, size.height > 1, scale > 0.05 else { return }
+
+            let screenMinor = Self.minorWorldStep * scale
+            let majorWorldStep = Self.minorWorldStep * CGFloat(Self.majorMultiplier)
+
+            // Smoothly fade minor dots when zoomed far out so the grid never aliases or pops
+            let minorFade = Double(min(max((screenMinor - 11.0) / 9.0, 0.0), 1.0))
+
+            let baseMinorAlpha: Double = palette.isHighContrast
+                ? (palette.isDark ? 0.22 : 0.18)
+                : (palette.isDark ? 0.13 : 0.105)
+            let baseMajorAlpha: Double = palette.isHighContrast
+                ? (palette.isDark ? 0.34 : 0.28)
+                : (palette.isDark ? 0.22 : 0.18)
+
+            let minorRadius: CGFloat = 0.9
+            let majorRadius: CGFloat = 1.35
+
+            if minorFade > 0.01 {
+                let startCol = Int(floor((-offsetX / scale) / Self.minorWorldStep)) - 1
+                let endCol = Int(ceil(((size.width - offsetX) / scale) / Self.minorWorldStep)) + 1
+                let startRow = Int(floor((-offsetY / scale) / Self.minorWorldStep)) - 1
+                let endRow = Int(ceil(((size.height - offsetY) / scale) / Self.minorWorldStep)) + 1
+
+                var minorPath = Path()
+                var majorPath = Path()
+                let minorDiameter = minorRadius * 2
+                let majorDiameter = majorRadius * 2
+
+                for col in startCol...endCol {
+                    let sx = CGFloat(col) * screenMinor + offsetX
+                    guard sx >= -4 && sx <= size.width + 4 else { continue }
+                    let isMajorCol = col.isMultiple(of: Self.majorMultiplier)
+
+                    for row in startRow...endRow {
+                        let sy = CGFloat(row) * screenMinor + offsetY
+                        guard sy >= -4 && sy <= size.height + 4 else { continue }
+
+                        if isMajorCol && row.isMultiple(of: Self.majorMultiplier) {
+                            majorPath.addEllipse(in: CGRect(
+                                x: sx - majorRadius,
+                                y: sy - majorRadius,
+                                width: majorDiameter,
+                                height: majorDiameter
+                            ))
+                        } else {
+                            minorPath.addEllipse(in: CGRect(
+                                x: sx - minorRadius,
+                                y: sy - minorRadius,
+                                width: minorDiameter,
+                                height: minorDiameter
+                            ))
+                        }
+                    }
+                }
+
+                context.fill(minorPath, with: .color(palette.ink.opacity(baseMinorAlpha * minorFade)))
+                context.fill(majorPath, with: .color(palette.ink.opacity(baseMajorAlpha)))
+            } else {
+                let screenMajor = majorWorldStep * scale
+                let startCol = Int(floor((-offsetX / scale) / majorWorldStep)) - 1
+                let endCol = Int(ceil(((size.width - offsetX) / scale) / majorWorldStep)) + 1
+                let startRow = Int(floor((-offsetY / scale) / majorWorldStep)) - 1
+                let endRow = Int(ceil(((size.height - offsetY) / scale) / majorWorldStep)) + 1
+
+                var majorPath = Path()
+                let majorDiameter = majorRadius * 2
+
+                for col in startCol...endCol {
+                    let sx = CGFloat(col) * screenMajor + offsetX
+                    guard sx >= -4 && sx <= size.width + 4 else { continue }
+                    for row in startRow...endRow {
+                        let sy = CGFloat(row) * screenMajor + offsetY
+                        guard sy >= -4 && sy <= size.height + 4 else { continue }
+                        majorPath.addEllipse(in: CGRect(
+                            x: sx - majorRadius,
+                            y: sy - majorRadius,
+                            width: majorDiameter,
+                            height: majorDiameter
+                        ))
+                    }
+                }
+
+                context.fill(majorPath, with: .color(palette.ink.opacity(baseMajorAlpha)))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Isolated 120fps Apple Freeform / Maps-Grade Graph Stage (`TypeclassGraphStageView`)
 
 private struct TypeclassGraphStageView: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let layout: PrecomputedTypeclassLayout
     let selectedNodeId: String?
-    let selectedClusterId: String?
     let ancestors: Set<String>
     let descendants: Set<String>
     let companions: Set<String>
     let showConceptualEdges: Bool
     let isDetailSheetOpen: Bool
+    let isStageActive: Bool
+    let cameraHUD: TypeclassCameraHUDState
     @Binding var cameraRequest: GraphCameraRequest?
-    @Binding var reportedZoomPercent: Int
     let onTapNode: (String) -> Void
 
-    // Committed viewport transform (applied purely on GPU layer — zero child relayout during drag/pinch)
+    // Single source of truth for world -> viewport `.topLeading` transform:
+    //   viewportPoint = worldPoint * scale + offset
     @State private var scale: CGFloat = 0.85
     @State private var offset: CGSize = .zero
     @State private var lastViewportSize: CGSize = .zero
     @State private var hasFittedInitial: Bool = false
     @State private var userHasManuallyTransformed: Bool = false
 
-    // Spring-driven Metal shader wave phase & selected node sheen sweep angle (zero idle timer!)
-    @State private var shaderPhase: Double = 0.0
+    // Subtle linear metallic sheen sweep angle on active node selection (zero idle timer)
     @State private var selectionSheenAngle: Double = 0.35
 
-    // Transient live gesture deltas (auto-reset via @GestureState)
-    @GestureState private var liveMagnification: CGFloat = 1.0
-    @GestureState private var liveTranslation: CGSize = .zero
+    // Active continuous gesture tracking (plain @State — ZERO @GestureState snap-back glitches!)
+    @State private var isDragging: Bool = false
+    @State private var dragStartOffset: CGSize = .zero
+    @State private var dragStartTranslation: CGSize = .zero
+    @State private var currentDragTranslation: CGSize = .zero
 
-    private let maxZoom: CGFloat = 2.25
+    @State private var isPinching: Bool = false
+    @State private var pinchStartScale: CGFloat = 1.0
+    @State private var pinchStartOffset: CGSize = .zero
+    @State private var pinchStartDragTranslation: CGSize = .zero
+    @State private var accumulatedPinchPan: CGSize = .zero
+    @State private var currentPinchMagnification: CGFloat = 1.0
+    @State private var currentPinchAnchorUnit: UnitPoint = .center
+
+    // Suppresses stray node Button fire right as finger lifts from a pan started on top of a node card
+    @State private var lastGestureEndTimestamp: TimeInterval = 0
+
+    private let minZoomLimit: CGFloat = 0.35
+    private let maxZoomLimit: CGFloat = 2.25
 
     private func dockMetrics(for viewport: CGSize) -> (topInset: CGFloat, bottomInset: CGFloat, sideInset: CGFloat) {
         if viewport.width >= 660 {
-            // Single-row floating Specimen Card + Camera Control Pill at bottom
             return (topInset: 18, bottomInset: 122, sideInset: 22)
         } else {
-            // Stacked Specimen Card + Camera Control Pill (12pt glass-halo spacing) on narrow / sidebar-open detail panes
             return (topInset: 18, bottomInset: 184, sideInset: 16)
         }
     }
 
-    private func defaultCenterOffset(for viewport: CGSize) -> CGSize {
+    private func usableCenter(for viewport: CGSize) -> CGPoint {
         let m = dockMetrics(for: viewport)
-        return CGSize(width: 0, height: (m.topInset - m.bottomInset) * 0.5)
+        let cy = m.topInset + max(120, viewport.height - m.topInset - m.bottomInset) * 0.5
+        return CGPoint(x: viewport.width * 0.5, y: cy)
     }
 
     private func minZoom(for viewport: CGSize) -> CGFloat {
         let fit = computeFitScale(for: viewport)
-        return min(0.45, max(0.32, fit * 0.72))
+        return min(minZoomLimit, max(0.28, fit * 0.78))
     }
 
-    /// Projects the selected node's world-space center into viewport-normalized `0...1` coordinates
-    /// so the Metal `constellationField` radial spotlight & interference rings sit directly behind it.
-    private func projectedFocusUV(
-        viewport: CGSize,
-        effectiveScale: CGFloat,
-        effectiveOffset: CGSize
-    ) -> CGPoint {
-        guard viewport.width > 10, viewport.height > 10,
-              let selectedId = selectedNodeId,
-              let item = layout.nodesById[selectedId] else {
-            return CGPoint(x: 0.44, y: 0.40)
-        }
-        let vx = viewport.width * 0.5 + (item.center.x - layout.canvasSize.width * 0.5) * effectiveScale + effectiveOffset.width
-        let vy = viewport.height * 0.5 + (item.center.y - layout.canvasSize.height * 0.5) * effectiveScale + effectiveOffset.height
-        return CGPoint(
-            x: min(max(vx / viewport.width, 0.06), 0.94),
-            y: min(max(vy / viewport.height, 0.06), 0.94)
+    private func fitOffset(for viewport: CGSize, scale targetScale: CGFloat) -> CGSize {
+        let center = usableCenter(for: viewport)
+        return CGSize(
+            width: center.x - layout.canvasSize.width * 0.5 * targetScale,
+            height: center.y - layout.canvasSize.height * 0.5 * targetScale
         )
+    }
+
+    private func setImmediate(_ updates: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, updates)
+    }
+
+    private func ensureInitialized(for viewport: CGSize) {
+        guard !hasFittedInitial, viewport.width > 40, viewport.height > 40 else { return }
+        let initialScale = computeFitScale(for: viewport)
+        let initialOffset = fitOffset(for: viewport, scale: initialScale)
+        setImmediate {
+            scale = initialScale
+            offset = initialOffset
+            hasFittedInitial = true
+        }
+        updateZoomHUD(for: initialScale)
+    }
+
+    private func updateZoomHUD(for targetScale: CGFloat) {
+        let pct = Int((targetScale * 100).rounded())
+        if cameraHUD.zoomPercent != pct {
+            cameraHUD.zoomPercent = pct
+        }
     }
 
     var body: some View {
         GeometryReader { geo in
             let viewport = geo.size
             let minZ = minZoom(for: viewport)
-            // Frame 0 uses computed dock-aware fit immediately so there is ZERO initial jump on tab switch
-            let baseScale = hasFittedInitial ? scale : computeFitScale(for: viewport)
-            let baseOffset = hasFittedInitial ? offset : defaultCenterOffset(for: viewport)
-            let currentScale = min(max(baseScale * liveMagnification, minZ), maxZoom)
-            let currentOffset = CGSize(
-                width: baseOffset.width + liveTranslation.width,
-                height: baseOffset.height + liveTranslation.height
-            )
+            // Frame 0 uses computed dock-aware fit immediately so there is ZERO initial jump
+            let effectiveScale = hasFittedInitial ? scale : computeFitScale(for: viewport)
+            let effectiveOffset = hasFittedInitial ? offset : fitOffset(for: viewport, scale: effectiveScale)
 
-            let focusUV = projectedFocusUV(
-                viewport: viewport,
-                effectiveScale: currentScale,
-                effectiveOffset: currentOffset
-            )
-            let activeCluster = selectedClusterId ?? "container-effect"
-            let spotlightAccent = TypeclassClusterStyle.color(for: activeCluster, palette: palette)
-            let spotlightSecondary = TypeclassClusterStyle.secondaryShaderColor(for: activeCluster, palette: palette)
+            let dragGesture = DragGesture(minimumDistance: 5, coordinateSpace: .local)
+                .onChanged { value in
+                    ensureInitialized(for: viewport)
+                    userHasManuallyTransformed = true
+                    currentDragTranslation = value.translation
 
-            let dragGesture = DragGesture(minimumDistance: 5)
-                .updating($liveTranslation) { value, state, _ in
-                    state = value.translation
+                    if !isDragging {
+                        isDragging = true
+                        dragStartOffset = offset
+                        dragStartTranslation = .zero
+                        if isPinching {
+                            pinchStartDragTranslation = value.translation
+                        }
+                    }
+
+                    setImmediate {
+                        if isPinching {
+                            applyPinchTransform(
+                                magnification: currentPinchMagnification,
+                                startAnchor: currentPinchAnchorUnit,
+                                viewport: viewport,
+                                minZ: minZ
+                            )
+                        } else {
+                            let dx = value.translation.width - dragStartTranslation.width
+                            let dy = value.translation.height - dragStartTranslation.height
+                            let candidate = CGSize(
+                                width: dragStartOffset.width + dx,
+                                height: dragStartOffset.height + dy
+                            )
+                            offset = rubberBandedOffset(candidate, scale: scale, viewport: viewport)
+                        }
+                    }
                 }
                 .onEnded { value in
-                    userHasManuallyTransformed = true
-                    let candidate = CGSize(
-                        width: baseOffset.width + value.translation.width,
-                        height: baseOffset.height + value.translation.height
+                    lastGestureEndTimestamp = CACurrentMediaTime()
+                    let wasPinching = isPinching
+                    isDragging = false
+
+                    if wasPinching {
+                        let panDx = value.translation.width - pinchStartDragTranslation.width
+                        let panDy = value.translation.height - pinchStartDragTranslation.height
+                        accumulatedPinchPan = CGSize(
+                            width: accumulatedPinchPan.width + panDx,
+                            height: accumulatedPinchPan.height + panDy
+                        )
+                        pinchStartDragTranslation = .zero
+                        currentDragTranslation = .zero
+                        dragStartTranslation = .zero
+                        return
+                    }
+
+                    let dx = value.translation.width - dragStartTranslation.width
+                    let dy = value.translation.height - dragStartTranslation.height
+                    let releaseRaw = CGSize(
+                        width: dragStartOffset.width + dx,
+                        height: dragStartOffset.height + dy
                     )
-                    let clamped = clampedOffset(candidate, scale: baseScale, viewport: viewport)
-                    if reduceMotion {
-                        offset = clamped
+                    let releaseOffset = rubberBandedOffset(releaseRaw, scale: scale, viewport: viewport)
+                    currentDragTranslation = .zero
+                    dragStartTranslation = .zero
+
+                    // Natural damped inertial deceleration from predictedEndTranslation - translation
+                    let rawMomentumX = value.predictedEndTranslation.width - value.translation.width
+                    let rawMomentumY = value.predictedEndTranslation.height - value.translation.height
+                    let momentumFactor: CGFloat = 0.42
+                    let maxMomentum: CGFloat = 280
+                    let momentumX = min(max(rawMomentumX * momentumFactor, -maxMomentum), maxMomentum)
+                    let momentumY = min(max(rawMomentumY * momentumFactor, -maxMomentum), maxMomentum)
+
+                    let projected = CGSize(
+                        width: releaseOffset.width + momentumX,
+                        height: releaseOffset.height + momentumY
+                    )
+                    let finalOffset = clampedOffset(projected, scale: scale, viewport: viewport)
+                    let needsSettle = hypot(finalOffset.width - releaseOffset.width, finalOffset.height - releaseOffset.height) > 0.5
+
+                    if reduceMotion || !needsSettle {
+                        setImmediate {
+                            offset = finalOffset
+                        }
                     } else {
-                        withAnimation(EditorialMotion.snappy) {
-                            offset = clamped
+                        let deceleration = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.38)
+                        withAnimation(deceleration) {
+                            offset = finalOffset
                         }
                     }
                 }
 
             let magnifyGesture = MagnifyGesture()
-                .updating($liveMagnification) { value, state, _ in
-                    state = value.magnification
+                .onChanged { value in
+                    ensureInitialized(for: viewport)
+                    userHasManuallyTransformed = true
+                    currentPinchMagnification = value.magnification
+                    currentPinchAnchorUnit = value.startAnchor
+
+                    if !isPinching {
+                        isPinching = true
+                        pinchStartScale = scale
+                        pinchStartOffset = offset
+                        accumulatedPinchPan = .zero
+                        pinchStartDragTranslation = isDragging ? currentDragTranslation : .zero
+                    }
+
+                    setImmediate {
+                        applyPinchTransform(
+                            magnification: value.magnification,
+                            startAnchor: value.startAnchor,
+                            viewport: viewport,
+                            minZ: minZ
+                        )
+                    }
                 }
                 .onEnded { value in
-                    userHasManuallyTransformed = true
-                    let nextScale = min(max(baseScale * value.magnification, minZ), maxZoom)
-                    let clamped = clampedOffset(baseOffset, scale: nextScale, viewport: viewport)
-                    let apply = {
-                        scale = nextScale
-                        offset = clamped
-                        reportedZoomPercent = Int((nextScale * 100).rounded())
-                    }
-                    if reduceMotion {
-                        apply()
+                    lastGestureEndTimestamp = CACurrentMediaTime()
+                    let baseScale = pinchStartScale
+                    let baseOffset = pinchStartOffset
+                    let finalScale = min(max(baseScale * value.magnification, minZ), maxZoomLimit)
+                    let scaleRatio = finalScale / max(baseScale, 0.001)
+                    let anchor = CGPoint(
+                        x: value.startAnchor.x * viewport.width,
+                        y: value.startAnchor.y * viewport.height
+                    )
+                    let activePanDx = isDragging ? (currentDragTranslation.width - pinchStartDragTranslation.width) : 0
+                    let activePanDy = isDragging ? (currentDragTranslation.height - pinchStartDragTranslation.height) : 0
+                    let totalPanX = accumulatedPinchPan.width + activePanDx
+                    let totalPanY = accumulatedPinchPan.height + activePanDy
+
+                    let rawEndOffset = CGSize(
+                        width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + totalPanX,
+                        height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + totalPanY
+                    )
+                    let settledOffset = clampedOffset(rawEndOffset, scale: finalScale, viewport: viewport)
+
+                    isPinching = false
+                    currentPinchMagnification = 1.0
+                    accumulatedPinchPan = .zero
+                    pinchStartDragTranslation = .zero
+
+                    if isDragging {
+                        // One finger stayed down after pinch: seamlessly re-anchor drag with ZERO jump
+                        setImmediate {
+                            scale = finalScale
+                            offset = rawEndOffset
+                            dragStartOffset = rawEndOffset
+                            dragStartTranslation = currentDragTranslation
+                        }
+                        updateZoomHUD(for: finalScale)
                     } else {
-                        withAnimation(EditorialMotion.snappy) { apply() }
+                        let applySettle = {
+                            scale = finalScale
+                            offset = settledOffset
+                        }
+                        if reduceMotion || settledOffset == rawEndOffset {
+                            setImmediate(applySettle)
+                        } else {
+                            withAnimation(EditorialMotion.snappy, applySettle)
+                        }
+                        updateZoomHUD(for: finalScale)
                     }
                 }
 
-            ZStack {
-                // Layer 0: Custom Metal Shader Atmospheric Constellation Field
-                // Soft radial spotlight + precision lattice dots + interference contour rings glide smoothly behind active node
-                ConstellationShaderSurface(
-                    focus: focusUV,
-                    accentColor: spotlightAccent,
-                    secondaryColor: spotlightSecondary,
-                    baseColor: palette.canvas,
-                    phase: shaderPhase
+            ZStack(alignment: .topLeading) {
+                // Layer 0: Clean matte tactile architectural canvas (ZERO circular rings / bullseyes)
+                StudioCanvasBackdrop()
+                    .frame(width: viewport.width, height: viewport.height)
+
+                // Layer 1: World-space infinite architectural drafting dot grid (Animatable 1:1 lockstep with graph)
+                TypeclassDraftingGridCanvas(
+                    scale: effectiveScale,
+                    offsetX: effectiveOffset.width,
+                    offsetY: effectiveOffset.height,
+                    palette: palette
                 )
                 .frame(width: viewport.width, height: viewport.height)
 
-                // Layer 0.5: Background double-tap target behind nodes (zero conflict with node double-tap to open sheet)
+                // Layer 2: Background double-tap target behind nodes (fits panorama cleanly)
                 Color.clear
+                    .frame(width: viewport.width, height: viewport.height)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) {
+                        guard !isDragging, !isPinching,
+                              (CACurrentMediaTime() - lastGestureEndTimestamp) > 0.14 else {
+                            return
+                        }
                         userHasManuallyTransformed = false
                         fitToViewport(viewport, animated: true)
                     }
 
-                // Layer 1 + 2: Single composited graph world transformed purely via GPU scaleEffect + offset
+                // Layer 3: Single composited graph world — scaleEffect(.topLeading) FIRST, offset SECOND
                 ZStack(alignment: .topLeading) {
-                    // Single-pass Canvas: translucent cluster architectural zones + Bézier edges + luminous lineage beams
                     TypeclassGraphEdgesCanvas(
                         layout: layout,
                         selectedNodeId: selectedNodeId,
@@ -2431,14 +2871,13 @@ private struct TypeclassGraphStageView: View {
                         descendants: descendants,
                         companions: companions,
                         showConceptualEdges: showConceptualEdges,
-                        showMutedLabels: baseScale >= 0.90,
+                        showMutedLabels: effectiveScale >= 0.90,
                         palette: palette
                     )
                     .equatable()
                     .frame(width: layout.canvasSize.width, height: layout.canvasSize.height)
                     .allowsHitTesting(false)
 
-                    // Lightweight Equatable sculptural node pills (zero nested GeometryReaders, zero shadows, zero blurs)
                     ForEach(layout.nodes) { item in
                         let role = nodeRole(for: item.node.id)
                         TypeclassGraphNodeCard(
@@ -2446,23 +2885,24 @@ private struct TypeclassGraphStageView: View {
                             role: role,
                             hasSelection: selectedNodeId != nil,
                             sheenAngle: role == .selected ? selectionSheenAngle : 0.35,
+                            fontScale: fontScale,
                             palette: palette,
                             onTap: {
-                                onTapNode(item.node.id)
+                                handleNodeCardTap(item.node.id)
                             }
                         )
                         .equatable()
                         .position(item.center)
                     }
                 }
-                .frame(width: layout.canvasSize.width, height: layout.canvasSize.height)
-                .scaleEffect(currentScale, anchor: .center)
-                .offset(currentOffset)
+                .frame(width: layout.canvasSize.width, height: layout.canvasSize.height, alignment: .topLeading)
+                .scaleEffect(effectiveScale, anchor: .topLeading)
+                .offset(x: effectiveOffset.width, y: effectiveOffset.height)
             }
-            .frame(width: viewport.width, height: viewport.height)
+            .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
             .clipped()
             .contentShape(Rectangle())
-            .gesture(dragGesture)
+            .simultaneousGesture(dragGesture)
             .simultaneousGesture(magnifyGesture)
             .onAppear {
                 lastViewportSize = viewport
@@ -2491,9 +2931,16 @@ private struct TypeclassGraphStageView: View {
                         fitToViewport(newSize, animated: false)
                     }
                 } else if !userHasManuallyTransformed && sizeDelta > 20 {
-                    fitToViewport(newSize, animated: true)
-                } else {
-                    offset = clampedOffset(offset, scale: scale, viewport: newSize)
+                    fitToViewport(newSize, animated: isStageActive)
+                } else if oldSize.width > 40 && oldSize.height > 40 {
+                    // Keep the world point at viewport center anchored across sidebar/split resizes
+                    let oldCenterWorldX = (oldSize.width * 0.5 - offset.width) / max(scale, 0.001)
+                    let oldCenterWorldY = (oldSize.height * 0.5 - offset.height) / max(scale, 0.001)
+                    let preserved = CGSize(
+                        width: newSize.width * 0.5 - oldCenterWorldX * scale,
+                        height: newSize.height * 0.5 - oldCenterWorldY * scale
+                    )
+                    offset = clampedOffset(preserved, scale: scale, viewport: newSize)
                 }
             }
             .onChange(of: cameraRequest) { _, request in
@@ -2502,14 +2949,45 @@ private struct TypeclassGraphStageView: View {
                 cameraRequest = nil
             }
             .onChange(of: selectedNodeId) { _, _ in
-                guard !reduceMotion else { return }
-                // Gently ripple the interference rings & sweep the selected node's metallic sheen once per selection
+                guard isStageActive, !reduceMotion else { return }
                 withAnimation(EditorialMotion.smooth) {
-                    shaderPhase += 0.9
                     selectionSheenAngle = selectionSheenAngle > 0 ? -0.45 : 0.45
                 }
             }
         }
+    }
+
+    private func applyPinchTransform(
+        magnification: CGFloat,
+        startAnchor: UnitPoint,
+        viewport: CGSize,
+        minZ: CGFloat
+    ) {
+        let baseScale = pinchStartScale
+        let baseOffset = pinchStartOffset
+        let clampedScale = min(max(baseScale * magnification, minZ), maxZoomLimit)
+        let scaleRatio = clampedScale / max(baseScale, 0.001)
+        let anchor = CGPoint(
+            x: startAnchor.x * viewport.width,
+            y: startAnchor.y * viewport.height
+        )
+        let activePanDx = isDragging ? (currentDragTranslation.width - pinchStartDragTranslation.width) : 0
+        let activePanDy = isDragging ? (currentDragTranslation.height - pinchStartDragTranslation.height) : 0
+        let adjustedOffset = CGSize(
+            width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + accumulatedPinchPan.width + activePanDx,
+            height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + accumulatedPinchPan.height + activePanDy
+        )
+        scale = clampedScale
+        offset = adjustedOffset
+        updateZoomHUD(for: clampedScale)
+    }
+
+    private func handleNodeCardTap(_ nodeId: String) {
+        guard !isDragging, !isPinching,
+              (CACurrentMediaTime() - lastGestureEndTimestamp) > 0.14 else {
+            return
+        }
+        onTapNode(nodeId)
     }
 
     private func nodeRole(for nodeId: String) -> GraphNodeRole {
@@ -2535,21 +3013,23 @@ private struct TypeclassGraphStageView: View {
 
     private func fitToViewport(_ viewport: CGSize, animated: Bool) {
         let targetScale = computeFitScale(for: viewport)
-        let targetOffset = defaultCenterOffset(for: viewport)
+        let targetOffset = fitOffset(for: viewport, scale: targetScale)
         let apply = {
             scale = targetScale
             offset = targetOffset
-            reportedZoomPercent = Int((targetScale * 100).rounded())
         }
         if animated && !reduceMotion {
-            withAnimation(EditorialMotion.smooth) { apply() }
+            withAnimation(EditorialMotion.smooth, apply)
         } else {
-            apply()
+            setImmediate(apply)
         }
+        updateZoomHUD(for: targetScale)
     }
 
     private func handleCameraRequest(_ request: GraphCameraRequest, viewport: CGSize) {
+        ensureInitialized(for: viewport)
         let minZ = minZoom(for: viewport)
+
         switch request {
         case .fitToScreen:
             userHasManuallyTransformed = false
@@ -2557,57 +3037,113 @@ private struct TypeclassGraphStageView: View {
 
         case .zoomBy(let delta):
             userHasManuallyTransformed = true
-            let next = min(max(scale + delta, minZ), maxZoom)
-            let clamped = clampedOffset(offset, scale: next, viewport: viewport)
+            let nextScale = min(max(scale + delta, minZ), maxZoomLimit)
+            let scaleRatio = nextScale / max(scale, 0.001)
+            let anchor = usableCenter(for: viewport)
+            let anchoredOffset = CGSize(
+                width: anchor.x - (anchor.x - offset.width) * scaleRatio,
+                height: anchor.y - (anchor.y - offset.height) * scaleRatio
+            )
+            let clamped = clampedOffset(anchoredOffset, scale: nextScale, viewport: viewport)
             let apply = {
-                scale = next
+                scale = nextScale
                 offset = clamped
-                reportedZoomPercent = Int((next * 100).rounded())
             }
             if reduceMotion {
-                apply()
+                setImmediate(apply)
             } else {
-                withAnimation(EditorialMotion.snappy) { apply() }
+                withAnimation(EditorialMotion.snappy, apply)
             }
+            updateZoomHUD(for: nextScale)
 
         case .focusNode(let nodeId):
             guard let target = layout.nodesById[nodeId] else { return }
             userHasManuallyTransformed = true
             let fitScale = computeFitScale(for: viewport)
             let focusScale = min(max(max(scale, fitScale * 1.22), 0.94), 1.32)
-            let dx = (layout.canvasSize.width * 0.5 - target.center.x) * focusScale
-            // When the 0.64 spatial sheet is open, bias the focused node cleanly into the visible upper 36% sky
-            let verticalBias: CGFloat = isDetailSheetOpen
-                ? -viewport.height * 0.28
-                : defaultCenterOffset(for: viewport).height * 0.85
-            let dy = (layout.canvasSize.height * 0.5 - target.center.y) * focusScale + verticalBias
-            let targetOffset = clampedOffset(CGSize(width: dx, height: dy), scale: focusScale, viewport: viewport)
+            let destX = viewport.width * 0.5
+            // When the 0.64 spatial sheet is open, frame the focused node in the open upper 36% sky
+            let destY: CGFloat = isDetailSheetOpen
+                ? viewport.height * 0.22
+                : usableCenter(for: viewport).y
+            let rawTarget = CGSize(
+                width: destX - target.center.x * focusScale,
+                height: destY - target.center.y * focusScale
+            )
+            let targetOffset = clampedOffset(rawTarget, scale: focusScale, viewport: viewport)
             let apply = {
                 scale = focusScale
                 offset = targetOffset
-                reportedZoomPercent = Int((focusScale * 100).rounded())
             }
             if reduceMotion {
-                apply()
+                setImmediate(apply)
             } else {
-                withAnimation(EditorialMotion.smooth) { apply() }
+                withAnimation(EditorialMotion.smooth, apply)
             }
+            updateZoomHUD(for: focusScale)
         }
     }
 
-    private func clampedOffset(_ proposed: CGSize, scale: CGFloat, viewport: CGSize) -> CGSize {
-        let scaledW = layout.canvasSize.width * scale
-        let scaledH = layout.canvasSize.height * scale
-        let limitX = max(140, scaledW * 0.52 + viewport.width * 0.18)
-        let limitY = max(140, scaledH * 0.52 + viewport.height * 0.24)
+    private func offsetBounds(scale targetScale: CGFloat, viewport: CGSize) -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
+        let scaledW = layout.canvasSize.width * targetScale
+        let scaledH = layout.canvasSize.height * targetScale
+        let m = dockMetrics(for: viewport)
+
+        // Keep at least a generous portion of the graph reachable while allowing any edge node to center cleanly
+        let minVisibleX = min(max(140, viewport.width * 0.28), 240)
+        let minVisibleTop = max(110, m.topInset + 84)
+        let minVisibleBottom = max(140, m.bottomInset + 64)
+
+        var minTx = minVisibleX - scaledW
+        var maxTx = viewport.width - minVisibleX
+        if minTx > maxTx {
+            let centerTx = (viewport.width - scaledW) * 0.5
+            minTx = centerTx
+            maxTx = centerTx
+        }
+
+        var minTy = minVisibleTop - scaledH
+        var maxTy = viewport.height - minVisibleBottom
+        if minTy > maxTy {
+            let centerTy = usableCenter(for: viewport).y - scaledH * 0.5
+            minTy = centerTy
+            maxTy = centerTy
+        }
+
+        return (minTx, maxTx, minTy, maxTy)
+    }
+
+    private func clampedOffset(_ proposed: CGSize, scale targetScale: CGFloat, viewport: CGSize) -> CGSize {
+        guard viewport.width > 40, viewport.height > 40 else { return proposed }
+        let b = offsetBounds(scale: targetScale, viewport: viewport)
         return CGSize(
-            width: min(max(proposed.width, -limitX), limitX),
-            height: min(max(proposed.height, -limitY), limitY)
+            width: min(max(proposed.width, b.minX), b.maxX),
+            height: min(max(proposed.height, b.minY), b.maxY)
         )
+    }
+
+    /// Strict 1:1 tracking inside bounds; gentle Apple-native 0.30× rubber-band resistance only past world bounds.
+    private func rubberBandedOffset(_ proposed: CGSize, scale targetScale: CGFloat, viewport: CGSize) -> CGSize {
+        guard viewport.width > 40, viewport.height > 40 else { return proposed }
+        let b = offsetBounds(scale: targetScale, viewport: viewport)
+        return CGSize(
+            width: rubberBand(proposed.width, min: b.minX, max: b.maxX),
+            height: rubberBand(proposed.height, min: b.minY, max: b.maxY)
+        )
+    }
+
+    private func rubberBand(_ value: CGFloat, min minVal: CGFloat, max maxVal: CGFloat) -> CGFloat {
+        if value < minVal {
+            return minVal - (minVal - value) * 0.30
+        }
+        if value > maxVal {
+            return maxVal + (value - maxVal) * 0.30
+        }
+        return value
     }
 }
 
-// MARK: - Single-Pass Architectural Canvas for Translucent Cluster Zones, Edges & Luminous Lineage
+// MARK: - Single-Pass Architectural Canvas for Cluster Zones, Edges & Luminous Lineage
 
 private struct TypeclassGraphEdgesCanvas: View, Equatable {
     let layout: PrecomputedTypeclassLayout
@@ -2646,13 +3182,13 @@ private struct TypeclassGraphEdgesCanvas: View, Equatable {
             let accentColor = TypeclassClusterStyle.color(for: clusterItem.cluster.id, palette: palette)
             let isActiveCluster = activeClusterId == clusterItem.cluster.id
 
-            // Translucent architectural veil so the Metal ConstellationShaderSurface rings & spotlight shine through
+            // Architectural drafting zone plate letting the world-space dot grid breathe delicately underneath
             let veilOpacity: Double = palette.isDark
-                ? (isActiveCluster ? 0.40 : 0.28)
-                : (isActiveCluster ? 0.58 : 0.44)
+                ? (isActiveCluster ? 0.56 : 0.40)
+                : (isActiveCluster ? 0.72 : 0.56)
             let strokeOpacity: Double = palette.isHighContrast
-                ? 0.50
-                : (isActiveCluster ? (palette.isDark ? 0.42 : 0.30) : (palette.isDark ? 0.18 : 0.15))
+                ? 0.52
+                : (isActiveCluster ? (palette.isDark ? 0.44 : 0.32) : (palette.isDark ? 0.20 : 0.16))
 
             context.fill(rounded, with: .color(palette.folio.opacity(veilOpacity)))
             context.stroke(
@@ -2720,7 +3256,7 @@ private struct TypeclassGraphEdgesCanvas: View, Equatable {
                 }
             }()
 
-            // Soft luminous under-beam (pure Canvas stroke — zero blur cost!)
+            // Soft luminous under-beam (pure Canvas stroke — zero blur cost)
             context.stroke(
                 curve,
                 with: .color(color.opacity(palette.isDark ? 0.24 : 0.15)),
@@ -2804,7 +3340,7 @@ private struct TypeclassGraphEdgesCanvas: View, Equatable {
     }
 }
 
-// MARK: - Lightweight Sculptural Constellation Node Pill (Zero Shadows, Zero Blurs, GPU Sheen on Selected)
+// MARK: - Lightweight Sculptural Graph Node Pill (Zero Shadows, Zero Blurs, Linear GPU Sheen on Selected)
 
 private enum GraphNodeRole {
     case selected
@@ -2819,6 +3355,7 @@ private struct TypeclassGraphNodeCard: View, Equatable {
     let role: GraphNodeRole
     let hasSelection: Bool
     let sheenAngle: Double
+    let fontScale: ReaderFontScale
     let palette: EditorialPalette
     let onTap: () -> Void
 
@@ -2828,6 +3365,7 @@ private struct TypeclassGraphNodeCard: View, Equatable {
             && lhs.role == rhs.role
             && lhs.hasSelection == rhs.hasSelection
             && lhs.sheenAngle == rhs.sheenAngle
+            && lhs.fontScale == rhs.fontScale
             && lhs.palette == rhs.palette
     }
 
@@ -2850,7 +3388,7 @@ private struct TypeclassGraphNodeCard: View, Equatable {
         case .ancestor, .descendant, .companion:
             return palette.elevatedSurface
         case .neutral:
-            return palette.elevatedSurface.opacity(isRecessed ? (palette.isDark ? 0.76 : 0.96) : 1.0)
+            return palette.elevatedSurface.opacity(isRecessed ? (palette.isDark ? 0.78 : 0.96) : 1.0)
         }
     }
 
@@ -2899,6 +3437,22 @@ private struct TypeclassGraphNodeCard: View, Equatable {
         }
     }
 
+    private var nodeTitleSize: CGFloat {
+        switch fontScale {
+        case .compact: return 13.0
+        case .standard: return 14.0
+        case .large: return 15.0
+        }
+    }
+
+    private var nodeKindSize: CGFloat {
+        switch fontScale {
+        case .compact: return 9.5
+        case .standard: return 10.0
+        case .large: return 11.0
+        }
+    }
+
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 8) {
@@ -2915,10 +3469,10 @@ private struct TypeclassGraphNodeCard: View, Equatable {
                 VStack(alignment: .leading, spacing: 2.5) {
                     HStack(alignment: .center, spacing: 4) {
                         Text(item.node.id)
-                            .font(.system(size: 14, weight: role == .selected ? .bold : .semibold, design: .monospaced))
+                            .font(.system(size: nodeTitleSize, weight: role == .selected ? .bold : .semibold, design: .monospaced))
                             .foregroundStyle(titleColor)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.78)
+                            .minimumScaleFactor(0.72)
 
                         Spacer(minLength: 2)
 
@@ -2933,10 +3487,10 @@ private struct TypeclassGraphNodeCard: View, Equatable {
                     }
 
                     Text(item.node.kindShort)
-                        .font(.system(size: 10, weight: .regular, design: .monospaced))
+                        .font(.system(size: nodeKindSize, weight: .regular, design: .monospaced))
                         .foregroundStyle(subtitleColor)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.78)
+                        .minimumScaleFactor(0.72)
                 }
             }
             .padding(.horizontal, 10)
@@ -2953,7 +3507,7 @@ private struct TypeclassGraphNodeCard: View, Equatable {
                 }
             )
             .overlay {
-                // Subtle pure-GPU Metal refractive sheen ONLY on the active selected node
+                // Subtle pure-GPU linear sheen ONLY on the active selected node
                 if role == .selected {
                     SpectralSheenOverlay(angle: sheenAngle, intensity: 0.58)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

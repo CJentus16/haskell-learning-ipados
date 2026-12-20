@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import SwiftUI
 import UIKit
 
@@ -272,9 +274,11 @@ public enum EditorialInlineMarkdown {
     }
 }
 
-/// Drop-in SwiftUI text component that renders `` `inline code` `` and `**bold**` cleanly with O(n) caching.
+/// Drop-in SwiftUI text component that renders `` `inline code` `` and `**bold**` cleanly with O(n) caching
+/// and automatic `@Environment(\.studioFontScale)` typography scaling.
 public struct EditorialInlineText: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
 
     public let text: String
     public var font: Font
@@ -284,6 +288,7 @@ public struct EditorialInlineText: View {
     public var lineLimit: Int?
     public var alignment: TextAlignment
     public var showCodeBackground: Bool
+    public var scalesWithEnvironment: Bool
 
     public init(
         _ text: String,
@@ -293,7 +298,8 @@ public struct EditorialInlineText: View {
         lineSpacing: CGFloat = 4,
         lineLimit: Int? = nil,
         alignment: TextAlignment = .leading,
-        showCodeBackground: Bool = true
+        showCodeBackground: Bool = true,
+        scalesWithEnvironment: Bool = true
     ) {
         self.text = text
         self.font = font
@@ -303,20 +309,31 @@ public struct EditorialInlineText: View {
         self.lineLimit = lineLimit
         self.alignment = alignment
         self.showCodeBackground = showCodeBackground
+        self.scalesWithEnvironment = scalesWithEnvironment
     }
 
     public var body: some View {
+        let resolvedFont = scalesWithEnvironment
+            ? EditorialFonts.resolveScaled(font, scale: fontScale)
+            : font
+        let resolvedCodeSize = scalesWithEnvironment
+            ? fontScale.scaledCodePoints(codePointSize)
+            : codePointSize
+        let resolvedLineSpacing = scalesWithEnvironment
+            ? (lineSpacing * fontScale.scaleMultiplier)
+            : lineSpacing
+
         Text(
             EditorialInlineMarkdown.render(
                 text,
                 palette: palette,
-                codePointSize: codePointSize,
+                codePointSize: resolvedCodeSize,
                 showCodeBackground: showCodeBackground
             )
         )
-        .font(font)
+        .font(resolvedFont)
         .foregroundStyle(color ?? palette.ink)
-        .lineSpacing(lineSpacing)
+        .lineSpacing(resolvedLineSpacing)
         .lineLimit(lineLimit)
         .multilineTextAlignment(alignment)
     }
@@ -366,35 +383,22 @@ public struct StudioCanvasBackdrop: View {
     }
 }
 
-/// Animatable modifier driving `constellationField` in `StudioShaders.metal` at 120fps on the GPU.
-private struct ConstellationFieldModifier: ViewModifier, Animatable {
-    var focusX: Double
-    var focusY: Double
-    var phase: Double
+/// Clean flat directional architectural wash modifier backed by `architecturalField` in `StudioShaders.metal`.
+/// Strictly ring-free: zero concentric circles, zero radial spotlights, zero idle timers.
+private struct ArchitecturalFieldModifier: ViewModifier {
     let accent: StudioRGBA
     let secondary: StudioRGBA
     let isDark: Bool
-
-    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, Double> {
-        get { AnimatablePair(AnimatablePair(focusX, focusY), phase) }
-        set {
-            focusX = newValue.first.first
-            focusY = newValue.first.second
-            phase = newValue.second
-        }
-    }
 
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
             content.visualEffect { effectContent, proxy in
                 effectContent.colorEffect(
-                    ShaderLibrary.default.constellationField(
+                    ShaderLibrary.default.architecturalField(
                         .float2(Float(max(proxy.size.width, 1)), Float(max(proxy.size.height, 1))),
-                        .float2(Float(focusX), Float(focusY)),
                         .float4(accent.r, accent.g, accent.b, accent.a),
                         .float4(secondary.r, secondary.g, secondary.b, secondary.a),
-                        .float(isDark ? 1.0 : 0.0),
-                        .float(Float(phase))
+                        .float(isDark ? 1.0 : 0.0)
                     )
                 )
             }
@@ -404,12 +408,44 @@ private struct ConstellationFieldModifier: ViewModifier, Animatable {
     }
 }
 
-/// Interactive architectural lighting field backed by `constellationField` in `StudioShaders.metal`.
-/// Smoothly tracks normalized `focus` (0...1) via SwiftUI spring animation with zero idle timers.
-public struct ConstellationShaderSurface: View {
+/// Ultra-subtle architectural studio backdrop backed by `architecturalField` in `StudioShaders.metal`.
+/// Zero concentric circles, zero target bullseyes, zero idle timers.
+public struct ArchitecturalShaderSurface: View {
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    public let accentColor: Color?
+    public let secondaryColor: Color?
+    public let baseColor: Color?
+
+    public init(
+        accentColor: Color? = nil,
+        secondaryColor: Color? = nil,
+        baseColor: Color? = nil
+    ) {
+        self.accentColor = accentColor
+        self.secondaryColor = secondaryColor
+        self.baseColor = baseColor
+    }
+
+    public var body: some View {
+        let accent = accentColor?.studioRGBA ?? palette.accentRGBA
+        let secondary = secondaryColor?.studioRGBA ?? palette.jadeRGBA
+
+        (baseColor ?? palette.canvas)
+            .modifier(
+                ArchitecturalFieldModifier(
+                    accent: accent,
+                    secondary: secondary,
+                    isDark: palette.isDark
+                )
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Backwards-compatible studio surface delegating strictly to the clean, ring-free `ArchitecturalShaderSurface`.
+public struct ConstellationShaderSurface: View {
     public let focus: CGPoint
     public let accentColor: Color?
     public let secondaryColor: Color?
@@ -431,23 +467,11 @@ public struct ConstellationShaderSurface: View {
     }
 
     public var body: some View {
-        let accent = accentColor?.studioRGBA ?? palette.accentRGBA
-        let secondary = secondaryColor?.studioRGBA ?? palette.vermilionRGBA
-        let effectivePhase = reduceMotion ? 0.0 : phase
-
-        (baseColor ?? palette.canvas)
-            .modifier(
-                ConstellationFieldModifier(
-                    focusX: Double(focus.x),
-                    focusY: Double(focus.y),
-                    phase: effectivePhase,
-                    accent: accent,
-                    secondary: secondary,
-                    isDark: palette.isDark
-                )
-            )
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        ArchitecturalShaderSurface(
+            accentColor: accentColor,
+            secondaryColor: secondaryColor,
+            baseColor: baseColor
+        )
     }
 }
 
@@ -602,6 +626,7 @@ public struct StudioAppearanceButton: View {
             StudioAppearancePopover()
                 .environment(store)
                 .environment(\.editorialPalette, palette)
+                .environment(\.studioFontScale, store.readerFontScale)
                 .preferredColorScheme(store.readerAppearance.preferredColorScheme)
                 .presentationCompactAdaptation(.popover)
         }
@@ -866,6 +891,7 @@ public extension View {
 /// Compact summary/controls header block placed in the first ungrouped section of a unified native sidebar.
 public struct StudioSidebarHeader<Accessory: View, Controls: View>: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let subtitle: String?
@@ -891,7 +917,7 @@ public struct StudioSidebarHeader<Accessory: View, Controls: View>: View {
                 HStack(alignment: .center, spacing: 8) {
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(EditorialFonts.footnote)
+                            .font(EditorialFonts.scaledFootnote(fontScale))
                             .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold))
                             .foregroundStyle(palette.mutedInk)
                             .lineLimit(1)
@@ -1076,6 +1102,7 @@ public struct StudioSidebarFilterStrip: View {
 /// Unified native section header inside every sidebar `List`.
 public struct StudioSidebarSectionHeader: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
 
     public let title: String
     public let countText: String?
@@ -1088,7 +1115,7 @@ public struct StudioSidebarSectionHeader: View {
     public var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
                 .foregroundStyle(palette.mutedInk)
                 .lineLimit(1)
 
@@ -1096,7 +1123,7 @@ public struct StudioSidebarSectionHeader: View {
 
             if let countText, !countText.isEmpty {
                 Text(countText)
-                    .font(EditorialFonts.monoNumeral)
+                    .font(EditorialFonts.scaledCode(11.5, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.mutedInk)
             }
         }
@@ -1106,9 +1133,10 @@ public struct StudioSidebarSectionHeader: View {
 
 /// Unified native iPadOS sidebar row shared identically across all 6 workspace sidebars.
 /// Soft tonal selection highlight, inline-markdown title (zero raw backticks), concise 1-line subtitle,
-/// zero CSS borders, zero shadows, zero blur layers.
+/// automatic `@Environment(\.studioFontScale)` typography scaling, zero CSS borders, zero shadows, zero blur layers.
 public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
@@ -1154,22 +1182,29 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
                 VStack(alignment: .leading, spacing: 2.5) {
                     if isMonospacedTitle {
                         Text(title)
-                            .font(EditorialFonts.codeInline)
-                            .fontWeight(EditorialFonts.weight(
-                                for: legibilityWeight,
-                                regular: isSelected ? .semibold : .medium,
-                                bold: .bold
+                            .font(EditorialFonts.scaledCode(
+                                14,
+                                weight: EditorialFonts.weight(
+                                    for: legibilityWeight,
+                                    regular: isSelected ? .semibold : .medium,
+                                    bold: .bold
+                                ),
+                                scale: fontScale
                             ))
                             .foregroundStyle(isSelected ? palette.accent : palette.ink)
                             .lineLimit(1)
                     } else {
                         EditorialInlineText(
                             title,
-                            font: EditorialFonts.captionProse.weight(EditorialFonts.weight(
-                                for: legibilityWeight,
-                                regular: isSelected ? .semibold : .medium,
-                                bold: .bold
-                            )),
+                            font: EditorialFonts.scaled(
+                                14.5,
+                                weight: EditorialFonts.weight(
+                                    for: legibilityWeight,
+                                    regular: isSelected ? .semibold : .medium,
+                                    bold: .bold
+                                ),
+                                scale: fontScale
+                            ),
                             color: isSelected ? palette.accent : palette.ink,
                             codePointSize: 13.0,
                             lineSpacing: 1.5,
@@ -1181,7 +1216,7 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
                     if let subtitle, !subtitle.isEmpty {
                         EditorialInlineText(
                             subtitle,
-                            font: .caption,
+                            font: EditorialFonts.scaled(12, scale: fontScale),
                             color: isSelected ? palette.secondaryInk : palette.mutedInk,
                             codePointSize: 11.5,
                             lineSpacing: 1,
@@ -1605,6 +1640,7 @@ public struct HairlineDivider: View {
 
 public struct EditorialSectionHeader<Accessory: View>: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let eyebrow: String?
@@ -1630,15 +1666,18 @@ public struct EditorialSectionHeader<Accessory: View>: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if let eyebrow, !eyebrow.isEmpty {
                         Text(eyebrow)
-                            .font(EditorialFonts.monoBadge)
-                            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+                            .font(EditorialFonts.scaledCode(
+                                11,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            ))
                             .foregroundStyle(palette.accent)
                             .textCase(.uppercase)
                     }
 
                     EditorialInlineText(
                         title,
-                        font: EditorialFonts.sectionHeading,
+                        font: EditorialFonts.scaledHeading(fontScale),
                         color: palette.ink,
                         codePointSize: 18,
                         lineSpacing: 2,
@@ -1654,7 +1693,7 @@ public struct EditorialSectionHeader<Accessory: View>: View {
             if let subtitle, !subtitle.isEmpty {
                 EditorialInlineText(
                     subtitle,
-                    font: EditorialFonts.captionProse,
+                    font: EditorialFonts.scaledCaption(fontScale),
                     color: palette.secondaryInk,
                     codePointSize: 13.5,
                     lineSpacing: 3
@@ -1679,6 +1718,7 @@ public extension EditorialSectionHeader where Accessory == EmptyView {
 
 public struct CodePlateView: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let title: String?
@@ -1756,7 +1796,8 @@ public struct CodePlateView: View {
     }
 
     public var body: some View {
-        let resolvedFont = codeFont ?? EditorialFonts.codeBody
+        let resolvedFont = codeFont ?? EditorialFonts.scaledCodeBody(fontScale)
+        let resolvedLineSpacing = 4.5 * fontScale.codeScaleMultiplier
         let resolvedRail = railColor ?? palette.accent.opacity(palette.isDark ? 0.68 : 0.56)
         let shouldShowGutter = showLineNumbers && lineCount >= 2
         let highlighted = languageLabel.lowercased().contains("haskell")
@@ -1777,7 +1818,11 @@ public struct CodePlateView: View {
                         if let title, !title.isEmpty {
                             EditorialInlineText(
                                 title,
-                                font: EditorialFonts.footnote.weight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold)),
+                                font: EditorialFonts.scaled(
+                                    13,
+                                    weight: EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold),
+                                    scale: fontScale
+                                ),
                                 color: palette.secondaryInk,
                                 codePointSize: 12,
                                 lineSpacing: 1,
@@ -1786,7 +1831,7 @@ public struct CodePlateView: View {
                             )
                         } else {
                             Text(languageLabel)
-                                .font(EditorialFonts.monoBadge)
+                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.codeMuted)
                         }
 
@@ -1794,7 +1839,7 @@ public struct CodePlateView: View {
 
                         if !languageLabel.isEmpty, title != nil && !(title?.isEmpty ?? true) {
                             Text(languageLabel)
-                                .font(EditorialFonts.monoBadge)
+                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.codeMuted)
                                 .lineLimit(1)
                         }
@@ -1812,7 +1857,7 @@ public struct CodePlateView: View {
                         Text(lineNumberText)
                             .font(resolvedFont.monospacedDigit())
                             .foregroundStyle(palette.codeMuted.opacity(palette.isHighContrast ? 1.0 : 0.82))
-                            .lineSpacing(4.5)
+                            .lineSpacing(resolvedLineSpacing)
                             .multilineTextAlignment(.trailing)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.leading, 14)
@@ -1832,7 +1877,7 @@ public struct CodePlateView: View {
                         Text(highlighted)
                             .font(resolvedFont)
                             .foregroundStyle(palette.codeInk)
-                            .lineSpacing(4.5)
+                            .lineSpacing(resolvedLineSpacing)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.leading, shouldShowGutter ? 14 : 18)
@@ -1851,12 +1896,12 @@ public struct CodePlateView: View {
                         if let expectedOutput, !expectedOutput.isEmpty {
                             HStack(alignment: .top, spacing: 8) {
                                 Text("输出")
-                                    .font(EditorialFonts.monoBadge)
+                                    .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
                                     .foregroundStyle(palette.jade)
                                     .padding(.top, 2)
                                 ScrollView(.horizontal, showsIndicators: false) {
                                     Text(expectedOutput)
-                                        .font(EditorialFonts.codeCaption)
+                                        .font(EditorialFonts.scaledCodeCaption(fontScale))
                                         .foregroundStyle(palette.codeInk.opacity(0.92))
                                         .textSelection(.enabled)
                                 }
@@ -1866,7 +1911,7 @@ public struct CodePlateView: View {
                         if let description, !description.isEmpty {
                             EditorialInlineText(
                                 description,
-                                font: EditorialFonts.footnote,
+                                font: EditorialFonts.scaledFootnote(fontScale),
                                 color: palette.codeMuted,
                                 codePointSize: 12.5,
                                 lineSpacing: 3
@@ -1896,6 +1941,7 @@ public struct CodePlateView: View {
 
 public struct PitfallCalloutView: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.legibilityWeight) private var legibilityWeight
 
@@ -1940,7 +1986,11 @@ public struct PitfallCalloutView: View {
 
                     EditorialInlineText(
                         "易错点 · \(title)",
-                        font: EditorialFonts.cardTitle.weight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold)),
+                        font: EditorialFonts.scaled(
+                            16.5,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        ),
                         color: palette.ink,
                         codePointSize: 14,
                         lineSpacing: 2,
@@ -1950,7 +2000,7 @@ public struct PitfallCalloutView: View {
 
                 EditorialInlineText(
                     bodyText,
-                    font: EditorialFonts.bodyProse,
+                    font: EditorialFonts.scaledBody(fontScale),
                     color: palette.secondaryInk,
                     codePointSize: 14.5,
                     lineSpacing: 5
@@ -2001,13 +2051,12 @@ public struct PitfallCalloutView: View {
 
         return VStack(alignment: .leading, spacing: 8) {
             Label(label, systemImage: isWrong ? "xmark.circle.fill" : "checkmark.circle.fill")
-                .font(EditorialFonts.codeCaption)
-                .fontWeight(.semibold)
+                .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale))
                 .foregroundStyle(accent)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark))
-                    .font(EditorialFonts.codeInline)
+                    .font(EditorialFonts.scaledCodeInline(fontScale))
                     .foregroundStyle(palette.ink)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
@@ -2024,6 +2073,883 @@ public struct PitfallCalloutView: View {
                 .strokeBorder(accent.opacity(palette.isHighContrast ? 0.58 : 0.28), lineWidth: palette.isHighContrast ? 1.25 : 0.75)
         )
         .draggable(code)
+    }
+}
+
+// MARK: - Silky Fluid Disclosure Choreography (Reduce-Motion Safe)
+
+/// Smoothly rotating disclosure chevron calibrated to `EditorialMotion.disclosure`.
+public struct EditorialDisclosureChevron: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public let isExpanded: Bool
+    public var tint: Color?
+
+    public init(isExpanded: Bool, tint: Color? = nil) {
+        self.isExpanded = isExpanded
+        self.tint = tint
+    }
+
+    public var body: some View {
+        Image(systemName: "chevron.down")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tint ?? palette.mutedInk)
+            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+                value: isExpanded
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+/// Standalone masked fluid reveal container for custom headers, sidebar outlines, and quiz explanations.
+/// Uses `.clipped()` + weighted `EditorialMotion.disclosure` spring for silky height/opacity/offset reveals.
+public struct EditorialFluidReveal<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public let isExpanded: Bool
+    private let content: () -> Content
+
+    public init(
+        isExpanded: Bool,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.isExpanded = isExpanded
+        self.content = content
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if isExpanded {
+                content()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .opacity
+                                    .combined(with: .offset(y: -8))
+                                    .combined(with: .scale(scale: 0.985, anchor: .top)),
+                                removal: .opacity
+                                    .combined(with: .offset(y: -6))
+                            )
+                    )
+            }
+        }
+        .clipped()
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+            value: isExpanded
+        )
+    }
+}
+
+/// Reusable Apple-grade fluid disclosure combining a tactile >=44pt header button, smoothly rotating chevron,
+/// and masked `.clipped()` spring height/opacity/offset reveal (zero jarring pop inside scrolling containers).
+public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Binding public var isExpanded: Bool
+    public var showChevron: Bool
+    public var chevronTint: Color?
+    public var headerPadding: EdgeInsets
+    public var contentSpacing: CGFloat
+    public var showDividerWhenExpanded: Bool
+    public var accessibilityExpandLabel: String?
+    public var accessibilityCollapseLabel: String?
+
+    private let header: (Bool) -> Header
+    private let content: () -> Content
+
+    public init(
+        isExpanded: Binding<Bool>,
+        showChevron: Bool = true,
+        chevronTint: Color? = nil,
+        headerPadding: EdgeInsets = EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
+        contentSpacing: CGFloat = 0,
+        showDividerWhenExpanded: Bool = false,
+        accessibilityExpandLabel: String? = nil,
+        accessibilityCollapseLabel: String? = nil,
+        @ViewBuilder header: @escaping (Bool) -> Header,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self._isExpanded = isExpanded
+        self.showChevron = showChevron
+        self.chevronTint = chevronTint
+        self.headerPadding = headerPadding
+        self.contentSpacing = contentSpacing
+        self.showDividerWhenExpanded = showDividerWhenExpanded
+        self.accessibilityExpandLabel = accessibilityExpandLabel
+        self.accessibilityCollapseLabel = accessibilityCollapseLabel
+        self.header = header
+        self.content = content
+    }
+
+    public init(
+        isExpanded: Binding<Bool>,
+        showChevron: Bool = true,
+        chevronTint: Color? = nil,
+        headerPadding: EdgeInsets = EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
+        contentSpacing: CGFloat = 0,
+        showDividerWhenExpanded: Bool = false,
+        accessibilityExpandLabel: String? = nil,
+        accessibilityCollapseLabel: String? = nil,
+        @ViewBuilder header: @escaping () -> Header,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.init(
+            isExpanded: isExpanded,
+            showChevron: showChevron,
+            chevronTint: chevronTint,
+            headerPadding: headerPadding,
+            contentSpacing: contentSpacing,
+            showDividerWhenExpanded: showDividerWhenExpanded,
+            accessibilityExpandLabel: accessibilityExpandLabel,
+            accessibilityCollapseLabel: accessibilityCollapseLabel,
+            header: { _ in header() },
+            content: content
+        )
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: contentSpacing) {
+            Button {
+                if reduceMotion {
+                    isExpanded.toggle()
+                } else {
+                    withAnimation(EditorialMotion.disclosure) {
+                        isExpanded.toggle()
+                    }
+                }
+            } label: {
+                HStack(alignment: .center, spacing: 10) {
+                    header(isExpanded)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if showChevron {
+                        EditorialDisclosureChevron(
+                            isExpanded: isExpanded,
+                            tint: chevronTint ?? palette.mutedInk
+                        )
+                    }
+                }
+                .padding(headerPadding)
+                .frame(minHeight: EditorialMetrics.minTapTarget)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StudioTactilePressButtonStyle())
+            .hoverEffect(.highlight)
+            .modifier(DisclosureAccessibilityLabelModifier(
+                isExpanded: isExpanded,
+                expandLabel: accessibilityExpandLabel,
+                collapseLabel: accessibilityCollapseLabel
+            ))
+
+            EditorialFluidReveal(isExpanded: isExpanded) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if showDividerWhenExpanded {
+                        HairlineDivider()
+                    }
+                    content()
+                }
+            }
+        }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+            value: isExpanded
+        )
+    }
+}
+
+private struct DisclosureAccessibilityLabelModifier: ViewModifier {
+    let isExpanded: Bool
+    let expandLabel: String?
+    let collapseLabel: String?
+
+    func body(content: Content) -> some View {
+        if let label = isExpanded ? collapseLabel : expandLabel {
+            content.accessibilityLabel(label)
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - Paused-By-Default Museum-Grade Concept Media Card (Lottie + Manim HD Video)
+
+/// Thread-safe async thumbnail cache for Manim HD videos.
+/// Generates crisp static preview frames off-main-thread so `AVPlayer` is NEVER mounted during scrolling.
+private enum ManimVideoPosterCache {
+    private final class CacheBox: @unchecked Sendable {
+        let cache: NSCache<NSString, UIImage> = {
+            let c = NSCache<NSString, UIImage>()
+            c.countLimit = 16
+            return c
+        }()
+    }
+
+    private static let box = CacheBox()
+
+    static func cachedPoster(for url: URL) -> UIImage? {
+        box.cache.object(forKey: url.path as NSString)
+    }
+
+    static func generatePoster(for url: URL) async -> UIImage? {
+        let key = url.path as NSString
+        if let existing = box.cache.object(forKey: key) {
+            return existing
+        }
+
+        let generated: UIImage? = await Task.detached(priority: .utility) {
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 1280, height: 720)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.35, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.35, preferredTimescale: 600)
+
+            let durationSeconds: Double
+            if let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds.isFinite {
+                durationSeconds = max(duration.seconds, 1.0)
+            } else {
+                durationSeconds = 12.0
+            }
+
+            // Sample ~42% into the Manim animation to capture a rich mathematical diagram (never a black intro).
+            let sampleSeconds = min(max(durationSeconds * 0.42, 2.5), max(durationSeconds - 1.0, 0.5))
+            let targetTime = CMTime(seconds: sampleSeconds, preferredTimescale: 600)
+
+            if let cg = try? await generator.image(at: targetTime).image {
+                return UIImage(cgImage: cg)
+            }
+            if let fallback = try? await generator.image(at: .zero).image {
+                return UIImage(cgImage: fallback)
+            }
+            return nil
+        }.value
+
+        if let generated {
+            box.cache.setObject(generated, forKey: key)
+        }
+        return generated
+    }
+}
+
+/// Calm, paused-by-default Swiss-Japanese monograph figure card rendering BOTH:
+/// - Interactive Lottie concept diagrams (zero `TimelineView` when paused, play/pause + scrubber on demand)
+/// - Manim HD concept videos (off-main-thread static poster thumbnail when idle; mounts `AVPlayer`/`VideoPlayer`
+///   ONLY when tapped and releases it immediately on pause, `.onDisappear`, `!isWorkspaceActive`, or backgrounding).
+public struct EditorialConceptMediaCard: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    public let item: AnimationManifestItem
+    public var mediaURL: URL?
+    public var showDescription: Bool
+    public var compact: Bool
+
+    // Lottie interactive playback state (paused by default -> 0 idle CPU/GPU)
+    @State private var isLottiePlaying: Bool = false
+    @State private var lottieProgress: Double = 0.56
+    @State private var lottieSpeedIndex: Int = 1
+    @State private var wasLottiePlayingBeforeScrub: Bool = false
+    @State private var lottieMeta: LottieAnimationData?
+
+    // Manim video lazy-mount state (AVPlayer is nil unless actively playing!)
+    @State private var videoPoster: UIImage?
+    @State private var activePlayer: AVPlayer?
+    @State private var videoEndTask: Task<Void, Never>?
+
+    private static let speedOptions: [Double] = [0.5, 1.0, 1.5]
+
+    public init(
+        item: AnimationManifestItem,
+        mediaURL: URL? = nil,
+        showDescription: Bool = true,
+        compact: Bool = false
+    ) {
+        self.item = item
+        self.mediaURL = mediaURL
+        self.showDescription = showDescription
+        self.compact = compact
+        if item.isLottie {
+            let loop: LottieLoopMode = item.resourceName.contains("seal") ? .playOnce : .loop
+            _lottieProgress = State(initialValue: LottieAnimationView.representativeStaticProgress(
+                for: item.resourceName,
+                loopMode: loop
+            ))
+            if let cached = LottieCache.shared.cachedAnimation(named: item.resourceName) {
+                _lottieMeta = State(initialValue: cached)
+            }
+        }
+    }
+
+    private var resolvedVideoURL: URL? {
+        if let mediaURL { return mediaURL }
+        guard item.isVideo else { return nil }
+        return CurriculumRepository.resolveMediaURL(forResource: item.resourceName)
+    }
+
+    private var lottieLoopMode: LottieLoopMode {
+        item.resourceName.contains("seal") ? .playOnce : .loop
+    }
+
+    private var lottieSpeed: Double {
+        Self.speedOptions[lottieSpeedIndex % Self.speedOptions.count]
+    }
+
+    private var lottieSpeedLabel: String {
+        switch lottieSpeed {
+        case 0.5: return "0.5×"
+        case 1.5: return "1.5×"
+        default: return "1×"
+        }
+    }
+
+    private var lottieAspectRatio: CGFloat {
+        guard let meta = lottieMeta, meta.height > 0 else { return 16.0 / 9.0 }
+        return CGFloat(meta.width / meta.height)
+    }
+
+    private var railAccent: Color {
+        item.isVideo ? palette.accent : palette.jade
+    }
+
+    public var body: some View {
+        if item.isMastheadOrChromeAsset {
+            EmptyView()
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                Rectangle()
+                    .fill(railAccent.opacity(palette.isDark ? 0.78 : 0.68))
+                    .frame(width: 2.5)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: compact ? 12 : 14) {
+                    headerSection
+
+                    if item.isVideo {
+                        manimVideoStage
+                    } else {
+                        lottieFigureStage
+                        lottieControlsBar
+                    }
+
+                    if showDescription && !item.description.isEmpty {
+                        EditorialInlineText(
+                            item.description,
+                            font: EditorialFonts.scaledFootnote(fontScale),
+                            color: palette.secondaryInk,
+                            codePointSize: 12.5,
+                            lineSpacing: 4
+                        )
+                    }
+
+                    if !item.concepts.isEmpty {
+                        conceptTagsStrip
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(compact ? 14 : 18)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .background(palette.folio)
+            .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+            )
+            .task(id: item.id) {
+                isLottiePlaying = false
+                teardownVideoPlayer()
+
+                if item.isLottie {
+                    if let cached = LottieCache.shared.cachedAnimation(named: item.resourceName) {
+                        lottieMeta = cached
+                    } else {
+                        lottieMeta = await LottieCache.shared.animationAsync(named: item.resourceName)
+                    }
+                    lottieProgress = LottieAnimationView.representativeStaticProgress(
+                        for: item.resourceName,
+                        loopMode: lottieLoopMode
+                    )
+                } else if item.isVideo, let url = resolvedVideoURL {
+                    if let cached = ManimVideoPosterCache.cachedPoster(for: url) {
+                        videoPoster = cached
+                    } else {
+                        videoPoster = await ManimVideoPosterCache.generatePoster(for: url)
+                    }
+                }
+            }
+            .onDisappear {
+                isLottiePlaying = false
+                teardownVideoPlayer()
+            }
+            .onChange(of: isWorkspaceActive) { _, active in
+                if !active {
+                    isLottiePlaying = false
+                    teardownVideoPlayer()
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active {
+                    isLottiePlaying = false
+                    teardownVideoPlayer()
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    // MARK: Header
+
+    private var headerSection: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    EditorialBadge(
+                        item.isVideo ? "Manim 概念短片" : "交互动态图解",
+                        tone: item.isVideo ? .accent : .verified,
+                        systemImage: item.isVideo ? "film" : "waveform.path.ecg"
+                    )
+
+                    if !item.durationLabel.isEmpty {
+                        Text(item.durationLabel)
+                            .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                }
+
+                EditorialInlineText(
+                    item.title,
+                    font: EditorialFonts.scaled(
+                        compact ? 15.5 : 17,
+                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                        design: .serif,
+                        scale: fontScale
+                    ),
+                    color: palette.ink,
+                    codePointSize: compact ? 14 : 15,
+                    lineSpacing: 2,
+                    showCodeBackground: false
+                )
+
+                if !item.subtitle.isEmpty {
+                    EditorialInlineText(
+                        item.subtitle,
+                        font: EditorialFonts.scaledFootnote(fontScale),
+                        color: palette.secondaryInk,
+                        codePointSize: 12,
+                        lineSpacing: 2,
+                        showCodeBackground: false
+                    )
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if item.isVideo && activePlayer != nil {
+                Button {
+                    teardownVideoPlayer()
+                } label: {
+                    Label("暂停收起", systemImage: "stop.circle")
+                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.secondaryInk)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(palette.linen, in: Capsule())
+                        .frame(minHeight: EditorialMetrics.minTapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(StudioTactilePressButtonStyle())
+                .hoverEffect(.highlight)
+                .accessibilityLabel("停止并释放视频播放器")
+            }
+        }
+    }
+
+    // MARK: Manim HD Video Stage (Zero AVPlayer Until Tapped, Strictly Locked 16:9)
+
+    private var manimVideoStage: some View {
+        Color.clear
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                if let player = activePlayer {
+                    VideoPlayer(player: player)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Button {
+                        startVideoPlayback()
+                    } label: {
+                        ZStack {
+                            Color(hex: 0x0B0E14)
+
+                            if let poster = videoPoster {
+                                Image(uiImage: poster)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .clipped()
+                            } else {
+                                VStack(spacing: 8) {
+                                    Image(systemName: "film")
+                                        .font(.title2)
+                                        .foregroundStyle(Color.white.opacity(0.45))
+                                    Text(item.subtitle)
+                                        .font(EditorialFonts.scaledCode(12, scale: fontScale))
+                                        .foregroundStyle(Color.white.opacity(0.65))
+                                        .lineLimit(1)
+                                }
+                                .padding(20)
+                            }
+
+                            // Subtle dark vignette at bottom edge for crisp contrast on duration pill
+                            LinearGradient(
+                                colors: [.clear, Color.black.opacity(0.42)],
+                                startPoint: .center,
+                                endPoint: .bottom
+                            )
+                            .allowsHitTesting(false)
+
+                            // Sculpted center Play medallion
+                            ZStack {
+                                Circle()
+                                    .fill(Color.black.opacity(0.56))
+                                    .frame(width: compact ? 50 : 58, height: compact ? 50 : 58)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.white.opacity(0.32), lineWidth: 1)
+                                    )
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: compact ? 19 : 22, weight: .semibold))
+                                    .foregroundStyle(Color.white)
+                                    .offset(x: 2)
+                            }
+                            .accessibilityHidden(true)
+
+                            // Bottom-right calm metadata pill
+                            VStack {
+                                Spacer()
+                                HStack {
+                                    Spacer()
+                                    Label("轻点播放 · \(item.durationLabel)", systemImage: "play.circle")
+                                        .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
+                                        .foregroundStyle(Color.white.opacity(0.92))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.black.opacity(0.58), in: Capsule())
+                                        .overlay(
+                                            Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                                        )
+                                }
+                                .padding(10)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    }
+                    .buttonStyle(StudioTactilePressButtonStyle(pressedOpacity: 0.88))
+                    .hoverEffect(.highlight)
+                    .disabled(resolvedVideoURL == nil)
+                    .accessibilityLabel("播放 \(item.title)，时长 \(item.durationLabel)")
+                    .accessibilityHint("轻点开始播放 Manim 高清概念短片")
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.5)
+            )
+            .frame(maxWidth: compact ? .infinity : 676)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    // MARK: Lottie Concept Stage (Zero TimelineView When Paused)
+
+    private var lottieFigureStage: some View {
+        Color.clear
+            .aspectRatio(lottieAspectRatio, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                ZStack(alignment: .bottomTrailing) {
+                    LottieAnimationView(
+                        name: item.resourceName,
+                        loopMode: lottieLoopMode,
+                        speed: lottieSpeed,
+                        isPlaying: isLottiePlaying,
+                        isDarkTheme: palette.isDark,
+                        progress: $lottieProgress
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        toggleLottiePlayback()
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(item.title) 交互动效图解")
+                    .accessibilityValue(item.subtitle)
+                    .accessibilityHint(isLottiePlaying ? "轻点暂停动效" : "轻点播放动效")
+
+                    if reduceMotion {
+                        Label("减弱动态 · 拖动滑块步进", systemImage: "hand.draw")
+                            .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(palette.folio.opacity(0.92), in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
+                            .padding(10)
+                            .allowsHitTesting(false)
+                    } else if !isLottiePlaying {
+                        Label("轻点播放", systemImage: "play.fill")
+                            .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(palette.folio.opacity(0.92), in: Capsule())
+                            .overlay(Capsule().strokeBorder(palette.accent.opacity(0.32), lineWidth: 0.75))
+                            .padding(10)
+                            .allowsHitTesting(false)
+                    }
+                }
+            }
+            .background(palette.codeWell)
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.5)
+            )
+            .frame(maxWidth: compact ? .infinity : 676)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var lottieControlsBar: some View {
+        HStack(spacing: 8) {
+            Button(action: toggleLottiePlayback) {
+                Image(systemName: isLottiePlaying && !reduceMotion ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(palette.accentForeground)
+                    .frame(width: 34, height: 34)
+                    .background(palette.accent, in: Circle())
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StudioTactilePressButtonStyle())
+            .hoverEffect(.highlight)
+            .disabled(reduceMotion)
+            .accessibilityLabel(isLottiePlaying ? "暂停动态图解" : "播放动态图解")
+
+            Button {
+                stepLottieFrame(delta: -12)
+            } label: {
+                Image(systemName: "backward.frame.fill")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(palette.ink)
+                    .frame(width: 32, height: 32)
+                    .background(palette.linen, in: Circle())
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StudioTactilePressButtonStyle())
+            .hoverEffect(.highlight)
+            .accessibilityLabel("后退步进")
+
+            Button {
+                stepLottieFrame(delta: 12)
+            } label: {
+                Image(systemName: "forward.frame.fill")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(palette.ink)
+                    .frame(width: 32, height: 32)
+                    .background(palette.linen, in: Circle())
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StudioTactilePressButtonStyle())
+            .hoverEffect(.highlight)
+            .accessibilityLabel("前进步进")
+
+            Slider(
+                value: $lottieProgress,
+                in: 0.0...1.0,
+                onEditingChanged: { editing in
+                    if editing {
+                        wasLottiePlayingBeforeScrub = isLottiePlaying
+                        isLottiePlaying = false
+                    } else if wasLottiePlayingBeforeScrub && !reduceMotion {
+                        isLottiePlaying = true
+                    }
+                }
+            )
+            .tint(palette.accent)
+            .accessibilityLabel("动态图解时间轴")
+            .accessibilityValue("\(Int((lottieProgress * 100).rounded()))%")
+
+            Button {
+                lottieSpeedIndex = (lottieSpeedIndex + 1) % Self.speedOptions.count
+            } label: {
+                Text(lottieSpeedLabel)
+                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(palette.accentTint, in: Capsule())
+                    .frame(minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StudioTactilePressButtonStyle())
+            .hoverEffect(.highlight)
+            .accessibilityLabel("切换倍速，当前 \(lottieSpeedLabel)")
+        }
+    }
+
+    private var conceptTagsStrip: some View {
+        EditorialFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(item.concepts, id: \.self) { concept in
+                Text(concept)
+                    .font(EditorialFonts.scaledCode(11.5, scale: fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineLimit(1)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(palette.linen, in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: Playback Actions
+
+    private func toggleLottiePlayback() {
+        guard !reduceMotion else { return }
+        if !isLottiePlaying && lottieLoopMode == .playOnce && lottieProgress >= 0.995 {
+            lottieProgress = 0.0
+        }
+        isLottiePlaying.toggle()
+    }
+
+    private func stepLottieFrame(delta: Double) {
+        isLottiePlaying = false
+        let total = max(1.0, lottieMeta?.totalFrames ?? 240.0)
+        let next = lottieProgress + (delta / total)
+        if lottieLoopMode == .playOnce {
+            lottieProgress = min(1.0, max(0.0, next))
+        } else {
+            var wrapped = next.truncatingRemainder(dividingBy: 1.0)
+            if wrapped < 0.0 { wrapped += 1.0 }
+            lottieProgress = wrapped
+        }
+    }
+
+    private func startVideoPlayback() {
+        guard let url = resolvedVideoURL else { return }
+        teardownVideoPlayer()
+
+        let playerItem = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: playerItem)
+        player.actionAtItemEnd = .pause
+        activePlayer = player
+        player.play()
+
+        videoEndTask = Task { @MainActor in
+            for await _ in NotificationCenter.default.notifications(
+                named: .AVPlayerItemDidPlayToEndTime,
+                object: playerItem
+            ) {
+                guard !Task.isCancelled else { return }
+                teardownVideoPlayer()
+                break
+            }
+        }
+    }
+
+    private func teardownVideoPlayer() {
+        videoEndTask?.cancel()
+        videoEndTask = nil
+        if let player = activePlayer {
+            player.pause()
+            player.replaceCurrentItem(with: nil)
+            activePlayer = nil
+        }
+    }
+}
+
+// MARK: - Responsive Wrapping Flow Layout (Zero Tag Clipping)
+
+public struct EditorialFlowLayout: Layout {
+    public var horizontalSpacing: CGFloat
+    public var verticalSpacing: CGFloat
+
+    public init(horizontalSpacing: CGFloat = 6, verticalSpacing: CGFloat = 6) {
+        self.horizontalSpacing = horizontalSpacing
+        self.verticalSpacing = verticalSpacing
+    }
+
+    public func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var measuredWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(
+                ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
+            )
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            measuredWidth = max(measuredWidth, currentX + size.width)
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
+
+        let totalHeight = subviews.isEmpty ? 0 : (currentY + rowHeight)
+        let finalWidth = maxWidth.isFinite ? maxWidth : measuredWidth
+        return CGSize(width: finalWidth, height: totalHeight)
+    }
+
+    public func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let maxWidth = bounds.width
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX + 0.5 {
+                currentX = bounds.minX
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: currentX, y: currentY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: min(size.width, maxWidth), height: size.height)
+            )
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
     }
 }
 

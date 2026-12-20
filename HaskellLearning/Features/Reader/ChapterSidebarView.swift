@@ -26,6 +26,7 @@ public struct ChapterSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
@@ -102,7 +103,7 @@ public struct ChapterSidebarView: View {
                             .frame(width: 6, height: 6)
                             .accessibilityHidden(true)
                         Text("\(completedCount)/\(totalChapters)")
-                            .font(EditorialFonts.monoNumeral)
+                            .font(EditorialFonts.scaledCode(12, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.secondaryInk)
                     }
                     .accessibilityElement(children: .combine)
@@ -124,7 +125,7 @@ public struct ChapterSidebarView: View {
                         ProgressView()
                             .tint(palette.accent)
                         Text("正在载入精读目录…")
-                            .font(EditorialFonts.captionProse)
+                            .font(EditorialFonts.scaledCaption(fontScale))
                             .foregroundStyle(palette.secondaryInk)
                     }
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -148,13 +149,23 @@ public struct ChapterSidebarView: View {
                 ForEach(displayedGroups) { group in
                     Section {
                         ForEach(group.chapters) { chapter in
-                            chapterRow(chapter)
+                            VStack(alignment: .leading, spacing: 0) {
+                                chapterRow(chapter)
 
-                            if isChapterExpanded(chapter) {
-                                ForEach(Array(chapter.sections.enumerated()), id: \.element.id) { index, section in
-                                    sectionOutlineRow(section, index: index, in: chapter)
+                                EditorialFluidReveal(isExpanded: isChapterExpanded(chapter)) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        ForEach(Array(chapter.sections.enumerated()), id: \.element.id) { index, section in
+                                            sectionOutlineRow(section, index: index, in: chapter)
+                                        }
+                                    }
+                                    .padding(.leading, 12)
+                                    .padding(.top, 3)
+                                    .padding(.bottom, 4)
                                 }
                             }
+                            .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         }
                     } header: {
                         StudioSidebarSectionHeader(
@@ -176,7 +187,13 @@ public struct ChapterSidebarView: View {
             rebuildFilteredGroups()
         }
         .onChange(of: store.activeChapterId) { _, newChapterId in
-            expandedChapterIds.insert(newChapterId)
+            if reduceMotion {
+                expandedChapterIds.insert(newChapterId)
+            } else {
+                withAnimation(EditorialMotion.disclosure) {
+                    _ = expandedChapterIds.insert(newChapterId)
+                }
+            }
         }
         .task(id: filterSignature) {
             let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -234,9 +251,14 @@ public struct ChapterSidebarView: View {
                     Button {
                         toggleExpanded(chapter.id)
                     } label: {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        Image(systemName: "chevron.right")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.accent)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+                                value: isExpanded
+                            )
                             .frame(minWidth: 36, minHeight: EditorialMetrics.minTapTarget)
                             .contentShape(Rectangle())
                     }
@@ -308,19 +330,22 @@ public struct ChapterSidebarView: View {
                     .accessibilityHidden(true)
 
                 Text(indexText)
-                    .font(EditorialFonts.monoBadge)
-                    .monospacedDigit()
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
                     .foregroundStyle(isSectionSelected ? palette.accent : palette.mutedInk)
-                    .frame(width: 18, alignment: .leading)
+                    .frame(minWidth: 18, alignment: .leading)
                     .accessibilityHidden(true)
 
                 EditorialInlineText(
                     section.heading,
-                    font: EditorialFonts.footnote.weight(EditorialFonts.weight(
-                        for: legibilityWeight,
-                        regular: isSectionSelected ? .semibold : .regular,
-                        bold: .bold
-                    )),
+                    font: EditorialFonts.scaled(
+                        13,
+                        weight: EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isSectionSelected ? .semibold : .regular,
+                            bold: .bold
+                        ),
+                        scale: fontScale
+                    ),
                     color: isSectionSelected ? palette.accent : palette.secondaryInk,
                     codePointSize: 12,
                     lineSpacing: 2,
@@ -341,9 +366,6 @@ public struct ChapterSidebarView: View {
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .listRowInsets(EdgeInsets(top: 1, leading: 20, bottom: 1, trailing: 8))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
         .accessibilityLabel("第 \(index + 1) 节：\(section.heading)")
         .accessibilityHint("轻点跳转至正文对应小节")
         .accessibilityAddTraits(isSectionSelected ? .isSelected : [])
@@ -416,7 +438,7 @@ public struct ChapterSidebarView: View {
             if reduceMotion {
                 expandedChapterIds.insert(chapter.id)
             } else {
-                withAnimation(EditorialMotion.snappy) {
+                withAnimation(EditorialMotion.disclosure) {
                     _ = expandedChapterIds.insert(chapter.id)
                 }
             }
@@ -433,7 +455,7 @@ public struct ChapterSidebarView: View {
                 expandedChapterIds.insert(chapterId)
             }
         } else {
-            withAnimation(EditorialMotion.snappy) {
+            withAnimation(EditorialMotion.disclosure) {
                 if expandedChapterIds.contains(chapterId) {
                     expandedChapterIds.remove(chapterId)
                 } else {

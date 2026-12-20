@@ -56,9 +56,11 @@ struct RootShellView: View {
                 .zIndex(100)
             }
         }
+        .environment(\.studioFontScale, store.readerFontScale)
         .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: store.celebrationMessage)
         .sheet(isPresented: scratchpadPresentedBinding) {
             PencilScratchpadView(chapterId: store.activeChapterId)
+                .environment(\.studioFontScale, store.readerFontScale)
                 .presentationDetents([.large])
         }
         .onChange(of: store.activeMode) { _, newMode in
@@ -355,11 +357,11 @@ struct RootShellView: View {
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(mode.title)
-                                    .font(EditorialFonts.cardTitle)
+                                    .font(EditorialFonts.scaledCardTitle(store.readerFontScale))
                                     .foregroundStyle(palette.ink)
 
                                 Text(mode.subtitle)
-                                    .font(EditorialFonts.footnote)
+                                    .font(EditorialFonts.scaledFootnote(store.readerFontScale))
                                     .foregroundStyle(palette.secondaryInk)
                                     .lineLimit(1)
                             }

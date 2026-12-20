@@ -174,6 +174,7 @@ public struct PatternsDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
 
     public init() {}
 
@@ -192,7 +193,7 @@ public struct PatternsDetailView: View {
                     ProgressView()
                         .tint(palette.accent)
                     Text("正在载入实战模式手册…")
-                        .font(EditorialFonts.captionProse)
+                        .font(EditorialFonts.scaledCaption(fontScale))
                         .foregroundStyle(palette.secondaryInk)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -218,21 +219,45 @@ public struct PatternsDetailView: View {
 
 private struct PatternEditorialArticleView: View {
     let pattern: FPPatternItem
+    private let maxPatternCodeColumns: Int
 
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-
-    private struct CanvasLayoutMode: Equatable {
-        let isWideCanvas: Bool
-        let isSideBySideCode: Bool
-    }
+    @Environment(\.studioFontScale) private var fontScale
 
     @State private var relatedTypeclasses: [TypeclassNode] = []
-    @State private var layoutMode = CanvasLayoutMode(isWideCanvas: false, isSideBySideCode: false)
+    @State private var canvasWidth: CGFloat = 820
 
-    private var isWideCanvas: Bool { layoutMode.isWideCanvas }
-    private var isSideBySideCode: Bool { layoutMode.isSideBySideCode }
+    init(pattern: FPPatternItem) {
+        self.pattern = pattern
+        self.maxPatternCodeColumns = max(
+            Self.maxDisplayColumns(in: pattern.antiPatternCode),
+            Self.maxDisplayColumns(in: pattern.idiomaticCode)
+        )
+    }
+
+    private var isWideCanvas: Bool {
+        canvasWidth >= 720
+    }
+
+    private var horizontalPadding: CGFloat {
+        if canvasWidth >= 920 { return 40 }
+        if isWideCanvas { return 28 }
+        return 20
+    }
+
+    /// Automatically chooses side-by-side vs stacked code plates using BOTH measured viewport width
+    /// AND the pattern's longest display-column line at the current `studioFontScale`, guaranteeing
+    /// zero right-edge line clipping even at `.large` font scale!
+    private var isSideBySideCode: Bool {
+        guard canvasWidth >= 980 else { return false }
+        let containerWidth = min(canvasWidth, 1080) - horizontalPadding * 2
+        let halfPlateWidth = (containerWidth - 20) * 0.5
+        let sideBySideCodeSize = fontScale.scaledCodePoints(12.5)
+        let requiredPlateWidth = CGFloat(maxPatternCodeColumns) * (sideBySideCodeSize * 0.60) + 60
+        return halfPlateWidth >= requiredPlateWidth
+    }
 
     var body: some View {
         ScrollView {
@@ -243,22 +268,35 @@ private struct PatternEditorialArticleView: View {
                 takeawaysSection
                 crossLinksSection
             }
-            .padding(.horizontal, isWideCanvas ? 40 : 20)
+            .padding(.horizontal, horizontalPadding)
             .padding(.vertical, 32)
-            .frame(maxWidth: isSideBySideCode ? 1040 : EditorialMetrics.breakoutMaxWidth, alignment: .leading)
+            .frame(maxWidth: isSideBySideCode ? 1080 : EditorialMetrics.breakoutMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .onGeometryChange(for: CanvasLayoutMode.self) { proxy in
-            CanvasLayoutMode(
-                isWideCanvas: proxy.size.width >= 720,
-                isSideBySideCode: proxy.size.width >= 980
-            )
-        } action: { mode in
-            layoutMode = mode
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            (proxy.size.width / 8).rounded() * 8
+        } action: { quantizedWidth in
+            if canvasWidth != quantizedWidth {
+                canvasWidth = quantizedWidth
+            }
         }
         .task(id: pattern.id) {
             relatedTypeclasses = resolveRelatedTypeclasses()
         }
+    }
+
+    private static func maxDisplayColumns(in code: String) -> Int {
+        var maxCols = 0
+        var current = 0
+        for scalar in code.unicodeScalars {
+            if scalar == "\n" {
+                if current > maxCols { maxCols = current }
+                current = 0
+            } else {
+                current += scalar.value > 0x2E7F ? 2 : 1
+            }
+        }
+        return max(maxCols, current)
     }
 
     // MARK: Expressive Asymmetric Editorial Opener
@@ -268,7 +306,7 @@ private struct PatternEditorialArticleView: View {
             if isWideCanvas {
                 HStack(alignment: .top, spacing: 24) {
                     Text(pattern.num)
-                        .font(EditorialFonts.monographNumeral)
+                        .font(EditorialFonts.scaled(72, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.accent)
                         .lineLimit(1)
                         .fixedSize()
@@ -286,7 +324,7 @@ private struct PatternEditorialArticleView: View {
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(pattern.num)
-                        .font(.system(size: 54, weight: .light, design: .serif).monospacedDigit())
+                        .font(EditorialFonts.scaled(54, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.accent)
                         .lineLimit(1)
 
@@ -314,8 +352,7 @@ private struct PatternEditorialArticleView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Text(pattern.category)
-                    .font(EditorialFonts.footnote)
-                    .fontWeight(.medium)
+                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.secondaryInk)
 
                 Text("·")
@@ -323,8 +360,7 @@ private struct PatternEditorialArticleView: View {
                     .accessibilityHidden(true)
 
                 Text(pattern.difficulty)
-                    .font(EditorialFonts.footnote)
-                    .fontWeight(.semibold)
+                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                     .foregroundStyle(difficultyColor(pattern.difficulty))
             }
 
@@ -340,7 +376,7 @@ private struct PatternEditorialArticleView: View {
 
             if !pattern.enTitle.isEmpty {
                 Text(pattern.enTitle)
-                    .font(EditorialFonts.captionProse)
+                    .font(EditorialFonts.scaledCaption(fontScale))
                     .italic()
                     .foregroundStyle(palette.mutedInk)
             }
@@ -444,7 +480,7 @@ private struct PatternEditorialArticleView: View {
     private func editorialSplitColumn(title: String, body: String, accentBar: Color) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(EditorialFonts.cardTitle)
+                .font(EditorialFonts.scaledCardTitle(fontScale))
                 .foregroundStyle(palette.ink)
 
             EditorialInlineText(
@@ -477,10 +513,9 @@ private struct PatternEditorialArticleView: View {
                 ForEach(Array(pattern.keyTakeaways.enumerated()), id: \.offset) { index, takeaway in
                     HStack(alignment: .top, spacing: 16) {
                         Text(String(format: "%02d", index + 1))
-                            .font(EditorialFonts.monoNumeral)
-                            .fontWeight(.semibold)
+                            .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.accent)
-                            .frame(width: 24, alignment: .leading)
+                            .frame(width: max(24, fontScale.scaledCodePoints(24)), alignment: .leading)
                             .padding(.top, 3)
 
                         EditorialInlineText(
@@ -572,6 +607,7 @@ private struct PatternContrastPlate: View {
     let isSideBySide: Bool
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
 
     private var lineCount: Int {
         var count = 1
@@ -586,7 +622,11 @@ private struct PatternContrastPlate: View {
     }
 
     private var plateCodeFont: Font {
-        .system(size: isSideBySide ? 12.5 : 13.0, weight: .regular, design: .monospaced)
+        EditorialFonts.scaledCode(isSideBySide ? 12.5 : 13.0, weight: .regular, scale: fontScale)
+    }
+
+    private var plateLineSpacing: CGFloat {
+        4.5 * fontScale.codeScaleMultiplier
     }
 
     var body: some View {
@@ -603,8 +643,7 @@ private struct PatternContrastPlate: View {
                     .accessibilityHidden(true)
 
                 Text(title)
-                    .font(EditorialFonts.footnote)
-                    .fontWeight(.semibold)
+                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                     .foregroundStyle(accentColor)
                     .lineLimit(1)
 
@@ -623,7 +662,7 @@ private struct PatternContrastPlate: View {
                     Text(lineNumberText)
                         .font(plateCodeFont.monospacedDigit())
                         .foregroundStyle(palette.codeMuted.opacity(palette.isHighContrast ? 1.0 : 0.82))
-                        .lineSpacing(4.5)
+                        .lineSpacing(plateLineSpacing)
                         .multilineTextAlignment(.trailing)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.leading, 10)
@@ -642,7 +681,7 @@ private struct PatternContrastPlate: View {
                     Text(highlighted)
                         .font(plateCodeFont)
                         .foregroundStyle(palette.codeInk)
-                        .lineSpacing(4.5)
+                        .lineSpacing(plateLineSpacing)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.leading, shouldShowGutter ? 11 : 14)

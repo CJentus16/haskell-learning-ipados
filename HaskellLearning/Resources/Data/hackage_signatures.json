@@ -1,0 +1,327 @@
+[
+  {
+    "id": "prelude-map",
+    "name": "map",
+    "module": "Prelude / Data.List",
+    "signature": "map :: (a -> b) -> [a] -> [b]",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Prelude.html",
+    "category": "function",
+    "summary": "将一元函数逐元素应用于列表并保持结构长度不变。对于更一般的容器结构，对应操作为 Functor 的 fmap。"
+  },
+  {
+    "id": "prelude-filter",
+    "name": "filter",
+    "module": "Prelude / Data.List",
+    "signature": "filter :: (a -> Bool) -> [a] -> [a]",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Prelude.html",
+    "category": "function",
+    "summary": "按给定谓词筛选列表，惰性地保留所有使谓词返回 True 的元素，支持在无限列表上按需消费。"
+  },
+  {
+    "id": "prelude-compose",
+    "name": "(.)",
+    "module": "Prelude",
+    "signature": "(.) :: (b -> c) -> (a -> b) -> a -> c",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Prelude.html",
+    "category": "function",
+    "summary": "右结合的函数组合运算符，定义为 (f . g) x = f (g x)，是从右向左串联纯函数转换管道的核心工具。"
+  },
+  {
+    "id": "prelude-apply",
+    "name": "($)",
+    "module": "Prelude",
+    "signature": "($) :: (a -> b) -> a -> b",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Prelude.html",
+    "category": "function",
+    "summary": "最低优先级的右结合函数应用运算符（infixr 0 $），常用于消除深层嵌套括号，或作为高阶函数参与 map ($ 3) 等表达式。"
+  },
+  {
+    "id": "foldable-foldr",
+    "name": "foldr",
+    "module": "Data.Foldable / Prelude",
+    "signature": "foldr :: Foldable t => (a -> b -> b) -> b -> t a -> b",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Foldable.html",
+    "category": "foldable",
+    "summary": "右结合折叠。列表特化签名为 (a -> b -> b) -> b -> [a] -> b。将列表构造子 (:) 替换为函数 f、空列表 [] 替换为初始值 z；当 f 对第二参数惰性时可短路并支持无限列表流式消费。"
+  },
+  {
+    "id": "foldable-foldl",
+    "name": "foldl",
+    "module": "Data.Foldable / Prelude",
+    "signature": "foldl :: Foldable t => (b -> a -> b) -> b -> t a -> b",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Foldable.html",
+    "category": "foldable",
+    "summary": "惰性左折叠。列表特化签名为 (b -> a -> b) -> b -> [a] -> b。注意二元函数参数顺序为（累加器 -> 元素 -> 新累加器）。在大数据上会累积深层未求值 Thunk 导致空间泄漏，生产代码应优先使用 foldl'。"
+  },
+  {
+    "id": "foldable-foldl-strict",
+    "name": "foldl'",
+    "module": "Data.Foldable / Prelude (base >= 4.20)",
+    "signature": "foldl' :: Foldable t => (b -> a -> b) -> b -> t a -> b",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Foldable.html",
+    "category": "foldable",
+    "summary": "严格左折叠。列表特化签名为 (b -> a -> b) -> b -> [a] -> b。每一步均通过 seq 将累加器强制求值到 WHNF，以 O(1) 常数堆空间完成左结合归约。自 GHC 9.10 (base 4.20) 起已由 Prelude 直接导出。"
+  },
+  {
+    "id": "foldable-foldr1",
+    "name": "foldr1",
+    "module": "Data.Foldable / Prelude",
+    "signature": "foldr1 :: Foldable t => (a -> a -> a) -> t a -> a",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Foldable.html",
+    "category": "foldable",
+    "summary": "无初始值的右折叠，列表特化为 (a -> a -> a) -> [a] -> a。以最右侧元素作为起点，仅适用于非空结构；作用于空结构时会抛出运行时异常。"
+  },
+  {
+    "id": "foldable-foldl1",
+    "name": "foldl1",
+    "module": "Data.Foldable / Prelude",
+    "signature": "foldl1 :: Foldable t => (a -> a -> a) -> t a -> a",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Foldable.html",
+    "category": "foldable",
+    "summary": "无初始值的惰性左折叠，列表特化为 (a -> a -> a) -> [a] -> a。以最左侧元素作为初始累加器；作用于空结构时抛出运行时异常，且与 foldl 一样存在 Thunk 堆积风险。"
+  },
+  {
+    "id": "list-scanl",
+    "name": "scanl",
+    "module": "Data.List / Prelude",
+    "signature": "scanl :: (b -> a -> b) -> b -> [a] -> [b]",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-List.html",
+    "category": "foldable",
+    "summary": "带历史轨迹的左扫描，将每一步的累加器值依次记录到结果列表中（首元素为初始值 z，末元素满足 last (scanl f z xs) == foldl f z xs），支持惰性消费无限列表。"
+  },
+  {
+    "id": "list-scanr",
+    "name": "scanr",
+    "module": "Data.List / Prelude",
+    "signature": "scanr :: (a -> b -> b) -> b -> [a] -> [b]",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-List.html",
+    "category": "foldable",
+    "summary": "带历史轨迹的右扫描，初始值 z 位于结果列表末尾，首元素满足 head (scanr f z xs) == foldr f z xs。"
+  },
+  {
+    "id": "maybe-combinators",
+    "name": "maybe / fromMaybe",
+    "module": "Data.Maybe",
+    "signature": "maybe :: b -> (a -> b) -> Maybe a -> b\nfromMaybe :: a -> Maybe a -> a",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Maybe.html",
+    "category": "function",
+    "summary": "安全解构可选值 Maybe a（Nothing | Just a）的标准组合子：maybe 对两种分支做完备消除，fromMaybe 在 Nothing 时回退到默认值，避免不安全的 fromJust。"
+  },
+  {
+    "id": "either-combinator",
+    "name": "either",
+    "module": "Data.Either / Prelude",
+    "signature": "either :: (a -> c) -> (b -> c) -> Either a b -> c",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Either.html",
+    "category": "function",
+    "summary": "Either a b 的完备分支消除函数。按惯例 Left a 承载错误或失败原因，Right b 承载成功结果；Functor/Applicative/Monad 实例均作用于右侧类型参数 b。"
+  },
+  {
+    "id": "typeclass-functor",
+    "name": "Functor (fmap, <$>)",
+    "module": "Data.Functor / Prelude",
+    "signature": "class Functor f where\n  fmap :: (a -> b) -> f a -> f b\n  (<$) :: a -> f b -> f a\n(<$>) :: Functor f => (a -> b) -> f a -> f b",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Functor.html",
+    "category": "typeclass",
+    "summary": "可映射上下文的抽象（类型构造子 f 的 Kind 为 * -> *）。允许将纯函数 (a -> b) 提升进容器或计算上下文中，只变换内部值而不破坏外部结构。",
+    "laws": [
+      {
+        "name": "单位律 (Identity)",
+        "equation": "fmap id == id",
+        "explanation": "将恒等函数映射到上下文内部，结果必须与原上下文完全一致，不得篡改结构。"
+      },
+      {
+        "name": "组合律 (Composition)",
+        "equation": "fmap (f . g) == fmap f . fmap g",
+        "explanation": "先组合函数再映射一次，必须等价于连续映射两次，确保映射可安全融合优化。"
+      }
+    ]
+  },
+  {
+    "id": "typeclass-applicative",
+    "name": "Applicative (pure, <*>, liftA2)",
+    "module": "Control.Applicative / Prelude",
+    "signature": "class Functor f => Applicative f where\n  pure   :: a -> f a\n  (<*>)  :: f (a -> b) -> f a -> f b\n  liftA2 :: (a -> b -> c) -> f a -> f b -> f c",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Applicative.html",
+    "category": "typeclass",
+    "summary": "介于 Functor 与 Monad 之间的上下文计算抽象。通过 pure 注入纯值、通过 (<*>) 将上下文内的函数应用于上下文内的参数，从而将任意多元纯函数提升到独立上下文中。",
+    "laws": [
+      {
+        "name": "单位律 (Identity)",
+        "equation": "pure id <*> v == v",
+        "explanation": "用上下文中的恒等函数应用到 v，保持 v 原样不变。"
+      },
+      {
+        "name": "组合律 (Composition)",
+        "equation": "pure (.) <*> u <*> v <*> w == u <*> (v <*> w)",
+        "explanation": "上下文中的函数应用顺序满足函数组合的结合性。"
+      },
+      {
+        "name": "同态律 (Homomorphism)",
+        "equation": "pure f <*> pure x == pure (f x)",
+        "explanation": "对纯函数与纯值先注入再应用，等价于先应用再注入，说明 pure 不引入额外副作用。"
+      },
+      {
+        "name": "交换律 (Interchange)",
+        "equation": "u <*> pure y == pure ($ y) <*> u",
+        "explanation": "将上下文函数应用于纯值 y，等价于把“喂入 y”这一纯函数应用于上下文函数 u。"
+      }
+    ]
+  },
+  {
+    "id": "typeclass-semigroup",
+    "name": "Semigroup (<>)",
+    "module": "Data.Semigroup / Prelude",
+    "signature": "class Semigroup a where\n  (<>) :: a -> a -> a",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Semigroup.html",
+    "category": "typeclass",
+    "summary": "半群抽象：为类型配备一个满足结合律的二元合并运算 (<>)。自 GHC 8.4 (base 4.11) 起成为 Monoid 的超类，适用于无需空元素也可合并的数据（如 NonEmpty 列表）。",
+    "laws": [
+      {
+        "name": "结合律 (Associativity)",
+        "equation": "(x <> y) <> z == x <> (y <> z)",
+        "explanation": "合并括号的分组方式不影响最终结果，使归约可安全切分或并行执行。"
+      }
+    ]
+  },
+  {
+    "id": "typeclass-monoid",
+    "name": "Monoid (mempty, mappend, mconcat)",
+    "module": "Data.Monoid / Prelude",
+    "signature": "class Semigroup a => Monoid a where\n  mempty  :: a\n  mappend :: a -> a -> a\n  mconcat :: [a] -> a",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Monoid.html",
+    "category": "typeclass",
+    "summary": "幺半群抽象：在 Semigroup 基础上增加单位元 mempty。标准库提供 Sum、Product、Any、All、Ordering 等 newtype 包装器以区分同一类型的不同幺半群结构。",
+    "laws": [
+      {
+        "name": "左单位元 (Left Identity)",
+        "equation": "mempty <> x == x",
+        "explanation": "在左侧与单位元合并不会改变原值。"
+      },
+      {
+        "name": "右单位元 (Right Identity)",
+        "equation": "x <> mempty == x",
+        "explanation": "在右侧与单位元合并不会改变原值。"
+      },
+      {
+        "name": "结合律 (Associativity)",
+        "equation": "x <> (y <> z) == (x <> y) <> z",
+        "explanation": "继承自 Semigroup 的结合律；且 mconcat 必须等价于 foldr (<>) mempty。"
+      }
+    ]
+  },
+  {
+    "id": "typeclass-monad",
+    "name": "Monad (>>=, >>, return)",
+    "module": "Control.Monad / Prelude",
+    "signature": "class Applicative m => Monad m where\n  (>>=)  :: m a -> (a -> m b) -> m b\n  (>>)   :: m a -> m b -> m b\n  return :: a -> m a",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad.html",
+    "category": "monad",
+    "summary": "支持依赖上下文的顺序计算抽象。与 Applicative 不同，bind 运算符 (>>=) 允许下一步计算的结构动态依赖前一步解包出的具体值；do 语法正是 (>>=) 与 (>>) 的语法糖。",
+    "laws": [
+      {
+        "name": "左单位元 (Left Identity)",
+        "equation": "return a >>= k == k a",
+        "explanation": "将纯值注入上下文后再喂给 Kleisli 函数 k，必须等价于直接调用 k a。"
+      },
+      {
+        "name": "右单位元 (Right Identity)",
+        "equation": "m >>= return == m",
+        "explanation": "将上下文值 m 绑定给 return 重新包装，必须还原为 m 本身。"
+      },
+      {
+        "name": "结合律 (Associativity)",
+        "equation": "(m >>= k) >>= h == m >>= (\\x -> k x >>= h)",
+        "explanation": "连续嵌套的 bind 链无论按哪种分组展开都保持语义一致，保证 do 代码块可自由重构提取子函数。"
+      }
+    ]
+  },
+  {
+    "id": "typeclass-monadfail",
+    "name": "MonadFail (fail)",
+    "module": "Control.Monad.Fail",
+    "signature": "class Monad m => MonadFail m where\n  fail :: String -> m a",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad-Fail.html",
+    "category": "monad",
+    "summary": "自 GHC 8.8 (base 4.13) 起从 Monad 分离出的模式匹配失败协议。当 do 块中发生可失败的模式匹配（如 (x:xs) <- action）时，GHC 自动调用 fail 而非粗暴崩溃。",
+    "laws": [
+      {
+        "name": "左零元 (Left Zero)",
+        "equation": "fail s >>= f == fail s",
+        "explanation": "一旦进入 fail 失败分支，后续通过 (>>=) 连接的计算必须短路传播该失败。"
+      }
+    ]
+  },
+  {
+    "id": "monad-join",
+    "name": "join",
+    "module": "Control.Monad",
+    "signature": "join :: Monad m => m (m a) -> m a",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad.html",
+    "category": "monad",
+    "summary": "将两层嵌套的同构 Monad 展平为一层（join m = m >>= id）。从范畴论视角看，m >>= f 等价于 join (fmap f m)，直观揭示了 Monad 相比 Functor 多出的“压平”能力。"
+  },
+  {
+    "id": "monad-liftm",
+    "name": "liftM",
+    "module": "Control.Monad",
+    "signature": "liftM :: Monad m => (a -> b) -> m a -> m b",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad.html",
+    "category": "monad",
+    "summary": "历史遗留的 Monad 函数提升工具（AMP 之前 Monad 尚无 Functor 超类约束）。在现代 GHC 中语义完全等价于 fmap，推荐直接编写 fmap 或 (<$>)。"
+  },
+  {
+    "id": "monad-filterm",
+    "name": "filterM",
+    "module": "Control.Monad",
+    "signature": "filterM :: Applicative m => (a -> m Bool) -> [a] -> m [a]",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad.html",
+    "category": "monad",
+    "summary": "带上下文谓词的列表过滤（现代 base 已放宽为 Applicative 约束）。经典用法包括配合 Writer 记录过滤日志，以及利用 List 上下文 filterM (const [True, False]) 一行求幂集。"
+  },
+  {
+    "id": "monad-foldm",
+    "name": "foldM",
+    "module": "Control.Monad",
+    "signature": "foldM :: (Foldable t, Monad m) => (b -> a -> m b) -> b -> t a -> m b",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad.html",
+    "category": "monad",
+    "summary": "foldl 的 Monadic 泛化版本，沿 Foldable 结构自左向右传递累加器。每步返回 m b，可在 Maybe 或 Either 中实现遇错即停的安全 RPN 求值与校验流程。"
+  },
+  {
+    "id": "monad-kleisli",
+    "name": "(<=<) / (>=>)",
+    "module": "Control.Monad",
+    "signature": "(<=<) :: Monad m => (b -> m c) -> (a -> m b) -> a -> m c\n(>=>) :: Monad m => (a -> m b) -> (b -> m c) -> a -> m c",
+    "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad.html",
+    "category": "monad",
+    "summary": "Kleisli 箭头组合运算符（俗称“鱼运算符”）。(<=<) 对应纯函数右向左组合 (.)，(>=>) 则是从左到右的管道组合，令 Monad 三定律可直接写成单位元与结合律的标准范畴形式。"
+  },
+  {
+    "id": "trans-writer",
+    "name": "Writer / runWriter / tell",
+    "module": "Control.Monad.Trans.Writer",
+    "signature": "type Writer w = WriterT w Identity\nrunWriter :: Writer w a -> (a, w)\ntell :: Monad m => w -> WriterT w m ()",
+    "hackageUrl": "https://hackage.haskell.org/package/transformers/docs/Control-Monad-Trans-Writer.html",
+    "category": "monad",
+    "summary": "附加只写日志/审计流的 Monad。要求日志类型 w 是 Monoid，每步通过 tell 追加日志并自动以 (<>) 合并；对高频左结合追加建议使用 Difference List 或严格/CPS 变体以避免二次方开销。"
+  },
+  {
+    "id": "trans-reader",
+    "name": "Reader / runReader / ask",
+    "module": "Control.Monad.Trans.Reader",
+    "signature": "type Reader r = ReaderT r Identity\nrunReader :: Reader r a -> r -> a\nask :: Monad m => ReaderT r m r",
+    "hackageUrl": "https://hackage.haskell.org/package/transformers/docs/Control-Monad-Trans-Reader.html",
+    "category": "monad",
+    "summary": "共享只读环境/配置的 Monad（其函数原型即为 (->) r 实例）。通过 ask 读取隐式传入的环境 r，通过 local 在局部子计算中临时变换环境而不污染外层。"
+  },
+  {
+    "id": "trans-state",
+    "name": "State / runState / get / put",
+    "module": "Control.Monad.Trans.State",
+    "signature": "type State s = StateT s Identity\nrunState :: State s a -> s -> (a, s)\nget :: Monad m => StateT s m s\nput :: Monad m => s -> StateT s m ()",
+    "hackageUrl": "https://hackage.haskell.org/package/transformers/docs/Control-Monad-Trans-State.html",
+    "category": "monad",
+    "summary": "纯函数式状态传递抽象，内部封装状态转换函数 s -> (a, s)。通过 get、put、modify 在不引入可变变量的前提下组合栈操作、伪随机数生成器等有状态流程。"
+  }
+]

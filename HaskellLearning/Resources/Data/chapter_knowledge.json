@@ -1,0 +1,1121 @@
+[
+  {
+    "chapterId": 1,
+    "ghcExtensions": [
+      {
+        "name": "NumericUnderscores",
+        "pragma": "{-# LANGUAGE NumericUnderscores #-}",
+        "since": "GHC 8.6.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "允许在十进制、十六进制、二进制与浮点数字面量中使用下划线分隔位数，显著提升大数值常量（如 1_000_000）的可读性。",
+        "example": "maxItems :: Int\nmaxItems = 1_000_000\nmask = 0xFF_00_AB"
+      },
+      {
+        "name": "OverloadedStrings",
+        "pragma": "{-# LANGUAGE OverloadedStrings #-}",
+        "since": "GHC 6.8.1",
+        "status": "按需启用",
+        "summary": "将字符串字面量的类型从固定的 String 泛化为 IsString a => a，使同一双引号语法可直接构造高性能的 Text 与 ByteString。",
+        "example": "{-# LANGUAGE OverloadedStrings #-}\nimport Data.Text (Text)\ngreeting :: Text\ngreeting = \"Hello, Haskell!\""
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "“=” 是永恒数学等式，if-then-else 是求值表达式而非控制语句",
+        "tag": "常见误区",
+        "source": "HaskellWiki · Common Misunderstandings",
+        "body": "初学者常把 Haskell 的 if 误解为命令式分支语句而漏写 else。实际上 if cond then a else b 必须永远产出一个同类型的值（类似 C/JS 的三元运算符 cond ? a : b）；同理，x = x + 1 并非自增变量，而是定义了一个永不收敛的递归底值（⊥）。",
+        "code": "-- 正确：if 两个分支必须返回同一类型\nlabel n = if even n then \"even\" else \"odd\""
+      },
+      {
+        "title": "惰性求值 = 非严格语义（Non-strictness）+ 共享（Sharing）",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Performance/Strictness",
+        "body": "Haskell 规范只要求“非严格语义”（未使用的参数不求值），而 GHC 用“惰性求值（Call-by-Need）”实现它：在堆上构造 Thunk，并在首次被求值到 WHNF 后用结果覆盖该 Thunk，确保同一个绑定名不会被重复计算。",
+        "code": "-- x 只在首次需要时计算一次，第二次引用直接复用结果 3\nlet x = 1 + 2 in x * x"
+      }
+    ],
+    "relatedReductionIds": [
+      "lazy-sharing",
+      "infinite-fibs"
+    ],
+    "relatedTypeclassIds": [
+      "Eq",
+      "Ord"
+    ],
+    "relatedH99": [
+      {
+        "id": "1",
+        "title": "Find the last element of a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "用纯函数与模式匹配体验不可变列表的声明式表达。"
+      },
+      {
+        "id": "4",
+        "title": "Find the number of elements in a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "将“循环计数”转化为无状态纯函数定义的经典热身题。"
+      },
+      {
+        "id": "5",
+        "title": "Reverse a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "体会不修改原列表、构造新列表的纯函数思维。"
+      },
+      {
+        "id": "6",
+        "title": "Find out whether a list is a palindrome",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "用函数组合一行判断回文，体会第 1 章的引用透明与等式推理。"
+      }
+    ]
+  },
+  {
+    "chapterId": 2,
+    "ghcExtensions": [
+      {
+        "name": "NumericUnderscores",
+        "pragma": "{-# LANGUAGE NumericUnderscores #-}",
+        "since": "GHC 8.6.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "在列表区间 [1..1_000_000] 或大整数常量中用下划线分组数字，零运行时开销且与 GHCi 完全兼容。",
+        "example": "sum [1..1_000_000]\npiApprox = 3.141_592_65"
+      },
+      {
+        "name": "OverloadedStrings",
+        "pragma": "{-# LANGUAGE OverloadedStrings #-}",
+        "since": "GHC 6.8.1",
+        "status": "按需启用",
+        "summary": "虽然第二章把 String 视作 [Char] 便于练习列表操作，但在真实工程中配合 OverloadedStrings 使用 Data.Text 才是主流做法。",
+        "example": "{-# LANGUAGE OverloadedStrings #-}\nimport qualified Data.Text as T\nmsg :: T.Text\nmsg = \"List comprehension\""
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "String 即 [Char] 单向链表：学习方便，生产慎用",
+        "tag": "空间泄漏",
+        "source": "HaskellWiki · Strings",
+        "body": "Prelude 中的 String = [Char] 每个字符都要占用多个机器字（构造子 + 指针 + 字符盒装），处理数 MB 以上文本时会带来严重内存膨胀。教材阶段用 String 精通列表操作，真实项目处理文本请果断切换为 Data.Text 或 Data.ByteString。"
+      },
+      {
+        "title": "警惕 head、tail、(!!) 等“偏函数（Partial Functions）”",
+        "tag": "常见误区",
+        "source": "HaskellWiki · Partial functions",
+        "body": "head [] 或 [1,2] !! 5 不会在编译期报错，而是在运行期抛出异常导致程序崩溃。工程实践中优先使用模式匹配、Data.Maybe.listToMaybe 或 Data.List.NonEmpty 把“非空”约束提升到类型层面。",
+        "code": "safeHead :: [a] -> Maybe a\nsafeHead []    = Nothing\nsafeHead (x:_) = Just x"
+      }
+    ],
+    "relatedReductionIds": [
+      "lazy-sharing",
+      "currying-compose"
+    ],
+    "relatedTypeclassIds": [
+      "Eq",
+      "Ord"
+    ],
+    "relatedH99": [
+      {
+        "id": "1",
+        "title": "Find the last element of a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "对比内置 last 与自定义列表操作，注意空列表边界处理。"
+      },
+      {
+        "id": "2",
+        "title": "Find the last-but-one (or second-last) element of a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "练习 init、reverse 与列表切片组合技巧。"
+      },
+      {
+        "id": "3",
+        "title": "Find the K'th element of a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "理解 1-based 索引与 (!!) 的边界差异。"
+      },
+      {
+        "id": "6",
+        "title": "Find out whether a list is a palindrome",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "结合 Eq 相等比较与 reverse 验证列表对称性。"
+      }
+    ]
+  },
+  {
+    "chapterId": 3,
+    "ghcExtensions": [
+      {
+        "name": "TypeApplications",
+        "pragma": "{-# LANGUAGE TypeApplications #-}",
+        "since": "GHC 8.0.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "允许使用 @Type 语法在调用点显式指定多态函数的类型变量（Visible Type Application），比写冗长的 :: 类型注解清爽得多。",
+        "example": "-- 消除 read 与 maxBound 的多态返回类型歧义：\nread @Int \"42\"\nmaxBound @Int"
+      },
+      {
+        "name": "ScopedTypeVariables",
+        "pragma": "{-# LANGUAGE ScopedTypeVariables #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "当顶层函数签名显式写出 forall a. 时，允许在函数体内部的 where / let 局部签名中复用同一个类型变量 a（否则局部签名中的 a 会被视作全新独立变量）。",
+        "example": "pairWith :: forall a. a -> [a] -> [(a, a)]\npairWith x xs = map tag xs\n  where tag :: a -> (a, a)\n        tag y = (x, y)"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "类型类（Typeclass）不是 OOP 的 Class，而是编译期“字典传递”",
+        "tag": "常见误区",
+        "source": "HaskellWiki · OOP vs type classes",
+        "body": "Haskell 的类型类（如 Eq、Ord、Show）更像 Rust 的 Trait 或数学里的代数结构契约，而不是带继承树与虚表指针的面向对象类。编译时 GHC 会把约束 Eq a 翻译成一个隐式传入的方法字典参数，且支持按返回类型多态分发（例如 read :: Read a => String -> a）。"
+      },
+      {
+        "title": "Int vs Integer 与数值字面量多态（Num a => a）",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Common Misunderstandings",
+        "body": "整数字面量 5 在 Haskell 中并非固定 Int，而是多态值 Num a => a，因此能直接参与 Double 或 Integer 运算；但已定型的 Int 不会自动隐式转为 Double，必须显式调用 fromIntegral。",
+        "code": "-- fromIntegral 将任意 Integral 提升为通用 Num\naverage :: [Int] -> Double\naverage xs = fromIntegral (sum xs) / fromIntegral (length xs)"
+      }
+    ],
+    "relatedReductionIds": [
+      "currying-compose"
+    ],
+    "relatedTypeclassIds": [
+      "Eq",
+      "Ord",
+      "Semigroup",
+      "Monoid"
+    ],
+    "relatedH99": [
+      {
+        "id": "31",
+        "title": "Determine whether a given integer number is prime",
+        "difficulty": "**",
+        "categoryZh": "数论与算术",
+        "why": "练习 Integral 类型类约束（mod、quot、sqrt + fromIntegral 类型转换）。"
+      },
+      {
+        "id": "32",
+        "title": "Determine the greatest common divisor of two positive integer numbers",
+        "difficulty": "**",
+        "categoryZh": "数论与算术",
+        "why": "写出通用的 Integral a => a -> a -> a 欧几里得算法。"
+      },
+      {
+        "id": "33",
+        "title": "Determine whether two positive integer numbers are coprime",
+        "difficulty": "*",
+        "categoryZh": "数论与算术",
+        "why": "结合第 3 章的 Eq 与 Integral 类型类约束，组合 gcd 实现互质判定。"
+      },
+      {
+        "id": "39",
+        "title": "A list of prime numbers in a given range",
+        "difficulty": "*",
+        "categoryZh": "数论与算术",
+        "why": "练习区间枚举类型类 Enum 与多态数值函数组合。"
+      }
+    ]
+  },
+  {
+    "chapterId": 4,
+    "ghcExtensions": [
+      {
+        "name": "LambdaCase",
+        "pragma": "{-# LANGUAGE LambdaCase #-}",
+        "since": "GHC 7.6.1",
+        "status": "GHC2024 默认启用",
+        "summary": "把常见的 \\x -> case x of ... 缩写为 \\case ...，避免为仅做一次模式分发的匿名函数发明多余形参名；GHC 9.4+ 还支持多参数 \\cases。",
+        "example": "describe :: Maybe Int -> String\ndescribe = \\case\n  Nothing -> \"empty\"\n  Just n  -> \"value: \" ++ show n"
+      },
+      {
+        "name": "MultiWayIf",
+        "pragma": "{-# LANGUAGE MultiWayIf #-}",
+        "since": "GHC 7.6.1",
+        "status": "按需启用",
+        "summary": "允许在表达式位置直接写出类似函数守卫的多分支条件判断 if | cond1 -> e1 | otherwise -> e2，消除层层嵌套的 if-else。",
+        "example": "bmiTag bmi = if\n  | bmi < 18.5 -> \"偏轻\"\n  | bmi < 25.0 -> \"正常\"\n  | otherwise  -> \"偏高\""
+      },
+      {
+        "name": "ViewPatterns",
+        "pragma": "{-# LANGUAGE ViewPatterns #-}",
+        "since": "GHC 6.10.1",
+        "status": "按需启用",
+        "summary": "在模式匹配位置先对值应用一个视图函数再匹配其结果（expr -> pat），适合对抽象类型（如 Data.Sequence 或 Text）做清晰解构。",
+        "example": "{-# LANGUAGE ViewPatterns #-}\nimport qualified Data.Text as T\nstartsWithA :: T.Text -> Bool\nstartsWithA (T.uncons -> Just ('A', _)) = True\nstartsWithA _ = False"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "let ... in ... 与 where 不仅仅是“位置不同”",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Let vs. Where",
+        "body": "let ... in ... 是真正的表达式，可以放在任何需要值的地方（包括元组、列表推导、do 块与 Lambda 内部）；而 where 是依附于函数方程的语法子句，其最大优势是可以在同一条方程的所有守卫分支（| guard -> ...）之间共享局部定义。",
+        "code": "-- where 绑定可跨越多个守卫共享：\nclassify x\n  | sq > 100  = \"large\"\n  | sq > 10   = \"medium\"\n  | otherwise = \"small\"\n  where sq = x * x"
+      },
+      {
+        "title": "开启 -Wall / -Wincomplete-patterns 及早拦截遗漏分支",
+        "tag": "常见误区",
+        "source": "HaskellWiki · Common Misunderstandings",
+        "body": "如果模式匹配漏掉了某个构造子（例如只写了 f (x:xs) 没写 f []），程序编译时默认只给警告或静默通过，运行期却会抛出 Non-exhaustive patterns 异常。工程中务必打开 -Wincomplete-patterns 让 GHC 帮你静态证明穷尽性。"
+      }
+    ],
+    "relatedReductionIds": [
+      "adt-zipper",
+      "currying-compose"
+    ],
+    "relatedTypeclassIds": [
+      "Eq",
+      "Ord"
+    ],
+    "relatedH99": [
+      {
+        "id": "8",
+        "title": "Eliminate consecutive duplicates of list elements",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "综合练习第 4 章的模式匹配与守卫：匹配 (x:y:xs) 与单元素、空列表边界。"
+      },
+      {
+        "id": "9",
+        "title": "Pack consecutive duplicates of list elements into sublists",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "练习 span、where 绑定与 @-模式（as-pattern）拆分连续片段。"
+      },
+      {
+        "id": "10",
+        "title": "Run-length encoding of a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "在第 9 题基础上用列表推导或模式匹配生成 (长度, 元素) 元组。"
+      },
+      {
+        "id": "46",
+        "title": "Truth tables for logical expressions",
+        "difficulty": "**",
+        "categoryZh": "逻辑与编码",
+        "why": "用简洁的多方程模式匹配定义布尔逻辑算子与真值表。"
+      }
+    ]
+  },
+  {
+    "chapterId": 5,
+    "ghcExtensions": [
+      {
+        "name": "BangPatterns",
+        "pragma": "{-# LANGUAGE BangPatterns #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "在模式前加感叹号 !acc 强制在进入函数体前将该参数求值到弱头部范式（WHNF），是消除尾递归累加器空间泄漏的直接手段。",
+        "example": "sumStrict :: [Int] -> Int\nsumStrict = go 0\n  where\n    go !acc []     = acc\n    go !acc (x:xs) = go (acc + x) xs"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "惰性语言里的常见陷阱：普通“尾递归累加器”照样会爆内存",
+        "tag": "空间泄漏",
+        "source": "HaskellWiki · Tail recursion & Performance/Strictness",
+        "body": "从 C/Scheme 转来的开发者常把递归改写成 go acc (x:xs) = go (acc + x) xs 期望拿到 O(1) 栈空间。但在 Haskell 惰性求值下，acc + x 不会被立即计算，而是不断堆叠成巨大的 Thunk 链 (((0+1)+2)+...)。必须为累加器加上 BangPattern（!acc）或 seq，才能真正实现 O(1) 常数空间。",
+        "code": "-- 危险：acc 累积百万层 Thunk\ngo acc (x:xs) = go (acc + x) xs\n-- 安全：!acc 每步压实为具体整数\ngo !acc (x:xs) = go (acc + x) xs"
+      },
+      {
+        "title": "递归 vs 共递归（Corecursion）：为什么无限流不会死循环？",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Maintaining laziness",
+        "body": "普通递归不断把输入变小直至触及边界条件；而共递归（如 repeat x = x : repeat x 或 fibs = 0 : 1 : zipWith (+) fibs (tail fibs)）则由惰性数据构造子 (:) “守护”，每次消费只展开一步，从而安全地生成无限数据结构。"
+      }
+    ],
+    "relatedReductionIds": [
+      "infinite-fibs",
+      "lazy-sharing"
+    ],
+    "relatedTypeclassIds": [
+      "Eq",
+      "Ord",
+      "Foldable"
+    ],
+    "relatedH99": [
+      {
+        "id": "7",
+        "title": "Flatten a nested list structure",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "练习在自定义递归数据类型 NestedList a 上做结构递归。"
+      },
+      {
+        "id": "14",
+        "title": "Duplicate the elements of a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "对比最简结构递归 x : x : dupli xs 与高阶展开写法。"
+      },
+      {
+        "id": "15",
+        "title": "Replicate the elements of a list a given number of times",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "练习双参数递归与边界条件控制。"
+      },
+      {
+        "id": "16",
+        "title": "Drop every N'th element from a list",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "练习携带计数辅助函数的局部递归 go k xs。"
+      },
+      {
+        "id": "35",
+        "title": "Determine the prime factors of a given positive integer",
+        "difficulty": "**",
+        "categoryZh": "数论与算术",
+        "why": "用递归试除把整数分解为有序质因数列表。"
+      }
+    ]
+  },
+  {
+    "chapterId": 6,
+    "ghcExtensions": [
+      {
+        "name": "BangPatterns",
+        "pragma": "{-# LANGUAGE BangPatterns #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "既用于手写严格循环，也揭示了标准库 foldl' 的底层实现原理——每步对新累加器强制求值到 WHNF，防止 Thunk 链堆积。",
+        "example": "myFoldl' :: (b -> a -> b) -> b -> [a] -> b\nmyFoldl' _ !z []     = z\nmyFoldl' f !z (x:xs) = myFoldl' f (f z x) xs"
+      },
+      {
+        "name": "StrictData",
+        "pragma": "{-# LANGUAGE StrictData #-}",
+        "since": "GHC 8.0.1",
+        "status": "按需启用",
+        "summary": "将当前模块中所有 data 声明的字段默认设为严格（等价于自动加 !），若需保留某个字段惰性则显式写 ~。配合 foldl' 聚合复合统计状态（如均值 = (和, 计数)）时，可避免隐藏在元组或记录内部的 Thunk 堆积。",
+        "example": "{-# LANGUAGE StrictData #-}\ndata AvgAcc = AvgAcc { total :: Double, count :: Int }\n-- 用 foldl' 折叠 AvgAcc 时，total 与 count 都会被严格求值"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "HaskellWiki 黄金法则：几乎永远不要在生产代码中使用惰性 foldl",
+        "tag": "空间泄漏",
+        "source": "HaskellWiki · Foldr Foldl Foldl'",
+        "body": "foldl 在遍历结束前绝不会归约内部表达式，导致对长列表求和时在堆上构造 O(n) 深的 Thunk 链并触发栈溢出。只要你需要把整个列表严格规约为标量、集合或统计对象，请一律使用 Data.List.foldl'（GHC 9.10+ 已由 Prelude 默认导出）。注意：如果累加器是元组 (s, c)，foldl' 只会强制到元组外壳（WHNF），内部字段仍需 BangPattern 或 StrictData 强制。",
+        "code": "-- 警惕元组陷阱：foldl' 仅强制外层 (,) 构造子\n-- 正确：使用严格记录类型或手动 seq 两个分量\nfoldl' (\\(!s, !c) x -> (s + x, c + 1)) (0, 0) [1..100000]"
+      },
+      {
+        "title": "什么时候反而应该坚持使用 foldr？",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Foldr Foldl Foldl' & Maintaining laziness",
+        "body": "当折叠函数在其第二参数上是惰性的（例如逻辑与 (&&)、或列表构造子 (:) 用于 map/filter/concat），foldr 能够做到即时短路、支持无限列表，并能触发 GHC 的 build/foldr 列表融合优化（List Fusion），省去中间列表分配。"
+      }
+    ],
+    "relatedReductionIds": [
+      "fold-comparison",
+      "currying-compose"
+    ],
+    "relatedTypeclassIds": [
+      "Foldable",
+      "Category",
+      "Semigroup"
+    ],
+    "relatedH99": [
+      {
+        "id": "11",
+        "title": "Modified run-length encoding",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "用 map 与高阶管道把游程编码映射为代数数据类型 ListItem。"
+      },
+      {
+        "id": "12",
+        "title": "Decode a run-length encoded list",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "练习 concatMap 与 foldr 将编码结构无显式递归地展开回原列表。"
+      },
+      {
+        "id": "17",
+        "title": "Split a list into two parts; the length of the first part is given",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "对比递归实现与高阶组合子写法，体会函数抽象边界。"
+      },
+      {
+        "id": "19",
+        "title": "Rotate a list N places to the left",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "综合运用 cycle、drop、take 与 ($) / (.) 管道实现列表左旋。"
+      },
+      {
+        "id": "26",
+        "title": "Generate combinations of K distinct objects chosen from the N elements of a list",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "结合高阶函数与 tails / concatMap 生成全部 K 元组合。"
+      }
+    ]
+  },
+  {
+    "chapterId": 7,
+    "ghcExtensions": [
+      {
+        "name": "ImportQualifiedPost",
+        "pragma": "{-# LANGUAGE ImportQualifiedPost #-}",
+        "since": "GHC 8.10.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "允许将 qualified 关键字写在模块名之后（import Data.Map.Strict qualified as Map），使所有导入行的模块名整齐左对齐，成为现代 Haskell 社区推荐的排版风格。",
+        "example": "import Data.List (foldl', sortOn)\nimport Data.Map.Strict qualified as Map\nimport Data.Text qualified as T"
+      },
+      {
+        "name": "PackageImports",
+        "pragma": "{-# LANGUAGE PackageImports #-}",
+        "since": "GHC 6.10.1",
+        "status": "按需启用",
+        "summary": "当依赖树中两个不同包暴露了同名模块时，允许在 import 语句中显式注明来源包名以消除模块歧义。",
+        "example": "{-# LANGUAGE PackageImports #-}\nimport \"bytestring\" Data.ByteString qualified as BS\nimport \"containers\" Data.Map.Strict qualified as Map"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "Data.Map.Strict vs Data.Map.Lazy：警惕“值位置空间泄漏”",
+        "tag": "空间泄漏",
+        "source": "HaskellWiki · Space leak",
+        "body": "Data.Map 默认指向 Lazy 版本：虽然键（Key）在插入时是严格的，但值（Value）保持惰性。如果用 Data.Map.Lazy.insertWith (+) 统计词频，同一个键下会悄悄积攒出成千上万层 (1 + (1 + ...)) Thunk。除非你明确需要把无限结构存进 Map，否则一律导入 Data.Map.Strict。",
+        "code": "import Data.Map.Strict qualified as Map\nfreq :: Ord a => [a] -> Map.Map a Int\nfreq = foldl' (\\m k -> Map.insertWith (+) k 1 m) Map.empty"
+      },
+      {
+        "title": "适度 Point-free 与显式导出列表是可维护模块的双保险",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Pointfree",
+        "body": "模块头部显式列出导出清单 module Foo (Config, parseConfig) where 可以隐藏内部实现细节、让编译器识别死代码；同时，不要为了炫技把可读的函数强行改成难以理解的“无意义（Pointless）”多阶组合。"
+      }
+    ],
+    "relatedReductionIds": [
+      "fold-comparison",
+      "currying-compose"
+    ],
+    "relatedTypeclassIds": [
+      "Ord",
+      "Foldable",
+      "Monoid"
+    ],
+    "relatedH99": [
+      {
+        "id": "18",
+        "title": "Extract a slice from a list",
+        "difficulty": "**",
+        "categoryZh": "列表操作",
+        "why": "熟练调用 Data.List 中的 take、drop 切片组合子。"
+      },
+      {
+        "id": "20",
+        "title": "Remove the K'th element from a list",
+        "difficulty": "*",
+        "categoryZh": "列表操作",
+        "why": "利用 Data.List.splitAt 与模式匹配精炼地移除第 K 项。"
+      },
+      {
+        "id": "28",
+        "title": "Sorting a list of lists according to length of sublists",
+        "difficulty": null,
+        "categoryZh": "列表操作",
+        "why": "直接演练第 7 章的 Data.List.sortBy / sortOn、Data.Function.on 与 groupBy。"
+      },
+      {
+        "id": "37",
+        "title": "Calculate Euler's totient function phi(m) (improved)",
+        "difficulty": "**",
+        "categoryZh": "数论与算术",
+        "why": "结合第 7 章 Data.List.group 与 map 统计质因数幂次，按乘积公式高效计算欧拉函数。"
+      }
+    ]
+  },
+  {
+    "chapterId": 8,
+    "ghcExtensions": [
+      {
+        "name": "GADTs",
+        "pragma": "{-# LANGUAGE GADTs #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2024 默认启用",
+        "summary": "广义代数数据类型（Generalised Algebraic Data Types）允许每个构造子显式声明更精确的返回类型索引，可在编译期保证表达式树、状态机或长度向量的类型安全。",
+        "example": "data Expr a where\n  LitInt  :: Int  -> Expr Int\n  LitBool :: Bool -> Expr Bool\n  Add     :: Expr Int -> Expr Int -> Expr Int\n  If      :: Expr Bool -> Expr a -> Expr a -> Expr a"
+      },
+      {
+        "name": "DerivingVia",
+        "pragma": "{-# LANGUAGE DerivingVia #-}",
+        "since": "GHC 8.6.1",
+        "status": "按需启用（隐含 DerivingStrategies）",
+        "summary": "通过指定一个底层表示同构（Coercible）的已有包装类型来零成本派生类型类实例，大幅减少 Semigroup/Monoid/JSON 编解码等手写样板代码。",
+        "example": "{-# LANGUAGE DerivingVia #-}\nimport Data.Monoid (Sum(..))\nnewtype Score = Score Int\n  deriving (Semigroup, Monoid) via (Sum Int)"
+      },
+      {
+        "name": "DataKinds",
+        "pragma": "{-# LANGUAGE DataKinds #-}",
+        "since": "GHC 7.4.1",
+        "status": "GHC2024 默认启用",
+        "summary": "将数据类型的构造子提升（Promote）到类型层级成为 Kind，可用于在类型签名里静态编码状态（如 'Open / 'Closed）或自然数长度。",
+        "example": "data DoorState = Open | Closed\ndata Door (s :: DoorState) = UnsafeDoor"
+      },
+      {
+        "name": "RecordWildCards",
+        "pragma": "{-# LANGUAGE RecordWildCards #-}",
+        "since": "GHC 6.8.1",
+        "status": "按需启用",
+        "summary": "在记录模式匹配与构造时使用 {..} 通配符一次性把所有字段引入作用域，极大简化大字段记录的样板代码。",
+        "example": "data User = User { userName :: String, userAge :: Int }\nshowUser User{..} = userName ++ \" (\" ++ show userAge ++ \")\""
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "记录字段默认惰性 & 多构造子记录的部分选择器陷阱",
+        "tag": "空间泄漏",
+        "source": "HaskellWiki · Record access & Performance/Strictness",
+        "body": "普通的 data Counter = Counter { count :: Int } 字段默认是惰性的，反复更新 c { count = count c + 1 } 会在堆上留下未求值的加法链——务必加上严格标记 !Int 或启用 StrictData。另外，避免在拥有多个构造子的 sum type 中使用记录语法（否则字段访问函数会成为运行期崩溃的偏函数）。",
+        "code": "-- 推荐：为值类型记录字段加严格标记 !\ndata Stats = Stats { sCount :: !Int, sSum :: !Double }"
+      },
+      {
+        "title": "用“智能构造子（Smart Constructors）”把业务不变量锁进类型系统",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Smart constructors",
+        "body": "只导出类型名（如 Email）而不导出原始数据构造子，同时提供一个返回 Maybe Email 或 Either Error Email 的校验构造入口。一旦拿到 Email 类型的值，整个程序其余所有函数都无需重复校验合法性。"
+      }
+    ],
+    "relatedReductionIds": [
+      "adt-zipper"
+    ],
+    "relatedTypeclassIds": [
+      "Eq",
+      "Ord",
+      "Functor",
+      "Bifunctor"
+    ],
+    "relatedH99": [
+      {
+        "id": "54A",
+        "title": "Check whether a given term represents a binary tree",
+        "difficulty": "*",
+        "categoryZh": "二叉树",
+        "why": "对照第 8 章的代数数据类型建模，看 Haskell 如何在编译期直接排除“非树结构”。"
+      },
+      {
+        "id": "55",
+        "title": "Construct completely balanced binary trees",
+        "difficulty": "**",
+        "categoryZh": "二叉树",
+        "why": "在递归 ADT data Tree a = Empty | Branch a (Tree a) (Tree a) 上构造完全平衡二叉树。"
+      },
+      {
+        "id": "56",
+        "title": "Symmetric binary trees",
+        "difficulty": "**",
+        "categoryZh": "二叉树",
+        "why": "通过双树同步模式匹配判断二叉树镜像对称性。"
+      },
+      {
+        "id": "57",
+        "title": "Binary search trees",
+        "difficulty": "**",
+        "categoryZh": "二叉树",
+        "why": "结合 Ord 约束与 foldl 实现纯不可变二叉搜索树插入。"
+      },
+      {
+        "id": "61",
+        "title": "Count the leaves of a binary tree",
+        "difficulty": null,
+        "categoryZh": "二叉树",
+        "why": "二叉树结构递归的经典入门练手题。"
+      }
+    ]
+  },
+  {
+    "chapterId": 9,
+    "ghcExtensions": [
+      {
+        "name": "OverloadedStrings",
+        "pragma": "{-# LANGUAGE OverloadedStrings #-}",
+        "since": "GHC 6.8.1",
+        "status": "按需启用",
+        "summary": "I/O 密集型程序通常使用 Data.Text.IO 与 Data.ByteString 替代 String。开启 OverloadedStrings 后可直接用双引号书写字节流与文本常量，避免频繁调用 pack/unpack。",
+        "example": "{-# LANGUAGE OverloadedStrings #-}\nimport Data.ByteString.Char8 qualified as BS\nmain = BS.putStrLn \"Fast strict ByteString I/O\""
+      },
+      {
+        "name": "TypeApplications",
+        "pragma": "{-# LANGUAGE TypeApplications #-}",
+        "since": "GHC 8.0.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "在 Control.Exception.try / catch 处理异常或解析命令行参数（read @Int）时，用 @IOException 精准指明异常类型，代码清晰无歧义。",
+        "example": "import Control.Exception (IOException, try)\nres <- try @IOException (readFile \"config.txt\")"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "惰性 I/O（getContents / readFile）的资源泄漏与提前关闭陷阱",
+        "tag": "空间泄漏",
+        "source": "HaskellWiki · Lazy IO",
+        "body": "传统 Prelude.readFile 使用惰性 I/O：如果在 withFile 作用域内惰性读文件，却在句柄关闭后才真正消费字符串，内容会被截断为空。同时，未消费完的惰性文件会持续占用操作系统文件描述符。生产代码推荐使用严格读取（Data.Text.IO.readFile / Data.ByteString.readFile）或流式库（conduit / streaming）。",
+        "code": "-- 推荐：严格文本读取，不留悬空文件句柄\nimport Data.Text.IO qualified as TIO\ncontent <- TIO.readFile \"data.txt\""
+      },
+      {
+        "title": "Avoiding IO：“纯函数核心 + 极薄 IO 外壳”架构准则",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Avoiding IO",
+        "body": "IO 具有传染性，但业务逻辑不应被锁死在 IO 里。最佳工程实践是把解析、校验、计算、格式化全部写成纯函数（例如 String -> Result），仅在 main 入口处用几行 IO 完成读取、调用纯函数与写出，让核心代码保持 100% 易测可推理。"
+      }
+    ],
+    "relatedReductionIds": [
+      "monad-desugar",
+      "lazy-sharing"
+    ],
+    "relatedTypeclassIds": [
+      "Functor",
+      "Applicative",
+      "Monad"
+    ],
+    "relatedH99": [
+      {
+        "id": "23",
+        "title": "Extract a given number of randomly selected elements from a list",
+        "difficulty": null,
+        "categoryZh": "列表操作",
+        "why": "对应第 9 章 System.Random 与 IO 动作组合：用随机生成器从列表中抽取指定数量的元素，并体会随机源的传递。"
+      },
+      {
+        "id": "24",
+        "title": "Lotto: Draw N different random numbers from the set 1..M",
+        "difficulty": null,
+        "categoryZh": "列表操作",
+        "why": "对应第 9 章随机数与纯/IO 分层：把区间 [1..m] 构造留给纯函数，在 IO 中完成不重复随机抽号。"
+      },
+      {
+        "id": "25",
+        "title": "Generate a random permutation of the elements of a list",
+        "difficulty": null,
+        "categoryZh": "列表操作",
+        "why": "对应第 9 章随机数生成与不可变数据洗牌：在 IO 中借随机索引生成随机排列，并对比纯 StdGen 传递写法。"
+      },
+      {
+        "id": "46",
+        "title": "Truth tables for logical expressions",
+        "difficulty": "**",
+        "categoryZh": "逻辑与编码",
+        "why": "对应第 9 章“纯计算核心 + IO 外壳”边界：纯函数计算布尔真值表，再由返回 IO () 的 table 函数通过 putStrLn 逐行打印。"
+      }
+    ]
+  },
+  {
+    "chapterId": 10,
+    "ghcExtensions": [
+      {
+        "name": "RecordWildCards",
+        "pragma": "{-# LANGUAGE RecordWildCards #-}",
+        "since": "GHC 6.8.1",
+        "status": "按需启用",
+        "summary": "在算法建模（如伦敦希思罗路径 Section、状态机配置）时用 {..} 简洁解构记录字段，让核心转移方程一目了然。",
+        "example": "data Section = Section { getA :: !Int, getB :: !Int, getC :: !Int }\nstep (pA, pB) Section{..} = ..."
+      },
+      {
+        "name": "StrictData",
+        "pragma": "{-# LANGUAGE StrictData #-}",
+        "since": "GHC 8.0.1",
+        "status": "按需启用",
+        "summary": "在动态规划递推、图搜索与解析栈中默认严格化数据结构字段，避免中间路径权重或栈状态积累隐性 Thunk。",
+        "example": "{-# LANGUAGE StrictData #-}\ndata PathState = PathState { costA :: Int, costB :: Int }"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "把“求解步骤”建模为数据变换管道 + 严格折叠",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Foldr Foldl Foldl' & Performance/Strictness",
+        "body": "逆波兰计算器（solveRPN）和最短路径（optimalPath）的共同思路，是把命令式“边读输入边改状态”改写为 foldl' step initialState tokens。在长输入序列上，务必用 foldl' 替代 foldl 以保证堆空间平稳。"
+      },
+      {
+        "title": "用 Maybe / Either 取代 error，将算法升级为全函数（Total Functions）",
+        "tag": "常见误区",
+        "source": "HaskellWiki · Partial functions",
+        "body": "教学版 solveRPN 遇到非法 token 或空栈时会直接模式匹配崩溃。在真实工程中，把折叠步函数改为 foldM step [] tokens（返回 Either String [Double]），只需几行改动就能把脆弱脚本升级为健壮解析器。",
+        "code": "import Control.Monad (foldM)\nsafeRPN :: String -> Either String Double\nsafeRPN input = ... -- 配合 foldM 清晰返回错误信息"
+      }
+    ],
+    "relatedReductionIds": [
+      "fold-comparison",
+      "infinite-fibs"
+    ],
+    "relatedTypeclassIds": [
+      "Foldable",
+      "Monoid",
+      "Semigroup"
+    ],
+    "relatedH99": [
+      {
+        "id": "81",
+        "title": "Paths between two given nodes",
+        "difficulty": "**",
+        "categoryZh": "图算法",
+        "why": "呼应第 10 章 Heathrow 路径求解：在无可变访问标记数组的前提下，用纯函数累加已访节点列表完成图路径搜索。"
+      },
+      {
+        "id": "84",
+        "title": "Construct the minimal spanning trees",
+        "difficulty": "**",
+        "categoryZh": "图算法",
+        "why": "延伸第 10 章带权路径规划思路：以 Prim 算法逐步选择最小代价边，将带权图优化表达为不可变状态递推。"
+      },
+      {
+        "id": "90",
+        "title": "Eight queens problem",
+        "difficulty": "**",
+        "categoryZh": "综合难题",
+        "why": "呼应第 10 章“把问题建模为折叠与数据变换”：将逐列放皇后的状态递推写成 foldM 或列表推导。"
+      },
+      {
+        "id": "96",
+        "title": "Syntax checker",
+        "difficulty": "**",
+        "categoryZh": "综合难题",
+        "why": "呼应第 10 章 RPN 记号流解析：按字符序列推进有限状态转移，用纯函数校验标识符语法合法性。"
+      }
+    ]
+  },
+  {
+    "chapterId": 11,
+    "ghcExtensions": [
+      {
+        "name": "GeneralizedNewtypeDeriving",
+        "pragma": "{-# LANGUAGE GeneralizedNewtypeDeriving #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "允许 newtype 直接复用其底层类型的任意类型类实例（不仅仅是 Eq/Ord/Show，还包括 Num、Semigroup、Monoid、Functor 等），编译后零运行时开销。",
+        "example": "newtype Dollars = Dollars Int\n  deriving (Eq, Ord, Show, Num)"
+      },
+      {
+        "name": "DeriveTraversable",
+        "pragma": "{-# LANGUAGE DeriveTraversable #-}",
+        "since": "GHC 7.10.1",
+        "status": "GHC2021 / GHC2024 默认启用（隐含 DeriveFunctor 与 DeriveFoldable）",
+        "summary": "由编译器自动为自定义容器（如 Tree a）生成符合全部代数定律的 Functor、Foldable 与 Traversable 实例，省去手写样板代码并避免误破定律。",
+        "example": "data Tree a = Empty | Node a (Tree a) (Tree a)\n  deriving (Show, Eq, Functor, Foldable, Traversable)"
+      },
+      {
+        "name": "DerivingVia",
+        "pragma": "{-# LANGUAGE DerivingVia #-}",
+        "since": "GHC 8.6.1",
+        "status": "按需启用",
+        "summary": "显式声明借用哪种 Monoid/Applicative 策略（例如 via Sum Int 或 via Dual [a]），在一行内赋予业务类型清晰的代数语义。",
+        "example": "{-# LANGUAGE DerivingVia #-}\nimport Data.Monoid (Product(..))\nnewtype Scale = Scale Double\n  deriving (Semigroup, Monoid) via (Product Double)"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "newtype 与 data 的语义差异：不仅是零开销，更是惰性匹配",
+        "tag": "常见误区",
+        "source": "HaskellWiki · Newtype",
+        "body": "很多人只记住 newtype 运行时无包装开销，却忽略了它在底值（undefined）上的语义不同：data 声明会引入额外一层惰性盒子（D undefined 与 undefined 不同），而 newtype 构造子在运行时完全擦除，匹配 newtype 模式是不可驳回（irrefutable）的，因此 N undefined 与 undefined 等价。",
+        "code": "data    D = D Int\nnewtype N = N Int\n-- (\\(D _) -> 1) undefined  ==>  抛异常\n-- (\\(N _) -> 1) undefined  ==>  返回 1（不强制求值构造子）"
+      },
+      {
+        "title": "Typeclassopedia 黄金原则：能用 Applicative 就不要急着上 Monad",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Typeclassopedia (Applicative)",
+        "body": "Applicative 组合的各个计算分支彼此独立，计算结构在运行前即已静态确定。这让库作者可以做并发批量拉取（如 Meta 的 Haxl）或收集全部表单校验错误（Validation），而 Monad 因允许动态依赖前值只能串行执行并在首个错误处停下。"
+      }
+    ],
+    "relatedReductionIds": [
+      "monad-desugar",
+      "fold-comparison",
+      "applicative-validation"
+    ],
+    "relatedTypeclassIds": [
+      "Semigroup",
+      "Monoid",
+      "Functor",
+      "Applicative",
+      "Foldable",
+      "Traversable"
+    ],
+    "relatedH99": [
+      {
+        "id": "58",
+        "title": "Generate-and-test paradigm",
+        "difficulty": "**",
+        "categoryZh": "二叉树",
+        "why": "用列表 Applicative / 过滤组合生成全部对称完全平衡二叉树。"
+      },
+      {
+        "id": "61A",
+        "title": "Collect the leaves of a binary tree in a list",
+        "difficulty": null,
+        "categoryZh": "二叉树",
+        "why": "尝试同时用递归与 Foldable / Monoid（Endo 差列表）实现叶子收集。"
+      },
+      {
+        "id": "70C",
+        "title": "Count the nodes of a multiway tree",
+        "difficulty": "*",
+        "categoryZh": "多叉树",
+        "why": "为第 11 章的自定义容器（Rose Tree）派生 Foldable 后，直接复用 length 与 foldMap 完成节点计数。"
+      },
+      {
+        "id": "72",
+        "title": "Construct bottom-up order sequence of multiway tree nodes",
+        "difficulty": "*",
+        "categoryZh": "多叉树",
+        "why": "用 Monoid / foldMap 思维处理多叉树自底向上序列汇总。"
+      }
+    ]
+  },
+  {
+    "chapterId": 12,
+    "ghcExtensions": [
+      {
+        "name": "ApplicativeDo",
+        "pragma": "{-# LANGUAGE ApplicativeDo #-}",
+        "since": "GHC 8.0.1",
+        "status": "按需启用",
+        "summary": "让编译器自动分析 do 块中各语句的数据依赖：若两步彼此独立，自动去糖为 (<$>) / (<*>) 而非 (>>=)，既支持纯 Applicative 类型使用 do 语法，又能解锁并发优化。",
+        "example": "{-# LANGUAGE ApplicativeDo #-}\npairA :: Applicative f => f a -> f b -> f (a, b)\npairA fa fb = do\n  a <- fa\n  b <- fb\n  pure (a, b)  -- 编译为 (,) <$> fa <*> fb"
+      },
+      {
+        "name": "LambdaCase",
+        "pragma": "{-# LANGUAGE LambdaCase #-}",
+        "since": "GHC 7.6.1",
+        "status": "GHC2024 默认启用",
+        "summary": "在 (>>=) 链式管道中直接按上一步结果做模式分发，让 Monad 管道无需嵌套额外缩进或临时变量名。",
+        "example": "lookupUser uid >>= \\case\n  Nothing   -> Left \"User not found\"\n  Just user -> validateUser user"
+      },
+      {
+        "name": "RankNTypes",
+        "pragma": "{-# LANGUAGE RankNTypes #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "允许在函数参数内部出现显式 forall 量化，是 Control.Monad.ST.runST :: (forall s. ST s a) -> a 静态隔离局部可变状态不逃逸的理论基石。",
+        "example": "import Control.Monad.ST (ST, runST)\n-- forall s 保证 STRef s 绝对无法逃逸到外部世界\nrunST :: (forall s. ST s a) -> a"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "return 不是提前退出控制流，且 fail 已移入独立的 MonadFail",
+        "tag": "常见误区",
+        "source": "HaskellWiki · Common Misunderstandings & Typeclassopedia",
+        "body": "在 do 块中间写 return x 绝不会中止后续语句，它只等价于 pure x >> nextAction，结果会被立刻丢弃。同时，自 GHC 8.8 起，do 块中可能失败的模式匹配（如 Just x <- m）要求约束 MonadFail m 而非仅仅 Monad m，防止不支持失败的 Monad 静默崩溃。",
+        "code": "-- 注意：第一行 return 1 不会阻止执行第二行\ndo { return 1; Just 2 }  ==  Just 2"
+      },
+      {
+        "title": "用 Kleisli 组合 (>=>) 瞬间看懂 Monad 三定律的对称美",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Monad laws",
+        "body": "直接背诵 >>= 版本的结合律容易晕头转向；换成 Control.Monad.(>=>) :: (a -> m b) -> (b -> m c) -> a -> m c 后，三条定律瞬间还原为最朴素的幺半群/范畴定律：return >=> f == f、f >=> return == f、(f >=> g) >=> h == f >=> (g >=> h)。"
+      }
+    ],
+    "relatedReductionIds": [
+      "monad-desugar"
+    ],
+    "relatedTypeclassIds": [
+      "Functor",
+      "Applicative",
+      "Monad",
+      "MonadFail",
+      "Alternative"
+    ],
+    "relatedH99": [
+      {
+        "id": "81",
+        "title": "Paths between two given nodes",
+        "difficulty": "**",
+        "categoryZh": "图算法",
+        "why": "用第 12 章的 List Monad do 块与 guard 表达非确定性图路径搜索。"
+      },
+      {
+        "id": "82",
+        "title": "Cycle from a given node",
+        "difficulty": "*",
+        "categoryZh": "图算法",
+        "why": "在 List Monad 路径搜索上自然延伸出环路查找。"
+      },
+      {
+        "id": "90",
+        "title": "Eight queens problem",
+        "difficulty": "**",
+        "categoryZh": "综合难题",
+        "why": "List Monad + guard + foldM 实现回溯剪枝的教科书级范例。"
+      },
+      {
+        "id": "91",
+        "title": "Knight's tour",
+        "difficulty": "**",
+        "categoryZh": "综合难题",
+        "why": "直接承接第 12 章骑士走日（knightPos）的 List Monad 建模，拓展为完整棋盘巡游。"
+      }
+    ]
+  },
+  {
+    "chapterId": 13,
+    "ghcExtensions": [
+      {
+        "name": "FlexibleContexts",
+        "pragma": "{-# LANGUAGE FlexibleContexts #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "放宽 Haskell 98 对类型类约束的语法限制，允许在函数签名中书写 mtl 风格的多参类型类约束（如 MonadState Int m、MonadError Text m）。",
+        "example": "tick :: (MonadState Int m, MonadWriter [String] m) => m ()\ntick = modify' (+1) >> tell [\"tick\"]"
+      },
+      {
+        "name": "GeneralizedNewtypeDeriving",
+        "pragma": "{-# LANGUAGE GeneralizedNewtypeDeriving #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "构建真实应用栈 newtype App a = App (ReaderT Env (ExceptT AppErr IO) a) 时，一行 deriving 即可自动获得 Functor、Applicative、Monad、MonadReader、MonadError 与 MonadIO 实例。",
+        "example": "newtype App a = App { unApp :: ReaderT Env IO a }\n  deriving (Functor, Applicative, Monad, MonadReader Env, MonadIO)"
+      },
+      {
+        "name": "TypeFamilies",
+        "pragma": "{-# LANGUAGE TypeFamilies #-}",
+        "since": "GHC 6.8.1",
+        "status": "按需启用",
+        "summary": "支持关联类型族与类型级函数，是现代效应系统与 mtl/transformers 生态进行类型级抽象与泛型容器关联的重要基石。",
+        "example": "class Container c where\n  type Elem c\n  emptyC :: c"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "惰性 Writer 与 State 的著名空间泄漏陷阱",
+        "tag": "空间泄漏",
+        "source": "HaskellWiki · Monad Transformers & Space leak",
+        "body": "标准 Control.Monad.Writer.Lazy 与 Control.Monad.Writer.Strict 甚至在 Strict 版中仍可能因元组拆包时机导致日志 Monoid 产生空间泄漏；而在长循环中使用惰性 State 同样会累积状态 Thunk。现代工程规范建议：状态管理首选 Control.Monad.Trans.State.Strict（配合 modify'），日志收集优先使用 Control.Monad.Trans.Writer.CPS 或 ReaderT Env IO。",
+        "code": "-- 优先使用 modify' 而非 modify，避免状态值退化为 Thunk 链\nimport Control.Monad.Trans.State.Strict (State, modify')\ncountSteps = modify' (+1)"
+      },
+      {
+        "title": "Monad 变换器（transformers vs mtl）与堆叠顺序决定语义",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Monad Transformers Explained",
+        "body": "transformers 包提供具体变换器（ReaderT、StateT、ExceptT），mtl 在其上叠加类型类（MonadReader、MonadState）以消除层层 lift。特别注意：变换器堆叠顺序不满足交换律——ExceptT e (State s) a 发生错误时仍保留已修改的状态 s，而 StateT s (Either e) a 发生错误时会直接回滚丢弃状态。"
+      }
+    ],
+    "relatedReductionIds": [
+      "monad-desugar",
+      "currying-compose",
+      "state-monad-threading"
+    ],
+    "relatedTypeclassIds": [
+      "Monad",
+      "Monoid",
+      "Category",
+      "Arrow",
+      "MonadTrans",
+      "MonadIO"
+    ],
+    "relatedH99": [
+      {
+        "id": "23",
+        "title": "Extract a given number of randomly selected elements from a list",
+        "difficulty": null,
+        "categoryZh": "列表操作",
+        "why": "对应第 13 章 State Monad：用 State StdGen 把随机抽样改造成纯函数、可复现的状态传递方案。"
+      },
+      {
+        "id": "87",
+        "title": "Depth-first order graph traversal (alternative solution)",
+        "difficulty": "**",
+        "categoryZh": "图算法",
+        "why": "对应第 13 章 State Monad：用 State (Set Node) 维护 DFS 已访问集合，体会状态线程化。"
+      },
+      {
+        "id": "95",
+        "title": "English number words",
+        "difficulty": "**",
+        "categoryZh": "综合难题",
+        "why": "对应第 13 章 Writer 与差分列表（DList）：对比普通列表追加与差分列表拼接英文数字串的开销。"
+      },
+      {
+        "id": "97",
+        "title": "Sudoku",
+        "difficulty": "**",
+        "categoryZh": "综合难题",
+        "why": "综合运用第 13 章的 State / Maybe 与第 12 章的 List Monad 组合约束传播与回溯搜索。"
+      }
+    ]
+  },
+  {
+    "chapterId": 14,
+    "ghcExtensions": [
+      {
+        "name": "RankNTypes",
+        "pragma": "{-# LANGUAGE RankNTypes #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "从 Zipper 迈向现代 Haskell 光学库（lens / optics）的关键基础：Van Laarhoven Lens 通过 forall f. Functor f => 将“聚焦读取”与“不可变局部更新”统一进一条函数签名，并用 (.) 组合深层嵌套字段。",
+        "example": "type Lens s t a b = forall f. Functor f => (a -> f b) -> s -> f t\n-- 任意多层嵌套记录只需用 (.) 串联：\n-- over (company . ceo . salary) (+1000) org"
+      },
+      {
+        "name": "TypeFamilies",
+        "pragma": "{-# LANGUAGE TypeFamilies #-}",
+        "since": "GHC 6.8.1",
+        "status": "按需启用",
+        "summary": "允许把不同数据结构（列表、二叉树、多叉树）各自对应的单洞上下文（Crumb / Context）关联成统一的类型族，构建泛型可逆 Zipper 与通用树遍历接口。",
+        "example": "class Zippable t where\n  type Crumb t\n  goUp :: (t, [Crumb t]) -> Maybe (t, [Crumb t])"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "Zipper 是类型的“形式导数”：从单洞上下文通往 Lens 生态",
+        "tag": "工程实践",
+        "source": "HaskellWiki · Zipper",
+        "body": "Conor McBride 指出了这一简洁的代数对应：对递归代数类型 T(x) 求形式导数 dT/dx，得到的恰好就是该类型挖去一个焦点后剩余的“单洞上下文（One-Hole Context）”。掌握 Zipper 的结构共享后，再过渡到 lens / optics 会自然得多。"
+      },
+      {
+        "title": "始终用 Maybe 守护导航操作，保持 100% 全函数与历史快照安全",
+        "tag": "常见误区",
+        "source": "HaskellWiki · Zipper & Partial functions",
+        "body": "裸写 goLeft (Node x l r, bs) 在叶子 Empty 处调用会触发模式匹配崩溃；而将其返回类型升级为 Maybe (Zipper a) 后，既能用 >>= 串联连续移动（如 return z >>= goLeft >>= goRight），又因原树完全不可变而免费获得 O(1) 撤销/重做快照。",
+        "code": "goLeft :: Zipper a -> Maybe (Zipper a)\ngoLeft (Node x l r, bs) = Just (l, LeftCrumb x r : bs)\ngoLeft (Empty, _)       = Nothing"
+      }
+    ],
+    "relatedReductionIds": [
+      "adt-zipper",
+      "monad-desugar"
+    ],
+    "relatedTypeclassIds": [
+      "Functor",
+      "Traversable",
+      "Monad",
+      "Bifunctor"
+    ],
+    "relatedH99": [
+      {
+        "id": "68",
+        "title": "Preorder and inorder sequences of binary trees",
+        "difficulty": null,
+        "categoryZh": "二叉树",
+        "why": "深入掌握二叉树前序/中序遍历与树结构重建，加深树路径上下文理解。"
+      },
+      {
+        "id": "69",
+        "title": "Dotstring representation of binary trees",
+        "difficulty": null,
+        "categoryZh": "二叉树",
+        "why": "在树结构与紧凑点串之间互转，体会递归数据结构的状态解析。"
+      },
+      {
+        "id": "70",
+        "title": "Construct a multiway tree from a node string",
+        "difficulty": "**",
+        "categoryZh": "多叉树",
+        "why": "构造多叉树（Rose Tree），呼应第 14 章文件系统 FSItem 多叉树 Zipper 的目录层级建模。"
+      },
+      {
+        "id": "73",
+        "title": "Lisp-like multiway tree representation",
+        "difficulty": "**",
+        "categoryZh": "多叉树",
+        "why": "在多叉树与 Lisp S-表达式之间双向转换，巩固复杂树结构操作。"
+      }
+    ]
+  }
+]

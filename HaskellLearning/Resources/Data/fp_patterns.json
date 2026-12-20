@@ -1,0 +1,162 @@
+[
+  {
+    "id": "newtype-zero-cost",
+    "num": "01",
+    "title": "Newtype 零成本类型安全抽象",
+    "enTitle": "Newtype Zero-Cost Wrapper",
+    "category": "类型安全",
+    "difficulty": "基础",
+    "summary": "用 newtype 在编译期为同构底层类型（如 Int、Text）打上互斥语义标签，杜绝参数传反或单位混淆，且在运行时被 GHC 完全擦除，保持零分配开销。",
+    "problemStatement": "在业务代码中，UserId、OrderId、毫秒超时与人民币分常常都被直接表示成 Int 或 type 别名。type 只是编译期透明宏替换，编译器无法阻止你把 orderId 误传给需要 userId 的函数，从而酿成静默数据错乱。",
+    "solutionExplanation": "使用 newtype 定义仅含单个构造子与单个字段的新类型。GHC 在类型检查阶段严格区分 UserId 与 OrderId，但在生成 Core/STG 机器码时直接抹除包装层（运行时内存布局与裸 Int 完全一致）。结合 GeneralizedNewtypeDeriving 或 DerivingStrategies，还能零样板复用 Eq、Ord、Show、Hashable 等实例，并为同一底层类型提供多套不同代数实例（如 Sum 与 Product）。",
+    "antiPatternCode": "type UserId  = Int\ntype OrderId = Int\n\ncancelOrder :: UserId -> OrderId -> IO ()\ncancelOrder uid oid = putStrLn (\"cancel \" ++ show oid ++ \" by \" ++ show uid)\n\n-- 灾难：参数顺序写反，编译期完全静默通过！\nbuggyCall :: IO ()\nbuggyCall = let uid = 1001; oid = 9988 in cancelOrder oid uid",
+    "idiomaticCode": "{-# LANGUAGE DerivingStrategies #-}\nnewtype UserId  = UserId  { unUserId  :: Int } deriving stock (Eq, Ord, Show)\nnewtype OrderId = OrderId { unOrderId :: Int } deriving stock (Eq, Ord, Show)\n\ncancelOrder :: UserId -> OrderId -> String\ncancelOrder (UserId u) (OrderId o) = \"用户 #\" ++ show u ++ \" 取消订单 #\" ++ show o\n\n-- 若写 cancelOrder (OrderId 9988) (UserId 1001)，GHC 立即报类型不匹配编译错误！\nsafeCall :: String\nsafeCall = cancelOrder (UserId 1001) (OrderId 9988)",
+    "ghciDemo": "data UserId = UserId Int deriving Show\ndata OrderId = OrderId Int deriving Show\nlet cancelOrder (UserId u) (OrderId o) = \"用户 #\" ++ show u ++ \" 取消订单 #\" ++ show o in cancelOrder (UserId 1001) (OrderId 9988)",
+    "relatedChapterIds": [8, 11],
+    "keyTakeaways": [
+      "type 别名只做可读性提示，不提供任何类型隔离；需要语义边界时一律使用 newtype。",
+      "newtype 必须恰有 1 个数据构造子和 1 个字段，因此 GHC 可在运行时完全擦除包装，零堆分配开销。",
+      "标准库 Data.Monoid 中的 Sum、Product、First、Last 都是利用 newtype 为同一类型挂载多种 Typeclass 实例的典范。"
+    ]
+  },
+  {
+    "id": "smart-constructor-parse",
+    "num": "02",
+    "title": "Smart Constructor 与非法状态不可表示",
+    "enTitle": "Parse, Don't Validate",
+    "category": "领域建模",
+    "difficulty": "基础",
+    "summary": "隐藏原始数据构造子，仅导出返回 Maybe / Either 的智能构造器，把“边界校验”转化为“解析为更强类型”，使非法值在领域内部结构性不可构造。",
+    "problemStatement": "防御式编程中常见做法是到处写 validateEmail :: String -> Bool，校验通过后仍然把裸 String 传给下游函数。下游函数无法从类型签名确认上游是否真的校验过，只能被迫重复校验或祈祷调用方遵守口头约定（Shotgun Parsing 反模式）。",
+    "solutionExplanation": "遵循 Alexis King 提出的“Parse, Don't Validate”原则：模块只导出类型名 Email（不导出构造子 MkEmail），同时导出智能构造器 mkEmail :: String -> Either String Email 与只读解包函数 unEmail :: Email -> String。一旦值被成功解析为 Email（或用 NonEmpty a 替代 [a] 表示非空列表），后续所有核心业务逻辑只需接收强类型即可，彻底消除防御性空值检查与运行期 head 崩溃。",
+    "antiPatternCode": "-- 反模式：校验后仍传递裸 String / [a]，类型信息被直接丢弃\nvalidateEmail :: String -> Bool\nvalidateEmail s = '@' `elem` s && length s >= 3\n\nsendWelcome :: String -> String\nsendWelcome raw = if validateEmail raw\n  then \"Send to \" ++ raw\n  else error \"上游忘记校验邮箱了！\"",
+    "idiomaticCode": "module Domain.Email (Email, mkEmail, unEmail) where\n\nnewtype Email = MkEmail { unEmail :: String } deriving (Eq, Show)\n\nmkEmail :: String -> Either String Email\nmkEmail raw\n  | '@' `elem` raw && length raw >= 5 = Right (MkEmail raw)\n  | otherwise                         = Left (\"非法邮箱格式: \" ++ raw)\n\n-- 凡是能传入 sendWelcome 的值，在类型层面必然已通过边界解析\nsendWelcome :: Email -> String\nsendWelcome email = \"欢迎邮件已投递至 \" ++ unEmail email",
+    "ghciDemo": "let mkEmail raw = if '@' `elem` raw && length raw >= 5 then Right raw else Left (\"非法邮箱: \" ++ raw) in (mkEmail \"ada@haskell.org\", mkEmail \"bad\")",
+    "relatedChapterIds": [4, 7, 8, 12],
+    "keyTakeaways": [
+      "校验（Validate）返回 Bool 后丢弃证明；解析（Parse）将证明编码进更精确的新类型中并持久保留。",
+      "通过模块导出列表写 Email 而非 Email(..)，即可在编译器层面封锁外部绕过校验直接构造非法值。",
+      "优先用 Data.List.NonEmpty 表达“至少有一个元素”的不变量，从根源消灭 partial function head/tail。"
+    ]
+  },
+  {
+    "id": "phantom-types-fsm",
+    "num": "03",
+    "title": "Phantom Types 幽灵类型状态机",
+    "enTitle": "Phantom Types & Compile-Time State Machine",
+    "category": "类型体操",
+    "difficulty": "进阶",
+    "summary": "在类型构造子左侧声明一个右侧值构造子中并不出现的类型参数，将状态机阶段、权限级别或数据清洗状态提升到编译期静态检验。",
+    "problemStatement": "网络请求、文档审批或 SQL 查询往往有严格生命周期：未认证连接不能发敏感请求，未消毒用户输入不能直接拼接查询，已关闭的文件句柄不能继续读取。若仅用运行时枚举字段记录状态，非法状态迁移只能在上线后抛异常才暴露。",
+    "solutionExplanation": "定义 newtype Document state = Document String，其中类型变量 state 仅出现在左侧（故称幽灵类型），不占任何运行时内存。再声明空数据标签 data Draft; data Reviewed; data Published，让核心流转函数按类型签名强制顺序：review :: Document Draft -> Document Reviewed 与 publish :: Document Reviewed -> Document Published。跳过审核直接 publish draft 会在编译阶段被 GHC 当场拦截。",
+    "antiPatternCode": "-- 反模式：用运行时 Bool 或枚举记录状态，跳过审核只能靠运行时报错\ndata DocState = Draft | Reviewed | Published deriving Eq\ndata Doc = Doc { docState :: DocState, docBody :: String }\n\npublish :: Doc -> Either String Doc\npublish d\n  | docState d == Reviewed = Right d { docState = Published }\n  | otherwise              = Left \"运行时错误：未审核文档禁止发布！\"",
+    "idiomaticCode": "-- 编译期状态机：Draft -> Reviewed -> Published\ndata Draft\ndata Reviewed\ndata Published\n\nnewtype Doc state = Doc { docBody :: String } deriving Show\n\nnewDraft :: String -> Doc Draft\nnewDraft = Doc\n\nreview :: Doc Draft -> Doc Reviewed\nreview (Doc body) = Doc (body ++ \" [已审]\")\n\npublish :: Doc Reviewed -> Doc Published\npublish (Doc body) = Doc (body ++ \" [已发]\")\n\n-- publish (newDraft \"草案\")  <-- 直接编译失败！",
+    "ghciDemo": "let newDraft s = s; review s = s ++ \" [已审]\"; publish s = s ++ \" [已发]\" in (publish . review . newDraft) \"Haskell 专著\"",
+    "relatedChapterIds": [3, 8, 11],
+    "keyTakeaways": [
+      "幽灵类型参数在运行时零存在感、零内存开销，却能让编译器充当零成本形式化状态机检查器。",
+      "同一机制广泛用于区分已转义/未转义 SQL、已认证/未认证请求以及 SI 物理量纲（米、秒、米/秒）。",
+      "配合 DataKinds 扩展还可以将状态标签提升为专用 Kind，防止用户把无关类型如 Int 填进幽灵参数位。"
+    ]
+  },
+  {
+    "id": "monad-transformer-mtl",
+    "num": "04",
+    "title": "Monad Transformer 堆叠顺序与 mtl 风格",
+    "enTitle": "Monad Transformer Stacks & mtl",
+    "category": "效应架构",
+    "difficulty": "核心难点",
+    "summary": "理解 ReaderT / StateT / ExceptT 组合栈中不同内外层顺序的语义差异，并借助 mtl 类型类约束消除脆弱的手动 lift 链。",
+    "problemStatement": "单个 Monad 只能表达一种效应，而真实服务需要同时读取配置（Reader）、维护状态（State）、报告业务错误（Except）并执行网络/磁盘读写（IO）。直接手写多层嵌套 case 不仅冗长，而且 StateT s (Either e) a 与 ExceptT e (State s) a 在出错时的状态回滚语义截然不同，一旦堆错顺序会导致难以排查的事务 bug。",
+    "solutionExplanation": "展开底层表示即可一眼看透堆叠顺序：StateT s (Either e) a 同构于 s -> Either e (a, s)，出错时返回 Left e，状态自动事务性回滚；而 ExceptT e (State s) a 同构于 s -> (Either e a, s)，即便返回 Left e 仍保留出错前的最新状态 s（适合保留失败日志或重试计数）。工程中常用“ReaderT Design Pattern”（ReaderT Env IO a）作为主栈，并对业务函数标注多态约束 (MonadReader Config m, MonadError AppErr m) => m a，实现无 lift 样板的清晰分层。",
+    "antiPatternCode": "-- 反模式：把具体栈写死在每个函数签名中，充斥层层 lift . lift\ntype App a = ExceptT String (StateT Int (ReaderT Config IO)) a\n\nprocessItem :: App String\nprocessItem = do\n  cfg <- lift (lift ask)            -- 栈顺序一调整，所有 lift 全碎\n  n   <- lift get\n  lift (lift (lift (putStrLn \"ok\")))\n  pure (show n)",
+    "idiomaticCode": "-- 现代 mtl 风格：依赖最小能力约束而非具体变换器栈\nprocessItem :: (MonadReader Int m, MonadState Int m, MonadError String m) => m Int\nprocessItem = do\n  limit <- ask\n  count <- get\n  if count >= limit\n    then throwError \"超出配额上限\"\n    else do\n      modify (+ 1)\n      pure (count + 1)\n\n-- 两种栈顺序对比：\n-- StateT s (Either e) a  ~  s -> Either e (a, s)   (出错自动回滚状态)\n-- ExceptT e (State s) a  ~  s -> (Either e a, s)   (出错仍保留状态)",
+    "ghciDemo": "let stepRollback s = if s > 0 then Right (s, s + 1) else Left \"回滚\"; stepKeep s = if s > 0 then (Right s, s + 1) else (Left \"保留状态\", s) in (stepRollback 0, stepKeep 0)",
+    "relatedChapterIds": [12, 13],
+    "keyTakeaways": [
+      "变换器栈不是可交换的：StateT 在外、ExceptT 在内遇错回滚状态；ExceptT 在外、StateT 在内遇错保留状态。",
+      "生产后端推荐精简的 ReaderT Env IO 模式（搭配 IORef/TVar 处理共享并发状态），避免过深变换器栈带来的性能与维护负担。",
+      "mtl 风格用 MonadReader / MonadState / MonadIO 约束解耦业务函数与具体执行栈，便于单元测试注入纯测试栈。"
+    ]
+  },
+  {
+    "id": "strictness-bang-patterns",
+    "num": "05",
+    "title": "严格求值 BangPatterns 与防空间泄漏",
+    "enTitle": "Strictness Annotations & Preventing Space Leaks",
+    "category": "性能与内存",
+    "difficulty": "进阶",
+    "summary": "识别惰性累加器与惰性记录字段引发的隐蔽 Thunk 堆内存膨胀，熟练运用 foldl'、seq、BangPatterns (!) 与严格数据字段将空间复杂度压回 O(1)。",
+    "problemStatement": "Haskell 的默认惰性求值虽能优雅处理无限流与控制流抽象，但在数值汇总、状态累加器或长期驻留的记录结构体中，未经强制的算术表达式会在堆上堆叠成数百万层的 (((0+1)+2)+3)... Thunk 链，轻则 GC 停顿飙升，重则直接触发 Stack Overflow 或 OOM。",
+    "solutionExplanation": "遵循“生产数据结构默认严格，控制流与递归流保持惰性”的黄金法则（Lazy in the spine, strict in the leaves）：(1) 凡是归约到标量或小记录的左折叠一律用 Data.List.foldl'（GHC 9.10 起已直接由 Prelude 导出）；(2) 在尾递归累加参数前加 BangPatterns（go !acc (x:xs) = go (acc + x) xs）；(3) 在核心领域 ADT/记录的标量字段上添加严格感叹号（data Stats = Stats { count :: !Int, total :: !Double }），确保构造记录时字段即刻归约到 WHNF。",
+    "antiPatternCode": "-- 反模式：惰性左折叠 + 惰性记录字段 -> O(n) 堆空间泄漏\ndata Stats = Stats { sCount :: Int, sTotal :: Int }\n\nsumNaive :: [Int] -> Int\nsumNaive = foldl (+) 0   -- 构造 (((0+1)+2)+...) 巨型 Thunk 链\n\naccStats :: [Int] -> Stats\naccStats = foldl (\\(Stats c t) x -> Stats (c + 1) (t + x)) (Stats 0 0)",
+    "idiomaticCode": "{-# LANGUAGE BangPatterns #-}\nimport Data.List (foldl')\n\ndata Stats = Stats { sCount :: !Int, sTotal :: !Int } deriving Show\n\nsumStrict :: [Int] -> Int\nsumStrict = foldl' (+) 0\n\n-- 尾递归搭配 BangPatterns：每步迭代前将 !c 与 !t 强制至 WHNF，恒定 O(1) 空间\naccStatsStrict :: [Int] -> Stats\naccStatsStrict = go 0 0\n  where\n    go !c !t []     = Stats c t\n    go !c !t (x:xs) = go (c + 1) (t + x) xs",
+    "ghciDemo": "foldl' (+) 0 [1..100]",
+    "relatedChapterIds": [1, 5, 6, 8],
+    "keyTakeaways": [
+      "foldl' 与 seq 只将表达式强制到 WHNF（最外层构造子）；若累加器是元组 (a, b)，仅强制外层 (,) 不会强制内部 a 和 b，必须使用带 ! 字段的严格自定义记录。",
+      "现代 GHC 工程常对纯数据模型模块启用 StrictData 扩展，使未标 ~ 的字段默认严格，同时保留函数体与列表的惰性优势。",
+      "记住经典口诀：需产出惰性列表或可能短路时用 foldr；需归约为单一结果且遍历全表时用 foldl'。"
+    ]
+  },
+  {
+    "id": "parser-combinators",
+    "num": "06",
+    "title": "Parser Combinator 声明式解析器",
+    "enTitle": "Applicative & Alternative Parsing",
+    "category": "代数抽象",
+    "difficulty": "进阶",
+    "summary": "用 Functor、Applicative 与 Alternative 将词法与语法规则像乐高积木一样声明式拼装，彻底告别手写状态索引与晦涩正则表达式。",
+    "problemStatement": "解析配置文件、表达式语法或协议报文时，手写字符索引循环极易出现越界与回溯遗漏，而正则表达式一旦面对嵌套括号或结构化 AST 就会彻底失灵且不可组合。",
+    "solutionExplanation": "将解析器建模为 newtype Parser a = Parser { runParser :: String -> Maybe (a, String) }。为它实现 Functor（转换解析出的 AST 节点）、Applicative（顺序拼接子解析器，配合 <* 与 *> 丢弃分隔符/引号）以及 Alternative（<|> 表达语法二选一分支，many / some 表达零次或多次重复）。无需外部代码生成器，二十行代码就能直接写出与 BNF 文法一一对应的强类型解析器（如 Megaparsec、Attoparsec 背后的核心原理）。",
+    "antiPatternCode": "-- 反模式：脆弱的手工字符串切分，无法组合且极易因空白/格式变化崩溃\nparsePairBad :: String -> (Int, Int)\nparsePairBad s =\n  let stripped = tail (init s) -- 假定首尾必为括号，空串直接崩\n      (a, rest) = break (== ',') stripped\n  in (read a, read (tail rest))",
+    "idiomaticCode": "newtype Parser a = Parser { runParser :: String -> Maybe (a, String) }\n\n-- 仅需 Functor + Applicative + Alternative，即可声明式写出 BNF 级解析器：\n-- parsePair :: Parser (Int, Int)\n-- parsePair = (,) <$> (char '(' *> intParser)\n--                 <*> (char ',' *> intParser <* char ')')\n--\n-- 直观读法：\n--   (*>) 忽略左侧括号/逗号，保留右侧有效值\n--   (<*) 保留左侧有效值，消费并丢弃右侧括号\n--   (<|>) 在首个分支失败时回溯尝试备选文法",
+    "ghciDemo": "let parseChar p [] = Nothing; parseChar p (c:cs) = if p c then Just (c, cs) else Nothing in (parseChar (== '(') \"(1,2)\", parseChar (== '(') \"abc\")",
+    "relatedChapterIds": [10, 11, 13],
+    "keyTakeaways": [
+      "(*>) 与 (<*) 是 Applicative 解析的精髓，能够优雅地跳过语法噪音（括号、逗号、空白）同时精准保留语义值。",
+      "尽量在 Applicative 层完成解析（静态文法结构），仅在遇到上下文敏感文法时才升级使用 Monad (>>=)。",
+      "Haskell 生态的 Megaparsec / Parsec / Attoparsec 均建立在完全相同的 Functor/Applicative/Alternative 接口之上。"
+    ]
+  },
+  {
+    "id": "tagless-final-effects",
+    "num": "07",
+    "title": "Tagless Final 抽象效应分层",
+    "enTitle": "Tagless Final Pattern & Capability Classes",
+    "category": "效应架构",
+    "difficulty": "核心难点",
+    "summary": "用 Typeclass 定义领域能力 DSL（如日志、仓储、时钟），将“业务逻辑描述”与“具体执行解释器”彻底解耦，同时支持生产 IO 运行与纯内存确定性单测。",
+    "problemStatement": "若核心业务逻辑直接写死在 IO Monad 中调用数据库、系统时钟和 HTTP 客户端，单元测试就不得不启动外部依赖或引入脆弱的全局 Mock，且签名 IO Result 无法告诉读者该函数究竟只读了时钟还是发起了扣款。",
+    "solutionExplanation": "Tagless Final 模式将领域能力抽象为极简 Typeclass（如 class Monad m => MonadLog m 与 class Monad m => MonadRepo m）。业务函数只依赖它真正需要的能力约束，因而类型签名自带“最小权限文档”；在生产环境中为 AppM (ReaderT Env IO) 实现真实数据库与日志实例，在测试环境中则只需为纯 State / Writer 栈实现轻量内存实例，毫秒级运行全覆盖确定性测试，且无 Free Monad 构造 AST 节点的额外堆开销。",
+    "antiPatternCode": "-- 反模式：一切耦合在裸 IO 中，无法从类型看出副作用边界，也难以纯函数单测\nregisterUserIO :: String -> IO Bool\nregisterUserIO name = do\n  putStrLn (\"[LOG] registering \" ++ name)  -- 硬编码标准输出\n  -- 直接发起真实数据库写入...\n  pure True",
+    "idiomaticCode": "class Monad m => MonadLog m where\n  logInfo :: String -> m ()\n\nclass Monad m => MonadUserRepo m where\n  saveUser :: String -> m Int\n\n-- 业务核心：完全不出现 IO，类型签名精确宣告所需能力\nregisterUser :: (MonadLog m, MonadUserRepo m) => String -> m Int\nregisterUser name = do\n  logInfo (\"正在注册用户: \" ++ name)\n  uid <- saveUser name\n  logInfo (\"注册成功，ID = \" ++ show uid)\n  pure uid",
+    "ghciDemo": "let registerPure save logFn name = let uid = save name in (uid, [logFn (\"注册:\" ++ name), logFn (\"ID=\" ++ show uid)]) in registerPure length id \"Haskell\"",
+    "relatedChapterIds": [8, 9, 12, 13],
+    "keyTakeaways": [
+      "在 Tagless Final 中，类型约束就是能力清单：看不见 MonadRepo 就绝对不可能动数据库。",
+      "相比 Free Monad，Tagless Final 不需要每次构造与解释中间 AST，GHC 可通过特化内联获得接近手写代码的零开销性能。",
+      "每个能力 Typeclass 应保持小而内聚（2–4 个方法），避免演变成无所不包的“上帝接口”。"
+    ]
+  },
+  {
+    "id": "functional-lenses-optics",
+    "num": "08",
+    "title": "Optic / Lens 不可变深层更新直觉",
+    "enTitle": "Functional Lenses & Van Laarhoven Intuition",
+    "category": "不可变结构",
+    "difficulty": "进阶",
+    "summary": "理解一等可组合聚焦器 Lens 如何把深层嵌套不可变记录的读取、修改与局部更新化繁为简，并洞悉其背后的 Functor 编码直觉。",
+    "problemStatement": "Haskell 记录语法在做单层更新时很简洁，但一旦遇到三四层嵌套结构（如 company -> manager -> address -> zipCode），原生记录更新语法会迅速膨胀为层层嵌套的样板代码，既难读又极易漏写字段。",
+    "solutionExplanation": "从最朴素的直觉出发，一个聚焦在结构 s 中字段 a 的 Lens 包含一对操作：getter :: s -> a 与 setter :: a -> s -> s（或统一为 modify :: (a -> a) -> s -> s）。Van Laarhoven 的天才之处在于将其统一为单一多态函数：type Lens' s a = forall f. Functor f => (a -> f a) -> s -> f s。当 f 取 Const a 时自动变为读取（view），取 Identity 时自动变为更新（over / set）；更神奇的是，两个 Lens 直接用标准函数复合 (.) 就能穿透任意深层嵌套，如同指针导航却 100% 不可变且类型安全！",
+    "antiPatternCode": "-- 反模式：原生深层不可变记录更新，层层展开样板爆炸\nupdateZipBad :: String -> Company -> Company\nupdateZipBad newZip co =\n  co { manager = (manager co)\n         { address = (address (manager co))\n             { zipCode = newZip } } }",
+    "idiomaticCode": "-- 朴素 Lens 结构（Van Laarhoven Lens 只需直接用 (.) 组合）\ndata SimpleLens s a = SimpleLens\n  { viewL :: s -> a\n  , overL :: (a -> a) -> s -> s\n  }\n\ncomposeL :: SimpleLens a b -> SimpleLens b c -> SimpleLens a c\ncomposeL outer inner = SimpleLens\n  { viewL = viewL inner . viewL outer\n  , overL = overL outer . overL inner\n  }\n\n-- 在 lens / optics 库中，多层嵌套更新只需一行：\n-- company & manager . address . zipCode .~ \"200000\"",
+    "ghciDemo": "let overFst f (a, b) = (f a, b); overSnd f (a, b) = (a, f b) in (overFst . overSnd) (+ 10) ((1, 2), 3)",
+    "relatedChapterIds": [6, 8, 11, 14],
+    "keyTakeaways": [
+      "Lens 对标乘积类型（Product / 记录字段），Prism 对标和类型（Sum / 构造子分支），Traversal 可同时聚焦零或多个目标。",
+      "与 Zipper 不同，Lens 不需要在数据结构中维护显式位置游标，而是把“聚焦路径”本身变成可复用、可组合的一等纯函数。",
+      "Van Laarhoven 编码巧妙利用了标准 (.) 复合运算符：选择 f = Const 得到 view，选择 f = Identity 得到 over/set。"
+    ]
+  }
+]

@@ -148,6 +148,7 @@ public final class AppStateStore {
     public var debugAutoFlipCard: Bool = false
     public var debugFlashcardIndex: Int? = nil
     public var debugShowAppearancePopover: Bool = false
+    public var debugOpenTypeclassSheet: Bool = false
 
     // MARK: Reader State
     public var activeChapterId: Int = 1 {
@@ -189,7 +190,7 @@ public final class AppStateStore {
     public var flashcardFilterMode: FlashcardFilterMode = .all
 
     // MARK: Reader Typography & Surface Preferences (Persisted)
-    public var readerAppearance: ReaderAppearance = .system {
+    public var readerAppearance: ReaderAppearance = .light {
         didSet {
             if oldValue != readerAppearance {
                 defaults.set(readerAppearance.rawValue, forKey: StorageKey.readerAppearance)
@@ -258,11 +259,16 @@ public final class AppStateStore {
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
 
-        if let rawAppearance = defaults.string(forKey: StorageKey.readerAppearance),
-           let savedAppearance = ReaderAppearance(rawValue: rawAppearance) {
-            self.readerAppearance = savedAppearance
+        if let rawAppearance = defaults.string(forKey: StorageKey.readerAppearance) {
+            let migrated = ReaderAppearance.fromStored(rawAppearance)
+            self.readerAppearance = migrated
+            if rawAppearance != migrated.rawValue {
+                defaults.set(migrated.rawValue, forKey: StorageKey.readerAppearance)
+            }
         } else if let legacy = defaults.string(forKey: StorageKey.legacyReaderTheme) {
-            self.readerAppearance = (legacy == "ink") ? .dark : .light
+            let migrated = ReaderAppearance.fromStored(legacy)
+            self.readerAppearance = migrated
+            defaults.set(migrated.rawValue, forKey: StorageKey.readerAppearance)
         }
 
         if let rawScale = defaults.string(forKey: StorageKey.readerFontScale) {

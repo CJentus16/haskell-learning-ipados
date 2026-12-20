@@ -151,8 +151,8 @@ public struct ChapterSidebarView: View {
                             chapterRow(chapter)
 
                             if isChapterExpanded(chapter) {
-                                ForEach(chapter.sections) { section in
-                                    sectionOutlineRow(section, in: chapter)
+                                ForEach(Array(chapter.sections.enumerated()), id: \.element.id) { index, section in
+                                    sectionOutlineRow(section, index: index, in: chapter)
                                 }
                             }
                         }
@@ -235,9 +235,9 @@ public struct ChapterSidebarView: View {
                         toggleExpanded(chapter.id)
                     } label: {
                         Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.accent)
-                            .frame(width: 22, height: 22)
+                            .frame(minWidth: 36, minHeight: EditorialMetrics.minTapTarget)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -283,20 +283,35 @@ public struct ChapterSidebarView: View {
         .accessibilityHint("轻点阅读本章，长按或右键打开章节操作菜单")
     }
 
-    // MARK: - In-Chapter Section Outline Row (Zero Raw Backticks)
+    // MARK: - In-Chapter Section Outline Row (Primary Section Outline · >=44pt Touch Target)
 
-    private func sectionOutlineRow(_ section: ChapterSection, in chapter: Chapter) -> some View {
+    private func sectionOutlineRow(_ section: ChapterSection, index: Int, in chapter: Chapter) -> some View {
         let isSectionSelected = selectedSectionId == section.id
+        let indexText = String(format: "%02d", index + 1)
 
         return Button {
             store.activeChapterId = chapter.id
             store.activeMode = .reader
-            selectedSectionId = section.id
+            if selectedSectionId == section.id {
+                selectedSectionId = nil
+                Task { @MainActor in
+                    selectedSectionId = section.id
+                }
+            } else {
+                selectedSectionId = section.id
+            }
         } label: {
-            HStack(alignment: .center, spacing: 8) {
-                RoundedRectangle(cornerRadius: 1, style: .continuous)
+            HStack(alignment: .center, spacing: 9) {
+                RoundedRectangle(cornerRadius: 1.25, style: .continuous)
                     .fill(isSectionSelected ? palette.accent : palette.hairline)
-                    .frame(width: 2, height: 14)
+                    .frame(width: isSectionSelected ? 2.5 : 1.5, height: 18)
+                    .accessibilityHidden(true)
+
+                Text(indexText)
+                    .font(EditorialFonts.monoBadge)
+                    .monospacedDigit()
+                    .foregroundStyle(isSectionSelected ? palette.accent : palette.mutedInk)
+                    .frame(width: 18, alignment: .leading)
                     .accessibilityHidden(true)
 
                 EditorialInlineText(
@@ -308,7 +323,7 @@ public struct ChapterSidebarView: View {
                     )),
                     color: isSectionSelected ? palette.accent : palette.secondaryInk,
                     codePointSize: 12,
-                    lineSpacing: 1.5,
+                    lineSpacing: 2,
                     lineLimit: 2,
                     showCodeBackground: false
                 )
@@ -316,20 +331,20 @@ public struct ChapterSidebarView: View {
                 Spacer(minLength: 4)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(isSectionSelected ? palette.accentTint.opacity(0.65) : Color.clear)
+                    .fill(isSectionSelected ? palette.accentTint.opacity(0.75) : Color.clear)
             )
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .listRowInsets(EdgeInsets(top: 1, leading: 26, bottom: 1, trailing: 10))
+        .listRowInsets(EdgeInsets(top: 1, leading: 20, bottom: 1, trailing: 8))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .accessibilityLabel("小节：\(section.heading)")
+        .accessibilityLabel("第 \(index + 1) 节：\(section.heading)")
         .accessibilityHint("轻点跳转至正文对应小节")
         .accessibilityAddTraits(isSectionSelected ? .isSelected : [])
     }

@@ -40,13 +40,14 @@ struct HaskellLearningApp: App {
     #if DEBUG
     /// Supports deterministic QA & screenshot capture on iPad Simulator:
     ///   -launchMode <reader|reduction|typeclass|hackage|patterns|flashcards>
-    ///   -appearance <system|light|paper|dark>
+    ///   -appearance <light|dark> (legacy "paper" / "system" cleanly map to .light)
     ///   -hideSidebar
     ///   -landscape
     ///   -chapter <1..18>
     ///   -flipCard
     ///   -selectFlashcard <0-based index>
     ///   -showAppearancePopover
+    ///   -openTypeclassSheet
     @MainActor
     private static func applyDebugLaunchArguments(to store: AppStateStore) {
         let args = ProcessInfo.processInfo.arguments
@@ -59,10 +60,8 @@ struct HaskellLearningApp: App {
         }
 
         if let appearanceIndex = args.firstIndex(of: "-appearance"), appearanceIndex + 1 < args.count {
-            let rawAppearance = args[appearanceIndex + 1].lowercased()
-            if let appearance = ReaderAppearance(rawValue: rawAppearance) {
-                store.readerAppearance = appearance
-            }
+            let rawAppearance = args[appearanceIndex + 1]
+            store.readerAppearance = ReaderAppearance.fromStored(rawAppearance)
         }
 
         if args.contains("-hideSidebar") {
@@ -86,6 +85,10 @@ struct HaskellLearningApp: App {
         if args.contains("-showAppearancePopover") {
             store.debugShowAppearancePopover = true
         }
+
+        if args.contains("-openTypeclassSheet") {
+            store.debugOpenTypeclassSheet = true
+        }
     }
     #endif
 }
@@ -97,7 +100,6 @@ private struct EditorialSceneContainer<Content: View>: View {
     let repository: CurriculumRepository
     private let content: Content
 
-    @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     #if DEBUG
     @State private var didRequestDebugLandscape: Bool = false
@@ -114,9 +116,8 @@ private struct EditorialSceneContainer<Content: View>: View {
     }
 
     private var resolvedPalette: EditorialPalette {
-        EditorialPalette.forAppearance(
-            store.readerAppearance,
-            systemScheme: systemColorScheme,
+        EditorialPalette.forTheme(
+            store.readerAppearance.theme,
             highContrast: colorSchemeContrast == .increased
         )
     }

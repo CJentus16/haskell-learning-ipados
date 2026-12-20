@@ -344,11 +344,16 @@ public struct FlashcardsDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
+    private struct StageGeometry: Equatable {
+        let isWideCanvas: Bool
+        let stageHeight: CGFloat
+    }
+
     @State private var activeDeck: [FlashcardItem] = []
     @State private var isFlipped: Bool = false
     @State private var reviewedIdsInSession: Set<String> = []
     @State private var isSessionCompleted: Bool = false
-    @State private var isWideCanvas: Bool = true
+    @State private var stageGeometry = StageGeometry(isWideCanvas: true, stageHeight: 0)
     #if DEBUG
     @State private var didApplyDebugLaunchState: Bool = false
     @State private var pendingDebugFlipCardId: String? = nil
@@ -356,6 +361,22 @@ public struct FlashcardsDetailView: View {
 
     private static let cardCornerRadius: CGFloat = 22
     private static let stageMaxWidth: CGFloat = 680
+
+    private var isWideCanvas: Bool {
+        stageGeometry.isWideCanvas
+    }
+
+    /// Dynamically scales the bounded card height from measured viewport height so long backs
+    /// (e.g. `fc-25` in portrait with sidebar open) show full `核心直觉` breathing room while
+    /// strictly preserving 0px bottom-dock occlusion on every viewport size.
+    private var resolvedMaxCardHeight: CGFloat {
+        let ceiling: CGFloat = isWideCanvas ? 590 : 570
+        guard stageGeometry.stageHeight > 0 else {
+            return isWideCanvas ? 560 : 540
+        }
+        let availableBudget = max(stageGeometry.stageHeight - 200, 360)
+        return min(availableBudget, ceiling)
+    }
 
     public init() {}
 
@@ -396,7 +417,7 @@ public struct FlashcardsDetailView: View {
 
     public var body: some View {
         ZStack {
-            // Static Metal archival paper / obsidian micro-grain backdrop (applied once)
+            // Static Metal 柔白 / 墨夜 studio micro-grain backdrop (applied once)
             StudioCanvasBackdrop()
 
             if allCards.isEmpty {
@@ -424,8 +445,8 @@ public struct FlashcardsDetailView: View {
                         topContextStrip(for: card)
                             .frame(maxWidth: Self.stageMaxWidth)
                             .padding(.horizontal, isWideCanvas ? 36 : 18)
-                            .padding(.top, isWideCanvas ? 14 : 10)
-                            .padding(.bottom, 10)
+                            .padding(.top, isWideCanvas ? 8 : 4)
+                            .padding(.bottom, 6)
 
                         // Zone 2: Flexible bounded physical card stage (front & back scroll strictly INSIDE the card!)
                         boundedPhysicalCardStage(for: card)
@@ -437,19 +458,22 @@ public struct FlashcardsDetailView: View {
                         bottomControlDock(for: card)
                             .frame(maxWidth: Self.stageMaxWidth)
                             .padding(.horizontal, isWideCanvas ? 36 : 18)
-                            .padding(.top, 14)
-                            .padding(.bottom, 18)
+                            .padding(.top, 10)
+                            .padding(.bottom, 16)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.size.width >= 660
-        } action: { wide in
-            if isWideCanvas != wide {
-                isWideCanvas = wide
+        .onGeometryChange(for: StageGeometry.self) { proxy in
+            StageGeometry(
+                isWideCanvas: proxy.size.width >= 660,
+                stageHeight: (proxy.size.height / 4).rounded() * 4
+            )
+        } action: { next in
+            if stageGeometry != next {
+                stageGeometry = next
             }
         }
         .toolbar {
@@ -508,7 +532,7 @@ public struct FlashcardsDetailView: View {
     // MARK: - Zone 1: Quiet Context Strip
 
     private func topContextStrip(for card: FlashcardItem) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             HStack(spacing: 8) {
                 Text(String(format: "%02d", currentIndex + 1))
                     .font(EditorialFonts.monoNumeral)
@@ -522,6 +546,7 @@ public struct FlashcardsDetailView: View {
 
                 Text("·")
                     .foregroundStyle(palette.mutedInk)
+                    .accessibilityHidden(true)
 
                 Text(deckScopeLabel)
                     .font(EditorialFonts.footnote)
@@ -535,14 +560,10 @@ public struct FlashcardsDetailView: View {
                 store.jumpToChapter(card.chapterId)
             } label: {
                 Label("第 \(String(format: "%02d", card.chapterId)) 章精读", systemImage: "book.closed")
-                    .font(EditorialFonts.footnote)
-                    .fontWeight(.medium)
-                    .foregroundStyle(palette.accent)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .buttonStyle(.plain)
-            .hoverEffect(.highlight)
+            .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
             .accessibilityLabel("跳转到第 \(card.chapterId) 章精读")
         }
     }
@@ -563,7 +584,7 @@ public struct FlashcardsDetailView: View {
     // MARK: - Zone 2: Bounded Physical Card Stage (100% Zero Overflow)
 
     private func boundedPhysicalCardStage(for card: FlashcardItem) -> some View {
-        let maxCardHeight: CGFloat = isWideCanvas ? 540 : 470
+        let maxCardHeight: CGFloat = resolvedMaxCardHeight
         let sheenBase: Double = palette.isDark ? 0.78 : 0.68
 
         return ZStack {
@@ -649,6 +670,7 @@ public struct FlashcardsDetailView: View {
 
                 Text("·")
                     .foregroundStyle(palette.mutedInk)
+                    .accessibilityHidden(true)
 
                 Text(card.stageLabel)
                     .font(EditorialFonts.footnote)
@@ -723,8 +745,9 @@ public struct FlashcardsDetailView: View {
                     .foregroundStyle(palette.mutedInk)
                     .fixedSize(horizontal: true, vertical: false)
             }
+            .frame(minHeight: EditorialMetrics.minTapTarget)
             .padding(.horizontal, padH)
-            .padding(.vertical, 14)
+            .padding(.vertical, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
@@ -741,6 +764,7 @@ public struct FlashcardsDetailView: View {
             flipCard()
         }
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel("概念卡片正面：\(card.frontTitle)。\(card.frontPrompt)")
         .accessibilityHint("轻点或按空格键翻转卡片查看答案与直觉解析")
     }
@@ -792,9 +816,9 @@ public struct FlashcardsDetailView: View {
                     EditorialInlineText(
                         card.backAnswer,
                         font: EditorialFonts.bodyProse,
-                        color: palette.ink.opacity(0.92),
+                        color: palette.ink,
                         codePointSize: 15,
-                        lineSpacing: 7
+                        lineSpacing: 7.5
                     )
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -809,6 +833,7 @@ public struct FlashcardsDetailView: View {
                         Rectangle()
                             .fill(palette.accent)
                             .frame(width: 2.5)
+                            .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 5) {
                             Text("核心直觉")
@@ -843,19 +868,16 @@ public struct FlashcardsDetailView: View {
             HairlineDivider()
                 .padding(.horizontal, padH)
 
-            // Pinned quiet card footer
+            // Pinned quiet card footer (>= 44pt tactile chapter link, aligned with front face frame)
             HStack(spacing: 8) {
                 Button {
                     store.jumpToChapter(card.chapterId)
                 } label: {
                     Label("深入阅读第 \(String(format: "%02d", card.chapterId)) 章", systemImage: "arrow.up.right")
-                        .font(EditorialFonts.footnote)
-                        .fontWeight(.medium)
-                        .foregroundStyle(palette.accent)
                         .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
+                .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+                .padding(.leading, -12)
 
                 Spacer(minLength: 8)
 
@@ -864,8 +886,9 @@ public struct FlashcardsDetailView: View {
                     .foregroundStyle(palette.mutedInk)
                     .fixedSize(horizontal: true, vertical: false)
             }
+            .frame(minHeight: EditorialMetrics.minTapTarget)
             .padding(.horizontal, padH)
-            .padding(.vertical, 13)
+            .padding(.vertical, 4)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
@@ -889,6 +912,7 @@ public struct FlashcardsDetailView: View {
             Circle()
                 .fill(FlashcardDeckQuery.masteryColor(for: level, palette: palette))
                 .frame(width: 6.5, height: 6.5)
+                .accessibilityHidden(true)
             Text(FlashcardDeckQuery.masteryLabel(for: level))
                 .font(EditorialFonts.monoBadge)
                 .foregroundStyle(palette.secondaryInk)
@@ -900,7 +924,7 @@ public struct FlashcardsDetailView: View {
     // MARK: - Zone 3: Permanently Visible, Non-Overlapping Bottom Control Dock
 
     private func bottomControlDock(for card: FlashcardItem) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             if isFlipped {
                 // Clean 3-button spaced-repetition rating strip (`生疏` / `熟悉` / `已掌握`)
                 HStack(spacing: 10) {
@@ -973,6 +997,7 @@ public struct FlashcardsDetailView: View {
                     HStack(spacing: 4) {
                         Text("下一张")
                         Image(systemName: "chevron.right")
+                            .accessibilityHidden(true)
                     }
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
@@ -1007,18 +1032,13 @@ public struct FlashcardsDetailView: View {
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
                     .background(Capsule().fill(tint.opacity(0.16)))
+                    .accessibilityHidden(true)
             }
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 40)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(tintBg)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .frame(minHeight: EditorialMetrics.minTapTarget)
         }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
+        .buttonStyle(FlashcardRatingButtonStyle(tint: tint, tintBg: tintBg))
         .keyboardShortcut(key, modifiers: [])
         .accessibilityLabel("\(title)，快捷键 \(shortcutLabel)")
     }
@@ -1068,6 +1088,10 @@ public struct FlashcardsDetailView: View {
         .background(
             RoundedRectangle(cornerRadius: Self.cardCornerRadius, style: .continuous)
                 .fill(palette.folio)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Self.cardCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.75)
         )
         .padding(.horizontal, 24)
     }
@@ -1200,6 +1224,34 @@ public struct FlashcardsDetailView: View {
     }
 }
 
+// MARK: - Layout-Stable Tactile Rating Button Style (>= 44pt, Zero Jitter)
+
+private struct FlashcardRatingButtonStyle: ButtonStyle {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let tint: Color
+    let tintBg: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(configuration.isPressed ? tint.opacity(palette.isDark ? 0.28 : 0.18) : tintBg)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        palette.isHighContrast ? tint.opacity(0.6) : tint.opacity(configuration.isPressed ? 0.42 : 0.22),
+                        lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .hoverEffect(.highlight)
+            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
 // MARK: - Clean Adaptive Syntax-Highlighted Code Well for Flashcards (Zero Copy Clutter)
 
 private struct FlashcardCodeWell: View {
@@ -1211,7 +1263,7 @@ private struct FlashcardCodeWell: View {
         let highlighted = HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark)
 
         Text(highlighted)
-            .font(.system(size: 13, weight: .regular, design: .monospaced))
+            .font(.system(.footnote, design: .monospaced))
             .foregroundStyle(palette.codeInk)
             .lineSpacing(4.5)
             .textSelection(.enabled)

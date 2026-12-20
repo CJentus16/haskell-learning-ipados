@@ -242,7 +242,7 @@ public struct ReductionDetailView: View {
 
     public var body: some View {
         ZStack {
-            // Static Metal paper / obsidian micro-grain backdrop (applied once behind ScrollView)
+            // Static Metal 柔白 / 墨夜 studio micro-grain backdrop (applied once behind ScrollView)
             StudioCanvasBackdrop()
 
             ScrollView {
@@ -280,8 +280,8 @@ public struct ReductionDetailView: View {
                     )
                     .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
                     .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
-                    .padding(.top, 20)
-                    .padding(.bottom, 36)
+                    .padding(.top, 24)
+                    .padding(.bottom, 40)
                     .frame(maxWidth: .infinity, alignment: .center)
                 } else {
                     emptyDetailPlaceholder
@@ -309,6 +309,7 @@ public struct ReductionDetailView: View {
             Image(systemName: "arrow.triangle.branch")
                 .font(.largeTitle)
                 .foregroundStyle(palette.mutedInk)
+                .accessibilityHidden(true)
             Text("请选择一组等式归约场景")
                 .font(EditorialFonts.subheading)
                 .foregroundStyle(palette.ink)

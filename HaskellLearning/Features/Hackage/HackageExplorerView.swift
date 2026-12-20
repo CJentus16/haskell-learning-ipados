@@ -171,21 +171,26 @@ public struct HackageSidebarView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 3) {
+                HStack(spacing: 4) {
                     Text(kindLabel(selectedIndexKind))
                         .font(EditorialFonts.monoBadge)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: 9, weight: .semibold))
+                        .accessibilityHidden(true)
                 }
-                .foregroundStyle(selectedIndexKind == "ALL" ? palette.mutedInk : palette.accent)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
+                .foregroundStyle(selectedIndexKind == "ALL" ? palette.secondaryInk : palette.accent)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
                 .background(
                     Capsule()
                         .fill(selectedIndexKind == "ALL" ? palette.linen : palette.accentTint)
                 )
+                .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget, alignment: .trailing)
+                .contentShape(Rectangle())
             }
+            .hoverEffect(.highlight)
             .accessibilityLabel("按符号种类筛选")
+            .accessibilityValue(kindLabel(selectedIndexKind))
         }
     }
 
@@ -679,15 +684,26 @@ private struct CuratedSignatureDocView: View {
             HackageLabels.curatedCategory(signature.category),
             signature.module
         ]
-        if let complexity = signature.complexity, !complexity.isEmpty {
+        if !isRegularWidth, let complexity = signature.complexity, !complexity.isEmpty {
             parts.append(HackageLabels.conciseComplexity(complexity))
         }
         return parts.joined(separator: "  ·  ")
     }
 
+    private var heroTitleSize: CGFloat {
+        let count = signature.name.count
+        if count <= 14 {
+            return isRegularWidth ? 42 : 30
+        } else if count <= 26 {
+            return isRegularWidth ? 32 : 24
+        } else {
+            return isRegularWidth ? 24 : 20
+        }
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 34) {
+            VStack(alignment: .leading, spacing: 32) {
                 // Sculpted Architectural Header & Hero Signature Plate
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
@@ -706,9 +722,10 @@ private struct CuratedSignatureDocView: View {
                             }
 
                             Text(signature.name)
-                                .font(.system(size: isRegularWidth ? 42 : 30, weight: .bold, design: .monospaced))
+                                .font(.system(size: heroTitleSize, weight: .bold, design: .monospaced))
                                 .foregroundStyle(palette.ink)
                                 .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
                         Spacer(minLength: 12)
@@ -723,6 +740,7 @@ private struct CuratedSignatureDocView: View {
                                     .fontWeight(.semibold)
                                     .foregroundStyle(palette.accent)
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                         }
                     }
 
@@ -739,9 +757,9 @@ private struct CuratedSignatureDocView: View {
                     EditorialInlineText(
                         signature.summary,
                         font: EditorialFonts.leadProse,
-                        color: palette.ink.opacity(0.92),
+                        color: palette.ink,
                         codePointSize: 16,
-                        lineSpacing: 7.5
+                        lineSpacing: 8
                     )
                     .textSelection(.enabled)
                 }
@@ -809,6 +827,10 @@ private struct CuratedSignatureDocView: View {
                                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                                 .fill(palette.codeWell)
                                         )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                                        )
 
                                         EditorialInlineText(
                                             law.explanation,
@@ -849,8 +871,8 @@ private struct CuratedSignatureDocView: View {
                     .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
                 }
             }
-            .padding(.horizontal, isRegularWidth ? 44 : 20)
-            .padding(.vertical, 34)
+            .padding(.horizontal, isRegularWidth ? 40 : 20)
+            .padding(.vertical, 32)
             .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
@@ -880,6 +902,17 @@ private struct IndexSignatureDocView: View {
         HackageLabels.importStatement(module: item.moduleName, symbol: item.symbolName)
     }
 
+    private var heroSymbolSize: CGFloat {
+        let count = item.symbolName.count
+        if count <= 16 {
+            return isRegularWidth ? 38 : 28
+        } else if count <= 28 {
+            return isRegularWidth ? 30 : 23
+        } else {
+            return isRegularWidth ? 24 : 20
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
@@ -899,9 +932,10 @@ private struct IndexSignatureDocView: View {
                         }
 
                         Text(item.symbolName)
-                            .font(.system(size: isRegularWidth ? 38 : 28, weight: .bold, design: .monospaced))
+                            .font(.system(size: heroSymbolSize, weight: .bold, design: .monospaced))
                             .foregroundStyle(palette.ink)
                             .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     HeroDeclarationPlate(
@@ -917,9 +951,9 @@ private struct IndexSignatureDocView: View {
                         EditorialInlineText(
                             doc,
                             font: EditorialFonts.leadProse,
-                            color: palette.ink.opacity(0.92),
+                            color: palette.ink,
                             codePointSize: 15.5,
-                            lineSpacing: 7.5
+                            lineSpacing: 8
                         )
                         .textSelection(.enabled)
                     }
@@ -942,8 +976,8 @@ private struct IndexSignatureDocView: View {
                     .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
                 }
             }
-            .padding(.horizontal, isRegularWidth ? 44 : 20)
-            .padding(.vertical, 34)
+            .padding(.horizontal, isRegularWidth ? 40 : 20)
+            .padding(.vertical, 32)
             .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
@@ -976,6 +1010,13 @@ private struct IndexPackageDocView: View {
         return parts.joined(separator: "  ·  ")
     }
 
+    private var heroPackageSize: CGFloat {
+        if package.name.count <= 16 {
+            return isRegularWidth ? 40 : 28
+        }
+        return isRegularWidth ? 30 : 23
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 32) {
@@ -993,20 +1034,39 @@ private struct IndexPackageDocView: View {
                             .lineLimit(1)
                     }
 
-                    HStack(alignment: .firstTextBaseline, spacing: 16) {
-                        Text(package.name)
-                            .font(.system(size: isRegularWidth ? 40 : 30, weight: .bold, design: .monospaced))
-                            .foregroundStyle(palette.ink)
-                            .textSelection(.enabled)
+                    if isRegularWidth {
+                        HStack(alignment: .firstTextBaseline, spacing: 16) {
+                            Text(package.name)
+                                .font(.system(size: heroPackageSize, weight: .bold, design: .monospaced))
+                                .foregroundStyle(palette.ink)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
 
-                        Spacer(minLength: 12)
+                            Spacer(minLength: 12)
 
-                        Button {
-                            onBrowsePackageSignatures(package.name)
-                        } label: {
-                            Label("浏览包内签名", systemImage: "function")
+                            Button {
+                                onBrowsePackageSignatures(package.name)
+                            } label: {
+                                Label("浏览包内签名", systemImage: "function")
+                            }
+                            .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                            .fixedSize()
                         }
-                        .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                    } else {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(package.name)
+                                .font(.system(size: heroPackageSize, weight: .bold, design: .monospaced))
+                                .foregroundStyle(palette.ink)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Button {
+                                onBrowsePackageSignatures(package.name)
+                            } label: {
+                                Label("浏览包内签名", systemImage: "function")
+                            }
+                            .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                        }
                     }
 
                     HairlineDivider(structural: true)
@@ -1020,9 +1080,9 @@ private struct IndexPackageDocView: View {
                         EditorialInlineText(
                             package.synopsis,
                             font: EditorialFonts.leadProse,
-                            color: palette.ink.opacity(0.92),
+                            color: palette.ink,
                             codePointSize: 16,
-                            lineSpacing: 7.5
+                            lineSpacing: 8
                         )
                         .textSelection(.enabled)
                     }
@@ -1048,8 +1108,8 @@ private struct IndexPackageDocView: View {
                     }
                 }
             }
-            .padding(.horizontal, isRegularWidth ? 44 : 20)
-            .padding(.vertical, 34)
+            .padding(.horizontal, isRegularWidth ? 40 : 20)
+            .padding(.vertical, 32)
             .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
@@ -1179,11 +1239,39 @@ private enum HackageLabels {
     }
 
     static func importStatement(module: String, symbol: String) -> String {
-        let primaryModule = module
+        let primaryChunk = module
             .split(separator: "/")
             .first
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? module
+        let primaryModule: String = {
+            if let paren = primaryChunk.range(of: "(") {
+                return String(primaryChunk[..<paren.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return primaryChunk
+        }()
+
         let cleanedSymbol = symbol.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanedSymbol.contains(" ") {
+            if let open = cleanedSymbol.firstIndex(of: "("),
+               let close = cleanedSymbol.lastIndex(of: ")"),
+               open < close {
+                let inside = cleanedSymbol[cleanedSymbol.index(after: open)..<close]
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let items = inside
+                    .split(separator: ",")
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                if !items.isEmpty && items.allSatisfy({ !$0.contains(" ") }) {
+                    let formattedItems = items.map { item -> String in
+                        let isOp = item.first.map { !($0.isLetter || $0 == "_") } ?? false
+                        return (isOp && !item.hasPrefix("(")) ? "(\(item))" : item
+                    }
+                    return "import \(primaryModule) (\(formattedItems.joined(separator: ", ")))"
+                }
+            }
+            return "import \(primaryModule)"
+        }
+
         let isOperator = cleanedSymbol.first.map { !($0.isLetter || $0 == "_") } ?? false
         let formattedSymbol = isOperator && !cleanedSymbol.hasPrefix("(") ? "(\(cleanedSymbol))" : cleanedSymbol
         return "import \(primaryModule) (\(formattedSymbol))"

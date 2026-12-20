@@ -351,6 +351,7 @@ struct RootShellView: View {
                                 .foregroundStyle(palette.accent)
                                 .frame(width: 34, height: 34)
                                 .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(mode.title)
@@ -433,6 +434,7 @@ private struct StudioModeSwitcherCapsule: View {
         ViewThatFits(in: .horizontal) {
             capsuleBar(style: .activeIconAndText)
             capsuleBar(style: .textOnly)
+            capsuleBar(style: .compactTextOnly)
             capsuleBar(style: .iconsOnly)
             compactModeMenuPill
         }
@@ -440,10 +442,11 @@ private struct StudioModeSwitcherCapsule: View {
 
     @ViewBuilder
     private var compactModeMenuPill: some View {
-        let labelContent = HStack(spacing: 5) {
+        let labelContent = HStack(spacing: 6) {
             Image(systemName: activeMode.systemImage)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.accent)
+                .accessibilityHidden(true)
             Text(activeMode.shortTitle)
                 .font(.subheadline)
                 .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
@@ -452,9 +455,10 @@ private struct StudioModeSwitcherCapsule: View {
             Image(systemName: "chevron.up.chevron.down")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(palette.mutedInk)
+                .accessibilityHidden(true)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
         .fixedSize(horizontal: true, vertical: false)
 
         Menu {
@@ -488,17 +492,27 @@ private struct StudioModeSwitcherCapsule: View {
     private enum LabelStyle {
         case activeIconAndText
         case textOnly
+        case compactTextOnly
         case iconsOnly
     }
 
     @ViewBuilder
     private func capsuleBar(style: LabelStyle) -> some View {
-        let strip = HStack(spacing: 2) {
+        let itemSpacing: CGFloat = {
+            switch style {
+            case .activeIconAndText: return 2
+            case .textOnly: return 1
+            case .compactTextOnly, .iconsOnly: return 0
+            }
+        }()
+        let outerInset: CGFloat = (style == .compactTextOnly || style == .iconsOnly) ? 2 : 3
+
+        let strip = HStack(spacing: itemSpacing) {
             ForEach(AppMode.allCases) { mode in
                 modeButton(for: mode, style: style)
             }
         }
-        .padding(3)
+        .padding(.horizontal, outerInset)
         .fixedSize(horizontal: true, vertical: false)
 
         if #available(iOS 26.0, *) {
@@ -518,6 +532,14 @@ private struct StudioModeSwitcherCapsule: View {
 
     private func modeButton(for mode: AppMode, style: LabelStyle) -> some View {
         let isSelected = activeMode == mode
+        let horizontalPadding: CGFloat = {
+            switch style {
+            case .activeIconAndText: return 12
+            case .textOnly: return 9
+            case .compactTextOnly: return 6
+            case .iconsOnly: return 9
+            }
+        }()
 
         return Button {
             onSelect(mode)
@@ -528,6 +550,7 @@ private struct StudioModeSwitcherCapsule: View {
                     if isSelected {
                         Image(systemName: mode.systemImage)
                             .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
                     }
                     Text(mode.shortTitle)
                         .font(.subheadline)
@@ -548,14 +571,24 @@ private struct StudioModeSwitcherCapsule: View {
                         ))
                         .lineLimit(1)
 
+                case .compactTextOnly:
+                    Text(mode.shortTitle)
+                        .font(.caption)
+                        .fontWeight(EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isSelected ? .semibold : .medium,
+                            bold: .bold
+                        ))
+                        .lineLimit(1)
+
                 case .iconsOnly:
                     Image(systemName: mode.systemImage)
                         .font(.subheadline.weight(isSelected ? .semibold : .regular))
                 }
             }
             .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
-            .padding(.horizontal, style == .iconsOnly ? 10 : 13)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, horizontalPadding)
+            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: 36)
             .background {
                 if isSelected {
                     Capsule()
@@ -563,12 +596,33 @@ private struct StudioModeSwitcherCapsule: View {
                         .matchedGeometryEffect(id: "studioModeSelection", in: activeIndicatorNamespace)
                 }
             }
+            .padding(.vertical, 4)
+            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioModeCapsuleButtonStyle(isSelected: isSelected))
         .hoverEffect(.highlight)
         .accessibilityLabel("\(mode.title)，快捷键 Command \(String(mode.shortcutDigit.character))")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct StudioModeCapsuleButtonStyle: ButtonStyle {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background {
+                if configuration.isPressed && !isSelected {
+                    Capsule()
+                        .fill(palette.linen.opacity(0.65))
+                        .padding(.vertical, 4)
+                }
+            }
+            .opacity(configuration.isPressed && isSelected ? 0.88 : 1.0)
+            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 

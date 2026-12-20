@@ -143,6 +143,7 @@ public struct PencilScratchpadView: View {
                     chapterId: chapterId,
                     controller: canvasController,
                     isDarkTheme: palette.isDark,
+                    defaultInkUIColor: UIColor(palette.ink),
                     pencilOnlyInput: pencilOnlyInput,
                     isEraserActive: $isEraserActive,
                     canUndo: $canUndo,
@@ -158,13 +159,13 @@ public struct PencilScratchpadView: View {
                     VStack(spacing: 8) {
                         Image(systemName: "applepencil.and.scribble")
                             .font(.title2)
-                            .foregroundStyle(palette.mutedInk.opacity(0.65))
+                            .foregroundStyle(palette.secondaryInk.opacity(0.75))
                         Text("在此自由演算类型签名、λ 归约树或草图")
                             .font(EditorialFonts.captionProse)
-                            .foregroundStyle(palette.mutedInk.opacity(0.85))
+                            .foregroundStyle(palette.secondaryInk.opacity(0.88))
                         Text("支持 Apple Pencil（双击切换橡皮擦）· 自动按章节本地保存")
                             .font(EditorialFonts.footnote)
-                            .foregroundStyle(palette.mutedInk.opacity(0.65))
+                            .foregroundStyle(palette.mutedInk)
                     }
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
@@ -207,7 +208,7 @@ public struct PencilScratchpadView: View {
                     .accessibilityLabel("重做笔迹")
 
                     Button {
-                        canvasController.togglePenEraser(isDarkTheme: palette.isDark)
+                        canvasController.togglePenEraser(defaultInkColor: UIColor(palette.ink))
                     } label: {
                         Image(systemName: isEraserActive ? "eraser.fill" : "pencil.tip")
                             .foregroundStyle(isEraserActive ? palette.warn : palette.accent)
@@ -314,6 +315,7 @@ public struct PencilScratchpadView: View {
         let label = HStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(palette.verified)
+                .accessibilityHidden(true)
             Text(message)
                 .font(EditorialFonts.captionProse)
                 .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
@@ -482,7 +484,7 @@ private final class PencilCanvasController {
         ScratchpadStorage.writeDrawingData(data, for: chapterId)
     }
 
-    func togglePenEraser(isDarkTheme: Bool) {
+    func togglePenEraser(defaultInkColor: UIColor) {
         guard let canvasView else { return }
         if canvasView.tool is PKEraserTool {
             canvasView.tool = lastInkingTool
@@ -490,10 +492,7 @@ private final class PencilCanvasController {
             if canvasView.tool is PKInkingTool {
                 lastInkingTool = canvasView.tool
             } else {
-                let inkColor: UIColor = isDarkTheme
-                    ? UIColor(red: 0.94, green: 0.95, blue: 0.97, alpha: 1)
-                    : UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
-                lastInkingTool = PKInkingTool(.pen, color: inkColor, width: 3.5)
+                lastInkingTool = PKInkingTool(.pen, color: defaultInkColor, width: 3.5)
             }
             canvasView.tool = PKEraserTool(.vector)
         }
@@ -574,6 +573,7 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
     let chapterId: Int
     let controller: PencilCanvasController
     let isDarkTheme: Bool
+    let defaultInkUIColor: UIColor
     let pencilOnlyInput: Bool
     @Binding var isEraserActive: Bool
     @Binding var canUndo: Bool
@@ -593,10 +593,7 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
         canvas.alwaysBounceHorizontal = false
         canvas.overrideUserInterfaceStyle = isDarkTheme ? .dark : .light
 
-        let defaultInkColor: UIColor = isDarkTheme
-            ? UIColor(red: 0.94, green: 0.95, blue: 0.97, alpha: 1)
-            : UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
-        let defaultTool = PKInkingTool(.pen, color: defaultInkColor, width: 3.5)
+        let defaultTool = PKInkingTool(.pen, color: defaultInkUIColor, width: 3.5)
         canvas.tool = defaultTool
         controller.lastInkingTool = defaultTool
 
@@ -739,7 +736,7 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
 
         func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
             Task { @MainActor in
-                self.parent.controller.togglePenEraser(isDarkTheme: self.parent.isDarkTheme)
+                self.parent.controller.togglePenEraser(defaultInkColor: self.parent.defaultInkUIColor)
             }
         }
     }

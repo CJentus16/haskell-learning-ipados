@@ -372,6 +372,7 @@ public struct ReductionStepperView: View {
                         Image(systemName: "book.closed")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
                         Text(relatedChapterTitle ?? scenario.relatedChapterLabel)
                             .font(EditorialFonts.footnote)
                             .fontWeight(.medium)
@@ -380,14 +381,10 @@ public struct ReductionStepperView: View {
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(palette.mutedInk)
+                            .accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.folio, in: Capsule())
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
+                .buttonStyle(ReductionQuietPillButtonStyle())
                 .accessibilityLabel("延伸精读：\(relatedChapterTitle ?? scenario.relatedChapterLabel)")
             }
 
@@ -399,6 +396,7 @@ public struct ReductionStepperView: View {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
                         Text(typeclassId)
                             .font(EditorialFonts.codeCaption)
                             .fontWeight(.semibold)
@@ -413,14 +411,10 @@ public struct ReductionStepperView: View {
                         Image(systemName: "chevron.right")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(palette.mutedInk)
+                            .accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.folio, in: Capsule())
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
+                .buttonStyle(ReductionQuietPillButtonStyle())
                 .accessibilityLabel("在类型类图谱中查看 \(typeclassId)")
             }
 
@@ -433,6 +427,7 @@ public struct ReductionStepperView: View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.triangle.branch")
                 .foregroundStyle(palette.mutedInk)
+                .accessibilityHidden(true)
             Text("当前归约场景暂无可用步骤。")
                 .font(EditorialFonts.captionProse)
                 .foregroundStyle(palette.secondaryInk)
@@ -626,24 +621,26 @@ private enum PlaybackSpeed: String, CaseIterable, Equatable, Sendable, Identifia
     }
 }
 
-// MARK: - Adaptive Expression Syntax Palette (Light, Paper & Dark)
+// MARK: - Adaptive Expression Syntax Palette (柔白 / 墨夜, WCAG >= 4.5:1)
 
 private enum ReductionSyntaxColors {
-    // Xcode / Apple Developer Light & Paper calibrated
-    static let lightDefault = Color(hex: 0x1D1D1F)
-    static let lightKeyword = Color(hex: 0x9B2393)
-    static let lightConstructor = Color(hex: 0x1C4EB5)
-    static let lightNumber = Color(hex: 0x6B42C1)
-    static let lightOperator = Color(hex: 0x2B5CE6)
-    static let lightPunctuation = Color(hex: 0x6E7582)
+    // Swiss-Japanese Mathematical Atelier 柔白 calibrated (on #F2EFE8 codeWell, all >= 5.1:1)
+    static let lightDefault = Color(hex: 0x15171C)
+    static let lightKeyword = Color(hex: 0xB53920)
+    static let lightConstructor = Color(hex: 0x2440B3)
+    static let lightString = Color(hex: 0x136E52)
+    static let lightNumber = Color(hex: 0x4E3FA3)
+    static let lightOperator = Color(hex: 0x2643B8)
+    static let lightPunctuation = Color(hex: 0x5A5F6B)
 
-    // Xcode / Apple Studio Dark calibrated
-    static let darkDefault = Color(hex: 0xECEEF4)
-    static let darkKeyword = Color(hex: 0xFC7AA8)
-    static let darkConstructor = Color(hex: 0x7AC4FF)
-    static let darkNumber = Color(hex: 0xD0B6FF)
-    static let darkOperator = Color(hex: 0x7AA4FF)
-    static let darkPunctuation = Color(hex: 0x8B92A3)
+    // Swiss-Japanese Mathematical Atelier 墨夜 calibrated (on #13161D codeWell, all >= 6.5:1)
+    static let darkDefault = Color(hex: 0xEEF0F5)
+    static let darkKeyword = Color(hex: 0xF5836B)
+    static let darkConstructor = Color(hex: 0x82A2FF)
+    static let darkString = Color(hex: 0x4CCBA4)
+    static let darkNumber = Color(hex: 0xC0AEFF)
+    static let darkOperator = Color(hex: 0x82A2FF)
+    static let darkPunctuation = Color(hex: 0x949CAD)
 }
 
 // MARK: - Precomputed Cache Models (Built Once Per Scenario)
@@ -785,7 +782,7 @@ private struct PreparedReductionStep: Equatable, Identifiable {
     let incomingDiff: RedexContractumDiff?
     let outgoingDiff: RedexContractumDiff?
 
-    // Pre-highlighted AttributedStrings for Light/Paper and Dark wells (zero work in `body`)
+    // Pre-highlighted AttributedStrings for 柔白 and 墨夜 wells (zero work in `body`)
     let beforeLight: AttributedString
     let afterLight: AttributedString
     let beforeDark: AttributedString
@@ -853,6 +850,7 @@ private enum HaskellExpressionHighlighter {
         let defaultColor = isDark ? ReductionSyntaxColors.darkDefault : ReductionSyntaxColors.lightDefault
         let keywordColor = isDark ? ReductionSyntaxColors.darkKeyword : ReductionSyntaxColors.lightKeyword
         let constructorColor = isDark ? ReductionSyntaxColors.darkConstructor : ReductionSyntaxColors.lightConstructor
+        let stringColor = isDark ? ReductionSyntaxColors.darkString : ReductionSyntaxColors.lightString
         let numberColor = isDark ? ReductionSyntaxColors.darkNumber : ReductionSyntaxColors.lightNumber
         let operatorColor = isDark ? ReductionSyntaxColors.darkOperator : ReductionSyntaxColors.lightOperator
         let punctuationColor = isDark ? ReductionSyntaxColors.darkPunctuation : ReductionSyntaxColors.lightPunctuation
@@ -887,7 +885,7 @@ private enum HaskellExpressionHighlighter {
                     if c == "\"" { break }
                 }
                 var segment = AttributedString(String(chars[start..<i]))
-                segment.foregroundColor = numberColor
+                segment.foregroundColor = stringColor
                 result.append(segment)
                 continue
             }
@@ -1202,21 +1200,21 @@ private struct ReductionProgressScrubber: View, Equatable {
     var body: some View {
         let count = max(steps.count, 1)
 
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 5) {
                 ForEach(steps) { step in
                     let isCurrent = step.index == currentIndex
                     let isCompleted = step.index < currentIndex
                     let barColor: Color = isCurrent
                         ? (step.isFinalStep ? palette.verified : palette.accent)
-                        : (isCompleted ? palette.accent.opacity(0.42) : palette.linen)
+                        : (isCompleted ? palette.accent.opacity(0.46) : palette.linen)
 
                     Capsule()
                         .fill(barColor)
                         .frame(maxWidth: .infinity)
                         .frame(height: 6)
                         .scaleEffect(x: 1.0, y: isCurrent ? 1.15 : 0.72, anchor: .center)
-                        .padding(.vertical, 7)
+                        .frame(height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             onJump(step.index)
@@ -1245,6 +1243,16 @@ private struct ReductionProgressScrubber: View, Equatable {
                         lastScrubbedIndex = -1
                     }
             )
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment:
+                    if currentIndex < count - 1 { onJump(currentIndex + 1) }
+                case .decrement:
+                    if currentIndex > 0 { onJump(currentIndex - 1) }
+                @unknown default:
+                    break
+                }
+            }
 
             HStack(alignment: .firstTextBaseline) {
                 HStack(spacing: 4) {
@@ -1325,6 +1333,7 @@ private struct ReductionTransportBar: View, Equatable {
                 HStack(spacing: 5) {
                     Image(systemName: "chevron.left")
                         .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
                     if showButtonTitles {
                         Text("上一步")
                             .lineLimit(1)
@@ -1343,6 +1352,7 @@ private struct ReductionTransportBar: View, Equatable {
                 HStack(spacing: 6) {
                     Image(systemName: isAutoPlaying ? "pause.fill" : "play.fill")
                         .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
                     Text(isAutoPlaying ? "暂停" : "自动演进")
                         .lineLimit(1)
                 }
@@ -1361,6 +1371,7 @@ private struct ReductionTransportBar: View, Equatable {
                     }
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
@@ -1372,7 +1383,7 @@ private struct ReductionTransportBar: View, Equatable {
 
             Spacer(minLength: 8)
 
-            // Compact native Speed Menu
+            // Compact native Speed Menu (>= 44pt touch target, aligned with transport controls)
             Menu {
                 ForEach(PlaybackSpeed.allCases) { speed in
                     Button {
@@ -1389,22 +1400,24 @@ private struct ReductionTransportBar: View, Equatable {
                 HStack(spacing: 5) {
                     Image(systemName: "gauge.with.needle")
                         .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
                     Text(playbackSpeed.label)
                         .font(EditorialFonts.monoNumeral)
                         .fontWeight(.semibold)
                         .lineLimit(1)
                 }
                 .foregroundStyle(palette.secondaryInk)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .frame(minHeight: 34)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
                 .background(palette.folio, in: Capsule())
                 .overlay(
                     Capsule()
                         .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
                 )
+                .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                 .fixedSize(horizontal: true, vertical: false)
-                .contentShape(Capsule())
+                .contentShape(Rectangle())
             }
             .hoverEffect(.highlight)
             .accessibilityLabel("演进倍速：\(playbackSpeed.label)")
@@ -1471,6 +1484,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
                         Rectangle()
                             .fill(accent)
                             .frame(width: 3)
+                            .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 5) {
@@ -1508,6 +1522,10 @@ private struct ReductionStepInsightPanel: View, Equatable {
             .background(
                 RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                     .fill(palette.folio)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
             )
 
             // Calm variant focus summary below (studio mode only)
@@ -1583,6 +1601,10 @@ private struct ReductionProofLedger: View, Equatable {
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .fill(palette.folio)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+        )
     }
 }
 
@@ -1635,14 +1657,9 @@ private struct ReductionLedgerRow: View, Equatable {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(isCurrent ? palette.accentTint : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+            .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
         }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
+        .buttonStyle(ReductionLedgerRowButtonStyle(isCurrent: isCurrent))
         .accessibilityLabel("第 \(step.index + 1) 步，\(step.rule)，表达式 \(step.fullExpression)")
         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : [.isButton])
     }
@@ -1742,6 +1759,57 @@ private struct RuleKindPresentation: Equatable {
         case .verified: return palette.jadeTint
         default: return palette.accentTint
         }
+    }
+}
+
+// MARK: - Layout-Stable Tactile Button Styles (>= 44pt Touch Targets, Zero Jitter)
+
+private struct ReductionQuietPillButtonStyle: ButtonStyle {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .background(
+                Capsule()
+                    .fill(configuration.isPressed ? palette.linen : palette.folio)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+            )
+            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Rectangle())
+            .hoverEffect(.highlight)
+            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
+private struct ReductionLedgerRowButtonStyle: ButtonStyle {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isCurrent: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fillColor: Color = {
+            if isCurrent {
+                return configuration.isPressed ? palette.accentTint.opacity(0.85) : palette.accentTint
+            }
+            return configuration.isPressed ? palette.linen : Color.clear
+        }()
+
+        return configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                    .fill(fillColor)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+            .hoverEffect(.highlight)
+            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 

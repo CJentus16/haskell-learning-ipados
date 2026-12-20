@@ -4,24 +4,35 @@ import UIKit
 // MARK: - Studio Appearance & Resolved Theme
 
 /// User-selected appearance preference persisted in `AppStateStore`.
-/// Exposes 3 signature tactile studio surfaces (`柔白`, `暖纸`, `墨夜`) via `studioSwatches`,
-/// while keeping `.system` for first-launch system tracking and legacy persistence compatibility.
+/// Strictly 2 curated studio surfaces (`柔白` alabaster & `墨夜` obsidian) with graceful legacy migration.
 public enum ReaderAppearance: String, CaseIterable, Codable, Sendable, Identifiable {
-    case system
     case light
-    case paper
     case dark
 
     public var id: String { rawValue }
 
-    /// The 3 curated studio surfaces shown in `StudioAppearancePopover`.
-    public static let studioSwatches: [ReaderAppearance] = [.light, .paper, .dark]
+    /// The 2 curated studio surfaces shown in `StudioAppearancePopover`.
+    public static let studioSwatches: [ReaderAppearance] = [.light, .dark]
+
+    /// Gracefully decodes/migrates any legacy persisted value (`"paper"`, `"system"`, `"ink"`, etc.).
+    public static func fromStored(_ raw: String) -> ReaderAppearance {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "dark", "ink":
+            return .dark
+        default:
+            return .light
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? "light"
+        self = Self.fromStored(raw)
+    }
 
     public var displayName: String {
         switch self {
-        case .system: return "自动"
         case .light: return "柔白"
-        case .paper: return "暖纸"
         case .dark: return "墨夜"
         }
     }
@@ -30,58 +41,52 @@ public enum ReaderAppearance: String, CaseIterable, Codable, Sendable, Identifia
 
     public var iconName: String {
         switch self {
-        case .system: return "circle.lefthalf.filled"
         case .light: return "sun.max"
-        case .paper: return "book.pages"
         case .dark: return "moon.stars"
         }
     }
 
-    /// Returns an explicit `ColorScheme` override, or `nil` when following iPadOS system appearance.
-    public var preferredColorScheme: ColorScheme? {
-        switch self {
-        case .system: return nil
-        case .light, .paper: return .light
-        case .dark: return .dark
-        }
+    /// Explicit `ColorScheme` override for the selected studio surface.
+    public var preferredColorScheme: ColorScheme {
+        self == .dark ? .dark : .light
     }
 
-    /// Resolves this preference against the current iPadOS environment `ColorScheme`.
-    public func resolvedTheme(for systemScheme: ColorScheme) -> ReaderTheme {
-        switch self {
-        case .system:
-            return systemScheme == .dark ? .dark : .light
-        case .light:
-            return .light
-        case .paper:
-            return .paper
-        case .dark:
-            return .dark
-        }
+    /// Concrete resolved `ReaderTheme`.
+    public var theme: ReaderTheme {
+        self == .dark ? .dark : .light
     }
 
-    /// Cycles directly through the 3 tactile studio surfaces (`柔白 -> 暖纸 -> 墨夜 -> 柔白`).
+    /// Resolves this preference into a concrete `ReaderTheme`.
+    public func resolvedTheme(for _: ColorScheme = .light) -> ReaderTheme {
+        theme
+    }
+
+    /// Toggles directly between the 2 curated studio surfaces (`柔白 <-> 墨夜`).
     public mutating func cycle() {
-        switch self {
-        case .system, .light: self = .paper
-        case .paper: self = .dark
-        case .dark: self = .light
-        }
+        self = (self == .dark) ? .light : .dark
     }
 }
 
 /// Concrete resolved surface theme used by `EditorialPalette`.
 public enum ReaderTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     case light
-    case paper
     case dark
 
     public var id: String { rawValue }
 
+    public static func fromStored(_ raw: String) -> ReaderTheme {
+        ReaderAppearance.fromStored(raw).theme
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? "light"
+        self = Self.fromStored(raw)
+    }
+
     public var displayName: String {
         switch self {
         case .light: return "柔白"
-        case .paper: return "暖纸"
         case .dark: return "墨夜"
         }
     }
@@ -91,7 +96,6 @@ public enum ReaderTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     public var iconName: String {
         switch self {
         case .light: return "sun.max"
-        case .paper: return "book.pages"
         case .dark: return "moon.stars"
         }
     }
@@ -99,7 +103,6 @@ public enum ReaderTheme: String, CaseIterable, Codable, Sendable, Identifiable {
     public var appearance: ReaderAppearance {
         switch self {
         case .light: return .light
-        case .paper: return .paper
         case .dark: return .dark
         }
     }
@@ -110,10 +113,6 @@ public enum ReaderTheme: String, CaseIterable, Codable, Sendable, Identifiable {
 
     public var isDark: Bool {
         self == .dark
-    }
-
-    public var isPaper: Bool {
-        self == .paper
     }
 }
 
@@ -166,9 +165,9 @@ public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiab
 
     public var lineSpacing: CGFloat {
         switch self {
-        case .compact: return 6.0
-        case .standard: return 7.5
-        case .large: return 9.5
+        case .compact: return 7.5
+        case .standard: return 9.5
+        case .large: return 11.5
         }
     }
 
@@ -294,10 +293,6 @@ public struct EditorialPalette: Sendable, Equatable {
         theme == .dark
     }
 
-    public var isPaper: Bool {
-        theme == .paper
-    }
-
     /// Stable lightweight key for off-main-thread text & layout caches.
     public var cacheKey: String {
         "\(theme.rawValue)-\(isHighContrast ? "hc" : "std")"
@@ -306,8 +301,6 @@ public struct EditorialPalette: Sendable, Equatable {
     // Precomputed static palettes (zero repeated hex parsing inside SwiftUI `body`)
     public static let light = EditorialPalette.build(.light, highContrast: false)
     public static let lightHighContrast = EditorialPalette.build(.light, highContrast: true)
-    public static let paper = EditorialPalette.build(.paper, highContrast: false)
-    public static let paperHighContrast = EditorialPalette.build(.paper, highContrast: true)
     public static let dark = EditorialPalette.build(.dark, highContrast: false)
     public static let darkHighContrast = EditorialPalette.build(.dark, highContrast: true)
 
@@ -315,8 +308,6 @@ public struct EditorialPalette: Sendable, Equatable {
         switch (theme, highContrast) {
         case (.light, false): return .light
         case (.light, true): return .lightHighContrast
-        case (.paper, false): return .paper
-        case (.paper, true): return .paperHighContrast
         case (.dark, false): return .dark
         case (.dark, true): return .darkHighContrast
         }
@@ -324,7 +315,7 @@ public struct EditorialPalette: Sendable, Equatable {
 
     public static func forAppearance(
         _ appearance: ReaderAppearance,
-        systemScheme: ColorScheme,
+        systemScheme: ColorScheme = .light,
         highContrast: Bool = false
     ) -> EditorialPalette {
         forTheme(appearance.resolvedTheme(for: systemScheme), highContrast: highContrast)
@@ -333,93 +324,48 @@ public struct EditorialPalette: Sendable, Equatable {
     private static func build(_ theme: ReaderTheme, highContrast: Bool) -> EditorialPalette {
         switch theme {
         case .light:
-            // Warm Studio Alabaster (#F7F6F2) + Indigo-Ultramarine (#2B4ACB) + Vermilion (#D95338) + Botanical Jade (#1D8A6B)
-            let accentHex: UInt32 = highContrast ? 0x1D38AD : 0x2B4ACB
-            let vermilionHex: UInt32 = highContrast ? 0xB33A22 : 0xD95338
-            let jadeHex: UInt32 = highContrast ? 0x126B52 : 0x1D8A6B
-            let canvasHex: UInt32 = 0xF7F6F2
+            // Museum Editorial Alabaster (#FAF9F6) + Indigo-Ultramarine (#2643B8) + Sculptural Vermilion (#B93B22) + Botanical Jade (#137356)
+            // Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.5:1 WCAG AA.
+            let accentHex: UInt32 = highContrast ? 0x1A339E : 0x2643B8
+            let vermilionHex: UInt32 = highContrast ? 0x992D18 : 0xB93B22
+            let jadeHex: UInt32 = highContrast ? 0x0C5B42 : 0x137356
+            let canvasHex: UInt32 = 0xFAF9F6
 
             return EditorialPalette(
                 theme: .light,
                 isHighContrast: highContrast,
                 canvas: Color(hex: canvasHex),
-                sidebarBackground: Color(hex: 0xEFECE5),
+                sidebarBackground: Color(hex: 0xF2F0EA),
                 folio: Color(hex: 0xFFFFFF),
                 elevatedSurface: Color(hex: 0xFFFFFF),
-                linen: Color(hex: 0xEAE6DD),
-                ink: Color(hex: 0x16171A),
-                secondaryInk: highContrast ? Color(hex: 0x2D3037) : Color(hex: 0x4A4E57),
-                mutedInk: highContrast ? Color(hex: 0x4A4E57) : Color(hex: 0x7A7E88),
+                linen: Color(hex: 0xECE9E1),
+                ink: Color(hex: 0x15171C),
+                secondaryInk: highContrast ? Color(hex: 0x2A2D36) : Color(hex: 0x454954),
+                mutedInk: highContrast ? Color(hex: 0x454954) : Color(hex: 0x5E636E),
                 accent: Color(hex: accentHex),
-                accentDeep: Color(hex: 0x1E369E),
-                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.16 : 0.10),
+                accentDeep: Color(hex: 0x1B3394),
+                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.15 : 0.095),
                 accentForeground: Color(hex: 0xFFFFFF),
                 vermilion: Color(hex: vermilionHex),
-                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.16 : 0.095),
+                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.145 : 0.088),
                 jade: Color(hex: jadeHex),
-                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.16 : 0.095),
-                codeWell: Color(hex: 0xF0EDE5),
-                codeHeader: Color(hex: 0xE7E3D9),
-                codeInk: Color(hex: 0x16171A),
-                codeMuted: highContrast ? Color(hex: 0x454852) : Color(hex: 0x6A6E78),
+                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.145 : 0.088),
+                codeWell: Color(hex: 0xF2EFE8),
+                codeHeader: Color(hex: 0xEAE6DC),
+                codeInk: Color(hex: 0x15171C),
+                codeMuted: highContrast ? Color(hex: 0x3E434E) : Color(hex: 0x5A5F6B),
                 codeAccent: Color(hex: accentHex),
-                inlineCodeInk: highContrast ? Color(hex: 0x193299) : Color(hex: 0x2440B3),
-                inlineCodeBackground: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.08),
+                // Serene museum-press inline code: warm stone-neutral wash (~6.8%) + crisp deep slate-indigo ink
+                inlineCodeInk: highContrast ? Color(hex: 0x1A294E) : Color(hex: 0x26365E),
+                inlineCodeBackground: Color(hex: 0x22201B, alpha: highContrast ? 0.11 : 0.068),
                 warn: Color(hex: vermilionHex),
-                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.15 : 0.085),
+                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.14 : 0.082),
                 fault: Color(hex: vermilionHex),
-                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.16 : 0.095),
+                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.145 : 0.088),
                 verified: Color(hex: jadeHex),
-                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.16 : 0.095),
-                hairline: Color(hex: 0x16171A, alpha: highContrast ? 0.24 : 0.085),
-                structuralRule: Color(hex: 0x16171A, alpha: highContrast ? 0.42 : 0.17),
-                accentRGBA: StudioRGBA(hex: accentHex),
-                vermilionRGBA: StudioRGBA(hex: vermilionHex),
-                jadeRGBA: StudioRGBA(hex: jadeHex),
-                canvasRGBA: StudioRGBA(hex: canvasHex)
-            )
-
-        case .paper:
-            // Tactile Archival Paper (#F4EFE6) + Deep Paper Indigo (#3B53B0) + Terracotta Vermilion (#C84A31) + Botanical Jade (#1D7E62)
-            let accentHex: UInt32 = highContrast ? 0x293E96 : 0x3B53B0
-            let vermilionHex: UInt32 = highContrast ? 0xA3351F : 0xC84A31
-            let jadeHex: UInt32 = highContrast ? 0x13604A : 0x1D7E62
-            let canvasHex: UInt32 = 0xF4EFE6
-
-            return EditorialPalette(
-                theme: .paper,
-                isHighContrast: highContrast,
-                canvas: Color(hex: canvasHex),
-                sidebarBackground: Color(hex: 0xEBE4D7),
-                folio: Color(hex: 0xFAF7F0),
-                elevatedSurface: Color(hex: 0xFCF9F3),
-                linen: Color(hex: 0xE5DDD0),
-                ink: Color(hex: 0x221D16),
-                secondaryInk: highContrast ? Color(hex: 0x393126) : Color(hex: 0x564D40),
-                mutedInk: highContrast ? Color(hex: 0x564D40) : Color(hex: 0x857A6A),
-                accent: Color(hex: accentHex),
-                accentDeep: Color(hex: 0x2A3D8C),
-                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.16 : 0.105),
-                accentForeground: Color(hex: 0xFCF9F3),
-                vermilion: Color(hex: vermilionHex),
-                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.16 : 0.095),
-                jade: Color(hex: jadeHex),
-                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.16 : 0.095),
-                codeWell: Color(hex: 0xECE5D8),
-                codeHeader: Color(hex: 0xE3DACB),
-                codeInk: Color(hex: 0x221D16),
-                codeMuted: highContrast ? Color(hex: 0x4A4236) : Color(hex: 0x73695A),
-                codeAccent: Color(hex: accentHex),
-                inlineCodeInk: highContrast ? Color(hex: 0x233687) : Color(hex: 0x31479E),
-                inlineCodeBackground: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.085),
-                warn: Color(hex: vermilionHex),
-                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.15 : 0.085),
-                fault: Color(hex: vermilionHex),
-                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.16 : 0.095),
-                verified: Color(hex: jadeHex),
-                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.16 : 0.095),
-                hairline: Color(hex: 0x221D16, alpha: highContrast ? 0.25 : 0.095),
-                structuralRule: Color(hex: 0x221D16, alpha: highContrast ? 0.44 : 0.19),
+                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.145 : 0.088),
+                hairline: Color(hex: 0x15171C, alpha: highContrast ? 0.26 : 0.095),
+                structuralRule: Color(hex: 0x15171C, alpha: highContrast ? 0.44 : 0.19),
                 accentRGBA: StudioRGBA(hex: accentHex),
                 vermilionRGBA: StudioRGBA(hex: vermilionHex),
                 jadeRGBA: StudioRGBA(hex: jadeHex),
@@ -427,46 +373,48 @@ public struct EditorialPalette: Sendable, Equatable {
             )
 
         case .dark:
-            // Deep Architectural Obsidian (#111215) + Luminous Indigo (#7A9BFF) + Vermilion Glow (#F0785E) + Botanical Jade (#47C49F)
-            let accentHex: UInt32 = highContrast ? 0x96B2FF : 0x7A9BFF
-            let vermilionHex: UInt32 = highContrast ? 0xFF9680 : 0xF0785E
-            let jadeHex: UInt32 = highContrast ? 0x6BDDBB : 0x47C49F
-            let canvasHex: UInt32 = 0x111215
+            // Deep Architectural Obsidian Sumi-Ink (#0D0F13) + Luminous Indigo (#82A2FF) + Vermilion Glow (#F5836B) + Botanical Jade (#4CCBA4)
+            // Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.5:1 WCAG AA.
+            let accentHex: UInt32 = highContrast ? 0x9EB8FF : 0x82A2FF
+            let vermilionHex: UInt32 = highContrast ? 0xFF9E8A : 0xF5836B
+            let jadeHex: UInt32 = highContrast ? 0x70E0BE : 0x4CCBA4
+            let canvasHex: UInt32 = 0x0D0F13
 
             return EditorialPalette(
                 theme: .dark,
                 isHighContrast: highContrast,
                 canvas: Color(hex: canvasHex),
-                sidebarBackground: Color(hex: 0x16181D),
-                folio: Color(hex: 0x191B22),
-                elevatedSurface: Color(hex: 0x20232C),
-                linen: Color(hex: 0x262A35),
-                ink: Color(hex: 0xF2F3F7),
-                secondaryInk: highContrast ? Color(hex: 0xCED3DF) : Color(hex: 0xA6ACBA),
-                mutedInk: highContrast ? Color(hex: 0xA2A8B8) : Color(hex: 0x777E8E),
+                sidebarBackground: Color(hex: 0x13161C),
+                folio: Color(hex: 0x161921),
+                elevatedSurface: Color(hex: 0x1C2029),
+                linen: Color(hex: 0x222733),
+                ink: Color(hex: 0xF2F3F5),
+                secondaryInk: highContrast ? Color(hex: 0xD4D9E4) : Color(hex: 0xB2B8C6),
+                mutedInk: highContrast ? Color(hex: 0xB2B8C6) : Color(hex: 0x8F97A8),
                 accent: Color(hex: accentHex),
-                accentDeep: Color(hex: 0x5B7FE6),
-                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.25 : 0.16),
-                accentForeground: Color(hex: 0x0E1015),
+                accentDeep: Color(hex: 0x6588F0),
+                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.24 : 0.155),
+                accentForeground: Color(hex: 0x0B0D12),
                 vermilion: Color(hex: vermilionHex),
                 vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.22 : 0.145),
                 jade: Color(hex: jadeHex),
                 jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.22 : 0.145),
-                codeWell: Color(hex: 0x16181F),
-                codeHeader: Color(hex: 0x1D202A),
-                codeInk: Color(hex: 0xECEEF4),
-                codeMuted: highContrast ? Color(hex: 0xB5BCCB) : Color(hex: 0x8990A2),
+                codeWell: Color(hex: 0x13161D),
+                codeHeader: Color(hex: 0x1A1E27),
+                codeInk: Color(hex: 0xEEF0F5),
+                codeMuted: highContrast ? Color(hex: 0xB9C0D0) : Color(hex: 0x949CAD),
                 codeAccent: Color(hex: accentHex),
-                inlineCodeInk: highContrast ? Color(hex: 0xACC3FF) : Color(hex: 0x94B0FF),
-                inlineCodeBackground: Color(hex: accentHex, alpha: highContrast ? 0.22 : 0.145),
+                // Serene obsidian-press inline code: alabaster mist (~8%) + pearlescent slate-indigo ink
+                inlineCodeInk: highContrast ? Color(hex: 0xDDE6FA) : Color(hex: 0xCBD6EE),
+                inlineCodeBackground: Color(hex: 0xF2F3F5, alpha: highContrast ? 0.14 : 0.08),
                 warn: Color(hex: vermilionHex),
                 warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.21 : 0.135),
                 fault: Color(hex: vermilionHex),
                 faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.22 : 0.145),
                 verified: Color(hex: jadeHex),
                 verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.22 : 0.145),
-                hairline: Color(hex: 0xF2F3F7, alpha: highContrast ? 0.26 : 0.095),
-                structuralRule: Color(hex: 0xF2F3F7, alpha: highContrast ? 0.44 : 0.19),
+                hairline: Color(hex: 0xF2F3F5, alpha: highContrast ? 0.28 : 0.11),
+                structuralRule: Color(hex: 0xF2F3F5, alpha: highContrast ? 0.46 : 0.22),
                 accentRGBA: StudioRGBA(hex: accentHex),
                 vermilionRGBA: StudioRGBA(hex: vermilionHex),
                 jadeRGBA: StudioRGBA(hex: jadeHex),
@@ -771,14 +719,15 @@ public struct EditorialPrimaryButtonStyle: ButtonStyle {
                 Capsule()
                     .fill(configuration.isPressed ? palette.accentDeep : palette.accent)
             )
-            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.975 : 1.0)
-            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Rectangle())
             .hoverEffect(.highlight)
             .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
-/// Tonal architectural secondary button (clean tactile capsule without heavy web borders).
+/// Tonal architectural secondary button (clean tactile capsule with >=44pt hit area and zero layout-shifting press states).
 public struct EditorialOutlineButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -796,7 +745,7 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
         let fg = tint ?? palette.ink
         let fillColor: Color = {
             if let tint {
-                return tint.opacity(configuration.isPressed ? 0.19 : 0.11)
+                return tint.opacity(configuration.isPressed ? 0.20 : 0.11)
             }
             return configuration.isPressed ? palette.linen : palette.folio
         }()
@@ -806,9 +755,9 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
             .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
             .foregroundStyle(fg)
             .lineLimit(1)
-            .padding(.horizontal, compact ? 12 : 16)
-            .padding(.vertical, compact ? 7 : 9)
-            .frame(minHeight: compact ? 34 : EditorialMetrics.minTapTarget)
+            .padding(.horizontal, compact ? 13 : 16)
+            .padding(.vertical, compact ? 8 : 10)
+            .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
             .background(
                 Capsule()
                     .fill(fillColor)
@@ -820,8 +769,8 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
                         lineWidth: palette.isHighContrast ? 1.25 : 0.5
                     )
             )
-            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.975 : 1.0)
-            .contentShape(Capsule())
+            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Rectangle())
             .hoverEffect(.highlight)
             .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
@@ -829,6 +778,7 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
 
 public struct EditorialGhostButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public var tint: Color?
@@ -843,14 +793,16 @@ public struct EditorialGhostButtonStyle: ButtonStyle {
             .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
             .foregroundStyle(tint ?? palette.secondaryInk)
             .lineLimit(1)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(minHeight: 34)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
             .background(
                 Capsule()
                     .fill(configuration.isPressed ? palette.linen : Color.clear)
             )
-            .contentShape(Capsule())
+            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Rectangle())
             .hoverEffect(.highlight)
+            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }

@@ -236,16 +236,16 @@ private struct PatternEditorialArticleView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 36) {
+            VStack(alignment: .leading, spacing: 32) {
                 detailHeader
                 codeContrastSection
                 problemSolutionSection
                 takeawaysSection
                 crossLinksSection
             }
-            .padding(.horizontal, isWideCanvas ? 44 : 20)
-            .padding(.vertical, 34)
-            .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
+            .padding(.horizontal, isWideCanvas ? 40 : 20)
+            .padding(.vertical, 32)
+            .frame(maxWidth: isSideBySideCode ? 1040 : EditorialMetrics.breakoutMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .onGeometryChange(for: CanvasLayoutMode.self) { proxy in
@@ -300,10 +300,11 @@ private struct PatternEditorialArticleView: View {
                 EditorialInlineText(
                     pattern.summary,
                     font: EditorialFonts.leadProse,
-                    color: palette.ink.opacity(0.92),
+                    color: palette.ink,
                     codePointSize: 16,
-                    lineSpacing: 7.5
+                    lineSpacing: 8
                 )
+                .frame(maxWidth: EditorialMetrics.proseSpaciousWidth, alignment: .leading)
                 .textSelection(.enabled)
             }
         }
@@ -319,6 +320,7 @@ private struct PatternEditorialArticleView: View {
 
                 Text("·")
                     .foregroundStyle(palette.mutedInk)
+                    .accessibilityHidden(true)
 
                 Text(pattern.difficulty)
                     .font(EditorialFonts.footnote)
@@ -357,14 +359,16 @@ private struct PatternEditorialArticleView: View {
                     PatternContrastPlate(
                         title: "反模式",
                         code: pattern.antiPatternCode,
-                        isAntiPattern: true
+                        isAntiPattern: true,
+                        isSideBySide: true
                     )
                     .frame(maxWidth: .infinity)
 
                     PatternContrastPlate(
                         title: "地道写法",
                         code: pattern.idiomaticCode,
-                        isAntiPattern: false
+                        isAntiPattern: false,
+                        isSideBySide: true
                     )
                     .frame(maxWidth: .infinity)
                 }
@@ -373,12 +377,14 @@ private struct PatternEditorialArticleView: View {
                     PatternContrastPlate(
                         title: "反模式",
                         code: pattern.antiPatternCode,
-                        isAntiPattern: true
+                        isAntiPattern: true,
+                        isSideBySide: false
                     )
                     PatternContrastPlate(
                         title: "地道写法",
                         code: pattern.idiomaticCode,
-                        isAntiPattern: false
+                        isAntiPattern: false,
+                        isSideBySide: false
                     )
                 }
             }
@@ -480,12 +486,12 @@ private struct PatternEditorialArticleView: View {
                         EditorialInlineText(
                             takeaway,
                             font: EditorialFonts.bodyProse,
-                            color: palette.ink.opacity(0.92),
+                            color: palette.ink,
                             codePointSize: 14.5,
-                            lineSpacing: 6.5
+                            lineSpacing: 7
                         )
                         .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: EditorialMetrics.proseSpaciousWidth, alignment: .leading)
                     }
                     .padding(.vertical, 14)
 
@@ -563,20 +569,33 @@ private struct PatternContrastPlate: View {
     let title: String
     let code: String
     let isAntiPattern: Bool
+    let isSideBySide: Bool
 
     @Environment(\.editorialPalette) private var palette
+
+    private var lineCount: Int {
+        var count = 1
+        for scalar in code.unicodeScalars where scalar == "\n" {
+            count += 1
+        }
+        return count
+    }
+
+    private var lineNumberText: String {
+        (1...lineCount).map(String.init).joined(separator: "\n")
+    }
+
+    private var plateCodeFont: Font {
+        .system(size: isSideBySide ? 12.5 : 13.0, weight: .regular, design: .monospaced)
+    }
 
     var body: some View {
         let accentColor = isAntiPattern ? palette.vermilion : palette.jade
         let headerTint = isAntiPattern ? palette.vermilionTint : palette.jadeTint
+        let shouldShowGutter = lineCount >= 2
         let highlighted = HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark)
 
         VStack(alignment: .leading, spacing: 0) {
-            Rectangle()
-                .fill(accentColor)
-                .frame(height: 2.5)
-                .accessibilityHidden(true)
-
             HStack(spacing: 8) {
                 Image(systemName: isAntiPattern ? "xmark.circle.fill" : "checkmark.seal.fill")
                     .font(.caption.weight(.semibold))
@@ -591,25 +610,58 @@ private struct PatternContrastPlate: View {
 
                 Spacer(minLength: 6)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            // Composite subtle semantic tint over crisp folio surface so WCAG >= 4.9:1 in both 柔白 and 墨夜
+            .background(palette.folio)
             .background(headerTint)
 
             HairlineDivider()
 
-            ScrollView(.horizontal, showsIndicators: true) {
-                Text(highlighted)
-                    .font(EditorialFonts.codeInline)
-                    .foregroundStyle(palette.codeInk)
-                    .lineSpacing(4.5)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(16)
+            HStack(alignment: .top, spacing: 0) {
+                if shouldShowGutter {
+                    Text(lineNumberText)
+                        .font(plateCodeFont.monospacedDigit())
+                        .foregroundStyle(palette.codeMuted.opacity(palette.isHighContrast ? 1.0 : 0.82))
+                        .lineSpacing(4.5)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.leading, 10)
+                        .padding(.trailing, 7)
+                        .padding(.vertical, 14)
+                        .accessibilityHidden(true)
+
+                    Rectangle()
+                        .fill(palette.hairline)
+                        .frame(width: 0.5)
+                        .padding(.vertical, 11)
+                        .accessibilityHidden(true)
+                }
+
+                ScrollView(.horizontal, showsIndicators: true) {
+                    Text(highlighted)
+                        .font(plateCodeFont)
+                        .foregroundStyle(palette.codeInk)
+                        .lineSpacing(4.5)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.leading, shouldShowGutter ? 11 : 14)
+                        .padding(.trailing, 14)
+                        .padding(.vertical, 14)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .background(palette.codeWell)
         }
+        .padding(.leading, 2.5)
         .background(palette.codeWell)
+        .overlay(alignment: .leading) {
+            // Full-height 2.5pt vertical left rail matching CodePlateView across Reader & Hackage (zero corner slivers)
+            Rectangle()
+                .fill(accentColor)
+                .frame(width: 2.5)
+                .accessibilityHidden(true)
+        }
         .overlay {
             if !isAntiPattern {
                 SpectralSheenOverlay(angle: 0.34, intensity: 0.16)
@@ -621,5 +673,7 @@ private struct PatternContrastPlate: View {
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
         .draggable(code)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(title)代码示例")
     }
 }

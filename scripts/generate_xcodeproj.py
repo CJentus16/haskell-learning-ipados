@@ -3,7 +3,7 @@
 Deterministic Xcode 26.6 project generator for HaskellLearning (iPadOS 17.0+).
 
 Scans `HaskellLearning/` for all `.swift` sources, `Assets.xcassets`, `Info.plist`,
-and `Resources/{Data,JS,Lottie,Media}` folder references, then generates:
+and `Resources/{Data,Lottie,Media}` folder references, then generates:
   - `HaskellLearning.xcodeproj/project.pbxproj` (objectVersion = 56, LastUpgradeCheck = 2660)
   - `HaskellLearning.xcodeproj/xcshareddata/xcschemes/HaskellLearning.xcscheme`
   - `HaskellLearning.xcodeproj/project.xcworkspace/contents.xcworkspacedata`
@@ -276,9 +276,9 @@ class XcodeProjectBuilder:
 
     def _scan_resources_directory(self, res_dir: Path, rel_prefix: str) -> GroupEntry:
         """
-        Registers each top-level folder under `HaskellLearning/Resources/` (Data, JS, Lottie, Media)
+        Registers each top-level folder under `HaskellLearning/Resources/` (Data, Lottie, Media)
         as a blue folder reference (`lastKnownFileType = folder`) in PBXResourcesBuildPhase so Xcode
-        preserves subdirectories in the app bundle (`App.app/Data`, `App.app/JS`, `App.app/Lottie`,
+        preserves subdirectories in the app bundle (`App.app/Data`, `App.app/Lottie`,
         `App.app/Media`) and avoids any filename collisions.
         """
         group_uuid = self.uuids.get(f"PBXGroup::{rel_prefix}")

@@ -14,6 +14,26 @@ public final class LottieCache: @unchecked Sendable {
 
     private init() {}
 
+    /// Fast memory-only lookup (never touches disk).
+    public func cachedAnimation(named name: String, in bundle: Bundle = .main) -> LottieAnimationData? {
+        let cleanName = name.hasSuffix(".json") ? String(name.dropLast(5)) : name
+        let cacheKey = "\(bundle.bundlePath)::\(cleanName)"
+        lock.lock()
+        let hit = storage[cacheKey]
+        lock.unlock()
+        return hit
+    }
+
+    /// Loads and caches a named Lottie JSON animation off the main thread.
+    public func animationAsync(named name: String, in bundle: Bundle = .main) async -> LottieAnimationData? {
+        if let hit = cachedAnimation(named: name, in: bundle) {
+            return hit
+        }
+        return await Task.detached(priority: .userInitiated) {
+            self.animation(named: name, in: bundle)
+        }.value
+    }
+
     /// Loads and caches a named Lottie JSON animation from the given bundle.
     /// Searches `Lottie/`, `Resources/Lottie/`, and the bundle root automatically.
     public func animation(named name: String, in bundle: Bundle = .main) -> LottieAnimationData? {
@@ -215,8 +235,25 @@ public enum LottieEvaluator {
         guard property.isAnimated, !property.keyframes.isEmpty else {
             return property.staticValue
         }
-        let values = evaluateKeyframes(property.keyframes, at: frame, fallback: [property.staticValue])
-        return values.first ?? property.staticValue
+        let kfs = property.keyframes
+        if frame <= kfs[0].time {
+            return kfs[0].startValue.first ?? property.staticValue
+        }
+        if let last = kfs.last, frame >= last.time {
+            return last.startValue.first ?? last.endValue?.first ?? property.staticValue
+        }
+        for idx in 0..<(kfs.count - 1) {
+            let k0 = kfs[idx]
+            let k1 = kfs[idx + 1]
+            if frame >= k0.time && frame <= k1.time {
+                let a = k0.startValue.first ?? property.staticValue
+                if k0.hold || k1.time <= k0.time { return a }
+                let b = k0.endValue?.first ?? k1.startValue.first ?? a
+                let t = easedProgress(frame: frame, k0: k0, k1Time: k1.time)
+                return lerp(a, b, t)
+            }
+        }
+        return property.staticValue
     }
 
     public static func evaluateVector(_ property: LottieAnimatedVector, at frame: Double) -> [Double] {
@@ -230,10 +267,41 @@ public enum LottieEvaluator {
     }
 
     public static func evaluatePoint(_ property: LottieAnimatedVector, at frame: Double) -> CGPoint {
-        let vec = evaluateVector(property, at: frame)
-        let x = vec.count > 0 ? vec[0] : 0.0
-        let y = vec.count > 1 ? vec[1] : 0.0
-        return CGPoint(x: x, y: y)
+        if property.isSeparated, let sx = property.separatedX, let sy = property.separatedY {
+            return CGPoint(x: evaluateScalar(sx, at: frame), y: evaluateScalar(sy, at: frame))
+        }
+        let fallbackX = property.staticValue.count > 0 ? property.staticValue[0] : 0.0
+        let fallbackY = property.staticValue.count > 1 ? property.staticValue[1] : 0.0
+        guard property.isAnimated, !property.keyframes.isEmpty else {
+            return CGPoint(x: fallbackX, y: fallbackY)
+        }
+        let kfs = property.keyframes
+        if frame <= kfs[0].time {
+            let s = kfs[0].startValue
+            return CGPoint(x: s.count > 0 ? s[0] : fallbackX, y: s.count > 1 ? s[1] : fallbackY)
+        }
+        if let last = kfs.last, frame >= last.time {
+            let s = last.startValue.isEmpty ? (last.endValue ?? property.staticValue) : last.startValue
+            return CGPoint(x: s.count > 0 ? s[0] : fallbackX, y: s.count > 1 ? s[1] : fallbackY)
+        }
+        for idx in 0..<(kfs.count - 1) {
+            let k0 = kfs[idx]
+            let k1 = kfs[idx + 1]
+            if frame >= k0.time && frame <= k1.time {
+                let s0 = k0.startValue
+                let x0 = s0.count > 0 ? s0[0] : fallbackX
+                let y0 = s0.count > 1 ? s0[1] : fallbackY
+                if k0.hold || k1.time <= k0.time {
+                    return CGPoint(x: x0, y: y0)
+                }
+                let s1 = (k0.endValue?.isEmpty == false ? k0.endValue! : k1.startValue)
+                let x1 = s1.count > 0 ? s1[0] : x0
+                let y1 = s1.count > 1 ? s1[1] : y0
+                let t = easedProgress(frame: frame, k0: k0, k1Time: k1.time)
+                return CGPoint(x: lerp(x0, x1, t), y: lerp(y0, y1, t))
+            }
+        }
+        return CGPoint(x: fallbackX, y: fallbackY)
     }
 
     public static func evaluateColor(
@@ -414,9 +482,9 @@ public enum LottieEvaluator {
     public static func evaluateTransformMatrix(_ transform: LottieTransform, at frame: Double) -> CGAffineTransform {
         let pos = evaluatePoint(transform.position, at: frame)
         let anchor = evaluatePoint(transform.anchorPoint, at: frame)
-        let scaleVec = evaluateVector(transform.scale, at: frame)
-        let sx = (scaleVec.count > 0 ? scaleVec[0] : 100.0) / 100.0
-        let sy = (scaleVec.count > 1 ? scaleVec[1] : 100.0) / 100.0
+        let scalePt = evaluatePoint(transform.scale, at: frame)
+        let sx = Double(scalePt.x) / 100.0
+        let sy = Double(scalePt.y) / 100.0
         let rotationDeg = evaluateScalar(transform.rotation, at: frame)
         let rotationRad = rotationDeg * .pi / 180.0
 
@@ -618,29 +686,27 @@ public enum LottieEvaluator {
         let offsetX = (size.width - animW * fitScale) * 0.5
         let offsetY = (size.height - animH * fitScale) * 0.5
 
-        var layersByIndex: [Int: LottieLayer] = [:]
-        for layer in animation.layers {
-            if let idx = layer.index {
-                layersByIndex[idx] = layer
-            }
-        }
+        let layersByIndex = animation.layersByIndex
 
         context.drawLayer { rootCtx in
             rootCtx.translateBy(x: offsetX, y: offsetY)
             rootCtx.scaleBy(x: fitScale, y: fitScale)
 
-            // Bodymovin stacks layers front-to-back (index 0 = topmost), so render reversed
-            for layer in animation.layers.reversed() {
-                guard !layer.hidden, layer.type == 4 else { continue }
+            for layer in animation.renderableShapeLayers {
                 let isAtFinalFrame = abs(frame - animation.outPoint) < 1e-4 && layer.outPoint >= animation.outPoint
                 guard frame >= layer.inPoint && (frame < layer.outPoint || isAtFinalFrame) else { continue }
 
                 let localOpacity = max(0.0, min(1.0, evaluateScalar(layer.transform.opacity, at: frame) / 100.0))
                 guard localOpacity > 1e-4 else { continue }
 
-                var visited: Set<Int> = []
-                if let idx = layer.index { visited.insert(idx) }
-                let matrix = worldTransform(for: layer, layersByIndex: layersByIndex, at: frame, visited: &visited)
+                let matrix: CGAffineTransform
+                if layer.parentIndex == nil {
+                    matrix = evaluateTransformMatrix(layer.transform, at: frame)
+                } else {
+                    var visited: Set<Int> = []
+                    if let idx = layer.index { visited.insert(idx) }
+                    matrix = worldTransform(for: layer, layersByIndex: layersByIndex, at: frame, visited: &visited)
+                }
 
                 rootCtx.drawLayer { layerCtx in
                     layerCtx.opacity *= localOpacity

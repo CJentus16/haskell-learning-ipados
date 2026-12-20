@@ -40,9 +40,6 @@ targets:
       - path: HaskellLearning/Resources/Data
         type: folder
         buildPhase: resources
-      - path: HaskellLearning/Resources/JS
-        type: folder
-        buildPhase: resources
       - path: HaskellLearning/Resources/Lottie
         type: folder
         buildPhase: resources

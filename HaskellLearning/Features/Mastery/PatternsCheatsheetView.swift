@@ -8,36 +8,17 @@ public struct PatternsCheatsheetView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var selectedPatternId: String? = nil
     @State private var selectedCategory: String = "ALL"
-    @State private var copiedBlockId: String? = nil
+    @State private var searchText: String = ""
+    @State private var filteredPatterns: [FPPatternItem] = []
+    @State private var isCompactCatalogPresented: Bool = false
 
     public init() {}
 
     private var allPatterns: [FPPatternItem] {
         repository.fpPatterns
-    }
-
-    private var categories: [String] {
-        var seen: Set<String> = []
-        var ordered: [String] = []
-        for item in allPatterns {
-            if !seen.contains(item.category) {
-                seen.insert(item.category)
-                ordered.append(item.category)
-            }
-        }
-        return ordered
-    }
-
-    private var filteredPatterns: [FPPatternItem] {
-        if selectedCategory == "ALL" {
-            return allPatterns
-        }
-        return allPatterns.filter { $0.category == selectedCategory }
     }
 
     private var activePattern: FPPatternItem? {
@@ -46,10 +27,24 @@ public struct PatternsCheatsheetView: View {
             return matched
         }
         if let selectedPatternId,
-           let anyMatched = allPatterns.first(where: { $0.id == selectedPatternId }) {
-            return anyMatched
+           let direct = repository.fpPattern(id: selectedPatternId) {
+            return direct
         }
         return filteredPatterns.first ?? allPatterns.first
+    }
+
+    private var categoryOptions: [EditorialCatalogFilterOption] {
+        var options: [EditorialCatalogFilterOption] = [
+            EditorialCatalogFilterOption(id: "ALL", title: "全部", count: allPatterns.count)
+        ]
+        for category in repository.fpPatternCategories {
+            options.append(EditorialCatalogFilterOption(id: category, title: category))
+        }
+        return options
+    }
+
+    private var filterSignature: String {
+        "\(selectedCategory)|\(searchText)|\(allPatterns.count)"
     }
 
     public var body: some View {
@@ -57,221 +52,191 @@ public struct PatternsCheatsheetView: View {
             if allPatterns.isEmpty {
                 VStack(spacing: 12) {
                     ProgressView()
+                        .tint(palette.accent)
                     Text("正在载入实战模式手册…")
                         .font(EditorialFonts.captionProse)
                         .foregroundStyle(palette.secondaryInk)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if horizontalSizeClass == .regular {
-                regularMasterDetailLayout
+                .background(palette.canvas.ignoresSafeArea())
             } else {
-                compactSelectorDetailLayout
-            }
-        }
-        .background(palette.canvas.ignoresSafeArea())
-        .onAppear {
-            if selectedPatternId == nil {
-                selectedPatternId = allPatterns.first?.id
-            }
-        }
-        .onChange(of: allPatterns.count) { _, _ in
-            if selectedPatternId == nil {
-                selectedPatternId = allPatterns.first?.id
-            }
-        }
-    }
-
-    // MARK: - Regular Width (Master 300pt + Editorial Detail)
-
-    private var regularMasterDetailLayout: some View {
-        HStack(spacing: 0) {
-            masterListPane
-                .frame(width: 300)
-                .background(palette.folio)
-
-            Rectangle()
-                .fill(palette.hairline)
-                .frame(width: palette.isHighContrast ? 1.5 : 1)
-                .accessibilityHidden(true)
-
-            if let pattern = activePattern {
-                patternDetailScrollView(pattern)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-    }
-
-    private var masterListPane: some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("FP 实战模式")
-                            .font(EditorialFonts.subheading)
-                            .foregroundStyle(palette.ink)
-                        Text("Production Haskell Idioms")
-                            .font(EditorialFonts.footnote)
-                            .foregroundStyle(palette.mutedInk)
-                    }
-                    Spacer()
-                    EditorialBadge("\(allPatterns.count) 篇", tone: .accent)
-                }
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        categoryChip(title: "全部", isSelected: selectedCategory == "ALL") {
+                EditorialCatalogLayout(
+                    compactTitle: "实战模式目录",
+                    compactSelectionTitle: activePattern.map { "\($0.num) · \($0.title)" },
+                    isCompactCatalogPresented: $isCompactCatalogPresented
+                ) {
+                    catalogSidebar
+                } detail: {
+                    if let pattern = activePattern {
+                        PatternDetailScrollView(pattern: pattern)
+                            .id(pattern.id)
+                    } else {
+                        EditorialEmptyCatalogState(
+                            systemImage: "square.stack.3d.up",
+                            title: "未选择实战模式",
+                            message: "从左侧目录选择任意模式以查看反模式对比与工程要点。",
+                            resetLabel: "显示全部模式"
+                        ) {
                             selectedCategory = "ALL"
-                        }
-                        ForEach(categories, id: \.self) { category in
-                            categoryChip(title: category, isSelected: selectedCategory == category) {
-                                selectedCategory = category
-                                if let first = filteredPatterns.first {
-                                    selectedPatternId = first.id
-                                }
-                            }
+                            searchText = ""
                         }
                     }
                 }
             }
-            .padding(14)
-
-            HairlineDivider()
-
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(filteredPatterns) { pattern in
-                        masterListRow(pattern)
-                        HairlineDivider()
-                            .padding(.leading, 14)
-                    }
-                }
-                .padding(.bottom, 20)
+        }
+        .onAppear {
+            if let linked = store.selectedPatternId {
+                selectedPatternId = linked
+            } else if selectedPatternId == nil {
+                selectedPatternId = allPatterns.first?.id
             }
+            rebuildFilteredPatterns(autoSelectIfMissing: true)
+        }
+        .onChange(of: store.selectedPatternId) { _, incoming in
+            if let incoming, incoming != selectedPatternId {
+                selectedPatternId = incoming
+            }
+        }
+        .task(id: filterSignature) {
+            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            rebuildFilteredPatterns(autoSelectIfMissing: true)
         }
     }
 
-    private func masterListRow(_ pattern: FPPatternItem) -> some View {
-        let isSelected = activePattern?.id == pattern.id
+    // MARK: - Unified Catalog Sidebar
 
-        return Button {
-            selectedPatternId = pattern.id
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Text(pattern.num)
-                    .font(EditorialFonts.monoNumeral)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                    .frame(width: 24, alignment: .leading)
-                    .padding(.top, 2)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(pattern.title)
-                        .font(EditorialFonts.captionProse)
-                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: isSelected ? .semibold : .medium, bold: .bold))
-                        .foregroundStyle(palette.ink)
-                        .multilineTextAlignment(.leading)
-
-                    Text(pattern.enTitle)
-                        .font(EditorialFonts.footnote)
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineLimit(1)
-
-                    HStack(spacing: 6) {
-                        EditorialBadge(pattern.category, tone: isSelected ? .accent : .neutral)
-                        EditorialBadge(pattern.difficulty, tone: difficultyTone(pattern.difficulty))
-                    }
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? palette.accentTint : Color.clear)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("模式 \(pattern.num)，\(pattern.title)，\(pattern.category)，难度\(pattern.difficulty)")
-    }
-
-    // MARK: - Compact Width (Selector Chips + Detail)
-
-    private var compactSelectorDetailLayout: some View {
+    private var catalogSidebar: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("FP 实战模式 · \(allPatterns.count) 篇")
-                        .font(EditorialFonts.cardTitle)
-                        .foregroundStyle(palette.ink)
-                    Spacer()
-                }
+            EditorialCatalogHeader(
+                eyebrow: "PRODUCTION IDIOMS",
+                title: "FP 实战模式",
+                subtitle: "生产级纯函数式架构与反模式对照"
+            ) {
+                EditorialBadge("\(allPatterns.count) 篇", tone: .accent)
+            } controls: {
+                VStack(spacing: 8) {
+                    EditorialCatalogSearchBar(
+                        text: $searchText,
+                        placeholder: "搜索模式、反模式或关键词…"
+                    )
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(allPatterns) { pattern in
-                            let isSelected = activePattern?.id == pattern.id
-                            Button {
-                                selectedPatternId = pattern.id
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Text(pattern.num)
-                                        .font(EditorialFonts.monoBadge)
-                                        .foregroundStyle(isSelected ? (palette.isDark ? Color(hex: "#0F1115") : Color(hex: "#FCFBF8")) : palette.accent)
-                                    Text(pattern.title)
-                                        .font(EditorialFonts.captionProse)
-                                        .lineLimit(1)
-                                        .foregroundStyle(isSelected ? (palette.isDark ? Color(hex: "#0F1115") : Color(hex: "#FCFBF8")) : palette.ink)
-                                }
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 7)
-                                .background(
-                                    Capsule()
-                                        .fill(isSelected ? palette.accent : palette.canvas)
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: 1)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .hoverEffect(.highlight)
-                        }
-                    }
+                    EditorialCatalogFilterStrip(
+                        options: categoryOptions,
+                        selection: $selectedCategory
+                    )
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(palette.folio)
 
             HairlineDivider()
 
-            if let pattern = activePattern {
-                patternDetailScrollView(pattern)
+            if filteredPatterns.isEmpty {
+                EditorialEmptyCatalogState(
+                    systemImage: "square.stack.3d.up",
+                    title: "未找到匹配模式",
+                    message: "尝试清空搜索词或切换全部分类。",
+                    resetLabel: "重置筛选"
+                ) {
+                    searchText = ""
+                    selectedCategory = "ALL"
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        EditorialCatalogSectionHeader(
+                            selectedCategory == "ALL" ? "全部实战模式" : selectedCategory,
+                            countText: "\(filteredPatterns.count) 篇"
+                        )
+
+                        ForEach(filteredPatterns) { pattern in
+                            let isSelected = activePattern?.id == pattern.id
+                            EditorialCatalogRow(
+                                title: pattern.title,
+                                subtitle: pattern.enTitle.isEmpty ? pattern.summary : pattern.enTitle,
+                                tags: [pattern.category, pattern.difficulty],
+                                isSelected: isSelected,
+                                action: {
+                                    selectedPatternId = pattern.id
+                                    store.selectedPatternId = pattern.id
+                                    isCompactCatalogPresented = false
+                                },
+                                leading: {
+                                    EditorialCatalogIndexBadge(
+                                        pattern.num,
+                                        isSelected: isSelected
+                                    )
+                                }
+                            )
+                            .accessibilityLabel("模式 \(pattern.num)，\(pattern.title)，\(pattern.category)，难度\(pattern.difficulty)")
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
+                }
+            }
+        }
+        .background(palette.folio)
+    }
+
+    // MARK: - Filtering
+
+    private func rebuildFilteredPatterns(autoSelectIfMissing: Bool) {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matched = allPatterns.filter { item in
+            if selectedCategory != "ALL" && item.category != selectedCategory {
+                return false
+            }
+            guard !query.isEmpty else { return true }
+            if item.title.lowercased().contains(query) { return true }
+            if item.enTitle.lowercased().contains(query) { return true }
+            if item.category.lowercased().contains(query) { return true }
+            if item.summary.lowercased().contains(query) { return true }
+            if item.num.lowercased().contains(query) { return true }
+            return item.keyTakeaways.contains { $0.lowercased().contains(query) }
+        }
+        filteredPatterns = matched
+        if autoSelectIfMissing {
+            if let current = selectedPatternId, matched.contains(where: { $0.id == current }) {
+                return
+            }
+            if let first = matched.first {
+                selectedPatternId = first.id
             }
         }
     }
+}
 
-    // MARK: - Editorial Pattern Detail
+// MARK: - Isolated Pattern Detail Scroll View
 
-    private func patternDetailScrollView(_ pattern: FPPatternItem) -> some View {
+private struct PatternDetailScrollView: View {
+    let pattern: FPPatternItem
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                detailHeader(pattern)
-                problemAndSolutionCards(pattern)
-                codeContrastSection(pattern)
-                ghciDemoSection(pattern)
-                takeawaysSection(pattern)
-                relatedChaptersSection(pattern)
+            LazyVStack(alignment: .leading, spacing: 24) {
+                detailHeader
+                problemAndSolutionCards
+                codeContrastSection
+                takeawaysSection
+                relatedChaptersSection
             }
-            .padding(.horizontal, horizontalSizeClass == .regular ? 28 : 16)
+            .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
             .padding(.vertical, 24)
             .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
-        .id(pattern.id)
     }
 
-    private func detailHeader(_ pattern: FPPatternItem) -> some View {
+    private var detailHeader: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 EditorialBadge("PATTERN \(pattern.num)", tone: .accent)
@@ -284,29 +249,33 @@ public struct PatternsCheatsheetView: View {
                 .foregroundStyle(palette.ink)
                 .textSelection(.enabled)
 
-            Text(pattern.enTitle)
-                .font(EditorialFonts.subheading)
-                .italic()
-                .foregroundStyle(palette.secondaryInk)
+            if !pattern.enTitle.isEmpty {
+                Text(pattern.enTitle)
+                    .font(EditorialFonts.subheading)
+                    .italic()
+                    .foregroundStyle(palette.secondaryInk)
+            }
 
-            Text(pattern.summary)
-                .font(EditorialFonts.leadProse)
-                .foregroundStyle(palette.ink)
-                .lineSpacing(6)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                        .strokeBorder(palette.hairline, lineWidth: 1)
-                )
+            if !pattern.summary.isEmpty {
+                Text(pattern.summary)
+                    .font(EditorialFonts.leadProse)
+                    .foregroundStyle(palette.ink)
+                    .lineSpacing(6)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                            .strokeBorder(palette.hairline, lineWidth: 1)
+                    )
+            }
 
             HairlineDivider(structural: true)
         }
     }
 
     @ViewBuilder
-    private func problemAndSolutionCards(_ pattern: FPPatternItem) -> some View {
+    private var problemAndSolutionCards: some View {
         if horizontalSizeClass == .regular {
             HStack(alignment: .top, spacing: 16) {
                 narrativeCard(
@@ -370,7 +339,7 @@ public struct PatternsCheatsheetView: View {
         )
     }
 
-    private func codeContrastSection(_ pattern: FPPatternItem) -> some View {
+    private var codeContrastSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             EditorialSectionHeader(
                 eyebrow: "ANTI-PATTERN VS IDIOMATIC HASKELL",
@@ -380,14 +349,12 @@ public struct PatternsCheatsheetView: View {
 
             if horizontalSizeClass == .regular {
                 HStack(alignment: .top, spacing: 14) {
-                    contrastCodePlate(
-                        id: "\(pattern.id)-anti",
+                    PatternContrastCodePlate(
                         title: "反模式 · Anti-Pattern",
                         code: pattern.antiPatternCode,
                         isAntiPattern: true
                     )
-                    contrastCodePlate(
-                        id: "\(pattern.id)-idiomatic",
+                    PatternContrastCodePlate(
                         title: "地道 Haskell · Idiomatic",
                         code: pattern.idiomaticCode,
                         isAntiPattern: false
@@ -395,14 +362,12 @@ public struct PatternsCheatsheetView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 14) {
-                    contrastCodePlate(
-                        id: "\(pattern.id)-anti",
+                    PatternContrastCodePlate(
                         title: "反模式 · Anti-Pattern",
                         code: pattern.antiPatternCode,
                         isAntiPattern: true
                     )
-                    contrastCodePlate(
-                        id: "\(pattern.id)-idiomatic",
+                    PatternContrastCodePlate(
                         title: "地道 Haskell · Idiomatic",
                         code: pattern.idiomaticCode,
                         isAntiPattern: false
@@ -412,99 +377,7 @@ public struct PatternsCheatsheetView: View {
         }
     }
 
-    private func contrastCodePlate(
-        id: String,
-        title: String,
-        code: String,
-        isAntiPattern: Bool
-    ) -> some View {
-        let accentColor = isAntiPattern ? palette.fault : palette.verified
-        let tintColor = isAntiPattern ? palette.faultTint : palette.verifiedTint
-        let isCopied = copiedBlockId == id
-
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Label(title, systemImage: isAntiPattern ? "xmark.circle.fill" : "checkmark.seal.fill")
-                    .font(EditorialFonts.codeCaption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(accentColor)
-
-                Spacer(minLength: 6)
-
-                Button {
-                    copyCode(code, blockId: id)
-                } label: {
-                    Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                        .font(.caption)
-                        .foregroundStyle(isCopied ? palette.verified : palette.secondaryInk)
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("复制\(title)代码")
-
-                if !isAntiPattern {
-                    Button {
-                        store.openInGhci(code: code, command: .eval, autoRun: true)
-                    } label: {
-                        Label("试运行", systemImage: "play.fill")
-                            .font(EditorialFonts.monoBadge)
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("在 GHCi 中试运行地道写法")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(tintColor)
-
-            HairlineDivider()
-
-            ScrollView(.horizontal, showsIndicators: true) {
-                Text(code)
-                    .font(EditorialFonts.codeInline)
-                    .foregroundStyle(palette.codeInk)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(14)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.codeWell)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(accentColor.opacity(palette.isHighContrast ? 0.72 : 0.35), lineWidth: palette.isHighContrast ? 1.5 : 1)
-        )
-        .draggable(code)
-    }
-
-    private func ghciDemoSection(_ pattern: FPPatternItem) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            EditorialSectionHeader(
-                eyebrow: "GHCI VERIFICATION",
-                title: "GHCi 交互演示"
-            )
-
-            CodePlateView(
-                title: "\(pattern.title) · 可运行演示",
-                code: pattern.ghciDemo,
-                onRunInGhci: { code in
-                    store.openInGhci(code: code, command: .eval, autoRun: true)
-                },
-                onCheckType: { code in
-                    store.openInGhci(code: code, command: .type, autoRun: true)
-                }
-            )
-        }
-    }
-
-    private func takeawaysSection(_ pattern: FPPatternItem) -> some View {
+    private var takeawaysSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             EditorialSectionHeader(
                 eyebrow: "KEY TAKEAWAYS",
@@ -537,63 +410,40 @@ public struct PatternsCheatsheetView: View {
         }
     }
 
-    private func relatedChaptersSection(_ pattern: FPPatternItem) -> some View {
-        Group {
-            if !pattern.relatedChapterIds.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    EditorialSectionHeader(
-                        eyebrow: "RELATED CHAPTERS",
-                        title: "延伸精读章节"
-                    )
+    @ViewBuilder
+    private var relatedChaptersSection: some View {
+        if !pattern.relatedChapterIds.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                EditorialSectionHeader(
+                    eyebrow: "RELATED CHAPTERS",
+                    title: "延伸精读章节"
+                )
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 10) {
-                            ForEach(pattern.relatedChapterIds, id: \.self) { chapterId in
-                                let title = repository.chapter(id: chapterId)?.title ?? "第 \(String(format: "%02d", chapterId)) 章"
-                                Button {
-                                    store.jumpToChapter(chapterId)
-                                } label: {
-                                    Label("Ch.\(String(format: "%02d", chapterId)) · \(title)", systemImage: "book.closed")
-                                        .font(EditorialFonts.captionProse)
-                                        .foregroundStyle(palette.accent)
-                                        .padding(.horizontal, 12)
-                                        .padding(.vertical, 8)
-                                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(palette.accent.opacity(0.32), lineWidth: 1)
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .hoverEffect(.highlight)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(pattern.relatedChapterIds, id: \.self) { chapterId in
+                            let title = repository.chapter(id: chapterId)?.title ?? "第 \(String(format: "%02d", chapterId)) 章"
+                            Button {
+                                store.jumpToChapter(chapterId)
+                            } label: {
+                                Label("Ch.\(String(format: "%02d", chapterId)) · \(title)", systemImage: "book.closed")
+                                    .font(EditorialFonts.captionProse)
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(palette.accent.opacity(0.32), lineWidth: 1)
+                                    )
                             }
+                            .buttonStyle(.plain)
+                            .hoverEffect(.highlight)
                         }
                     }
                 }
             }
         }
-    }
-
-    // MARK: - Helpers
-
-    private func categoryChip(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(EditorialFonts.monoBadge)
-                .foregroundStyle(isSelected ? (palette.isDark ? Color(hex: "#0F1115") : Color(hex: "#FCFBF8")) : palette.secondaryInk)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(isSelected ? palette.accent : palette.canvas)
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
     }
 
     private func difficultyTone(_ difficulty: String) -> EditorialBadgeTone {
@@ -605,15 +455,83 @@ public struct PatternsCheatsheetView: View {
         }
         return .verified
     }
+}
 
-    private func copyCode(_ code: String, blockId: String) {
+// MARK: - Isolated Subview: Pattern Contrast Code Plate
+
+private struct PatternContrastCodePlate: View {
+    let title: String
+    let code: String
+    let isAntiPattern: Bool
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var didCopy: Bool = false
+
+    var body: some View {
+        let accentColor = isAntiPattern ? palette.fault : palette.verified
+        let tintColor = isAntiPattern ? palette.faultTint : palette.verifiedTint
+        let highlighted = HaskellSyntaxHighlighter.highlight(code, onDarkWell: true)
+
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Label(title, systemImage: isAntiPattern ? "xmark.circle.fill" : "checkmark.seal.fill")
+                    .font(EditorialFonts.codeCaption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(accentColor)
+
+                Spacer(minLength: 6)
+
+                Button {
+                    copyCode()
+                } label: {
+                    Label(didCopy ? "已复制" : "复制", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                        .font(EditorialFonts.monoBadge)
+                        .foregroundStyle(didCopy ? palette.verified : palette.secondaryInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(palette.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("复制\(title)代码")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(tintColor)
+
+            HairlineDivider()
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(highlighted)
+                    .font(EditorialFonts.codeInline)
+                    .foregroundStyle(palette.codeInk)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(14)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.codeWell)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(accentColor.opacity(palette.isHighContrast ? 0.72 : 0.35), lineWidth: palette.isHighContrast ? 1.5 : 1)
+        )
+        .draggable(code)
+    }
+
+    private func copyCode() {
         UIPasteboard.general.string = code
-        copiedBlockId = blockId
+        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+            didCopy = true
+        }
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             await MainActor.run {
-                if copiedBlockId == blockId {
-                    copiedBlockId = nil
+                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+                    didCopy = false
                 }
             }
         }

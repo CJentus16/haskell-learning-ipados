@@ -8,11 +8,9 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
     case reader
     case reduction
     case typeclass
-    case h99
+    case hackage
     case patterns
     case flashcards
-    case sandbox
-    case hackage
 
     public var id: String { rawValue }
 
@@ -21,11 +19,9 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .reader: return "精读"
         case .reduction: return "归约步进"
         case .typeclass: return "类型类图谱"
-        case .h99: return "H-99 练习场"
+        case .hackage: return "Hackage 速查"
         case .patterns: return "实战模式"
         case .flashcards: return "概念卡片"
-        case .sandbox: return "GHCi 沙盒"
-        case .hackage: return "Hackage 速查"
         }
     }
 
@@ -34,24 +30,20 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .reader: return "精读"
         case .reduction: return "归约"
         case .typeclass: return "图谱"
-        case .h99: return "H-99"
+        case .hackage: return "Hackage"
         case .patterns: return "模式"
         case .flashcards: return "卡片"
-        case .sandbox: return "GHCi"
-        case .hackage: return "Hackage"
         }
     }
 
     public var subtitle: String {
         switch self {
-        case .reader: return "LYAH 14 章交互式中文专著"
+        case .reader: return "18 章交互式纯函数式精读专著"
         case .reduction: return "Call-by-Need 等式规约与 Thunk 追踪"
         case .typeclass: return "代数层级图谱与 Typed Holes 推导"
-        case .h99: return "99 道经典 Haskell 实战题库"
+        case .hackage: return "base 核心签名与现代生态索引"
         case .patterns: return "生产级纯函数式架构与反模式对比"
         case .flashcards: return "间隔复习与核心类型签名记忆卡"
-        case .sandbox: return "全功能离线 / 在线 GHCi 交互工作台"
-        case .hackage: return "base 核心签名与 Hackage 包索引"
         }
     }
 
@@ -60,11 +52,9 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .reader: return "book.closed"
         case .reduction: return "arrow.triangle.branch"
         case .typeclass: return "point.3.connected.trianglepath.dotted"
-        case .h99: return "terminal"
+        case .hackage: return "books.vertical"
         case .patterns: return "square.stack.3d.up"
         case .flashcards: return "rectangle.on.rectangle.angled"
-        case .sandbox: return "chevron.left.forwardslash.chevron.right"
-        case .hackage: return "books.vertical"
         }
     }
 
@@ -73,11 +63,9 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .reader: return "1"
         case .reduction: return "2"
         case .typeclass: return "3"
-        case .h99: return "4"
+        case .hackage: return "4"
         case .patterns: return "5"
         case .flashcards: return "6"
-        case .sandbox: return "7"
-        case .hackage: return "8"
         }
     }
 }
@@ -91,135 +79,114 @@ public final class AppStateStore {
     private enum StorageKey {
         static let readerTheme = "haskell.readerTheme"
         static let completedChapters = "haskell.completedChapterIds"
-        static let solvedH99 = "haskell.solvedH99Ids"
-        static let h99Drafts = "haskell.h99Drafts"
         static let chapterNotes = "haskell.chapterNotes"
         static let bookmarkedChapters = "haskell.bookmarkedChapterIds"
         static let flashcardMastery = "haskell.flashcardMastery"
         static let quizAnswers = "haskell.quizAnswers"
-        static let ghciEnginePreference = "haskell.ghciEnginePreference"
         static let activeChapterId = "haskell.activeChapterId"
     }
 
-    private let defaults: UserDefaults
-    private var celebrationDismissTask: Task<Void, Never>?
-
-    public let runtimeService: HaskellRuntimeService
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var celebrationDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingSaveTasks: [String: Task<Void, Never>] = [:]
 
     // MARK: Navigation & Workspace State
     public var activeMode: AppMode = .reader
 
     public var activeChapterId: Int = 1 {
         didSet {
-            let clamped = min(max(activeChapterId, 1), 14)
+            let clamped = max(activeChapterId, 1)
             if activeChapterId != clamped {
                 activeChapterId = clamped
                 return
             }
-            defaults.set(activeChapterId, forKey: StorageKey.activeChapterId)
+            if oldValue != activeChapterId {
+                defaults.set(activeChapterId, forKey: StorageKey.activeChapterId)
+            }
         }
     }
 
     public var selectedReductionId: String? = "lazy-sharing"
     public var selectedTypeclassId: String? = "Monad"
-    public var selectedH99Id: String? = "1"
+    public var selectedPatternId: String? = nil
     public var hackageSearchQuery: String = ""
-    public var showGhciInspector: Bool = false
     public var showScratchpad: Bool = false
 
     // MARK: Reading Theme
     public var readerTheme: ReaderTheme = .paper {
         didSet {
-            defaults.set(readerTheme.rawValue, forKey: StorageKey.readerTheme)
+            if oldValue != readerTheme {
+                defaults.set(readerTheme.rawValue, forKey: StorageKey.readerTheme)
+            }
         }
     }
 
     // MARK: Persisted Study Progress
     public var completedChapterIds: Set<Int> = [] {
-        didSet { saveJSON(Array(completedChapterIds).sorted(), forKey: StorageKey.completedChapters) }
-    }
-
-    public var solvedH99Ids: Set<String> = [] {
-        didSet { saveJSON(Array(solvedH99Ids).sorted(), forKey: StorageKey.solvedH99) }
-    }
-
-    public var h99Drafts: [String: String] = [:] {
-        didSet { saveJSON(h99Drafts, forKey: StorageKey.h99Drafts) }
+        didSet {
+            completedChapterCount = completedChapterIds.count
+            scheduleSaveJSON(Array(completedChapterIds).sorted(), forKey: StorageKey.completedChapters)
+        }
     }
 
     public var chapterNotes: [Int: String] = [:] {
         didSet {
-            let stringKeyed = Dictionary(uniqueKeysWithValues: chapterNotes.map { (String($0.key), $0.value) })
-            saveJSON(stringKeyed, forKey: StorageKey.chapterNotes)
+            let snapshot = Dictionary(uniqueKeysWithValues: chapterNotes.map { (String($0.key), $0.value) })
+            scheduleSaveJSON(snapshot, forKey: StorageKey.chapterNotes, debounceMs: 400)
         }
     }
 
     public var bookmarkedChapterIds: Set<Int> = [] {
-        didSet { saveJSON(Array(bookmarkedChapterIds).sorted(), forKey: StorageKey.bookmarkedChapters) }
+        didSet {
+            scheduleSaveJSON(Array(bookmarkedChapterIds).sorted(), forKey: StorageKey.bookmarkedChapters)
+        }
     }
 
     /// Mastery level per flashcard ID: 0 = new, 1 = again, 2 = good, 3 = mastered.
     public var flashcardMastery: [String: Int] = [:] {
-        didSet { saveJSON(flashcardMastery, forKey: StorageKey.flashcardMastery) }
+        didSet {
+            masteredFlashcardCount = flashcardMastery.values.reduce(0) { $0 + ($1 == 3 ? 1 : 0) }
+            scheduleSaveJSON(flashcardMastery, forKey: StorageKey.flashcardMastery)
+        }
     }
 
     /// Recorded chosen option index per quiz question ID.
     public var quizAnswers: [String: Int] = [:] {
-        didSet { saveJSON(quizAnswers, forKey: StorageKey.quizAnswers) }
-    }
-
-    // MARK: GHCi Session State
-    public var ghciDraftCode: String = "map (*2) [1..5]"
-    public var ghciCommand: GhciCommand = .eval
-    public var ghciHistory: [GhciHistoryEntry] = []
-
-    public var ghciEnginePreference: GhciEnginePreference = .auto {
         didSet {
-            defaults.set(ghciEnginePreference.rawValue, forKey: StorageKey.ghciEnginePreference)
+            scheduleSaveJSON(quizAnswers, forKey: StorageKey.quizAnswers)
         }
     }
 
-    public var isEvaluatingGhci: Bool = false
+    // Precomputed O(1) counts so shell badges never scan dictionaries during body evaluation.
+    public private(set) var completedChapterCount: Int = 0
+    public private(set) var masteredFlashcardCount: Int = 0
 
     // MARK: Celebration Toast State
     public var celebrationMessage: String? = nil
 
     // MARK: Initialization
 
-    public init(
-        defaults: UserDefaults = .standard,
-        runtimeService: HaskellRuntimeService = .shared
-    ) {
+    public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.runtimeService = runtimeService
 
-        // Restore persisted preferences and study progress.
         if let rawTheme = defaults.string(forKey: StorageKey.readerTheme),
            let savedTheme = ReaderTheme(rawValue: rawTheme) {
             self.readerTheme = savedTheme
         }
 
         let savedChapter = defaults.integer(forKey: StorageKey.activeChapterId)
-        if (1...14).contains(savedChapter) {
+        if savedChapter >= 1 {
             self.activeChapterId = savedChapter
         }
 
-        if let rawPref = defaults.string(forKey: StorageKey.ghciEnginePreference),
-           let savedPref = GhciEnginePreference(rawValue: rawPref) {
-            self.ghciEnginePreference = savedPref
-        }
-
         if let completed: [Int] = Self.loadJSON([Int].self, from: defaults, forKey: StorageKey.completedChapters) {
-            self.completedChapterIds = Set(completed)
-        }
-        if let solved: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.solvedH99) {
-            self.solvedH99Ids = Set(solved)
-        }
-        if let drafts: [String: String] = Self.loadJSON([String: String].self, from: defaults, forKey: StorageKey.h99Drafts) {
-            self.h99Drafts = drafts
+            let set = Set(completed)
+            self.completedChapterIds = set
+            self.completedChapterCount = set.count
         }
         if let rawNotes: [String: String] = Self.loadJSON([String: String].self, from: defaults, forKey: StorageKey.chapterNotes) {
             var restored: [Int: String] = [:]
+            restored.reserveCapacity(rawNotes.count)
             for (key, value) in rawNotes {
                 if let intKey = Int(key) {
                     restored[intKey] = value
@@ -232,6 +199,7 @@ public final class AppStateStore {
         }
         if let mastery: [String: Int] = Self.loadJSON([String: Int].self, from: defaults, forKey: StorageKey.flashcardMastery) {
             self.flashcardMastery = mastery
+            self.masteredFlashcardCount = mastery.values.reduce(0) { $0 + ($1 == 3 ? 1 : 0) }
         }
         if let answers: [String: Int] = Self.loadJSON([String: Int].self, from: defaults, forKey: StorageKey.quizAnswers) {
             self.quizAnswers = answers
@@ -239,25 +207,6 @@ public final class AppStateStore {
     }
 
     // MARK: - Deep-Link Navigation Helpers
-
-    public func openInGhci(
-        code: String,
-        command: GhciCommand = .eval,
-        autoRun: Bool = true
-    ) {
-        ghciDraftCode = code
-        ghciCommand = command
-
-        if activeMode != .sandbox {
-            showGhciInspector = true
-        }
-
-        if autoRun {
-            Task {
-                await evaluateGhci(code: code, command: command)
-            }
-        }
-    }
 
     public func jumpToReduction(_ id: String) {
         selectedReductionId = id
@@ -269,59 +218,19 @@ public final class AppStateStore {
         activeMode = .typeclass
     }
 
-    public func jumpToH99(_ id: String) {
-        selectedH99Id = id
-        activeMode = .h99
-    }
-
     public func jumpToHackage(query: String) {
         hackageSearchQuery = query
         activeMode = .hackage
     }
 
     public func jumpToChapter(_ id: Int) {
-        activeChapterId = min(max(id, 1), 14)
+        activeChapterId = max(id, 1)
         activeMode = .reader
     }
 
-    // MARK: - GHCi Execution Actions
-
-    public func evaluateGhci(code: String? = nil, command: GhciCommand? = nil) async {
-        let targetCode = (code ?? ghciDraftCode).trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetCommand = command ?? ghciCommand
-        guard !targetCode.isEmpty else { return }
-
-        isEvaluatingGhci = true
-        defer { isEvaluatingGhci = false }
-
-        let result = await runtimeService.evaluate(
-            code: targetCode,
-            command: targetCommand,
-            preference: ghciEnginePreference
-        )
-
-        let entry = GhciHistoryEntry(
-            command: targetCommand,
-            input: targetCode,
-            result: result
-        )
-        ghciHistory.append(entry)
-
-        // Keep history lean for memory & scroll performance.
-        if ghciHistory.count > 120 {
-            ghciHistory.removeFirst(ghciHistory.count - 120)
-        }
-    }
-
-    public func clearGhciHistory() {
-        ghciHistory.removeAll()
-    }
-
-    public func resetGhciSession() {
-        Task {
-            await runtimeService.resetSession()
-        }
-        ghciHistory.removeAll()
+    public func jumpToPattern(_ id: String) {
+        selectedPatternId = id
+        activeMode = .patterns
     }
 
     // MARK: - Study Progress Helpers
@@ -345,24 +254,6 @@ public final class AppStateStore {
         }
     }
 
-    public func toggleH99Solved(_ problemId: String) {
-        if solvedH99Ids.contains(problemId) {
-            solvedH99Ids.remove(problemId)
-        } else {
-            solvedH99Ids.insert(problemId)
-            triggerCelebration("已标记 H-99 #\(problemId) 完成")
-        }
-    }
-
-    public func saveH99Draft(_ code: String, for problemId: String) {
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            h99Drafts.removeValue(forKey: problemId)
-        } else {
-            h99Drafts[problemId] = code
-        }
-    }
-
     public func saveChapterNote(_ note: String, for chapterId: Int) {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -375,11 +266,8 @@ public final class AppStateStore {
     public func setFlashcardMastery(_ level: Int, for cardId: String) {
         let clamped = min(max(level, 0), 3)
         flashcardMastery[cardId] = clamped
-        if clamped == 3 {
-            let masteredCount = flashcardMastery.values.filter { $0 == 3 }.count
-            if masteredCount > 0 && masteredCount % 6 == 0 {
-                triggerCelebration("已掌握 \(masteredCount) 张核心概念卡片")
-            }
+        if clamped == 3 && masteredFlashcardCount > 0 && masteredFlashcardCount % 6 == 0 {
+            triggerCelebration("已掌握 \(masteredFlashcardCount) 张核心概念卡片")
         }
     }
 
@@ -396,7 +284,7 @@ public final class AppStateStore {
         celebrationDismissTask?.cancel()
         celebrationMessage = message
         celebrationDismissTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
             self?.celebrationMessage = nil
         }
@@ -407,11 +295,26 @@ public final class AppStateStore {
         celebrationMessage = nil
     }
 
-    // MARK: - Private JSON Persistence Helpers
+    // MARK: - Debounced Async JSON Persistence
 
-    private func saveJSON<T: Encodable>(_ value: T, forKey key: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
-        defaults.set(data, forKey: key)
+    private func scheduleSaveJSON<T: Encodable & Sendable>(
+        _ value: T,
+        forKey key: String,
+        debounceMs: UInt64 = 180
+    ) {
+        pendingSaveTasks[key]?.cancel()
+        let userDefaults = defaults
+        pendingSaveTasks[key] = Task(priority: .utility) {
+            if debounceMs > 0 {
+                try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            let encoded = await Task.detached(priority: .utility) {
+                try? JSONEncoder().encode(value)
+            }.value
+            guard !Task.isCancelled, let encoded else { return }
+            userDefaults.set(encoded, forKey: key)
+        }
     }
 
     private static func loadJSON<T: Decodable>(_ type: T.Type, from defaults: UserDefaults, forKey key: String) -> T? {

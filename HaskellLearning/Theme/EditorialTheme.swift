@@ -66,7 +66,7 @@ public struct EditorialPalette: Sendable, Equatable {
     public let accentDeep: Color
     public let accentTint: Color
 
-    // Code well & terminal
+    // Code well
     public let codeWell: Color
     public let codeInk: Color
     public let codeMuted: Color
@@ -88,63 +88,75 @@ public struct EditorialPalette: Sendable, Equatable {
         theme == .ink
     }
 
-    public static let paper = EditorialPalette.forTheme(.paper, highContrast: false)
-    public static let ink = EditorialPalette.forTheme(.ink, highContrast: false)
+    // Precomputed static palettes (avoids repeated hex parsing in SwiftUI body passes)
+    public static let paper = EditorialPalette.build(.paper, highContrast: false)
+    public static let paperHighContrast = EditorialPalette.build(.paper, highContrast: true)
+    public static let ink = EditorialPalette.build(.ink, highContrast: false)
+    public static let inkHighContrast = EditorialPalette.build(.ink, highContrast: true)
 
     public static func forTheme(_ theme: ReaderTheme, highContrast: Bool = false) -> EditorialPalette {
+        switch (theme, highContrast) {
+        case (.paper, false): return .paper
+        case (.paper, true): return .paperHighContrast
+        case (.ink, false): return .ink
+        case (.ink, true): return .inkHighContrast
+        }
+    }
+
+    private static func build(_ theme: ReaderTheme, highContrast: Bool) -> EditorialPalette {
         switch theme {
         case .paper:
             return EditorialPalette(
                 theme: .paper,
                 isHighContrast: highContrast,
-                canvas: Color(hex: "#F6F3EC"),
-                folio: Color(hex: "#FCFBF8"),
-                linen: Color(hex: "#EDE8DD"),
-                ink: Color(hex: "#1A1B1E"),
-                secondaryInk: highContrast ? Color(hex: "#31353E") : Color(hex: "#4E535E"),
-                mutedInk: highContrast ? Color(hex: "#4E535E") : Color(hex: "#767B86"),
-                accent: highContrast ? Color(hex: "#15433B") : Color(hex: "#1E5A50"),
-                accentDeep: Color(hex: "#15433B"),
-                accentTint: Color(hex: "#1E5A50").opacity(highContrast ? 0.16 : 0.09),
-                codeWell: Color(hex: "#181B20"),
-                codeInk: Color(hex: "#E8ECF2"),
-                codeMuted: highContrast ? Color(hex: "#B5BCC8") : Color(hex: "#939BA8"),
-                codeAccent: Color(hex: "#74BFB2"),
-                warn: highContrast ? Color(hex: "#8A3E18") : Color(hex: "#A85328"),
-                warnTint: Color(hex: "#A85328").opacity(highContrast ? 0.14 : 0.08),
-                fault: highContrast ? Color(hex: "#8A2222") : Color(hex: "#A63434"),
-                faultTint: Color(hex: "#A63434").opacity(highContrast ? 0.14 : 0.08),
-                verified: highContrast ? Color(hex: "#1B5237") : Color(hex: "#266A4A"),
-                verifiedTint: Color(hex: "#266A4A").opacity(highContrast ? 0.14 : 0.09),
-                hairline: Color(hex: "#1A1B1E").opacity(highContrast ? 0.28 : 0.10),
-                structuralRule: Color(hex: "#1A1B1E").opacity(highContrast ? 0.48 : 0.22)
+                canvas: Color(hex: 0xF6F3EC),
+                folio: Color(hex: 0xFCFBF8),
+                linen: Color(hex: 0xEDE8DD),
+                ink: Color(hex: 0x1A1B1E),
+                secondaryInk: highContrast ? Color(hex: 0x31353E) : Color(hex: 0x4E535E),
+                mutedInk: highContrast ? Color(hex: 0x4E535E) : Color(hex: 0x767B86),
+                accent: highContrast ? Color(hex: 0x15433B) : Color(hex: 0x1E5A50),
+                accentDeep: Color(hex: 0x15433B),
+                accentTint: Color(hex: 0x1E5A50, alpha: highContrast ? 0.16 : 0.09),
+                codeWell: Color(hex: 0x181B20),
+                codeInk: Color(hex: 0xE8ECF2),
+                codeMuted: highContrast ? Color(hex: 0xB5BCC8) : Color(hex: 0x939BA8),
+                codeAccent: Color(hex: 0x74BFB2),
+                warn: highContrast ? Color(hex: 0x8A3E18) : Color(hex: 0xA85328),
+                warnTint: Color(hex: 0xA85328, alpha: highContrast ? 0.14 : 0.08),
+                fault: highContrast ? Color(hex: 0x8A2222) : Color(hex: 0xA63434),
+                faultTint: Color(hex: 0xA63434, alpha: highContrast ? 0.14 : 0.08),
+                verified: highContrast ? Color(hex: 0x1B5237) : Color(hex: 0x266A4A),
+                verifiedTint: Color(hex: 0x266A4A, alpha: highContrast ? 0.14 : 0.09),
+                hairline: Color(hex: 0x1A1B1E, alpha: highContrast ? 0.28 : 0.10),
+                structuralRule: Color(hex: 0x1A1B1E, alpha: highContrast ? 0.48 : 0.22)
             )
 
         case .ink:
             return EditorialPalette(
                 theme: .ink,
                 isHighContrast: highContrast,
-                canvas: Color(hex: "#141518"),
-                folio: Color(hex: "#1C1E23"),
-                linen: Color(hex: "#24272E"),
-                ink: Color(hex: "#ECEAE4"),
-                secondaryInk: highContrast ? Color(hex: "#C7CCD6") : Color(hex: "#A9AEB8"),
-                mutedInk: highContrast ? Color(hex: "#A2A8B4") : Color(hex: "#7C828E"),
-                accent: highContrast ? Color(hex: "#74BFB2") : Color(hex: "#5CA99C"),
-                accentDeep: Color(hex: "#74BFB2"),
-                accentTint: Color(hex: "#5CA99C").opacity(highContrast ? 0.22 : 0.14),
-                codeWell: Color(hex: "#0F1115"),
-                codeInk: Color(hex: "#E8ECF2"),
-                codeMuted: highContrast ? Color(hex: "#B5BCC8") : Color(hex: "#8D95A3"),
-                codeAccent: Color(hex: "#74BFB2"),
-                warn: highContrast ? Color(hex: "#F0A277") : Color(hex: "#DF8A5D"),
-                warnTint: Color(hex: "#DF8A5D").opacity(highContrast ? 0.18 : 0.12),
-                fault: highContrast ? Color(hex: "#F19595") : Color(hex: "#E27C7C"),
-                faultTint: Color(hex: "#E27C7C").opacity(highContrast ? 0.18 : 0.12),
-                verified: highContrast ? Color(hex: "#81D1A7") : Color(hex: "#65B98E"),
-                verifiedTint: Color(hex: "#65B98E").opacity(highContrast ? 0.18 : 0.12),
-                hairline: Color(hex: "#ECEAE4").opacity(highContrast ? 0.30 : 0.11),
-                structuralRule: Color(hex: "#ECEAE4").opacity(highContrast ? 0.50 : 0.24)
+                canvas: Color(hex: 0x141518),
+                folio: Color(hex: 0x1C1E23),
+                linen: Color(hex: 0x24272E),
+                ink: Color(hex: 0xECEAE4),
+                secondaryInk: highContrast ? Color(hex: 0xC7CCD6) : Color(hex: 0xA9AEB8),
+                mutedInk: highContrast ? Color(hex: 0xA2A8B4) : Color(hex: 0x7C828E),
+                accent: highContrast ? Color(hex: 0x74BFB2) : Color(hex: 0x5CA99C),
+                accentDeep: Color(hex: 0x74BFB2),
+                accentTint: Color(hex: 0x5CA99C, alpha: highContrast ? 0.22 : 0.14),
+                codeWell: Color(hex: 0x0F1115),
+                codeInk: Color(hex: 0xE8ECF2),
+                codeMuted: highContrast ? Color(hex: 0xB5BCC8) : Color(hex: 0x8D95A3),
+                codeAccent: Color(hex: 0x74BFB2),
+                warn: highContrast ? Color(hex: 0xF0A277) : Color(hex: 0xDF8A5D),
+                warnTint: Color(hex: 0xDF8A5D, alpha: highContrast ? 0.18 : 0.12),
+                fault: highContrast ? Color(hex: 0xF19595) : Color(hex: 0xE27C7C),
+                faultTint: Color(hex: 0xE27C7C, alpha: highContrast ? 0.18 : 0.12),
+                verified: highContrast ? Color(hex: 0x81D1A7) : Color(hex: 0x65B98E),
+                verifiedTint: Color(hex: 0x65B98E, alpha: highContrast ? 0.18 : 0.12),
+                hairline: Color(hex: 0xECEAE4, alpha: highContrast ? 0.30 : 0.11),
+                structuralRule: Color(hex: 0xECEAE4, alpha: highContrast ? 0.50 : 0.24)
             )
         }
     }
@@ -194,10 +206,14 @@ public extension Color {
     }
 }
 
-// MARK: - EnvironmentKey (iPadOS 17.0 Compatible)
+// MARK: - Environment Keys (iPadOS 17.0 Compatible)
 
 private struct EditorialPaletteKey: EnvironmentKey {
     static let defaultValue: EditorialPalette = .paper
+}
+
+private struct WorkspaceActiveKey: EnvironmentKey {
+    static let defaultValue: Bool = true
 }
 
 public extension EnvironmentValues {
@@ -205,11 +221,40 @@ public extension EnvironmentValues {
         get { self[EditorialPaletteKey.self] }
         set { self[EditorialPaletteKey.self] = newValue }
     }
+
+    /// True when the enclosing root workspace mode is currently active and visible.
+    /// Background workspaces receive `false` so timers, canvases, and animations pause automatically.
+    var isWorkspaceActive: Bool {
+        get { self[WorkspaceActiveKey.self] }
+        set { self[WorkspaceActiveKey.self] = newValue }
+    }
 }
 
 public extension View {
     func editorialPalette(_ palette: EditorialPalette) -> some View {
         environment(\.editorialPalette, palette)
+    }
+
+    func workspaceActive(_ active: Bool) -> some View {
+        environment(\.isWorkspaceActive, active)
+    }
+}
+
+// MARK: - Calibrated GPU-Friendly Motion Curves
+
+public enum EditorialMotion {
+    /// Crisp spring for selection highlights, tabs, chips, and step transitions.
+    public static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.86)
+
+    /// Fluid editorial spring for panels, cards, and graph focus transitions.
+    public static let smooth: Animation = .spring(response: 0.36, dampingFraction: 0.88)
+
+    /// Subtle fast ease for press feedback and micro-toggles.
+    public static let quick: Animation = .easeOut(duration: 0.15)
+
+    /// Returns `animation` unless Reduce Motion is enabled.
+    public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : animation
     }
 }
 
@@ -261,7 +306,7 @@ public enum EditorialFonts {
         .system(.footnote, design: .default)
     }
 
-    /// Code plates and GHCi blocks — scales with Dynamic Type `.callout`.
+    /// Code plates and blocks — scales with Dynamic Type `.callout`.
     public static var codeBody: Font {
         .system(.callout, design: .monospaced)
     }
@@ -305,8 +350,14 @@ public enum EditorialMetrics {
     /// Breakout plate maximum width for reduction steppers, code contrasts, and motion plates.
     public static let breakoutMaxWidth: CGFloat = 940
 
+    /// Unified catalog/directory pane width across Reader, Reduction, Hackage, Typeclass, and Mastery.
+    public static let catalogWidth: CGFloat = 304
+
     /// Corner radius for folio plates and code wells.
     public static let plateCornerRadius: CGFloat = 10
+
+    /// Corner radius for unified catalog rows.
+    public static let catalogRowCornerRadius: CGFloat = 10
 
     /// Corner radius for badges and tactile chips.
     public static let chipCornerRadius: CGFloat = 6
@@ -332,7 +383,7 @@ public struct EditorialPrimaryButtonStyle: ButtonStyle {
         configuration.label
             .font(compact ? EditorialFonts.captionProse : EditorialFonts.bodyProse)
             .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-            .foregroundStyle(palette.isDark ? Color(hex: "#0F1115") : Color(hex: "#FCFBF8"))
+            .foregroundStyle(palette.isDark ? Color(hex: 0x0F1115) : Color(hex: 0xFCFBF8))
             .padding(.horizontal, compact ? 12 : 16)
             .padding(.vertical, compact ? 8 : 10)
             .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
@@ -340,10 +391,10 @@ public struct EditorialPrimaryButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
                     .fill(configuration.isPressed ? palette.accentDeep : palette.accent)
             )
-            .offset(y: (configuration.isPressed && !reduceMotion) ? 1 : 0)
+            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.985 : 1.0)
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
             .hoverEffect(.highlight)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -379,10 +430,10 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
                     .strokeBorder(borderColor, lineWidth: palette.isHighContrast ? 1.5 : 1)
             )
-            .offset(y: (configuration.isPressed && !reduceMotion) ? 1 : 0)
+            .scaleEffect((configuration.isPressed && !reduceMotion) ? 0.985 : 1.0)
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
             .hoverEffect(.highlight)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 

@@ -42,36 +42,6 @@
     "relatedTypeclassIds": [
       "Eq",
       "Ord"
-    ],
-    "relatedH99": [
-      {
-        "id": "1",
-        "title": "Find the last element of a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "用纯函数与模式匹配体验不可变列表的声明式表达。"
-      },
-      {
-        "id": "4",
-        "title": "Find the number of elements in a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "将“循环计数”转化为无状态纯函数定义的经典热身题。"
-      },
-      {
-        "id": "5",
-        "title": "Reverse a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "体会不修改原列表、构造新列表的纯函数思维。"
-      },
-      {
-        "id": "6",
-        "title": "Find out whether a list is a palindrome",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "用函数组合一行判断回文，体会第 1 章的引用透明与等式推理。"
-      }
     ]
   },
   {
@@ -116,36 +86,6 @@
     "relatedTypeclassIds": [
       "Eq",
       "Ord"
-    ],
-    "relatedH99": [
-      {
-        "id": "1",
-        "title": "Find the last element of a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "对比内置 last 与自定义列表操作，注意空列表边界处理。"
-      },
-      {
-        "id": "2",
-        "title": "Find the last-but-one (or second-last) element of a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "练习 init、reverse 与列表切片组合技巧。"
-      },
-      {
-        "id": "3",
-        "title": "Find the K'th element of a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "理解 1-based 索引与 (!!) 的边界差异。"
-      },
-      {
-        "id": "6",
-        "title": "Find out whether a list is a palindrome",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "结合 Eq 相等比较与 reverse 验证列表对称性。"
-      }
     ]
   },
   {
@@ -190,37 +130,8 @@
       "Eq",
       "Ord",
       "Semigroup",
-      "Monoid"
-    ],
-    "relatedH99": [
-      {
-        "id": "31",
-        "title": "Determine whether a given integer number is prime",
-        "difficulty": "**",
-        "categoryZh": "数论与算术",
-        "why": "练习 Integral 类型类约束（mod、quot、sqrt + fromIntegral 类型转换）。"
-      },
-      {
-        "id": "32",
-        "title": "Determine the greatest common divisor of two positive integer numbers",
-        "difficulty": "**",
-        "categoryZh": "数论与算术",
-        "why": "写出通用的 Integral a => a -> a -> a 欧几里得算法。"
-      },
-      {
-        "id": "33",
-        "title": "Determine whether two positive integer numbers are coprime",
-        "difficulty": "*",
-        "categoryZh": "数论与算术",
-        "why": "结合第 3 章的 Eq 与 Integral 类型类约束，组合 gcd 实现互质判定。"
-      },
-      {
-        "id": "39",
-        "title": "A list of prime numbers in a given range",
-        "difficulty": "*",
-        "categoryZh": "数论与算术",
-        "why": "练习区间枚举类型类 Enum 与多态数值函数组合。"
-      }
+      "Monoid",
+      "Show"
     ]
   },
   {
@@ -273,36 +184,6 @@
     "relatedTypeclassIds": [
       "Eq",
       "Ord"
-    ],
-    "relatedH99": [
-      {
-        "id": "8",
-        "title": "Eliminate consecutive duplicates of list elements",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "综合练习第 4 章的模式匹配与守卫：匹配 (x:y:xs) 与单元素、空列表边界。"
-      },
-      {
-        "id": "9",
-        "title": "Pack consecutive duplicates of list elements into sublists",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "练习 span、where 绑定与 @-模式（as-pattern）拆分连续片段。"
-      },
-      {
-        "id": "10",
-        "title": "Run-length encoding of a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "在第 9 题基础上用列表推导或模式匹配生成 (长度, 元素) 元组。"
-      },
-      {
-        "id": "46",
-        "title": "Truth tables for logical expressions",
-        "difficulty": "**",
-        "categoryZh": "逻辑与编码",
-        "why": "用简洁的多方程模式匹配定义布尔逻辑算子与真值表。"
-      }
     ]
   },
   {
@@ -340,43 +221,6 @@
       "Eq",
       "Ord",
       "Foldable"
-    ],
-    "relatedH99": [
-      {
-        "id": "7",
-        "title": "Flatten a nested list structure",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "练习在自定义递归数据类型 NestedList a 上做结构递归。"
-      },
-      {
-        "id": "14",
-        "title": "Duplicate the elements of a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "对比最简结构递归 x : x : dupli xs 与高阶展开写法。"
-      },
-      {
-        "id": "15",
-        "title": "Replicate the elements of a list a given number of times",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "练习双参数递归与边界条件控制。"
-      },
-      {
-        "id": "16",
-        "title": "Drop every N'th element from a list",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "练习携带计数辅助函数的局部递归 go k xs。"
-      },
-      {
-        "id": "35",
-        "title": "Determine the prime factors of a given positive integer",
-        "difficulty": "**",
-        "categoryZh": "数论与算术",
-        "why": "用递归试除把整数分解为有序质因数列表。"
-      }
     ]
   },
   {
@@ -416,49 +260,13 @@
     ],
     "relatedReductionIds": [
       "fold-comparison",
-      "currying-compose"
+      "currying-compose",
+      "foldr-infinite-any"
     ],
     "relatedTypeclassIds": [
       "Foldable",
       "Category",
       "Semigroup"
-    ],
-    "relatedH99": [
-      {
-        "id": "11",
-        "title": "Modified run-length encoding",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "用 map 与高阶管道把游程编码映射为代数数据类型 ListItem。"
-      },
-      {
-        "id": "12",
-        "title": "Decode a run-length encoded list",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "练习 concatMap 与 foldr 将编码结构无显式递归地展开回原列表。"
-      },
-      {
-        "id": "17",
-        "title": "Split a list into two parts; the length of the first part is given",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "对比递归实现与高阶组合子写法，体会函数抽象边界。"
-      },
-      {
-        "id": "19",
-        "title": "Rotate a list N places to the left",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "综合运用 cycle、drop、take 与 ($) / (.) 管道实现列表左旋。"
-      },
-      {
-        "id": "26",
-        "title": "Generate combinations of K distinct objects chosen from the N elements of a list",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "结合高阶函数与 tails / concatMap 生成全部 K 元组合。"
-      }
     ]
   },
   {
@@ -504,36 +312,6 @@
       "Ord",
       "Foldable",
       "Monoid"
-    ],
-    "relatedH99": [
-      {
-        "id": "18",
-        "title": "Extract a slice from a list",
-        "difficulty": "**",
-        "categoryZh": "列表操作",
-        "why": "熟练调用 Data.List 中的 take、drop 切片组合子。"
-      },
-      {
-        "id": "20",
-        "title": "Remove the K'th element from a list",
-        "difficulty": "*",
-        "categoryZh": "列表操作",
-        "why": "利用 Data.List.splitAt 与模式匹配精炼地移除第 K 项。"
-      },
-      {
-        "id": "28",
-        "title": "Sorting a list of lists according to length of sublists",
-        "difficulty": null,
-        "categoryZh": "列表操作",
-        "why": "直接演练第 7 章的 Data.List.sortBy / sortOn、Data.Function.on 与 groupBy。"
-      },
-      {
-        "id": "37",
-        "title": "Calculate Euler's totient function phi(m) (improved)",
-        "difficulty": "**",
-        "categoryZh": "数论与算术",
-        "why": "结合第 7 章 Data.List.group 与 map 统计质因数幂次，按乘积公式高效计算欧拉函数。"
-      }
     ]
   },
   {
@@ -595,43 +373,6 @@
       "Ord",
       "Functor",
       "Bifunctor"
-    ],
-    "relatedH99": [
-      {
-        "id": "54A",
-        "title": "Check whether a given term represents a binary tree",
-        "difficulty": "*",
-        "categoryZh": "二叉树",
-        "why": "对照第 8 章的代数数据类型建模，看 Haskell 如何在编译期直接排除“非树结构”。"
-      },
-      {
-        "id": "55",
-        "title": "Construct completely balanced binary trees",
-        "difficulty": "**",
-        "categoryZh": "二叉树",
-        "why": "在递归 ADT data Tree a = Empty | Branch a (Tree a) (Tree a) 上构造完全平衡二叉树。"
-      },
-      {
-        "id": "56",
-        "title": "Symmetric binary trees",
-        "difficulty": "**",
-        "categoryZh": "二叉树",
-        "why": "通过双树同步模式匹配判断二叉树镜像对称性。"
-      },
-      {
-        "id": "57",
-        "title": "Binary search trees",
-        "difficulty": "**",
-        "categoryZh": "二叉树",
-        "why": "结合 Ord 约束与 foldl 实现纯不可变二叉搜索树插入。"
-      },
-      {
-        "id": "61",
-        "title": "Count the leaves of a binary tree",
-        "difficulty": null,
-        "categoryZh": "二叉树",
-        "why": "二叉树结构递归的经典入门练手题。"
-      }
     ]
   },
   {
@@ -677,36 +418,6 @@
       "Functor",
       "Applicative",
       "Monad"
-    ],
-    "relatedH99": [
-      {
-        "id": "23",
-        "title": "Extract a given number of randomly selected elements from a list",
-        "difficulty": null,
-        "categoryZh": "列表操作",
-        "why": "对应第 9 章 System.Random 与 IO 动作组合：用随机生成器从列表中抽取指定数量的元素，并体会随机源的传递。"
-      },
-      {
-        "id": "24",
-        "title": "Lotto: Draw N different random numbers from the set 1..M",
-        "difficulty": null,
-        "categoryZh": "列表操作",
-        "why": "对应第 9 章随机数与纯/IO 分层：把区间 [1..m] 构造留给纯函数，在 IO 中完成不重复随机抽号。"
-      },
-      {
-        "id": "25",
-        "title": "Generate a random permutation of the elements of a list",
-        "difficulty": null,
-        "categoryZh": "列表操作",
-        "why": "对应第 9 章随机数生成与不可变数据洗牌：在 IO 中借随机索引生成随机排列，并对比纯 StdGen 传递写法。"
-      },
-      {
-        "id": "46",
-        "title": "Truth tables for logical expressions",
-        "difficulty": "**",
-        "categoryZh": "逻辑与编码",
-        "why": "对应第 9 章“纯计算核心 + IO 外壳”边界：纯函数计算布尔真值表，再由返回 IO () 的 table 函数通过 putStrLn 逐行打印。"
-      }
     ]
   },
   {
@@ -752,36 +463,6 @@
       "Foldable",
       "Monoid",
       "Semigroup"
-    ],
-    "relatedH99": [
-      {
-        "id": "81",
-        "title": "Paths between two given nodes",
-        "difficulty": "**",
-        "categoryZh": "图算法",
-        "why": "呼应第 10 章 Heathrow 路径求解：在无可变访问标记数组的前提下，用纯函数累加已访节点列表完成图路径搜索。"
-      },
-      {
-        "id": "84",
-        "title": "Construct the minimal spanning trees",
-        "difficulty": "**",
-        "categoryZh": "图算法",
-        "why": "延伸第 10 章带权路径规划思路：以 Prim 算法逐步选择最小代价边，将带权图优化表达为不可变状态递推。"
-      },
-      {
-        "id": "90",
-        "title": "Eight queens problem",
-        "difficulty": "**",
-        "categoryZh": "综合难题",
-        "why": "呼应第 10 章“把问题建模为折叠与数据变换”：将逐列放皇后的状态递推写成 foldM 或列表推导。"
-      },
-      {
-        "id": "96",
-        "title": "Syntax checker",
-        "difficulty": "**",
-        "categoryZh": "综合难题",
-        "why": "呼应第 10 章 RPN 记号流解析：按字符序列推进有限状态转移，用纯函数校验标识符语法合法性。"
-      }
     ]
   },
   {
@@ -830,7 +511,8 @@
     "relatedReductionIds": [
       "monad-desugar",
       "fold-comparison",
-      "applicative-validation"
+      "applicative-validation",
+      "applicative-lift"
     ],
     "relatedTypeclassIds": [
       "Semigroup",
@@ -838,37 +520,8 @@
       "Functor",
       "Applicative",
       "Foldable",
-      "Traversable"
-    ],
-    "relatedH99": [
-      {
-        "id": "58",
-        "title": "Generate-and-test paradigm",
-        "difficulty": "**",
-        "categoryZh": "二叉树",
-        "why": "用列表 Applicative / 过滤组合生成全部对称完全平衡二叉树。"
-      },
-      {
-        "id": "61A",
-        "title": "Collect the leaves of a binary tree in a list",
-        "difficulty": null,
-        "categoryZh": "二叉树",
-        "why": "尝试同时用递归与 Foldable / Monoid（Endo 差列表）实现叶子收集。"
-      },
-      {
-        "id": "70C",
-        "title": "Count the nodes of a multiway tree",
-        "difficulty": "*",
-        "categoryZh": "多叉树",
-        "why": "为第 11 章的自定义容器（Rose Tree）派生 Foldable 后，直接复用 length 与 foldMap 完成节点计数。"
-      },
-      {
-        "id": "72",
-        "title": "Construct bottom-up order sequence of multiway tree nodes",
-        "difficulty": "*",
-        "categoryZh": "多叉树",
-        "why": "用 Monoid / foldMap 思维处理多叉树自底向上序列汇总。"
-      }
+      "Traversable",
+      "Contravariant"
     ]
   },
   {
@@ -915,44 +568,16 @@
       }
     ],
     "relatedReductionIds": [
-      "monad-desugar"
+      "monad-desugar",
+      "list-comprehension-desugar"
     ],
     "relatedTypeclassIds": [
       "Functor",
       "Applicative",
       "Monad",
       "MonadFail",
-      "Alternative"
-    ],
-    "relatedH99": [
-      {
-        "id": "81",
-        "title": "Paths between two given nodes",
-        "difficulty": "**",
-        "categoryZh": "图算法",
-        "why": "用第 12 章的 List Monad do 块与 guard 表达非确定性图路径搜索。"
-      },
-      {
-        "id": "82",
-        "title": "Cycle from a given node",
-        "difficulty": "*",
-        "categoryZh": "图算法",
-        "why": "在 List Monad 路径搜索上自然延伸出环路查找。"
-      },
-      {
-        "id": "90",
-        "title": "Eight queens problem",
-        "difficulty": "**",
-        "categoryZh": "综合难题",
-        "why": "List Monad + guard + foldM 实现回溯剪枝的教科书级范例。"
-      },
-      {
-        "id": "91",
-        "title": "Knight's tour",
-        "difficulty": "**",
-        "categoryZh": "综合难题",
-        "why": "直接承接第 12 章骑士走日（knightPos）的 List Monad 建模，拓展为完整棋盘巡游。"
-      }
+      "Alternative",
+      "MonadPlus"
     ]
   },
   {
@@ -1009,37 +634,11 @@
       "Category",
       "Arrow",
       "MonadTrans",
-      "MonadIO"
-    ],
-    "relatedH99": [
-      {
-        "id": "23",
-        "title": "Extract a given number of randomly selected elements from a list",
-        "difficulty": null,
-        "categoryZh": "列表操作",
-        "why": "对应第 13 章 State Monad：用 State StdGen 把随机抽样改造成纯函数、可复现的状态传递方案。"
-      },
-      {
-        "id": "87",
-        "title": "Depth-first order graph traversal (alternative solution)",
-        "difficulty": "**",
-        "categoryZh": "图算法",
-        "why": "对应第 13 章 State Monad：用 State (Set Node) 维护 DFS 已访问集合，体会状态线程化。"
-      },
-      {
-        "id": "95",
-        "title": "English number words",
-        "difficulty": "**",
-        "categoryZh": "综合难题",
-        "why": "对应第 13 章 Writer 与差分列表（DList）：对比普通列表追加与差分列表拼接英文数字串的开销。"
-      },
-      {
-        "id": "97",
-        "title": "Sudoku",
-        "difficulty": "**",
-        "categoryZh": "综合难题",
-        "why": "综合运用第 13 章的 State / Maybe 与第 12 章的 List Monad 组合约束传播与回溯搜索。"
-      }
+      "MonadIO",
+      "MonadReader",
+      "MonadState",
+      "MonadWriter",
+      "MonadError"
     ]
   },
   {
@@ -1086,36 +685,200 @@
       "Traversable",
       "Monad",
       "Bifunctor"
-    ],
-    "relatedH99": [
+    ]
+  },
+  {
+    "chapterId": 15,
+    "ghcExtensions": [
       {
-        "id": "68",
-        "title": "Preorder and inorder sequences of binary trees",
-        "difficulty": null,
-        "categoryZh": "二叉树",
-        "why": "深入掌握二叉树前序/中序遍历与树结构重建，加深树路径上下文理解。"
+        "name": "GeneralizedNewtypeDeriving",
+        "pragma": "{-# LANGUAGE GeneralizedNewtypeDeriving #-}",
+        "since": "GHC 6.8.1",
+        "status": "工程标配（建议搭配 DerivingStrategies）",
+        "summary": "允许把 ReaderT/ExceptT 等 Transformer 栈包装为应用专属 newtype App 后，一行自动派生 MonadReader、MonadError、MonadIO 等所有 mtl 实例，零运行时开销。",
+        "example": "newtype App a = App { unApp :: ReaderT AppEnv IO a }\n  deriving newtype (Functor, Applicative, Monad, MonadReader AppEnv, MonadIO)"
       },
       {
-        "id": "69",
-        "title": "Dotstring representation of binary trees",
-        "difficulty": null,
-        "categoryZh": "二叉树",
-        "why": "在树结构与紧凑点串之间互转，体会递归数据结构的状态解析。"
-      },
-      {
-        "id": "70",
-        "title": "Construct a multiway tree from a node string",
-        "difficulty": "**",
-        "categoryZh": "多叉树",
-        "why": "构造多叉树（Rose Tree），呼应第 14 章文件系统 FSItem 多叉树 Zipper 的目录层级建模。"
-      },
-      {
-        "id": "73",
-        "title": "Lisp-like multiway tree representation",
-        "difficulty": "**",
-        "categoryZh": "多叉树",
-        "why": "在多叉树与 Lisp S-表达式之间双向转换，巩固复杂树结构操作。"
+        "name": "MultiParamTypeClasses & FunctionalDependencies",
+        "pragma": "{-# LANGUAGE MultiParamTypeClasses, FunctionalDependencies #-}",
+        "since": "GHC 6.8.1",
+        "status": "mtl 核心依赖",
+        "summary": "mtl 中的 class Monad m => MonadReader r m | m -> r 通过函数依赖 | m -> r 告知 GHC：一旦确定了栈类型 m，环境类型 r 就唯一确定，避免调用 ask 时出现歧义类型报错。",
+        "example": "class Monad m => MonadState s m | m -> s where\n  get :: m s\n  put :: s -> m ()"
       }
+    ],
+    "deepInsights": [
+      {
+        "title": "为何工业界偏爱 ReaderT AppEnv IO 而非多层 Transformer 嵌套",
+        "tag": "工程实践",
+        "source": "FP Complete · The ReaderT Design Pattern",
+        "body": "多层 Monad Transformer 不仅会引入 O(n) 的 lift 样板和 GHC 跨层内联退化，更重要的是 StateT/ExceptT 无法实现 MonadUnliftIO，导致难以安全使用 bracket、withAsync 等资源清理原语。将可变状态转为 TVar/IORef 放进 AppEnv，即可兼得扁平高性能与异常安全。"
+      },
+      {
+        "title": "控制反转与效应演进：从 mtl、Tagless Final 到 effectful",
+        "tag": "架构视野",
+        "source": "Modern Haskell Ecosystem",
+        "body": "在中小项目中 ReaderT + mtl / Has 模式已经极其优雅；若大型服务拥有十余种自定义副作用且希望彻底规避 mtl 的 N² 实例样板，effectful 基于同一底层 ReaderT Env IO 实现了 O(1) 动态/静态可扩展效应。",
+        "code": "runService :: Eff '[Reader Config, Error AppErr, IOE] a -> IO (Either (CallStack, AppErr) a)"
+      }
+    ],
+    "relatedReductionIds": [
+      "state-monad-threading",
+      "monad-desugar"
+    ],
+    "relatedTypeclassIds": [
+      "MonadTrans",
+      "MonadIO",
+      "MonadReader",
+      "MonadState",
+      "MonadWriter",
+      "MonadError"
+    ]
+  },
+  {
+    "chapterId": 16,
+    "ghcExtensions": [
+      {
+        "name": "BangPatterns",
+        "pragma": "{-# LANGUAGE BangPatterns #-}",
+        "since": "GHC 6.6.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "在模式匹配变量前加 ! 强制将绑定归约到 WHNF，是编写常数空间尾递归与严格累加器最直观的语法工具。",
+        "example": "go !acc []     = acc\ngo !acc (x:xs) = go (acc + x) xs"
+      },
+      {
+        "name": "StrictData",
+        "pragma": "{-# LANGUAGE StrictData #-}",
+        "since": "GHC 8.0.1",
+        "status": "现代生产项目默认推荐",
+        "summary": "把当前模块中所有 data 定义的字段默认设为严格，防止配置结构、领域实体与累加器偷偷包裹未求值 Thunk；需要惰性字段时再显式加 ~。",
+        "example": "{-# LANGUAGE StrictData #-}\ndata Counter = Counter { cTotal :: Int, cErrors :: Int }"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "用 GHC 堆剖析器（+RTS -s / -hy / -hc）代替猜测",
+        "tag": "性能调优",
+        "source": "GHC User's Guide · Profiling",
+        "body": "诊断空间泄漏的黄金流程：先跑 +RTS -s 观察 Maximum residency（常驻堆峰值）与 GC 时间占比；若发现常驻内存随输入线性暴涨，再以 -prof -fprof-auto 编译并运行 +RTS -hc -p 生成堆栈分配画像，5 分钟内直指泄漏源头。"
+      },
+      {
+        "title": "GHC Stream Fusion 与 List Fusion：为何组合管道也能零中间分配",
+        "tag": "编译器原理",
+        "source": "GHC Rewrite Rules & vector",
+        "body": "开启 -O2 后，GHC 利用 build/foldr 重写规则把 map f . filter p . enumFromTo 融合成单个紧致循环，完全不分配中间列表节点；Data.Vector.Unboxed 与 Data.Text 的流融合机制甚至能生成与手写 C 循环同等高效的机器码。",
+        "code": "-- 经 Stream Fusion 融合后零中间数组分配：\nVU.sum $ VU.map (* 2) $ VU.filter even $ VU.enumFromN (1 :: Int) 1000000"
+      }
+    ],
+    "relatedReductionIds": [
+      "whnf-seq-deepseq",
+      "fold-comparison",
+      "fix-combinator",
+      "dlist-append"
+    ],
+    "relatedTypeclassIds": [
+      "Foldable",
+      "Semigroup",
+      "Monoid"
+    ]
+  },
+  {
+    "chapterId": 17,
+    "ghcExtensions": [
+      {
+        "name": "NumericUnderscores",
+        "pragma": "{-# LANGUAGE NumericUnderscores #-}",
+        "since": "GHC 8.6.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "允许在微秒级超时（threadDelay 3_000_000）与大常量中使用下划线分隔，彻底消灭少写或多写一个 0 导致的超时 Bug。",
+        "example": "threadDelay 5_000_000  -- 清晰表示 5 秒（5,000,000 微秒）"
+      },
+      {
+        "name": "ScopedTypeVariables",
+        "pragma": "{-# LANGUAGE ScopedTypeVariables #-}",
+        "since": "GHC 6.8.1",
+        "status": "GHC2021 / GHC2024 默认启用",
+        "summary": "在并发异常捕获（catch / handle / try）与泛型回调中，常需要精确标注异常类型（如 @SomeException、@IOException），配合 TypeApplications 极其清晰。",
+        "example": "try @IOException (readFile path)"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "异步异常（Asynchronous Exceptions）与 mask/bracket 哲学",
+        "tag": "核心机制",
+        "source": "Simon Marlow · Parallel and Concurrent Programming in Haskell",
+        "body": "Haskell 之所以能写出通用的 timeout 与 async cancel，是因为 GHC 支持从外部向任意线程投递异步异常。代价是你必须用 bracket 保护所有资源获取-释放对，并切记不要盲目 catch SomeException 吞掉 AsyncCancelled（应使用 unliftio / safe-exceptions 的 catchSync）。"
+      },
+      {
+        "title": "STM 事务保持短小精悍，切忌在事务中塞入长计算",
+        "tag": "常见误区",
+        "source": "HaskellWiki · Software Transactional Memory",
+        "body": "乐观事务在高竞争下的重跑概率与事务持续时间成正比：只把读写 TVar 与状态校验留在 atomically 块内，所有纯计算与格式化都应在进入事务前或退出事务后完成。",
+        "code": "let !prepared = heavyFormat raw\natomically $ modifyTVar' store (Map.insert k prepared)"
+      }
+    ],
+    "relatedReductionIds": [
+      "lazy-sharing",
+      "whnf-seq-deepseq"
+    ],
+    "relatedTypeclassIds": [
+      "MonadPlus",
+      "Alternative",
+      "MonadIO"
+    ]
+  },
+  {
+    "chapterId": 18,
+    "ghcExtensions": [
+      {
+        "name": "GADTs",
+        "pragma": "{-# LANGUAGE GADTs #-}",
+        "since": "GHC 6.8.1",
+        "status": "按需启用",
+        "summary": "广义代数数据类型：允许每个数据构造子为类型参数赋予不同的精确类型，在模式匹配时自动向编译器提供类型等价证明，常用于类型安全 AST、协议状态机与依赖风格不变量。",
+        "example": "data Expr a where\n  LitInt :: Int -> Expr Int\n  Add    :: Expr Int -> Expr Int -> Expr Int"
+      },
+      {
+        "name": "DerivingVia & DerivingStrategies",
+        "pragma": "{-# LANGUAGE DerivingStrategies, DerivingVia #-}",
+        "since": "GHC 8.6.1",
+        "status": "现代工程标配",
+        "summary": "显式指定派生策略（stock/newtype/anyclass/via），并通过已有表示等价类型零成本借用 Semigroup、Monoid、ToJSON 等复杂实例，大幅削减样板代码。",
+        "example": "newtype Score = Score Int\n  deriving stock (Eq, Ord, Show)\n  deriving (Semigroup, Monoid) via (Sum Int)"
+      },
+      {
+        "name": "TypeFamilies & DataKinds",
+        "pragma": "{-# LANGUAGE TypeFamilies, DataKinds #-}",
+        "since": "GHC 7.4.1",
+        "status": "类型级编程核心",
+        "summary": "TypeFamilies 实现类型级函数映射，DataKinds 把值构造子提升为类型级标签（如 Servant 的 '[JSON] 或状态机标签 'Open / 'Closed），把状态转换规则静态锁定在编译期。",
+        "example": "type family Elem c where\n  Elem [a] = a\n  Elem Text = Char"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "Parse, Don't Validate：把防御代码全部推向系统边界",
+        "tag": "设计哲学",
+        "source": "Alexis King · Parse, Don't Validate",
+        "body": "优秀 Haskell 代码库都有清晰的“硬壳软核”结构：最外层（HTTP/JSON/CLI/DB 边界）集中进行严格解析并构造带不变量的精确类型（NonEmpty、Email、PositiveInt）；一旦进入内核业务逻辑，几乎全是无需判空、无需抛异常的纯净全函数。"
+      },
+      {
+        "title": "渐进式类型级建模：不为炫技而牺牲团队可读性",
+        "tag": "工程实践",
+        "source": "Production Haskell Best Practices",
+        "body": "在真实团队里，90% 的类型安全收益来自最朴素的 ADT、newtype、Smart Constructor 与穷尽模式匹配（-Wincomplete-patterns）；只在真正能消灭高危状态错误或提供极佳 DSL 体验时（如 Servant 路由、编译期状态机）才引入 GADTs 与 TypeFamilies。"
+      }
+    ],
+    "relatedReductionIds": [
+      "adt-zipper",
+      "applicative-validation"
+    ],
+    "relatedTypeclassIds": [
+      "Functor",
+      "Profunctor",
+      "Bifunctor",
+      "Contravariant",
+      "Traversable"
     ]
   }
 ]

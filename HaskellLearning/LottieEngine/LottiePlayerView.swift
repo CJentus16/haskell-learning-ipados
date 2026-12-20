@@ -12,11 +12,16 @@ public enum LottieLoopMode: String, CaseIterable, Sendable {
     case pingPong
 }
 
-// MARK: - Native SwiftUI ProMotion Lottie Player View
+// MARK: - Lightweight Native SwiftUI Lottie Player View
 
-/// Zero-dependency native SwiftUI Lottie player backed by `TimelineView` + `Canvas`.
-/// Supports ProMotion 60/120Hz playback, cubic-bezier keyframe interpolation, trim paths,
-/// Paper/Ink theme color remapping, external progress scrubbing, and `accessibilityReduceMotion`.
+/// Zero-dependency native SwiftUI Lottie player backed by `Canvas`.
+/// Performance guarantees for iPadOS:
+/// - Mounts ZERO `TimelineView` when static/paused (0 idle CPU/GPU wakeups).
+/// - Automatically pauses when invisible (`.onDisappear`), off-tab (`isWorkspaceActive == false`),
+///   or app backgrounded (`scenePhase != .active`).
+/// - Caps active playback to 30fps (`minimumInterval: 1.0 / 30.0`) with asynchronous Canvas rendering.
+/// - Throttles external progress binding sync to prevent 60-120Hz parent view invalidations.
+/// - Never auto-spins `lambda_masthead_pulse` unless explicitly scrubbed.
 public struct LottieAnimationView: View {
     public let name: String
     public let loopMode: LottieLoopMode
@@ -26,17 +31,21 @@ public struct LottieAnimationView: View {
     private let externalProgress: Binding<Double>?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     @State private var animationData: LottieAnimationData?
     @State private var anchorDate: Date = Date()
     @State private var anchorProgress: Double = 0.0
+    @State private var isVisible: Bool = false
     @State private var isUserControlledProgress: Bool = false
+    @State private var lastSyncedProgress: Double = -1.0
 
     public init(
         name: String,
         loopMode: LottieLoopMode = .loop,
         speed: Double = 1.0,
-        isPlaying: Bool = true,
+        isPlaying: Bool = false,
         isDarkTheme: Bool = false,
         progress: Binding<Double>? = nil
     ) {
@@ -46,10 +55,17 @@ public struct LottieAnimationView: View {
         self.isPlaying = isPlaying
         self.isDarkTheme = isDarkTheme
         self.externalProgress = progress
+        if let cached = LottieCache.shared.cachedAnimation(named: name) {
+            _animationData = State(initialValue: cached)
+        }
+    }
+
+    private var isStaticBrandAsset: Bool {
+        name == "lambda_masthead_pulse" && externalProgress == nil
     }
 
     private var effectivePlaying: Bool {
-        if reduceMotion {
+        if reduceMotion || isStaticBrandAsset || !isVisible || !isWorkspaceActive || scenePhase != .active {
             return false
         }
         guard isPlaying, let data = animationData, data.duration > 0 else {
@@ -64,29 +80,46 @@ public struct LottieAnimationView: View {
     public var body: some View {
         Group {
             if let data = animationData {
-                TimelineView(.animation(paused: !effectivePlaying)) { timeline in
-                    let currentProgress = resolvedProgress(at: timeline.date, data: data)
-                    let currentFrame = data.inPoint + currentProgress * data.totalFrames
+                if effectivePlaying {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
+                        let currentProgress = resolvedProgress(at: timeline.date, data: data)
+                        let currentFrame = data.inPoint + currentProgress * data.totalFrames
+
+                        Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
+                            LottieEvaluator.render(
+                                animation: data,
+                                at: currentFrame,
+                                in: &context,
+                                size: size,
+                                isDarkTheme: isDarkTheme
+                            )
+                        }
+                        .onChange(of: timeline.date) { _, newDate in
+                            guard effectivePlaying else { return }
+                            let updated = resolvedProgress(at: newDate, data: data)
+                            if let binding = externalProgress,
+                               abs(updated - lastSyncedProgress) >= 0.025 || (loopMode == .playOnce && updated >= 1.0) {
+                                lastSyncedProgress = updated
+                                binding.wrappedValue = updated
+                            }
+                            if loopMode == .playOnce && updated >= 1.0 {
+                                anchorProgress = 1.0
+                                anchorDate = newDate
+                            }
+                        }
+                    }
+                } else {
+                    let staticProgress = resolvedStaticProgress()
+                    let staticFrame = data.inPoint + staticProgress * data.totalFrames
 
                     Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, size in
                         LottieEvaluator.render(
                             animation: data,
-                            at: currentFrame,
+                            at: staticFrame,
                             in: &context,
                             size: size,
                             isDarkTheme: isDarkTheme
                         )
-                    }
-                    .onChange(of: timeline.date) { _, newDate in
-                        guard effectivePlaying else { return }
-                        let updated = resolvedProgress(at: newDate, data: data)
-                        if let binding = externalProgress, abs(binding.wrappedValue - updated) > 0.002 {
-                            binding.wrappedValue = updated
-                        }
-                        if loopMode == .playOnce && updated >= 1.0 {
-                            anchorProgress = 1.0
-                            anchorDate = newDate
-                        }
                     }
                 }
             } else {
@@ -94,12 +127,35 @@ public struct LottieAnimationView: View {
             }
         }
         .onAppear {
-            loadAnimationIfNeeded()
-        }
-        .onChange(of: name) { _, _ in
-            animationData = LottieCache.shared.animation(named: name)
+            isVisible = true
             anchorDate = Date()
-            anchorProgress = externalProgress?.wrappedValue ?? 0.0
+            if let ext = externalProgress?.wrappedValue {
+                anchorProgress = min(max(ext, 0.0), 1.0)
+            } else if !isPlaying || isStaticBrandAsset {
+                anchorProgress = Self.representativeStaticProgress(for: name, loopMode: loopMode)
+            }
+        }
+        .onDisappear {
+            if let data = animationData, effectivePlaying {
+                anchorProgress = resolvedProgress(at: Date(), data: data)
+            }
+            isVisible = false
+        }
+        .task(id: name) {
+            if let cached = LottieCache.shared.cachedAnimation(named: name) {
+                animationData = cached
+            } else {
+                animationData = await LottieCache.shared.animationAsync(named: name)
+            }
+            anchorDate = Date()
+            lastSyncedProgress = -1.0
+            if let ext = externalProgress?.wrappedValue {
+                anchorProgress = min(max(ext, 0.0), 1.0)
+            } else {
+                anchorProgress = (!isPlaying || isStaticBrandAsset)
+                    ? Self.representativeStaticProgress(for: name, loopMode: loopMode)
+                    : 0.0
+            }
         }
         .onChange(of: isPlaying) { oldVal, newVal in
             guard let data = animationData else { return }
@@ -107,6 +163,7 @@ public struct LottieAnimationView: View {
             if oldVal && !newVal {
                 anchorProgress = resolvedProgress(at: now, data: data)
                 anchorDate = now
+                lastSyncedProgress = anchorProgress
                 externalProgress?.wrappedValue = anchorProgress
             } else if !oldVal && newVal {
                 if let ext = externalProgress?.wrappedValue {
@@ -117,6 +174,7 @@ public struct LottieAnimationView: View {
                     externalProgress?.wrappedValue = 0.0
                 }
                 anchorDate = now
+                lastSyncedProgress = anchorProgress
             }
         }
         .onChange(of: speed) { _, _ in
@@ -135,33 +193,20 @@ public struct LottieAnimationView: View {
         }
     }
 
-    private func loadAnimationIfNeeded() {
-        if animationData == nil {
-            animationData = LottieCache.shared.animation(named: name)
-            anchorDate = Date()
-            if let ext = externalProgress?.wrappedValue {
-                anchorProgress = min(max(ext, 0.0), 1.0)
-            } else {
-                anchorProgress = 0.0
-            }
-        }
-    }
-
-    private func resolvedProgress(at date: Date, data: LottieAnimationData) -> Double {
-        if reduceMotion {
+    private func resolvedStaticProgress() -> Double {
+        if reduceMotion || isStaticBrandAsset {
             if let ext = externalProgress?.wrappedValue, isUserControlledProgress {
                 return min(max(ext, 0.0), 1.0)
             }
             return Self.representativeStaticProgress(for: name, loopMode: loopMode)
         }
-
-        if !effectivePlaying {
-            if let ext = externalProgress?.wrappedValue {
-                return min(max(ext, 0.0), 1.0)
-            }
-            return min(max(anchorProgress, 0.0), 1.0)
+        if let ext = externalProgress?.wrappedValue {
+            return min(max(ext, 0.0), 1.0)
         }
+        return min(max(anchorProgress, 0.0), 1.0)
+    }
 
+    private func resolvedProgress(at date: Date, data: LottieAnimationData) -> Double {
         let elapsed = max(0.0, date.timeIntervalSince(anchorDate))
         let deltaCycles = (elapsed * max(0.05, speed)) / max(0.05, data.duration)
         let raw = anchorProgress + deltaCycles
@@ -181,8 +226,8 @@ public struct LottieAnimationView: View {
         }
     }
 
-    /// Selects a crisp, pedagogically meaningful mid-frame when Reduce Motion is active.
-    private static func representativeStaticProgress(for name: String, loopMode: LottieLoopMode) -> Double {
+    /// Selects a crisp, pedagogically meaningful keyframe for static display.
+    public static func representativeStaticProgress(for name: String, loopMode: LottieLoopMode = .loop) -> Double {
         if loopMode == .playOnce || name.contains("seal") {
             return 1.0
         }
@@ -207,8 +252,9 @@ public struct LottieAnimationView: View {
 
 // MARK: - Editorial Interactive Lottie Plate Card
 
-/// Full editorial motion plate designed for iPadOS 17.0+ with Play/Pause, timeline scrubber,
-/// frame stepping, speed pill (`0.5x` / `1x` / `1.5x`), pointer hover effects, and VoiceOver support.
+/// Full editorial motion plate for iPadOS 17.0+ with Play/Pause, timeline scrubber,
+/// frame stepping, speed pill (`0.5x` / `1x` / `1.5x`), and zero idle CPU usage
+/// (starts on a crisp keyframe until the user taps Play, and auto-pauses offscreen).
 public struct LottieInteractivePlateView: View {
     public let name: String
     public let title: String
@@ -218,9 +264,10 @@ public struct LottieInteractivePlateView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
-    @State private var isPlaying: Bool = true
-    @State private var progress: Double = 0.0
+    @State private var isPlaying: Bool = false
+    @State private var progress: Double = 0.56
     @State private var speedIndex: Int = 1
     @State private var wasPlayingBeforeScrub: Bool = false
     @State private var animationMeta: LottieAnimationData?
@@ -239,6 +286,11 @@ public struct LottieInteractivePlateView: View {
         self.subtitle = subtitle
         self.concepts = concepts
         self.isDarkTheme = isDarkTheme
+        let initialLoop: LottieLoopMode = name.contains("seal") ? .playOnce : .loop
+        _progress = State(initialValue: LottieAnimationView.representativeStaticProgress(for: name, loopMode: initialLoop))
+        if let cached = LottieCache.shared.cachedAnimation(named: name) {
+            _animationMeta = State(initialValue: cached)
+        }
     }
 
     private var currentSpeed: Double {
@@ -268,7 +320,6 @@ public struct LottieInteractivePlateView: View {
         return String(format: "%03d / %03d", min(current, total), total)
     }
 
-    // Calibrated Editorial Monograph colors (self-contained so LottieEngine has zero external coupling)
     private var folioBackground: Color {
         isDarkTheme ? Color(.sRGB, red: 0.110, green: 0.118, blue: 0.137, opacity: 1)
                     : Color(.sRGB, red: 0.988, green: 0.984, blue: 0.973, opacity: 1)
@@ -358,6 +409,16 @@ public struct LottieInteractivePlateView: View {
                         .background(folioBackground.opacity(0.92), in: Capsule())
                         .overlay(Capsule().strokeBorder(hairlineColor, lineWidth: 1))
                         .padding(10)
+                } else if !isPlaying {
+                    Label("轻点播放动效", systemImage: "play.fill")
+                        .font(.system(.caption2, design: .default).weight(.medium))
+                        .foregroundStyle(accentColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(folioBackground.opacity(0.92), in: Capsule())
+                        .overlay(Capsule().strokeBorder(accentColor.opacity(0.35), lineWidth: 1))
+                        .padding(10)
+                        .allowsHitTesting(false)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -457,22 +518,29 @@ public struct LottieInteractivePlateView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(hairlineColor, lineWidth: 1)
         )
-        .onAppear {
-            animationMeta = LottieCache.shared.animation(named: name)
-            if reduceMotion {
-                isPlaying = false
-                progress = loopMode == .playOnce ? 1.0 : 0.56
+        .task(id: name) {
+            if let cached = LottieCache.shared.cachedAnimation(named: name) {
+                animationMeta = cached
+            } else {
+                animationMeta = await LottieCache.shared.animationAsync(named: name)
             }
+            isPlaying = false
+            progress = LottieAnimationView.representativeStaticProgress(for: name, loopMode: loopMode)
         }
-        .onChange(of: name) { _, newName in
-            animationMeta = LottieCache.shared.animation(named: newName)
-            progress = 0.0
+        .onDisappear {
+            isPlaying = false
+        }
+        .onChange(of: isWorkspaceActive) { _, active in
+            if !active {
+                isPlaying = false
+            }
         }
         .accessibilityElement(children: .contain)
     }
 
     private func togglePlayback() {
-        if loopMode == .playOnce && progress >= 0.995 {
+        guard !reduceMotion else { return }
+        if !isPlaying && (loopMode == .playOnce && progress >= 0.995) {
             progress = 0.0
         }
         isPlaying.toggle()
@@ -499,8 +567,6 @@ public struct LottieInteractivePlateView: View {
 // MARK: - Optional Third-Party Lottie SPM Hook
 
 public enum LottieEngineBackend: Sendable {
-    /// True if Airbnb's `lottie-ios` Swift package is linked into the target.
-    /// The app defaults to its zero-dependency native SwiftUI engine (`LottieAnimationView`).
     public static var isThirdPartyLottieLinked: Bool {
         #if canImport(Lottie)
         return true

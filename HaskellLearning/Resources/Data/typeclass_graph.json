@@ -4,45 +4,54 @@
       "id": "value-algebra",
       "labelZh": "值比较与代数",
       "labelEn": "Value & Algebra",
-      "x": 20,
-      "y": 26,
-      "width": 156,
-      "height": 474
+      "x": 24,
+      "y": 24,
+      "width": 196,
+      "height": 572
     },
     {
       "id": "container-effect",
       "labelZh": "容器与效应脊柱",
-      "labelEn": "Container & Effect Spine",
-      "x": 196,
-      "y": 26,
-      "width": 334,
-      "height": 474
+      "labelEn": "Functorial & Monad Spine",
+      "x": 244,
+      "y": 24,
+      "width": 316,
+      "height": 572
+    },
+    {
+      "id": "mtl-effects",
+      "labelZh": "MTL 能力与变换器",
+      "labelEn": "MTL & Transformers",
+      "x": 584,
+      "y": 24,
+      "width": 316,
+      "height": 572
     },
     {
       "id": "traversal-dual",
-      "labelZh": "遍历与双参数",
-      "labelEn": "Traversal & Dual-Param",
-      "x": 550,
-      "y": 26,
-      "width": 290,
-      "height": 222
+      "labelZh": "遍历、逆变与双参数",
+      "labelEn": "Traversal & Variance",
+      "x": 924,
+      "y": 24,
+      "width": 236,
+      "height": 310
     },
     {
       "id": "generalised-morphism",
-      "labelZh": "广义态射",
-      "labelEn": "Generalised Morphisms",
-      "x": 550,
-      "y": 270,
-      "width": 290,
-      "height": 230
+      "labelZh": "范畴与广义态射",
+      "labelEn": "Category & Morphisms",
+      "x": 924,
+      "y": 356,
+      "width": 236,
+      "height": 240
     }
   ],
   "nodes": [
     {
       "id": "Eq",
       "cluster": "value-algebra",
-      "x": 98,
-      "y": 88,
+      "x": 122,
+      "y": 92,
       "kind": "* -> Constraint",
       "kindShort": "*",
       "module": "Data.Eq / Prelude",
@@ -100,13 +109,15 @@
           "example": "Right \"ok\" == Right \"ok\"  -- True"
         }
       ],
-      "ghciExample": "[Just 1 == Just 1, Nothing == Just 1, [1,2] /= [1,3]]"
+      "companions": [
+        "Show"
+      ]
     },
     {
       "id": "Ord",
       "cluster": "value-algebra",
-      "x": 98,
-      "y": 178,
+      "x": 122,
+      "y": 188,
       "kind": "* -> Constraint",
       "kindShort": "*",
       "module": "Data.Ord / Prelude",
@@ -164,13 +175,64 @@
           "example": "(1, \"b\") < (2, \"a\")  -- True"
         }
       ],
-      "ghciExample": "(compare 3 5, max (Just 2) Nothing, min \"haskell\" \"erlang\")"
+      "companions": [
+        "Eq"
+      ]
+    },
+    {
+      "id": "Show",
+      "cluster": "value-algebra",
+      "x": 122,
+      "y": 288,
+      "kind": "* -> Constraint",
+      "kindShort": "*",
+      "module": "Text.Show / Prelude",
+      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Text-Show.html",
+      "chapterId": 3,
+      "chapterLabel": "第 03 章 · 类型与类型类",
+      "superclasses": [],
+      "subclasses": [],
+      "companions": [
+        "Eq"
+      ],
+      "intuition": "把 Haskell 内存中的值序列化为合法的 Haskell 表达式字符串，核心用途是调试观察与往返 Read；面向终端用户的展示文本更应使用 Text/Prettyprint。",
+      "minimalDefinition": "{-# MINIMAL showsPrec | show #-}",
+      "coreSignature": "class Show a where\n  showsPrec :: Int -> a -> ShowS\n  show      :: a -> String\n  showList  :: [a] -> ShowS",
+      "laws": [
+        {
+          "name": "Read/Show 往返律 (Round-Trip)",
+          "equation": "read (show x) == x",
+          "explanation": "对于同时实现 Read 与 Show 的标准代数类型，show 生成的应是可被 read 无损还原的合法 Haskell 表达式。"
+        },
+        {
+          "name": "差异列表线性拼接 (ShowS Composition)",
+          "equation": "showsPrec d x r == showsPrec d x \"\" ++ r",
+          "explanation": "ShowS 本质是 String -> String 差异列表，使用 showsPrec 与 (.) 组合可将嵌套结构拼接复杂度从 O(n²) 降至 O(n)。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "ADT + deriving Show",
+          "behavior": "编译器自动生成符合构造子优先级与括号规则的 showsPrec，避免手写字符串拼接出错。",
+          "example": "show (Just [1, 2])  -- \"Just [1,2]\""
+        },
+        {
+          "typeName": "String / Char",
+          "behavior": "保留引号与转义符，注意 show \"你好\" 会转义非 ASCII 字符，打印中文需用 putStrLn 或 Data.Text.IO。",
+          "example": "show \"hi\\n\"  -- \"\\\"hi\\\\n\\\"\""
+        },
+        {
+          "typeName": "a -> b (函数类型)",
+          "behavior": "默认没有 Show 实例，因为函数闭包无法在运行时反编译为源码；调试时需在具体输入点求值。",
+          "example": "-- show (+1) 会触发 No instance for (Show (a -> a))"
+        }
+      ]
     },
     {
       "id": "Semigroup",
       "cluster": "value-algebra",
-      "x": 98,
-      "y": 282,
+      "x": 122,
+      "y": 412,
       "kind": "* -> Constraint",
       "kindShort": "*",
       "module": "Data.Semigroup / Prelude",
@@ -213,13 +275,15 @@
           "example": "((++ \"!\") <> reverse) \"hi\"  -- \"hi!ih\""
         }
       ],
-      "ghciExample": "([1,2] <> [3,4], Just \"a\" <> Just \"b\")"
+      "companions": [
+        "Monoid"
+      ]
     },
     {
       "id": "Monoid",
       "cluster": "value-algebra",
-      "x": 98,
-      "y": 372,
+      "x": 122,
+      "y": 512,
       "kind": "* -> Constraint",
       "kindShort": "*",
       "module": "Data.Monoid / Prelude",
@@ -272,13 +336,16 @@
           "example": "Nothing <> Just \"ok\"  -- Just \"ok\""
         }
       ],
-      "ghciExample": "mconcat [\"Func\", \"tional\", \" \", \"Haskell\"]"
+      "companions": [
+        "Foldable",
+        "MonadWriter"
+      ]
     },
     {
       "id": "Functor",
       "cluster": "container-effect",
-      "x": 278,
-      "y": 88,
+      "x": 336,
+      "y": 92,
       "kind": "(* -> *) -> Constraint",
       "kindShort": "* -> *",
       "module": "Data.Functor / Prelude",
@@ -291,6 +358,7 @@
         "Traversable"
       ],
       "companions": [
+        "Contravariant",
         "Bifunctor"
       ],
       "intuition": "“可在不破坏外部结构的前提下，把纯函数 (a -> b) 提升到上下文 f 中逐值变换”的统一接口。",
@@ -334,14 +402,13 @@
           "behavior": "对 IO 动作将来产出的结果值做纯变换，不引入额外副作用。",
           "example": "fmap length getLine  -- IO Int"
         }
-      ],
-      "ghciExample": "(fmap (*2) (Just 21), (+1) <$> [1,2,3], fmap show (Right 7 :: Either String Int))"
+      ]
     },
     {
       "id": "Applicative",
       "cluster": "container-effect",
-      "x": 278,
-      "y": 224,
+      "x": 336,
+      "y": 212,
       "kind": "(* -> *) -> Constraint",
       "kindShort": "* -> *",
       "module": "Control.Applicative / Prelude",
@@ -407,13 +474,15 @@
           "example": "(++) <$> getLine <*> getLine  -- IO String"
         }
       ],
-      "ghciExample": "((+) <$> Just 3 <*> Just 4, [(*2), (+10)] <*> [1, 2, 3])"
+      "companions": [
+        "Traversable"
+      ]
     },
     {
       "id": "Alternative",
       "cluster": "container-effect",
-      "x": 452,
-      "y": 224,
+      "x": 474,
+      "y": 212,
       "kind": "(* -> *) -> Constraint",
       "kindShort": "* -> *",
       "module": "Control.Applicative",
@@ -423,7 +492,9 @@
       "superclasses": [
         "Applicative"
       ],
-      "subclasses": [],
+      "subclasses": [
+        "MonadPlus"
+      ],
       "intuition": "“Applicative 维度上的 Monoid”：用 empty 表示失败/零分支，用 (<|>) 表示备选回退或分支并集。",
       "minimalDefinition": "{-# MINIMAL empty, (<|>) #-}",
       "coreSignature": "class Applicative f => Alternative f where\n  empty :: f a\n  (<|>) :: f a -> f a -> f a\n  some  :: f a -> f [a]  -- 1 次或多次\n  many  :: f a -> f [a]  -- 0 次或多次",
@@ -461,13 +532,15 @@
           "example": "many digit  -- 解析 0 或多个数字字符"
         }
       ],
-      "ghciExample": "import Control.Applicative\n(Nothing <|> Just 42 <|> Just 99, [1,2] <|> [3,4])"
+      "companions": [
+        "Monoid"
+      ]
     },
     {
       "id": "Monad",
       "cluster": "container-effect",
-      "x": 278,
-      "y": 366,
+      "x": 336,
+      "y": 356,
       "kind": "(* -> *) -> Constraint",
       "kindShort": "* -> *",
       "module": "Control.Monad / Prelude",
@@ -479,11 +552,16 @@
       ],
       "subclasses": [
         "MonadFail",
-        "MonadIO"
+        "MonadPlus",
+        "MonadIO",
+        "MonadReader",
+        "MonadState",
+        "MonadWriter",
+        "MonadError"
       ],
       "companions": [
-        "Arrow",
-        "MonadTrans"
+        "MonadTrans",
+        "Arrow"
       ],
       "intuition": "支持“值依赖控制流”的顺序计算抽象：通过 (>>=) 让下一步计算的上下文结构动态取决于前一步解包出的值。",
       "minimalDefinition": "{-# MINIMAL (>>=) #-}",
@@ -531,14 +609,13 @@
           "behavior": "自动把同一只读环境 r 贯穿传递给链上的每一步计算。",
           "example": "(do a <- (*2); b <- (+10); pure (a + b)) 3  -- 19"
         }
-      ],
-      "ghciExample": "Just 8 >>= (\\x -> if even x then Just (div x 2) else Nothing)"
+      ]
     },
     {
       "id": "MonadFail",
       "cluster": "container-effect",
-      "x": 452,
-      "y": 366,
+      "x": 474,
+      "y": 356,
       "kind": "(* -> *) -> Constraint",
       "kindShort": "* -> *",
       "module": "Control.Monad.Fail",
@@ -580,13 +657,423 @@
           "behavior": "无法从任意 String 构造多态错误类型 e，因此在 Either 的 do 块里写不可靠模式匹配会在编译期报错。"
         }
       ],
-      "ghciExample": "do { (x:_) <- [\"hi\", \"\", \"ok\"]; pure x }"
+      "companions": [
+        "Alternative"
+      ]
+    },
+    {
+      "id": "MonadPlus",
+      "cluster": "container-effect",
+      "x": 474,
+      "y": 488,
+      "kind": "(* -> *) -> Constraint",
+      "kindShort": "* -> *",
+      "module": "Control.Monad",
+      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad.html#t:MonadPlus",
+      "chapterId": 12,
+      "chapterLabel": "第 12 章 · 来看看几种 Monad",
+      "superclasses": [
+        "Alternative",
+        "Monad"
+      ],
+      "subclasses": [],
+      "companions": [
+        "Alternative",
+        "MonadFail"
+      ],
+      "intuition": "同时具备 Monad 顺序依赖与 Alternative 选择/失败分支的抽象，支撑 guard 过滤、列表推导式条件守卫以及回溯搜索中的空分支剪枝。",
+      "minimalDefinition": "{-# MINIMAL #-}  -- 默认复用 Alternative 的 empty 与 (<|>)",
+      "coreSignature": "class (Alternative m, Monad m) => MonadPlus m where\n  mzero :: m a\n  mplus :: m a -> m a -> m a\n-- 常用派生组合子：guard :: Alternative f => Bool -> f ()",
+      "laws": [
+        {
+          "name": "左零律 (Left Zero)",
+          "equation": "mzero >>= f == mzero",
+          "explanation": "失败/空分支与任意后续计算绑定，必须保持失败且短路后续步骤。"
+        },
+        {
+          "name": "右吸收/左分配 (Left Distribution or Left Catch)",
+          "equation": "(a `mplus` b) >>= f == (a >>= f) `mplus` (b >>= f)   -- 如 []\nreturn a `mplus` b == return a                     -- 如 Maybe / STM",
+          "explanation": "非确定性容器（如列表）满足左分配律；优先选择容器（如 Maybe、STM orElse）满足左捕获律。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "Maybe",
+          "behavior": "mzero = Nothing；mplus 返回第一个 Just，常用于多级配置回退链。",
+          "example": "Nothing `mplus` Just 42 `mplus` Just 99  -- Just 42"
+        },
+        {
+          "typeName": "[] (非确定性搜索)",
+          "behavior": "mzero = []，mplus = (++)；配合 guard 在 do 块中编写回溯搜索。",
+          "example": "[ (x,y) | x <- [1..4], y <- [1..4], x + y == 5 ]"
+        },
+        {
+          "typeName": "STM (软件事务内存)",
+          "behavior": "mzero = retry，mplus = orElse；若第一分支阻塞则自动原子切换至备用分支。",
+          "example": "readTQueue q1 `orElse` readTQueue q2"
+        }
+      ]
+    },
+    {
+      "id": "MonadTrans",
+      "cluster": "mtl-effects",
+      "x": 674,
+      "y": 112,
+      "kind": "((* -> *) -> * -> *) -> Constraint",
+      "kindShort": "(* -> *) -> * -> *",
+      "module": "Control.Monad.Trans.Class (transformers)",
+      "hackageUrl": "https://hackage.haskell.org/package/transformers/docs/Control-Monad-Trans-Class.html",
+      "chapterId": 15,
+      "chapterLabel": "第 15 章 · Monad Transformers 与 ReaderT 架构",
+      "superclasses": [],
+      "subclasses": [],
+      "companions": [
+        "Monad",
+        "MonadIO"
+      ],
+      "intuition": "Monad 变换器的统一提升接口：给定一层新的效应外壳 t（如 StateT、ReaderT、ExceptT），lift 负责把内层 Monad m 的计算无缝提升到组合栈 t m 中。",
+      "minimalDefinition": "{-# MINIMAL lift #-}",
+      "coreSignature": "class MonadTrans t where\n  lift :: Monad m => m a -> t m a",
+      "laws": [
+        {
+          "name": "保持纯值提升 (Identity)",
+          "equation": "lift . return == return",
+          "explanation": "将内层单子的纯返回动作提升到外层变换器中，必须等价于外层自身的 return，不触发外层额外状态或失败分支。"
+        },
+        {
+          "name": "保持顺序组合 (Composition)",
+          "equation": "lift (m >>= f) == lift m >>= (lift . f)",
+          "explanation": "lift 必须严格保持内层 Monad 的绑定结构，保证在组合栈中重构代码块不改变语义。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "ReaderT r",
+          "behavior": "忽略只读环境参数 r，直接执行内层 m a：lift m = ReaderT (\\_ -> m)。",
+          "example": "lift (Just 42) :: ReaderT Env Maybe Int"
+        },
+        {
+          "typeName": "StateT s",
+          "behavior": "原样透传当前状态 s，把内层结果 a 打包为 (a, s)：lift m = StateT (\\s -> fmap (\\a -> (a, s)) m)。",
+          "example": "lift (Right 1) :: StateT Int (Either String) Int"
+        },
+        {
+          "typeName": "ExceptT e / MaybeT",
+          "behavior": "将内层动作的结果包裹为 Right 或 Just，表示该内层步骤本身未触发外层异常。",
+          "example": "lift [1, 2] :: MaybeT [] Int"
+        }
+      ]
+    },
+    {
+      "id": "MonadIO",
+      "cluster": "mtl-effects",
+      "x": 814,
+      "y": 112,
+      "kind": "(* -> *) -> Constraint",
+      "kindShort": "* -> *",
+      "module": "Control.Monad.IO.Class (base)",
+      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad-IO-Class.html",
+      "chapterId": 15,
+      "chapterLabel": "第 15 章 · Monad Transformers 与 ReaderT 架构",
+      "superclasses": [
+        "Monad"
+      ],
+      "subclasses": [],
+      "companions": [
+        "MonadTrans",
+        "MonadReader"
+      ],
+      "intuition": "允许任意以 IO 为底层的 Monad（或 Transformer 栈）通过 liftIO 直接嵌入真实 IO 动作，而无需手写一连串嵌套的 lift . lift。",
+      "minimalDefinition": "{-# MINIMAL liftIO #-}",
+      "coreSignature": "class Monad m => MonadIO m where\n  liftIO :: IO a -> m a",
+      "laws": [
+        {
+          "name": "保持单位元 (Identity)",
+          "equation": "liftIO . return == return",
+          "explanation": "把纯值先包进 IO 再提升到 m，等价于直接用 m 的 return/pure 包装，不得引入额外副作用。"
+        },
+        {
+          "name": "保持绑定组合 (Composition)",
+          "equation": "liftIO (m >>= f) == liftIO m >>= (liftIO . f)",
+          "explanation": "liftIO 必须是一个 Monad 同态（Monad Morphism），先在 IO 内部顺序组合再提升，等价于分别提升后再在 m 中组合。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "IO",
+          "behavior": "基础平凡实例：liftIO = id，零成本直通。",
+          "example": "liftIO (putStrLn \"hi\") :: IO ()"
+        },
+        {
+          "typeName": "ReaderT r m / StateT s m",
+          "behavior": "只要内层 m 满足 MonadIO m，自动递归定义为 liftIO = lift . liftIO，贯穿任意深度栈层。",
+          "example": "runReaderT (liftIO getLine) config"
+        },
+        {
+          "typeName": "ExceptT e m",
+          "behavior": "将底层 IO 动作提升进可失败的计算栈中，默认包装为 Right 结果继续传递。",
+          "example": "runExceptT (liftIO (pure 42) :: ExceptT String IO Int)"
+        }
+      ]
+    },
+    {
+      "id": "MonadReader",
+      "cluster": "mtl-effects",
+      "x": 674,
+      "y": 260,
+      "kind": "* -> (* -> *) -> Constraint",
+      "kindShort": "* -> (* -> *)",
+      "module": "Control.Monad.Reader.Class (mtl)",
+      "hackageUrl": "https://hackage.haskell.org/package/mtl/docs/Control-Monad-Reader-Class.html",
+      "chapterId": 15,
+      "chapterLabel": "第 15 章 · Monad Transformers 与 ReaderT 架构",
+      "superclasses": [
+        "Monad"
+      ],
+      "subclasses": [],
+      "companions": [
+        "MonadIO",
+        "MonadTrans"
+      ],
+      "intuition": "以类型类约束而非具体栈类型声明“只读环境依赖”：函数只需写 MonadReader Env m => m a，既能注入数据库连接池与配置，又能用 local 在子树中无副作用地覆写局部环境。",
+      "minimalDefinition": "{-# MINIMAL (ask | reader), local #-}",
+      "coreSignature": "class Monad m => MonadReader r m | m -> r where\n  ask    :: m r\n  local  :: (r -> r) -> m a -> m a\n  reader :: (r -> a) -> m a\nasks :: MonadReader r m => (r -> a) -> m a",
+      "laws": [
+        {
+          "name": "局部作用域隔离 (Local Isolation)",
+          "equation": "local f ask == fmap f ask",
+          "explanation": "local 只对传入的子计算生效，离开作用域后外层环境保持原样，绝不产生全局可变状态。"
+        },
+        {
+          "name": "局部组合律 (Local Composition)",
+          "equation": "local f (local g m) == local (g . f) m",
+          "explanation": "多层嵌套环境变换按从外到内依次复合；对无关子计算满足 local f (pure x) == pure x。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "ReaderT r m",
+          "behavior": "零分配的函数包装 r -> m a；生产级 ReaderT Env IO 架构的基石。",
+          "example": "runReaderT (asks (*2)) 21  -- 42"
+        },
+        {
+          "typeName": "((->) r) 函数函子",
+          "behavior": "任意纯函数 r -> a 天然就是一个 MonadReader r 实例，ask 即 id。",
+          "example": "let f = do a <- (*2); b <- (+10); pure (a + b) in f 5  -- 25"
+        },
+        {
+          "typeName": "Has 模式 + 细粒度约束",
+          "behavior": "搭配 HasLogger env / HasDB env 类型类，避免业务函数直接耦合整个全局 AppEnv。",
+          "example": "fetchUser :: (MonadReader env m, HasDB env, MonadIO m) => UserId -> m User"
+        }
+      ]
+    },
+    {
+      "id": "MonadState",
+      "cluster": "mtl-effects",
+      "x": 814,
+      "y": 260,
+      "kind": "* -> (* -> *) -> Constraint",
+      "kindShort": "* -> (* -> *)",
+      "module": "Control.Monad.State.Class (mtl)",
+      "hackageUrl": "https://hackage.haskell.org/package/mtl/docs/Control-Monad-State-Class.html",
+      "chapterId": 15,
+      "chapterLabel": "第 15 章 · Monad Transformers 与 ReaderT 架构",
+      "superclasses": [
+        "Monad"
+      ],
+      "subclasses": [],
+      "companions": [
+        "MonadReader",
+        "MonadTrans"
+      ],
+      "intuition": "把纯函数式的“显式状态传递 s -> (a, s)”封装成可组合的读写接口 get/put/modify'；生产环境务必优先使用严格版 StateT 与 modify'，杜绝状态 Thunk 堆积。",
+      "minimalDefinition": "{-# MINIMAL (get, put) | state #-}",
+      "coreSignature": "class Monad m => MonadState s m | m -> s where\n  get   :: m s\n  put   :: s -> m ()\n  state :: (s -> (a, s)) -> m a\nmodify' :: MonadState s m => (s -> s) -> m ()",
+      "laws": [
+        {
+          "name": "读写一致 (Put-Get)",
+          "equation": "put s >> get == put s >> pure s",
+          "explanation": "写入新状态 s 后立刻读取，必然得到同一个 s。"
+        },
+        {
+          "name": "幂等覆盖 (Put-Put)",
+          "equation": "put s1 >> put s2 == put s2",
+          "explanation": "连续两次写入时，前一次写入被后一次完全覆盖；且 get >>= put == pure ()。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "Control.Monad.Trans.State.Strict.StateT",
+          "behavior": "在构造 (a, s) 对时严格求值二元组本身，搭配 modify' 强制新状态到 WHNF，避免长循环空间泄漏。",
+          "example": "execState (modify' (+1) >> modify' (*3)) 4  -- 15"
+        },
+        {
+          "typeName": "与 ExceptT 的堆叠语义差异",
+          "behavior": "ExceptT e (State s) 失败时保留已修改状态；StateT s (Either e) 失败时自动回滚状态。",
+          "example": "-- 堆叠顺序直接决定异常时是否回滚状态！"
+        },
+        {
+          "typeName": "并发注意：IORef / TVar 优于 StateT",
+          "behavior": "StateT 的状态无法在多个并发线程间共享且遇异步异常会丢失，并发场景应改用 ReaderT (TVar s) IO。",
+          "example": "-- 生产服务状态优先 ReaderT (TVar AppState) IO"
+        }
+      ]
+    },
+    {
+      "id": "MonadWriter",
+      "cluster": "mtl-effects",
+      "x": 674,
+      "y": 412,
+      "kind": "* -> (* -> *) -> Constraint",
+      "kindShort": "* -> (* -> *)",
+      "module": "Control.Monad.Writer.Class (mtl)",
+      "hackageUrl": "https://hackage.haskell.org/package/mtl/docs/Control-Monad-Writer-Class.html",
+      "chapterId": 15,
+      "chapterLabel": "第 15 章 · Monad Transformers 与 ReaderT 架构",
+      "superclasses": [
+        "Monad"
+      ],
+      "subclasses": [],
+      "companions": [
+        "Monoid",
+        "MonadTrans"
+      ],
+      "intuition": "沿着计算流只追加（append-only）累积一个 Monoid 值（如审计日志、指标计数、诊断列表）。关键陷阱：传统 WriterT 即使 Strict 版在长循环中仍可能泄漏累加器，高吞吐日志宜用 CPS WriterT 或 ReaderT Logger IO。",
+      "minimalDefinition": "{-# MINIMAL (writer | tell), listen, pass #-}",
+      "coreSignature": "class (Monoid w, Monad m) => MonadWriter w m | m -> w where\n  writer :: (a, w) -> m a\n  tell   :: w -> m ()\n  listen :: m a -> m (a, w)\n  pass   :: m (a, w -> w) -> m a",
+      "laws": [
+        {
+          "name": "幺半群同态 (Monoid Homomorphism)",
+          "equation": "tell mempty == pure ()\ntell w1 >> tell w2 == tell (w1 <> w2)",
+          "explanation": "追加空日志无副作用；连续两次 tell 等价于按 Monoid 结合律先合并再写入。"
+        },
+        {
+          "name": "监听保真 (Listen Preservation)",
+          "equation": "listen (tell w) == tell w >> pure ((), w)",
+          "explanation": "listen 捕获子计算产生的日志副本，同时不吞掉原本向外传递的日志。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "Control.Monad.Trans.Writer.CPS.WriterT",
+          "behavior": "transformers 0.5.6+ 引入的 CPS 严格版本，把累加器作为严格状态参数传递，彻底消除传统 WriterT 的空间泄漏。",
+          "example": "runWriter (tell [\"start\"] >> tell [\"done\"] >> pure 42)"
+        },
+        {
+          "typeName": "DList / Seq 作为日志容器",
+          "behavior": "避免用普通列表 [Log] 反复 (++) 造成 O(n²)，改用 DList 或 Data.Sequence 实现 O(1) 尾部追加。",
+          "example": "-- tell (Seq.singleton msg) 或 tell (DList.singleton msg)"
+        }
+      ]
+    },
+    {
+      "id": "MonadError",
+      "cluster": "mtl-effects",
+      "x": 814,
+      "y": 412,
+      "kind": "* -> (* -> *) -> Constraint",
+      "kindShort": "* -> (* -> *)",
+      "module": "Control.Monad.Error.Class (mtl)",
+      "hackageUrl": "https://hackage.haskell.org/package/mtl/docs/Control-Monad-Error-Class.html",
+      "chapterId": 15,
+      "chapterLabel": "第 15 章 · Monad Transformers 与 ReaderT 架构",
+      "superclasses": [
+        "Monad"
+      ],
+      "subclasses": [],
+      "companions": [
+        "Monad",
+        "MonadTrans"
+      ],
+      "intuition": "把可预期的业务错误（如校验失败、余额不足、HTTP 404）显式编码进类型签名，支持 throwError 短路与 catchError 局部恢复，与不可预期的 IO 运行时异常形成清晰分层。",
+      "minimalDefinition": "{-# MINIMAL throwError, catchError #-}",
+      "coreSignature": "class Monad m => MonadError e m | m -> e where\n  throwError :: e -> m a\n  catchError :: m a -> (e -> m a) -> m a",
+      "laws": [
+        {
+          "name": "短路吸收律 (Left Zero)",
+          "equation": "throwError e >>= f == throwError e",
+          "explanation": "一旦抛出领域错误 e，后续所有 bind 步骤被立即跳过，错误沿栈向上传播。"
+        },
+        {
+          "name": "精准捕获与透传 (Catch-Throw / Catch-Pure)",
+          "equation": "catchError (throwError e) h == h e\ncatchError (pure a) h == pure a",
+          "explanation": "catchError 捕获抛出的错误并交给处理器 h 恢复；若计算正常返回则处理器绝不执行。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "Either e",
+          "behavior": "最轻量的纯函数错误处理，Left e 对应 throwError，Right a 对应正常流。",
+          "example": "catchError (Left \"missing\") (\\msg -> Right (length msg))  -- Right 7"
+        },
+        {
+          "typeName": "ExceptT e m",
+          "behavior": "在任意内层 Monad（如 IO、ReaderT）之上叠加显式类型化错误通道，用 runExceptT 解包为 m (Either e a)。",
+          "example": "runExceptT (throwError \"bad input\" `catchError` \\_ -> pure 0)"
+        },
+        {
+          "typeName": "IO (IOException)",
+          "behavior": "IO 自身是 MonadError IOException 实例，适合处理底层文件/网络异常，但业务逻辑建议用显式 ADT + Either。",
+          "example": "-- 领域错误优先定义 data DomainError = NotFound | Unauthorized"
+        }
+      ]
+    },
+    {
+      "id": "Contravariant",
+      "cluster": "traversal-dual",
+      "x": 990,
+      "y": 96,
+      "kind": "(* -> *) -> Constraint",
+      "kindShort": "* -> *",
+      "module": "Data.Functor.Contravariant",
+      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Functor-Contravariant.html",
+      "chapterId": 11,
+      "chapterLabel": "第 11 章 · Functors、Applicative 与 Monoids",
+      "superclasses": [],
+      "subclasses": [],
+      "companions": [
+        "Functor",
+        "Profunctor"
+      ],
+      "intuition": "Functor 产出（输出）值，Contravariant 消费（输入）值：当你手头有一个消费 b 的处理器 f b，只需要先用 (a -> b) 预处理输入，就能适配成消费 a 的处理器 f a。",
+      "minimalDefinition": "{-# MINIMAL contramap #-}",
+      "coreSignature": "class Contravariant f where\n  contramap :: (a -> b) -> f b -> f a\n  (>$)      :: b -> f b -> f a",
+      "laws": [
+        {
+          "name": "单位律 (Identity)",
+          "equation": "contramap id == id",
+          "explanation": "用恒等函数预处理输入不会改变消费者的任何行为。"
+        },
+        {
+          "name": "逆序组合律 (Contravariant Composition)",
+          "equation": "contramap (g . f) == contramap f . contramap g",
+          "explanation": "注意箭头反转！先 f 后 g 映射输入，等价于先让消费者通过 g 适配，再通过 f 适配。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "Predicate a  (a -> Bool)",
+          "behavior": "已知判断 b 的谓词，通过投影函数 a -> b 即可得到判断 a 的谓词。",
+          "example": "getPredicate (contramap length (Predicate (> 3))) \"Haskell\"  -- True"
+        },
+        {
+          "typeName": "Comparison a  (a -> a -> Ordering)",
+          "behavior": "按某个字段比较复杂记录（等价于 Data.Ord.comparing），无需为记录手写重复比较器。",
+          "example": "getComparison (contramap fst (Comparison compare)) (2,\"b\") (1,\"a\")  -- GT"
+        },
+        {
+          "typeName": "Op r a  (a -> r)",
+          "behavior": "把返回固定结果 r 的序列化器、编码器或日志接收器适配到新输入类型。",
+          "example": "getOp (contramap (*2) (Op show)) 21  -- \"42\""
+        }
+      ]
     },
     {
       "id": "Bifunctor",
       "cluster": "traversal-dual",
-      "x": 620,
-      "y": 88,
+      "x": 1096,
+      "y": 96,
       "kind": "(* -> * -> *) -> Constraint",
       "kindShort": "* -> * -> *",
       "module": "Data.Bifunctor",
@@ -596,7 +1083,8 @@
       "superclasses": [],
       "subclasses": [],
       "companions": [
-        "Functor"
+        "Functor",
+        "Profunctor"
       ],
       "intuition": "双类型参数的“协变函子”：能够同时或分别对二元容器的左、右两个类型槽位执行纯函数映射。",
       "minimalDefinition": "{-# MINIMAL bimap | first, second #-}",
@@ -634,14 +1122,13 @@
           "behavior": "只映射第一个实际存储的值，忽略第二个幽灵类型参数。",
           "example": "bimap (+1) not (Const 5)  -- Const 6"
         }
-      ],
-      "ghciExample": "import Data.Bifunctor\nbimap (+10) show (5, True)"
+      ]
     },
     {
       "id": "Foldable",
       "cluster": "traversal-dual",
-      "x": 772,
-      "y": 88,
+      "x": 990,
+      "y": 206,
       "kind": "(* -> *) -> Constraint",
       "kindShort": "* -> *",
       "module": "Data.Foldable / Prelude",
@@ -694,13 +1181,15 @@
           "example": "toList (Just 7)  -- [7]"
         }
       ],
-      "ghciExample": "(foldMap show [1,2,3], sum (Just 42), length (\"ignored\", 99))"
+      "companions": [
+        "Monoid"
+      ]
     },
     {
       "id": "Traversable",
       "cluster": "traversal-dual",
-      "x": 696,
-      "y": 198,
+      "x": 1096,
+      "y": 264,
       "kind": "(* -> *) -> Constraint",
       "kindShort": "* -> *",
       "module": "Data.Traversable / Prelude",
@@ -749,13 +1238,15 @@
           "example": "sequenceA (\"tag\", Just 5)  -- Just (\"tag\", 5)"
         }
       ],
-      "ghciExample": "(sequenceA [Just 1, Just 2, Just 3], sequenceA [Just 1, Nothing])"
+      "companions": [
+        "Applicative"
+      ]
     },
     {
       "id": "Category",
       "cluster": "generalised-morphism",
-      "x": 620,
-      "y": 356,
+      "x": 990,
+      "y": 424,
       "kind": "(k -> k -> *) -> Constraint",
       "kindShort": "k -> k -> *",
       "module": "Control.Category",
@@ -802,13 +1293,15 @@
           "behavior": "对偶于 Kleisli，态射形态为 w a -> b，服务于 Comonad 语境计算。"
         }
       ],
-      "ghciExample": "import Control.Category ((>>>))\n((+1) >>> (*3) >>> show) 6"
+      "companions": [
+        "Profunctor"
+      ]
     },
     {
       "id": "Arrow",
       "cluster": "generalised-morphism",
-      "x": 772,
-      "y": 356,
+      "x": 1096,
+      "y": 424,
       "kind": "(* -> * -> *) -> Constraint",
       "kindShort": "* -> * -> *",
       "module": "Control.Arrow",
@@ -820,8 +1313,8 @@
       ],
       "subclasses": [],
       "companions": [
-        "Monad",
-        "Profunctor"
+        "Profunctor",
+        "Monad"
       ],
       "intuition": "把“输入到输出的计算管道”抽象为可分叉 (&&&)、可并行分轨 (***) 的静态数据流网络，能力介于 Applicative 与 Monad 之间。",
       "minimalDefinition": "{-# MINIMAL arr, (first | (***)) #-}",
@@ -863,117 +1356,13 @@
           "typeName": "SF (Yampa FRP)",
           "behavior": "函数式响应式编程中的信号函数（Signal Function），天然避免动态切换导致的时间泄漏。"
         }
-      ],
-      "ghciExample": "import Control.Arrow ((&&&), (***))\n((show &&& (*2)) 7, ((+1) *** reverse) (9, \"abc\"))"
-    },
-    {
-      "id": "MonadIO",
-      "cluster": "container-effect",
-      "x": 278,
-      "y": 456,
-      "kind": "(* -> *) -> Constraint",
-      "kindShort": "* -> *",
-      "module": "Control.Monad.IO.Class (base)",
-      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad-IO-Class.html",
-      "chapterId": 13,
-      "chapterLabel": "第 13 章 · 再来看看更多 Monad",
-      "superclasses": [
-        "Monad"
-      ],
-      "subclasses": [],
-      "companions": [
-        "MonadTrans"
-      ],
-      "intuition": "允许任意以 IO 为底层的 Monad（或 Transformer 栈）通过 liftIO 直接嵌入真实 IO 动作，而无需手写一连串嵌套的 lift . lift。",
-      "minimalDefinition": "{-# MINIMAL liftIO #-}",
-      "coreSignature": "class Monad m => MonadIO m where\n  liftIO :: IO a -> m a",
-      "laws": [
-        {
-          "name": "保持单位元 (Identity)",
-          "equation": "liftIO . return == return",
-          "explanation": "把纯值先包进 IO 再提升到 m，等价于直接用 m 的 return/pure 包装，不得引入额外副作用。"
-        },
-        {
-          "name": "保持绑定组合 (Composition)",
-          "equation": "liftIO (m >>= f) == liftIO m >>= (liftIO . f)",
-          "explanation": "liftIO 必须是一个 Monad 同态（Monad Morphism），先在 IO 内部顺序组合再提升，等价于分别提升后再在 m 中组合。"
-        }
-      ],
-      "instances": [
-        {
-          "typeName": "IO",
-          "behavior": "基础平凡实例：liftIO = id，零成本直通。",
-          "example": "liftIO (putStrLn \"hi\") :: IO ()"
-        },
-        {
-          "typeName": "ReaderT r m / StateT s m",
-          "behavior": "只要内层 m 满足 MonadIO m，自动递归定义为 liftIO = lift . liftIO，贯穿任意深度栈层。",
-          "example": "runReaderT (liftIO getLine) config"
-        },
-        {
-          "typeName": "ExceptT e m",
-          "behavior": "将底层 IO 动作提升进可失败的计算栈中，默认包装为 Right 结果继续传递。",
-          "example": "runExceptT (liftIO (pure 42) :: ExceptT String IO Int)"
-        }
-      ],
-      "ghciExample": ":t liftIO"
-    },
-    {
-      "id": "MonadTrans",
-      "cluster": "container-effect",
-      "x": 452,
-      "y": 456,
-      "kind": "((* -> *) -> * -> *) -> Constraint",
-      "kindShort": "(* -> *) -> * -> *",
-      "module": "Control.Monad.Trans.Class (transformers)",
-      "hackageUrl": "https://hackage.haskell.org/package/transformers/docs/Control-Monad-Trans-Class.html",
-      "chapterId": 13,
-      "chapterLabel": "第 13 章 · 再来看看更多 Monad",
-      "superclasses": [],
-      "subclasses": [],
-      "companions": [
-        "Monad",
-        "MonadIO"
-      ],
-      "intuition": "Monad 变换器的统一提升接口：给定一层新的效应外壳 t（如 StateT、ReaderT、ExceptT），lift 负责把内层 Monad m 的计算无缝提升到组合栈 t m 中。",
-      "minimalDefinition": "{-# MINIMAL lift #-}",
-      "coreSignature": "class MonadTrans t where\n  lift :: Monad m => m a -> t m a",
-      "laws": [
-        {
-          "name": "保持纯值提升 (Identity)",
-          "equation": "lift . return == return",
-          "explanation": "将内层单子的纯返回动作提升到外层变换器中，必须等价于外层自身的 return，不触发外层额外状态或失败分支。"
-        },
-        {
-          "name": "保持顺序组合 (Composition)",
-          "equation": "lift (m >>= f) == lift m >>= (lift . f)",
-          "explanation": "lift 必须严格保持内层 Monad 的绑定结构，保证在组合栈中重构代码块不改变语义。"
-        }
-      ],
-      "instances": [
-        {
-          "typeName": "ReaderT r",
-          "behavior": "忽略只读环境参数 r，直接执行内层 m a：lift m = ReaderT (\\_ -> m)。",
-          "example": "lift (Just 42) :: ReaderT Env Maybe Int"
-        },
-        {
-          "typeName": "StateT s",
-          "behavior": "原样透传当前状态 s，把内层结果 a 打包为 (a, s)：lift m = StateT (\\s -> fmap (\\a -> (a, s)) m)。",
-          "example": "lift (Right 1) :: StateT Int (Either String) Int"
-        },
-        {
-          "typeName": "ExceptT e / MaybeT",
-          "behavior": "将内层动作的结果包裹为 Right 或 Just，表示该内层步骤本身未触发外层异常。",
-          "example": "lift [1, 2] :: MaybeT [] Int"
-        }
-      ],
-      "ghciExample": ":k MonadTrans"
+      ]
     },
     {
       "id": "Profunctor",
       "cluster": "generalised-morphism",
-      "x": 696,
-      "y": 456,
+      "x": 1043,
+      "y": 526,
       "kind": "(* -> * -> *) -> Constraint",
       "kindShort": "* -> * -> *",
       "module": "Data.Profunctor (profunctors)",
@@ -983,9 +1372,9 @@
       "superclasses": [],
       "subclasses": [],
       "companions": [
+        "Contravariant",
         "Bifunctor",
-        "Arrow",
-        "Category"
+        "Arrow"
       ],
       "intuition": "抽象“带输入端口与输出端口的转换器 p a b”：第一类型参数 a 逆变（lmap 预处理输入），第二类型参数 b 协变（rmap 后处理输出），是函数 (->)、Arrow 与现代 Optics/Lens 的统一数学基石。",
       "minimalDefinition": "{-# MINIMAL dimap | (lmap, rmap) #-}",
@@ -1017,8 +1406,7 @@
           "typeName": "Star f / Forget r",
           "behavior": "现代 Profunctor Optics 库（如 optics / lens）用不同 Profunctor 实例统一编码 Lens、Prism、Traversal 与 Getter。"
         }
-      ],
-      "ghciExample": "let dimapFn pre post f = post . f . pre in dimapFn length (*2) (+1) \"haskell\""
+      ]
     }
   ],
   "edges": [
@@ -1027,117 +1415,159 @@
       "from": "Eq",
       "to": "Ord",
       "relation": "superclass",
-      "path": "M 98 110 L 98 152"
+      "path": "M 122 92 L 122 188"
     },
     {
       "id": "semigroup-monoid",
       "from": "Semigroup",
       "to": "Monoid",
       "relation": "superclass",
-      "path": "M 98 304 L 98 346"
+      "path": "M 122 412 L 122 512"
     },
     {
       "id": "functor-applicative",
       "from": "Functor",
       "to": "Applicative",
       "relation": "superclass",
-      "path": "M 278 110 L 278 198"
+      "path": "M 336 92 L 336 212"
     },
     {
       "id": "applicative-alternative",
       "from": "Applicative",
       "to": "Alternative",
       "relation": "superclass",
-      "path": "M 333 224 L 393 224"
+      "path": "M 336 212 L 474 212"
     },
     {
       "id": "applicative-monad",
       "from": "Applicative",
       "to": "Monad",
       "relation": "superclass",
-      "path": "M 278 246 L 278 340"
+      "path": "M 336 212 L 336 356"
     },
     {
       "id": "monad-monadfail",
       "from": "Monad",
       "to": "MonadFail",
       "relation": "superclass",
-      "path": "M 333 366 L 393 366"
+      "path": "M 336 356 L 474 356"
     },
     {
-      "id": "functor-bifunctor",
-      "from": "Functor",
-      "to": "Bifunctor",
-      "relation": "conceptual",
-      "label": "双参数扩展",
-      "path": "M 333 88 L 561 88",
-      "labelPos": {
-        "x": 447,
-        "y": 80
-      }
+      "id": "alternative-monadplus",
+      "from": "Alternative",
+      "to": "MonadPlus",
+      "relation": "superclass",
+      "path": "M 474 212 L 474 488"
+    },
+    {
+      "id": "monad-monadplus",
+      "from": "Monad",
+      "to": "MonadPlus",
+      "relation": "superclass",
+      "path": "M 336 356 L 474 488"
     },
     {
       "id": "functor-traversable",
       "from": "Functor",
       "to": "Traversable",
       "relation": "superclass",
-      "path": "M 333 102 C 446 128, 534 166, 637 192"
+      "path": "M 336 92 L 1096 264"
     },
     {
       "id": "foldable-traversable",
       "from": "Foldable",
       "to": "Traversable",
       "relation": "superclass",
-      "path": "M 772 110 C 772 146, 738 156, 718 173"
+      "path": "M 990 206 L 1096 264"
     },
     {
       "id": "category-arrow",
       "from": "Category",
       "to": "Arrow",
       "relation": "superclass",
-      "path": "M 675 356 L 713 356"
-    },
-    {
-      "id": "monad-arrow",
-      "from": "Monad",
-      "to": "Arrow",
-      "relation": "conceptual",
-      "label": "Kleisli m",
-      "path": "M 240 388 L 240 508 Q 240 514 248 514 L 814 514 Q 822 514 822 506 L 822 378",
-      "labelPos": {
-        "x": 536,
-        "y": 508
-      }
+      "path": "M 990 424 L 1096 424"
     },
     {
       "id": "monad-monadio",
       "from": "Monad",
       "to": "MonadIO",
       "relation": "superclass",
-      "path": "M 278 388 L 278 434"
+      "path": "M 336 356 L 814 112"
     },
     {
-      "id": "monad-monadtrans",
+      "id": "monad-monadreader",
       "from": "Monad",
-      "to": "MonadTrans",
+      "to": "MonadReader",
+      "relation": "superclass",
+      "path": "M 336 356 L 674 260"
+    },
+    {
+      "id": "monad-monadstate",
+      "from": "Monad",
+      "to": "MonadState",
+      "relation": "superclass",
+      "path": "M 336 356 L 814 260"
+    },
+    {
+      "id": "monad-monadwriter",
+      "from": "Monad",
+      "to": "MonadWriter",
+      "relation": "superclass",
+      "path": "M 336 356 L 674 412"
+    },
+    {
+      "id": "monad-monaderror",
+      "from": "Monad",
+      "to": "MonadError",
+      "relation": "superclass",
+      "path": "M 336 356 L 814 412"
+    },
+    {
+      "id": "functor-contravariant",
+      "from": "Functor",
+      "to": "Contravariant",
       "relation": "conceptual",
-      "label": "lift",
-      "path": "M 318 388 Q 366 412, 412 434",
+      "path": "M 336 92 L 990 96",
+      "label": "对偶逆变",
       "labelPos": {
-        "x": 374,
-        "y": 406
+        "x": 663.0,
+        "y": 88.0
       }
     },
     {
-      "id": "monadtrans-monadio",
-      "from": "MonadTrans",
-      "to": "MonadIO",
+      "id": "functor-bifunctor",
+      "from": "Functor",
+      "to": "Bifunctor",
       "relation": "conceptual",
-      "label": "liftIO",
-      "path": "M 397 456 L 333 456",
+      "path": "M 336 92 L 1096 96",
+      "label": "双协变推广",
       "labelPos": {
-        "x": 365,
-        "y": 448
+        "x": 716.0,
+        "y": 88.0
+      }
+    },
+    {
+      "id": "contravariant-profunctor",
+      "from": "Contravariant",
+      "to": "Profunctor",
+      "relation": "conceptual",
+      "path": "M 990 96 L 1043 526",
+      "label": "首参逆变",
+      "labelPos": {
+        "x": 1016.5,
+        "y": 305.0
+      }
+    },
+    {
+      "id": "bifunctor-profunctor",
+      "from": "Bifunctor",
+      "to": "Profunctor",
+      "relation": "conceptual",
+      "path": "M 1096 96 L 1043 526",
+      "label": "双参态射",
+      "labelPos": {
+        "x": 1069.5,
+        "y": 305.0
       }
     },
     {
@@ -1145,11 +1575,71 @@
       "from": "Profunctor",
       "to": "Arrow",
       "relation": "conceptual",
-      "label": "Strong",
-      "path": "M 726 434 C 746 416, 764 402, 772 378",
+      "path": "M 1043 526 L 1096 424",
+      "label": "强态射组合",
       "labelPos": {
-        "x": 766,
-        "y": 412
+        "x": 1069.5,
+        "y": 469.0
+      }
+    },
+    {
+      "id": "monad-arrow",
+      "from": "Monad",
+      "to": "Arrow",
+      "relation": "conceptual",
+      "path": "M 336 356 L 1096 424",
+      "label": "Kleisli 嵌入",
+      "labelPos": {
+        "x": 716.0,
+        "y": 384.0
+      }
+    },
+    {
+      "id": "monad-monadtrans",
+      "from": "Monad",
+      "to": "MonadTrans",
+      "relation": "conceptual",
+      "path": "M 336 356 L 674 112",
+      "label": "提升栈层",
+      "labelPos": {
+        "x": 505.0,
+        "y": 228.0
+      }
+    },
+    {
+      "id": "monadtrans-monadio",
+      "from": "MonadTrans",
+      "to": "MonadIO",
+      "relation": "conceptual",
+      "path": "M 674 112 L 814 112",
+      "label": "穿透 liftIO",
+      "labelPos": {
+        "x": 744.0,
+        "y": 106.0
+      }
+    },
+    {
+      "id": "monoid-monadwriter",
+      "from": "Monoid",
+      "to": "MonadWriter",
+      "relation": "conceptual",
+      "path": "M 122 512 L 674 412",
+      "label": "日志幺半群",
+      "labelPos": {
+        "x": 398.0,
+        "y": 456.0
+      }
+    },
+    {
+      "id": "monoid-foldable",
+      "from": "Monoid",
+      "to": "Foldable",
+      "relation": "conceptual",
+      "path": "M 122 512 L 990 206",
+      "label": "foldMap 归约",
+      "labelPos": {
+        "x": 556.0,
+        "y": 353.0
       }
     }
   ],
@@ -1198,8 +1688,7 @@
           "typeSignature": "Show a => a -> String",
           "isValid": true,
           "evalResult": "Just \"3\"",
-          "explanation": "show 在 a ~ Int 且 Show Int 实例存在时特化为 Int -> String，与空洞类型完全统一。",
-          "ghciCode": "fmap show (Just (3 :: Int)) :: Maybe String"
+          "explanation": "show 在 a ~ Int 且 Show Int 实例存在时特化为 Int -> String，与空洞类型完全统一。"
         },
         {
           "id": "replicate-star",
@@ -1207,8 +1696,7 @@
           "typeSignature": "Int -> String",
           "isValid": true,
           "evalResult": "Just \"***\"",
-          "explanation": "replicate :: Int -> a -> [a] 固定字符 '*' 后类型为 Int -> [Char]（即 Int -> String），与空洞类型完全匹配。",
-          "ghciCode": "fmap (\\x -> replicate x '*') (Just (3 :: Int)) :: Maybe String"
+          "explanation": "replicate :: Int -> a -> [a] 固定字符 '*' 后类型为 Int -> [Char]（即 Int -> String），与空洞类型完全匹配。"
         },
         {
           "id": "plus-one-wrong",
@@ -1216,11 +1704,9 @@
           "typeSignature": "Num a => a -> a",
           "isValid": false,
           "ghcError": "Couldn't match type ‘Int’ with ‘[Char]’\n  Expected: Int -> String\n    Actual: Int -> Int",
-          "explanation": "(+ 1) 接受 Int 后仍返回 Int，无法满足外层标注期望的 Maybe String 容器结果。",
-          "ghciCode": ":t (+ 1)"
+          "explanation": "(+ 1) 接受 Int 后仍返回 Int，无法满足外层标注期望的 Maybe String 容器结果。"
         }
-      ],
-      "defaultGhciTypeQuery": ":t fmap show (Just (3 :: Int))"
+      ]
     },
     {
       "id": "hole-foldr",
@@ -1266,8 +1752,7 @@
           "typeSignature": "Num a => a -> a -> a",
           "isValid": true,
           "evalResult": "10",
-          "explanation": "右结合展开为 1 + (2 + (3 + (4 + 0))) = 10，类型实例化为 Int -> Int -> Int。",
-          "ghciCode": "foldr (+) 0 ([1, 2, 3, 4] :: [Int])"
+          "explanation": "右结合展开为 1 + (2 + (3 + (4 + 0))) = 10，类型实例化为 Int -> Int -> Int。"
         },
         {
           "id": "minus",
@@ -1275,8 +1760,7 @@
           "typeSignature": "Num a => a -> a -> a",
           "isValid": true,
           "evalResult": "-2",
-          "explanation": "右折叠按 1 - (2 - (3 - (4 - 0))) = -2 求值，留意它与 foldl (-) 的 -10 截然不同。",
-          "ghciCode": "foldr (-) 0 ([1, 2, 3, 4] :: [Int])"
+          "explanation": "右折叠按 1 - (2 - (3 - (4 - 0))) = -2 求值，留意它与 foldl (-) 的 -10 截然不同。"
         },
         {
           "id": "const",
@@ -1284,8 +1768,7 @@
           "typeSignature": "a -> b -> a",
           "isValid": true,
           "evalResult": "1",
-          "explanation": "const 忽略第二个累加参数直接返回首元素 1，借助惰性求值甚至能安全作用于无限列表。",
-          "ghciCode": "foldr const 0 ([1, 2, 3, 4] :: [Int])"
+          "explanation": "const 忽略第二个累加参数直接返回首元素 1，借助惰性求值甚至能安全作用于无限列表。"
         },
         {
           "id": "even-wrong",
@@ -1293,11 +1776,9 @@
           "typeSignature": "Integral a => a -> Bool",
           "isValid": false,
           "ghcError": "Couldn't match expected type ‘Int -> Int’\n            with actual type ‘Bool’\n  Expected: Int -> Int -> Int\n    Actual: Int -> Bool",
-          "explanation": "even 只吃 1 个参数并返回 Bool，既不接受第二个累加参数，返回值也不是 Int。",
-          "ghciCode": ":t even"
+          "explanation": "even 只吃 1 个参数并返回 Bool，既不接受第二个累加参数，返回值也不是 Int。"
         }
-      ],
-      "defaultGhciTypeQuery": ":t foldr (+) 0 ([1, 2, 3, 4] :: [Int])"
+      ]
     },
     {
       "id": "hole-monad-bind",
@@ -1343,8 +1824,7 @@
           "typeSignature": "Int -> Maybe Int",
           "isValid": true,
           "evalResult": "Just 3",
-          "explanation": "根据解包出的值 x 动态决定返回 Just 还是短路为 Nothing——这正是 Monad 相对 Applicative 的核心能力。",
-          "ghciCode": "Just (6 :: Int) >>= (\\x -> if even x then Just (div x 2) else Nothing)"
+          "explanation": "根据解包出的值 x 动态决定返回 Just 还是短路为 Nothing——这正是 Monad 相对 Applicative 的核心能力。"
         },
         {
           "id": "just-double",
@@ -1352,8 +1832,7 @@
           "typeSignature": "Int -> Maybe Int",
           "isValid": true,
           "evalResult": "Just 12",
-          "explanation": "(* 2) :: Int -> Int 与 Just :: Int -> Maybe Int 复合后，恰好构成 Int -> Maybe Int。",
-          "ghciCode": "Just (6 :: Int) >>= (Just . (* 2))"
+          "explanation": "(* 2) :: Int -> Int 与 Just :: Int -> Maybe Int 复合后，恰好构成 Int -> Maybe Int。"
         },
         {
           "id": "pure-double-wrong",
@@ -1361,11 +1840,9 @@
           "typeSignature": "Num a => a -> a",
           "isValid": false,
           "ghcError": "Couldn't match expected type ‘Maybe Int’\n            with actual type ‘Int’\n  Expected: Int -> Maybe Int\n    Actual: Int -> Int",
-          "explanation": "初学者高频误区：(* 2) 返回裸 Int 而非 Maybe Int。纯函数提升应使用 fmap / (<$>)，而非 (>>=)。",
-          "ghciCode": ":t (* 2)"
+          "explanation": "初学者高频误区：(* 2) 返回裸 Int 而非 Maybe Int。纯函数提升应使用 fmap / (<$>)，而非 (>>=)。"
         }
-      ],
-      "defaultGhciTypeQuery": ":t Just (6 :: Int) >>= (Just . (* 2))"
+      ]
     },
     {
       "id": "hole-applicative",
@@ -1411,8 +1888,7 @@
           "typeSignature": "Num a => a -> a -> a",
           "isValid": true,
           "evalResult": "Just 7",
-          "explanation": "先得 Just (+ 3)，再应用到 Just 4 产出 Just 7，这就是经典 Applicative 风格。",
-          "ghciCode": "(+) <$> Just (3 :: Int) <*> Just 4"
+          "explanation": "先得 Just (+ 3)，再应用到 Just 4 产出 Just 7，这就是经典 Applicative 风格。"
         },
         {
           "id": "app-mul",
@@ -1420,8 +1896,7 @@
           "typeSignature": "Num a => a -> a -> a",
           "isValid": true,
           "evalResult": "Just 12",
-          "explanation": "(*) 满足 Int -> Int -> Int，依次喂入两个 Maybe 中的整数得到 Just 12。",
-          "ghciCode": "(*) <$> Just (3 :: Int) <*> Just 4"
+          "explanation": "(*) 满足 Int -> Int -> Int，依次喂入两个 Maybe 中的整数得到 Just 12。"
         },
         {
           "id": "app-max",
@@ -1429,8 +1904,7 @@
           "typeSignature": "Ord a => a -> a -> a",
           "isValid": true,
           "evalResult": "Just 4",
-          "explanation": "max 在 Ord Int 下特化为 Int -> Int -> Int，取两值较大者返回 Just 4。",
-          "ghciCode": "max <$> Just (3 :: Int) <*> Just 4"
+          "explanation": "max 在 Ord Int 下特化为 Int -> Int -> Int，取两值较大者返回 Just 4。"
         },
         {
           "id": "app-negate-wrong",
@@ -1438,11 +1912,9 @@
           "typeSignature": "Num a => a -> a",
           "isValid": false,
           "ghcError": "Couldn't match expected type ‘Int -> Int’\n            with actual type ‘Int’\n  Expected: Int -> Int -> Int\n    Actual: Int -> Int",
-          "explanation": "negate 是一元函数，negate <$> Just 3 已变成 Maybe Int（不再包裹函数），无法继续接 <*> Just 4。",
-          "ghciCode": ":t negate"
+          "explanation": "negate 是一元函数，negate <$> Just 3 已变成 Maybe Int（不再包裹函数），无法继续接 <*> Just 4。"
         }
-      ],
-      "defaultGhciTypeQuery": ":t (+) <$> Just (3 :: Int) <*> Just 4"
+      ]
     },
     {
       "id": "hole-zipwith",
@@ -1487,8 +1959,7 @@
           "typeSignature": "a -> b -> (a, b)",
           "isValid": true,
           "evalResult": "[(1,\"a\"),(2,\"b\"),(3,\"c\")]",
-          "explanation": "二元组构造子 (,) 本身就是纯函数，标准库中 zip 的定义其实就是 zip = zipWith (,)。",
-          "ghciCode": "zipWith (,) ([1, 2, 3] :: [Int]) [\"a\", \"b\", \"c\"]"
+          "explanation": "二元组构造子 (,) 本身就是纯函数，标准库中 zip 的定义其实就是 zip = zipWith (,)。"
         },
         {
           "id": "custom-pair",
@@ -1496,8 +1967,7 @@
           "typeSignature": "Int -> String -> (Int, String)",
           "isValid": true,
           "evalResult": "[(10,\"a!\"),(20,\"b!\"),(30,\"c!\")]",
-          "explanation": "参数与返回类型与空洞逐位对应，并在配对的同时完成数值缩放与文本修饰。",
-          "ghciCode": "zipWith (\\n s -> (n * 10, s ++ \"!\")) ([1, 2, 3] :: [Int]) [\"a\", \"b\", \"c\"]"
+          "explanation": "参数与返回类型与空洞逐位对应，并在配对的同时完成数值缩放与文本修饰。"
         },
         {
           "id": "flip-tuple-wrong",
@@ -1505,11 +1975,9 @@
           "typeSignature": "a -> b -> (b, a)",
           "isValid": false,
           "ghcError": "Couldn't match type ‘[Char]’ with ‘Int’\n  Expected: Int -> String -> (Int, String)\n    Actual: Int -> String -> (String, Int)",
-          "explanation": "flip (,) 把二元组左右分量颠倒成了 (String, Int)，与期望的 (Int, String) 发生类型错位。",
-          "ghciCode": ":t flip (,)"
+          "explanation": "flip (,) 把二元组左右分量颠倒成了 (String, Int)，与期望的 (Int, String) 发生类型错位。"
         }
       ],
-      "defaultGhciTypeQuery": ":t zipWith (,) ([1, 2, 3] :: [Int]) [\"a\", \"b\", \"c\"]",
       "relatedTypeclass": "Applicative"
     },
     {
@@ -1549,8 +2017,7 @@
           "typeSignature": "Integral a => a -> Bool",
           "isValid": true,
           "evalResult": "[2,4,6,8,10]",
-          "explanation": "even 在 Integral Int 实例下特化为 Int -> Bool，精准保留所有偶数。",
-          "ghciCode": "filter even ([1..10] :: [Int])"
+          "explanation": "even 在 Integral Int 实例下特化为 Int -> Bool，精准保留所有偶数。"
         },
         {
           "id": "filter-gt5",
@@ -1558,8 +2025,7 @@
           "typeSignature": "(Ord a, Num a) => a -> Bool",
           "isValid": true,
           "evalResult": "[6,7,8,9,10]",
-          "explanation": "运算符切片 (> 5) 等价于 (\\x -> x > 5)，满足 Int -> Bool 谓词契约。",
-          "ghciCode": "filter (> 5) ([1..10] :: [Int])"
+          "explanation": "运算符切片 (> 5) 等价于 (\\x -> x > 5)，满足 Int -> Bool 谓词契约。"
         },
         {
           "id": "filter-odd",
@@ -1567,8 +2033,7 @@
           "typeSignature": "Integral a => a -> Bool",
           "isValid": true,
           "evalResult": "[1,3,5,7,9]",
-          "explanation": "odd 同样满足 Int -> Bool，筛出区间内全部奇数。",
-          "ghciCode": "filter odd ([1..10] :: [Int])"
+          "explanation": "odd 同样满足 Int -> Bool，筛出区间内全部奇数。"
         },
         {
           "id": "filter-mul2-wrong",
@@ -1576,11 +2041,9 @@
           "typeSignature": "Num a => a -> a",
           "isValid": false,
           "ghcError": "Couldn't match type ‘Int’ with ‘Bool’\n  Expected: Int -> Bool\n    Actual: Int -> Int",
-          "explanation": "filter 只做筛选（要求 Bool），不负责元素变形；若要将每项乘 2 请改用 map。",
-          "ghciCode": ":t (* 2)"
+          "explanation": "filter 只做筛选（要求 Bool），不负责元素变形；若要将每项乘 2 请改用 map。"
         }
       ],
-      "defaultGhciTypeQuery": ":t filter even ([1..10] :: [Int])",
       "relatedTypeclass": "Foldable"
     },
     {
@@ -1627,8 +2090,7 @@
           "typeSignature": "Show a => a -> String",
           "isValid": true,
           "evalResult": "\"123\"",
-          "explanation": "将 1, 2, 3 分别转为 \"1\", \"2\", \"3\"，再由 String 的 Monoid 实例拼接成 \"123\"。",
-          "ghciCode": "foldMap show ([1, 2, 3] :: [Int])"
+          "explanation": "将 1, 2, 3 分别转为 \"1\", \"2\", \"3\"，再由 String 的 Monoid 实例拼接成 \"123\"。"
         },
         {
           "id": "fm-spaced",
@@ -1636,8 +2098,7 @@
           "typeSignature": "Int -> String",
           "isValid": true,
           "evalResult": "\"1 2 3 \"",
-          "explanation": "每项映射成带空格的字符串片段，经由 foldMap 一次遍历完成映射与拼接。",
-          "ghciCode": "foldMap (\\x -> show x ++ \" \") ([1, 2, 3] :: [Int])"
+          "explanation": "每项映射成带空格的字符串片段，经由 foldMap 一次遍历完成映射与拼接。"
         },
         {
           "id": "fm-sum-wrong",
@@ -1645,11 +2106,9 @@
           "typeSignature": "a -> Sum a",
           "isValid": false,
           "ghcError": "Couldn't match expected type ‘[Char]’\n            with actual type ‘Sum Int’\n  Expected: Int -> String\n    Actual: Int -> Sum Int",
-          "explanation": "虽然 Sum Int 也是合法 Monoid，但外层标注要求返回 String，两者无法统一。",
-          "ghciCode": ":t foldMap Sum ([1, 2, 3] :: [Int])"
+          "explanation": "虽然 Sum Int 也是合法 Monoid，但外层标注要求返回 String，两者无法统一。"
         }
-      ],
-      "defaultGhciTypeQuery": ":t foldMap show ([1, 2, 3] :: [Int])"
+      ]
     },
     {
       "id": "hole-either",
@@ -1695,8 +2154,7 @@
           "typeSignature": "e -> String",
           "isValid": true,
           "evalResult": "\"42\"",
-          "explanation": "const \"error\" 对任意左支类型 e 都成立，因实际输入为 Right 42，运行走右支返回 \"42\"。",
-          "ghciCode": "either (const \"error\") show (Right (42 :: Int) :: Either String Int)"
+          "explanation": "const \"error\" 对任意左支类型 e 都成立，因实际输入为 Right 42，运行走右支返回 \"42\"。"
         },
         {
           "id": "either-id",
@@ -1704,8 +2162,7 @@
           "typeSignature": "a -> a  (统一为 e ~ String)",
           "isValid": true,
           "evalResult": "\"42\"",
-          "explanation": "填入 id 会把原本自由的左支类型变量 e 反向统一为 String（即输入特化为 Either String Int），合法且求值结果为 \"42\"。",
-          "ghciCode": "either id show (Right (42 :: Int))"
+          "explanation": "填入 id 会把原本自由的左支类型变量 e 反向统一为 String（即输入特化为 Either String Int），合法且求值结果为 \"42\"。"
         },
         {
           "id": "either-length-wrong",
@@ -1713,11 +2170,9 @@
           "typeSignature": "Foldable t => t a -> Int",
           "isValid": false,
           "ghcError": "Couldn't match type ‘Int’ with ‘[Char]’\n  Expected: e -> String\n    Actual: [x] -> Int",
-          "explanation": "either 强制左右两支返回同一类型 c；右支 show 返回 String，而 length 返回 Int，无法合并。",
-          "ghciCode": ":t length"
+          "explanation": "either 强制左右两支返回同一类型 c；右支 show 返回 String，而 length 返回 Int，无法合并。"
         }
-      ],
-      "defaultGhciTypeQuery": ":t either id show (Right (42 :: Int))"
+      ]
     },
     {
       "id": "hole-traverse-maybe",
@@ -1763,8 +2218,7 @@
           "typeSignature": "a -> a  (特化为 Maybe Int -> Maybe Int)",
           "isValid": true,
           "evalResult": "Just [1,2]",
-          "explanation": "填入 id 正是标准库中 sequenceA = traverse id 的精确定义！它将 [Maybe Int] 翻转为 Maybe [Int]，任一项为 Nothing 则整体短路为 Nothing。",
-          "ghciCode": "let traverseM f = foldr (\\x acc -> (:) <$> f x <*> acc) (Just []) in traverseM id [Just 1, Just 2]"
+          "explanation": "填入 id 正是标准库中 sequenceA = traverse id 的精确定义！它将 [Maybe Int] 翻转为 Maybe [Int]，任一项为 Nothing 则整体短路为 Nothing。"
         },
         {
           "id": "traverse-fmap-ten",
@@ -1772,8 +2226,7 @@
           "typeSignature": "Functor f => f Int -> f Int",
           "isValid": true,
           "evalResult": "Just [10,20]",
-          "explanation": "fmap (* 10) 在 f ~ Maybe 时实例化为 Maybe Int -> Maybe Int，边遍历翻转容器边把每个数值乘以 10。",
-          "ghciCode": "let traverseM f = foldr (\\x acc -> (:) <$> f x <*> acc) (Just []) in traverseM (fmap (* 10)) [Just 1, Just 2]"
+          "explanation": "fmap (* 10) 在 f ~ Maybe 时实例化为 Maybe Int -> Maybe Int，边遍历翻转容器边把每个数值乘以 10。"
         },
         {
           "id": "traverse-mul2-wrong",
@@ -1781,11 +2234,9 @@
           "typeSignature": "Num a => a -> a",
           "isValid": false,
           "ghcError": "No instance for (Num (Maybe Int)) arising from a use of ‘*’\n  Expected: Maybe Int -> Maybe Int\n    Actual: Int -> Int",
-          "explanation": "(* 2) 只能作用于裸数字 Int，不能直接作用于 Maybe Int；必须用 fmap (* 2) 提升进 Maybe 上下文。",
-          "ghciCode": ":t (* 2)"
+          "explanation": "(* 2) 只能作用于裸数字 Int，不能直接作用于 Maybe Int；必须用 fmap (* 2) 提升进 Maybe 上下文。"
         }
-      ],
-      "defaultGhciTypeQuery": ":k Traversable"
+      ]
     },
     {
       "id": "hole-foldr-cons",
@@ -1831,8 +2282,7 @@
           "typeSignature": "a -> [a] -> [a]",
           "isValid": true,
           "evalResult": "[1,2,3]",
-          "explanation": "把 (:) 换回 (:)、[] 换回 []，得到恒等重构 foldr (:) [] xs == xs —— 这是理解右折叠最深刻的代数恒等式。",
-          "ghciCode": "foldr (:) [] ([1, 2, 3] :: [Int])"
+          "explanation": "把 (:) 换回 (:)、[] 换回 []，得到恒等重构 foldr (:) [] xs == xs —— 这是理解右折叠最深刻的代数恒等式。"
         },
         {
           "id": "foldr-map-double",
@@ -1840,8 +2290,7 @@
           "typeSignature": "Int -> [Int] -> [Int]",
           "isValid": true,
           "evalResult": "[2,4,6]",
-          "explanation": "展示如何用 foldr 实现 map (*2)：把每个元素翻倍后再压入右侧结果列表头部。",
-          "ghciCode": "foldr (\\x acc -> x * 2 : acc) [] ([1, 2, 3] :: [Int])"
+          "explanation": "展示如何用 foldr 实现 map (*2)：把每个元素翻倍后再压入右侧结果列表头部。"
         },
         {
           "id": "foldr-filter-odd",
@@ -1849,8 +2298,7 @@
           "typeSignature": "Int -> [Int] -> [Int]",
           "isValid": true,
           "evalResult": "[1,3]",
-          "explanation": "展示如何用 foldr 实现 filter odd：满足条件才保留元素，否则原样返回右侧累加列表 acc。",
-          "ghciCode": "foldr (\\x acc -> if odd x then x : acc else acc) [] ([1, 2, 3] :: [Int])"
+          "explanation": "展示如何用 foldr 实现 filter odd：满足条件才保留元素，否则原样返回右侧累加列表 acc。"
         },
         {
           "id": "foldr-plus-wrong",
@@ -1858,11 +2306,9 @@
           "typeSignature": "Num a => a -> a -> a",
           "isValid": false,
           "ghcError": "Couldn't match expected type ‘[Int]’ with actual type ‘Int’\n  Expected: Int -> [Int] -> [Int]\n    Actual: Int -> Int -> Int",
-          "explanation": "(+) 要求两个参数和返回值是同一种数值类型，无法把 Int 直接加到列表 [Int] 上。",
-          "ghciCode": ":t (+)"
+          "explanation": "(+) 要求两个参数和返回值是同一种数值类型，无法把 Int 直接加到列表 [Int] 上。"
         }
-      ],
-      "defaultGhciTypeQuery": ":t foldr (:) [] ([1, 2, 3] :: [Int])"
+      ]
     },
     {
       "id": "hole-lifta2-maybe",
@@ -1908,8 +2354,7 @@
           "typeSignature": "Num a => a -> a -> a",
           "isValid": true,
           "evalResult": "Just 7",
-          "explanation": "liftA2 (+) (Just 3) (Just 4) 等价于 (+) <$> Just 3 <*> Just 4，但无需手动串联两个中缀运算符。",
-          "ghciCode": "liftA2 (+) (Just 3) (Just 4)"
+          "explanation": "liftA2 (+) (Just 3) (Just 4) 等价于 (+) <$> Just 3 <*> Just 4，但无需手动串联两个中缀运算符。"
         },
         {
           "id": "lifta2-combine",
@@ -1917,8 +2362,7 @@
           "typeSignature": "Int -> Int -> Int",
           "isValid": true,
           "evalResult": "Just 34",
-          "explanation": "自定义二元纯函数将十位 3 与个位 4 拼合成 34，自动继承 Maybe 的 Nothing 传播行为。",
-          "ghciCode": "liftA2 (\\x y -> x * 10 + y) (Just 3) (Just 4)"
+          "explanation": "自定义二元纯函数将十位 3 与个位 4 拼合成 34，自动继承 Maybe 的 Nothing 传播行为。"
         },
         {
           "id": "lifta2-sub",
@@ -1926,8 +2370,7 @@
           "typeSignature": "Num a => a -> a -> a",
           "isValid": true,
           "evalResult": "Just (-1)",
-          "explanation": "(-) 严格保持参数顺序：第一个参数 3 减去第二个参数 4 得到 Just (-1)。",
-          "ghciCode": "liftA2 (-) (Just 3) (Just 4)"
+          "explanation": "(-) 严格保持参数顺序：第一个参数 3 减去第二个参数 4 得到 Just (-1)。"
         },
         {
           "id": "lifta2-show-wrong",
@@ -1935,11 +2378,227 @@
           "typeSignature": "Show a => a -> String",
           "isValid": false,
           "ghcError": "Couldn't match expected type ‘Int -> Int’\n            with actual type ‘[Char]’\n  Expected: Int -> Int -> Int\n    Actual: Int -> String",
-          "explanation": "show 只接收 1 个参数且返回 String，既不满足二元函数元数要求，也不满足结果类型 Int。",
-          "ghciCode": ":t show"
+          "explanation": "show 只接收 1 个参数且返回 String，既不满足二元函数元数要求，也不满足结果类型 Int。"
+        }
+      ]
+    },
+    {
+      "id": "hole-contramap-predicate",
+      "title": "Contravariant 逆变预处理空洞",
+      "conceptTag": "Contravariant · contramap",
+      "relatedTypeclass": "Contravariant",
+      "exprBefore": "getPredicate (contramap ",
+      "exprAfter": " (Predicate (> 3))) \"Haskell\"",
+      "holeDisplay": "_",
+      "fullTemplate": "getPredicate (contramap _ (Predicate (> 3))) \"Haskell\"",
+      "inferredHoleType": "String -> Int",
+      "ghcHoleDiagnostic": "• Found hole: _ :: [Char] -> Int\n• In the first argument of ‘contramap’, namely ‘_’\n  In the first argument of ‘getPredicate’, namely ‘(contramap _ (Predicate (> 3)))’",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "contramap",
+          "constraint": "Contravariant f => (a -> b) -> f b -> f a",
+          "detail": "contramap 与 fmap 的箭头方向相反：先把新输入 a 映射到旧输入 b，再交给 f b 消费。"
+        },
+        {
+          "step": 2,
+          "source": "Predicate (> 3)",
+          "constraint": "f ~ Predicate,  b ~ Int",
+          "detail": "消费端谓词 (> 3) 接收数值 Int 并返回 Bool，锁死 b ~ Int。"
+        },
+        {
+          "step": 3,
+          "source": "\"Haskell\"",
+          "constraint": "a ~ String ([Char])",
+          "detail": "最终传入的实参是字符串 \"Haskell\"，由此锁死新输入类型 a ~ String。"
+        },
+        {
+          "step": 4,
+          "source": "合并解",
+          "constraint": "_ :: String -> Int",
+          "detail": "代入 (a -> b) 得到空洞必须是把字符串投影到整数的函数 String -> Int。"
         }
       ],
-      "defaultGhciTypeQuery": ":t liftA2 (+)"
+      "candidates": [
+        {
+          "id": "length",
+          "code": "length",
+          "typeSignature": "Foldable t => t a -> Int",
+          "isValid": true,
+          "evalResult": "True",
+          "explanation": "length 在 t ~ [] 时特化为 String -> Int，将 \"Haskell\" 映射为 7 后满足 (> 3)。"
+        },
+        {
+          "id": "show-wrong",
+          "code": "show",
+          "typeSignature": "Show a => a -> String",
+          "isValid": false,
+          "ghcError": "Couldn't match type ‘[Char]’ with ‘Int’\n  Expected: String -> Int\n    Actual: String -> String",
+          "explanation": "show 返回的是 String 而非 Int，无法喂给期望整数输入的 Predicate (> 3)。"
+        }
+      ]
+    },
+    {
+      "id": "hole-bimap-either",
+      "title": "Bifunctor 双通道映射空洞",
+      "conceptTag": "Bifunctor · bimap",
+      "relatedTypeclass": "Bifunctor",
+      "exprBefore": "bimap ",
+      "exprAfter": " (* 10) (Left 404 :: Either Int Int)",
+      "holeDisplay": "_",
+      "fullTemplate": "bimap _ (* 10) (Left 404 :: Either Int Int) :: Either String Int",
+      "inferredHoleType": "Int -> String",
+      "ghcHoleDiagnostic": "• Found hole: _ :: Int -> String\n• In the first argument of ‘bimap’, namely ‘_’",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "bimap",
+          "constraint": "Bifunctor p => (a -> b) -> (c -> d) -> p a c -> p b d",
+          "detail": "bimap 同时映射双参数容器的左通道 (a -> b) 与右通道 (c -> d)。"
+        },
+        {
+          "step": 2,
+          "source": "Left 404 :: Either Int Int",
+          "constraint": "p ~ Either,  a ~ Int,  c ~ Int",
+          "detail": "输入值固定为 Either Int Int，锁定 p ~ Either 且左通道输入 a ~ Int。"
+        },
+        {
+          "step": 3,
+          "source": ":: Either String Int",
+          "constraint": "b ~ String,  d ~ Int",
+          "detail": "结果标注为 Either String Int，确定左通道输出 b ~ String。"
+        },
+        {
+          "step": 4,
+          "source": "合并解",
+          "constraint": "_ :: Int -> String",
+          "detail": "第一参数空洞必须负责把 Int 错误码映射为可读 String 消息。"
+        }
+      ],
+      "candidates": [
+        {
+          "id": "err-msg",
+          "code": "(\"HTTP \" ++) . show",
+          "typeSignature": "Int -> String",
+          "isValid": true,
+          "evalResult": "Left \"HTTP 404\"",
+          "explanation": "把整型错误码格式化为 \"HTTP 404\"，同时右通道保持 (* 10) 供 Right 分支使用。"
+        },
+        {
+          "id": "id-wrong",
+          "code": "id",
+          "typeSignature": "a -> a",
+          "isValid": false,
+          "ghcError": "Couldn't match type ‘Int’ with ‘[Char]’\n  Expected: Either String Int\n    Actual: Either Int Int",
+          "explanation": "id 保持左通道仍为 Int，与目标类型 Either String Int 冲突。"
+        }
+      ]
+    },
+    {
+      "id": "hole-monadreader-asks",
+      "title": "MonadReader 环境投影空洞",
+      "conceptTag": "MonadReader · asks",
+      "relatedTypeclass": "MonadReader",
+      "exprBefore": "runReader (asks ",
+      "exprAfter": ") (\"prod\", 8080 :: Int)",
+      "holeDisplay": "_",
+      "fullTemplate": "runReader (asks _) (\"prod\", 8080 :: Int) :: Int",
+      "inferredHoleType": "(String, Int) -> Int",
+      "ghcHoleDiagnostic": "• Found hole: _ :: (String, Int) -> Int\n• In the first argument of ‘asks’, namely ‘_’",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "asks",
+          "constraint": "MonadReader r m => (r -> a) -> m a",
+          "detail": "asks 接收一个纯投影函数 (r -> a)，从只读环境中提取所需字段。"
+        },
+        {
+          "step": 2,
+          "source": "(\"prod\", 8080 :: Int)",
+          "constraint": "r ~ (String, Int)",
+          "detail": "runReader 传入的环境值决定了 r ~ (String, Int)。"
+        },
+        {
+          "step": 3,
+          "source": ":: Int",
+          "constraint": "a ~ Int",
+          "detail": "期望最终读出 Int 端口号，锁定输出类型 a ~ Int。"
+        },
+        {
+          "step": 4,
+          "source": "合并解",
+          "constraint": "_ :: (String, Int) -> Int",
+          "detail": "因此空洞是从 (String, Int) 提取 Int 的投影函数。"
+        }
+      ],
+      "candidates": [
+        {
+          "id": "snd",
+          "code": "snd",
+          "typeSignature": "(a, b) -> b",
+          "isValid": true,
+          "evalResult": "8080",
+          "explanation": "snd 直接投影二元组的第二个字段，精确匹配 (String, Int) -> Int。"
+        },
+        {
+          "id": "fst-wrong",
+          "code": "fst",
+          "typeSignature": "(a, b) -> a",
+          "isValid": false,
+          "ghcError": "Couldn't match type ‘[Char]’ with ‘Int’\n  Expected: (String, Int) -> Int\n    Actual: (String, Int) -> String",
+          "explanation": "fst 取出的是环境名 String 而非端口号 Int。"
+        }
+      ]
+    },
+    {
+      "id": "hole-monadplus-guard",
+      "title": "MonadPlus 守卫剪枝空洞",
+      "conceptTag": "MonadPlus · guard",
+      "relatedTypeclass": "MonadPlus",
+      "exprBefore": "[1..6] >>= \\x -> ",
+      "exprAfter": " >> pure (x * x)",
+      "holeDisplay": "_",
+      "fullTemplate": "[1..6] >>= \\x -> _ >> pure (x * x) :: [Int]",
+      "inferredHoleType": "[a]",
+      "ghcHoleDiagnostic": "• Found hole: _ :: [a0]\n• In the first argument of ‘(>>)’, namely ‘_’",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "[1..6] >>= \\x -> ...",
+          "constraint": "m ~ [],  x :: Int",
+          "detail": "列表 Monad 绑定将每个元素 x 交给右侧 lambda，外层计算上下文为 []。"
+        },
+        {
+          "step": 2,
+          "source": "_ >> pure (x * x)",
+          "constraint": "(>>) :: m a -> m b -> m b  ⇒  _ :: [a]",
+          "detail": "空洞位于 (>>) 左侧：若返回 [] 则通过左零律剪掉当前分支，若返回 [()] 则继续产出 x * x。"
+        },
+        {
+          "step": 3,
+          "source": "guard 组合子",
+          "constraint": "guard :: Alternative f => Bool -> f ()",
+          "detail": "对列表而言，guard True == [()]，guard False == []，恰好实现列表推导式的条件过滤。"
+        }
+      ],
+      "candidates": [
+        {
+          "id": "guard-even",
+          "code": "guard (even x)",
+          "typeSignature": "Alternative f => f ()",
+          "isValid": true,
+          "evalResult": "[4,16,36]",
+          "explanation": "偶数时 guard 返回 [()] 放行，奇数时返回 [] 触发 mzero >>= f == mzero 自动剪枝。"
+        },
+        {
+          "id": "bool-wrong",
+          "code": "even x",
+          "typeSignature": "Bool",
+          "isValid": false,
+          "ghcError": "Couldn't match expected type ‘[a0]’ with actual type ‘Bool’",
+          "explanation": "纯布尔值 Bool 不是列表 Monad 动作，必须用 guard 提升为 f () 才能参与 (>>)。"
+        }
+      ]
     }
   ]
 }

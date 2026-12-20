@@ -279,20 +279,17 @@
       {
         "prompt": "使用无限列表 `[1..]` 与列表过滤，求出前 8 个同时能被 3 和 5 整除的正整数。",
         "hint": "用 `take 8` 限制消费数量，并在列表推导或 `filter` 中检查 `mod x 15 == 0`。",
-        "solution": "take 8 [x | x <- [1..], mod x 3 == 0 && mod x 5 == 0]",
-        "ghciCode": "take 8 [x | x <- [1..], mod x 3 == 0 && mod x 5 == 0]"
+        "solution": "take 8 [x | x <- [1..], mod x 3 == 0 && mod x 5 == 0]"
       },
       {
         "prompt": "编写一个纯函数管道：对列表 `[1..12]` 先筛选奇数，再将每个数乘以 3，最后求和。",
         "hint": "组合使用 `sum`、`map (*3)` 与 `filter odd`。",
-        "solution": "sum (map (*3) (filter odd [1..12]))",
-        "ghciCode": "sum (map (*3) (filter odd [1..12]))"
+        "solution": "sum (map (*3) (filter odd [1..12]))"
       },
       {
         "prompt": "在 GHCi 中利用 `:t` 查看 `filter` 的推导类型，并思考为什么它接受的是 `(a -> Bool)` 而不是 `(Int -> Bool)`。",
         "hint": "在命令行输入 `:t filter`，观察其中的类型变量 `a`。",
-        "solution": ":t filter   -- filter :: (a -> Bool) -> [a] -> [a]，参数多态使其适用于任意元素类型",
-        "ghciCode": ":t filter"
+        "solution": ":t filter   -- filter :: (a -> Bool) -> [a] -> [a]，参数多态使其适用于任意元素类型"
       }
     ]
   },
@@ -609,20 +606,17 @@
       {
         "prompt": "编写列表推导式，找出 1 到 50 之间所有能被 3 整除但不能被 2 整除的整数。",
         "hint": "使用两个过滤谓词：`mod x 3 == 0` 与 `odd x`（或 `mod x 2 /= 0`）。",
-        "solution": "[x | x <- [1..50], mod x 3 == 0, odd x]",
-        "ghciCode": "[x | x <- [1..50], mod x 3 == 0, odd x]"
+        "solution": "[x | x <- [1..50], mod x 3 == 0, odd x]"
       },
       {
         "prompt": "给定两个列表 `adjs = [\"lazy\", \"pure\"]` 与 `nouns = [\"cat\", \"monad\", \"list\"]`，用多生成器列表推导生成全部 6 种 `\"形容词 名词\"` 组合字符串。",
         "hint": "用 `a ++ \" \" ++ n` 拼接字符串。",
-        "solution": "[a ++ \" \" ++ n | a <- [\"lazy\", \"pure\"], n <- [\"cat\", \"monad\", \"list\"]]",
-        "ghciCode": "[a ++ \" \" ++ n | a <- [\"lazy\", \"pure\"], n <- [\"cat\", \"monad\", \"list\"]]"
+        "solution": "[a ++ \" \" ++ n | a <- [\"lazy\", \"pure\"], n <- [\"cat\", \"monad\", \"list\"]]"
       },
       {
         "prompt": "利用 `zip` 和无限列表 `[1..]`，找出单词 `\"Haskell\"` 中所有位于偶数位置（从 1 开始编号）的字符列表。",
         "hint": "先 `zip [1..] \"Haskell\"`，再用列表推导筛选 `even i`。",
-        "solution": "[c | (i, c) <- zip [1..] \"Haskell\", even i]",
-        "ghciCode": "[c | (i, c) <- zip [1..] \"Haskell\", even i]"
+        "solution": "[c | (i, c) <- zip [1..] \"Haskell\", even i]"
       }
     ]
   },
@@ -916,20 +910,17 @@
       {
         "prompt": "编写一个计算整数列表平均值的纯函数 `mean xs`，使得 `mean [1, 2, 3, 4]` 返回 `2.5`。",
         "hint": "同时对 `sum xs` 和 `length xs` 应用 `fromIntegral`，再使用浮点除法 `(/)`。",
-        "solution": "let mean xs = fromIntegral (sum xs) / fromIntegral (length xs) in mean [1, 2, 3, 4]",
-        "ghciCode": "let mean xs = fromIntegral (sum xs) / fromIntegral (length xs) in mean [1, 2, 3, 4]"
+        "solution": "let mean xs = fromIntegral (sum xs) / fromIntegral (length xs) in mean [1, 2, 3, 4]"
       },
       {
         "prompt": "使用 `compare` 判断两个字符串 `\"Haskell\"` 和 `\"GHC\"` 的字典序关系，并用 `show` 把结果拼成 `\"Result: GT\"`。",
         "hint": "将 `show (compare \"Haskell\" \"GHC\")` 拼接在 `\"Result: \"` 后面。",
-        "solution": "\"Result: \" ++ show (compare \"Haskell\" \"GHC\")",
-        "ghciCode": "\"Result: \" ++ show (compare \"Haskell\" \"GHC\")"
+        "solution": "\"Result: \" ++ show (compare \"Haskell\" \"GHC\")"
       },
       {
         "prompt": "利用 `succ` 与 `pred` 验证字符枚举：求 `'m'` 的后继字符与前驱字符组成的二元组。",
         "hint": "直接构造 `(pred 'm', succ 'm')`。",
-        "solution": "(pred 'm', succ 'm')",
-        "ghciCode": "(pred 'm', succ 'm')"
+        "solution": "(pred 'm', succ 'm')"
       }
     ]
   },
@@ -1189,20 +1180,17 @@
       {
         "prompt": "使用模式匹配编写一个函数 `third (_, _, z)` 提取三元组的第三个分量，并测试 `third (10, \"hi\", True)`。",
         "hint": "用下划线 `_` 忽略不关心的前两个分量。",
-        "solution": "let third (_, _, z) = z in third (10, \"hi\", True)",
-        "ghciCode": "let third (_, _, z) = z in third (10, \"hi\", True)"
+        "solution": "let third (_, _, z) = z in third (10, \"hi\", True)"
       },
       {
         "prompt": "用 Guards 和 `where` 编写 `grade score total`，按百分比 `pct = fromIntegral score / fromIntegral total * 100` 返回 `\"A\"` (≥90)、`\"B\"` (≥75)、`\"C\"` (≥60) 或 `\"F\"`。",
         "hint": "在 `where` 中算出 `pct`，再对 `pct` 写四条守卫。",
-        "solution": "grade score total | pct >= 90 = \"A\"\n                  | pct >= 75 = \"B\"\n                  | pct >= 60 = \"C\"\n                  | otherwise = \"F\"\n  where pct = fromIntegral score / fromIntegral total * 100\n(grade 47 50, grade 38 50, grade 25 50)",
-        "ghciCode": "grade score total | pct >= 90 = \"A\"\n                  | pct >= 75 = \"B\"\n                  | pct >= 60 = \"C\"\n                  | otherwise = \"F\"\n  where pct = fromIntegral score / fromIntegral total * 100\n(grade 47 50, grade 38 50, grade 25 50)"
+        "solution": "grade score total | pct >= 90 = \"A\"\n                  | pct >= 75 = \"B\"\n                  | pct >= 60 = \"C\"\n                  | otherwise = \"F\"\n  where pct = fromIntegral score / fromIntegral total * 100\n(grade 47 50, grade 38 50, grade 25 50)"
       },
       {
         "prompt": "在列表推导中结合 `let` 绑定，从矩形宽高列表 `[(3,4), (5,6), (2,5), (7,4)]` 中挑出面积大于 20 的所有矩形面积。",
         "hint": "在 `|` 右侧写 `(w, h) <- ... , let area = w * h, area > 20`。",
-        "solution": "[area | (w, h) <- [(3,4), (5,6), (2,5), (7,4)], let area = w * h, area > 20]",
-        "ghciCode": "[area | (w, h) <- [(3,4), (5,6), (2,5), (7,4)], let area = w * h, area > 20]"
+        "solution": "[area | (w, h) <- [(3,4), (5,6), (2,5), (7,4)], let area = w * h, area > 20]"
       }
     ]
   },
@@ -1469,20 +1457,17 @@
       {
         "prompt": "编写递归函数 `product'`，计算列表中所有数的乘积（思考：空列表的乘积边界应该是 `0` 还是 `1`？）。",
         "hint": "乘法单位元是 `1`——若空列表返回 `0`，所有乘积都会变成 `0`。",
-        "solution": "let product' [] = 1\n    product' (x:xs) = x * product' xs\nin product' [1, 2, 3, 4, 5]",
-        "ghciCode": "let product' [] = 1\n    product' (x:xs) = x * product' xs\nin product' [1, 2, 3, 4, 5]"
+        "solution": "let product' [] = 1\n    product' (x:xs) = x * product' xs\nin product' [1, 2, 3, 4, 5]"
       },
       {
         "prompt": "用递归实现 `drop' :: Int -> [a] -> [a]`，丢弃列表前 `n` 个元素并返回剩余列表（妥善处理 `n <= 0` 与空列表边界）。",
         "hint": "当 `n <= 0` 时原样返回整个列表 `xs`；列表为空返回 `[]`；否则丢掉 `x` 递归 `drop' (n - 1) xs`。",
-        "solution": "let drop' n xs | n <= 0 = xs\n    drop' _ [] = []\n    drop' n (_:xs) = drop' (n - 1) xs\nin (drop' 3 [1,2,3,4,5], drop' 0 [1,2], drop' 5 [1,2])",
-        "ghciCode": "let drop' n xs | n <= 0 = xs\n    drop' _ [] = []\n    drop' n (_:xs) = drop' (n - 1) xs\nin (drop' 3 [1,2,3,4,5], drop' 0 [1,2], drop' 5 [1,2])"
+        "solution": "let drop' n xs | n <= 0 = xs\n    drop' _ [] = []\n    drop' n (_:xs) = drop' (n - 1) xs\nin (drop' 3 [1,2,3,4,5], drop' 0 [1,2], drop' 5 [1,2])"
       },
       {
         "prompt": "改造声明式 QuickSort，写一个降序排列函数 `quicksortDesc`，让 `[3, 1, 4, 1, 5, 9, 2]` 输出 `[9, 5, 4, 3, 2, 1, 1]`。",
         "hint": "把严格大于 `x` 的部分放到基准 `[x]` 左边，小于等于 `x` 的部分放到右边即可。",
-        "solution": "quicksortDesc [] = []\nquicksortDesc (x:xs) = let { bigger = quicksortDesc [a | a <- xs, a > x]; smaller = quicksortDesc [a | a <- xs, a <= x] } in bigger ++ [x] ++ smaller\nquicksortDesc [3, 1, 4, 1, 5, 9, 2]",
-        "ghciCode": "quicksortDesc [] = []\nquicksortDesc (x:xs) = let { bigger = quicksortDesc [a | a <- xs, a > x]; smaller = quicksortDesc [a | a <- xs, a <= x] } in bigger ++ [x] ++ smaller\nquicksortDesc [3, 1, 4, 1, 5, 9, 2]"
+        "solution": "quicksortDesc [] = []\nquicksortDesc (x:xs) = let { bigger = quicksortDesc [a | a <- xs, a > x]; smaller = quicksortDesc [a | a <- xs, a <= x] } in bigger ++ [x] ++ smaller\nquicksortDesc [3, 1, 4, 1, 5, 9, 2]"
       }
     ]
   },
@@ -1860,20 +1845,17 @@
       {
         "prompt": "使用 foldr 从零实现标准库函数 filter' :: (a -> Bool) -> [a] -> [a]，并筛选出 [1..15] 中所有能被 3 整除的数。",
         "hint": "在 foldr 的回调函数 (\\x acc -> ...) 中用 if p x then x : acc else acc，初始值为 []。",
-        "solution": "filter' p = foldr (\\x acc -> if p x then x : acc else acc) []",
-        "ghciCode": "let filter' p = foldr (\\x acc -> if p x then x : acc else acc) [] in filter' (\\x -> x `mod` 3 == 0) [1..15]"
+        "solution": "filter' p = foldr (\\x acc -> if p x then x : acc else acc) []"
       },
       {
         "prompt": "使用 foldl 与 flip (:) 一行实现 O(n) 复杂度的列表反转函数 reverse'，并反转 \"Haskell\"。",
         "hint": "注意 foldl 的函数需要接收 (acc -> x -> acc)，而 (:) 的参数顺序是 (x -> acc -> acc)，flip (:) 恰好吻合。",
-        "solution": "reverse' = foldl (flip (:)) []",
-        "ghciCode": "let reverse' = foldl (flip (:)) [] in reverse' \"Haskell\""
+        "solution": "reverse' = foldl (flip (:)) []"
       },
       {
         "prompt": "使用函数组合 (.) 与 ($) 写成 Point-free 风格，计算 [1..20] 中所有偶数的立方和。",
         "hint": "从右向左依次串联 filter even、map (^3) 与 sum。",
-        "solution": "evenCubeSum = sum . map (^3) . filter even",
-        "ghciCode": "let evenCubeSum = sum . map (^3) . filter even in evenCubeSum [1..20]"
+        "solution": "evenCubeSum = sum . map (^3) . filter even"
       }
     ]
   },
@@ -2187,20 +2169,17 @@
       {
         "prompt": "使用 Data.List 的 intercalate 与 words，把带有多余空格的字符串 \"  hello   functional   world  \" 规范化为用连字符连接的 slug：\"hello-functional-world\"。",
         "hint": "words 会自动剥离首尾与连续空白，再用 intercalate \"-\" 连接。",
-        "solution": "slugify = intercalate \"-\" . words",
-        "ghciCode": "let slugify = intercalate \"-\" . words in slugify \"  hello   functional   world  \""
+        "solution": "slugify = intercalate \"-\" . words"
       },
       {
         "prompt": "参考 Data.Char 的 ord 与 chr，编写一个仅对小写字母 a-z 循环移位的凯撒加密函数 shiftLower n c（例如 'z' 移位 1 变为 'a'），并对 \"xyz\" 移位 3。",
         "hint": "把字符减去 ord 'a' 映射到 0..25，加上偏移量后 mod 26，再加回 ord 'a'。",
-        "solution": "shiftLower n c = chr (ord 'a' + (ord c - ord 'a' + n) `mod` 26)",
-        "ghciCode": "let shiftLower n c = chr (ord 'a' + (ord c - ord 'a' + n) `mod` 26) in map (shiftLower 3) \"xyz\""
+        "solution": "shiftLower n c = chr (ord 'a' + (ord c - ord 'a' + n) `mod` 26)"
       },
       {
         "prompt": "利用 iterate 与 takeWhile，列出所有小于 1000 的 3 的幂次（1, 3, 9, 27, ...）。",
         "hint": "从 1 开始不断 (*3)，用 takeWhile (< 1000) 截断无限流。",
-        "solution": "takeWhile (< 1000) (iterate (*3) 1)",
-        "ghciCode": "takeWhile (< 1000) (iterate (*3) 1)"
+        "solution": "takeWhile (< 1000) (iterate (*3) 1)"
       }
     ]
   },
@@ -2526,20 +2505,17 @@
       {
         "prompt": "基于二叉搜索树 data Tree a = EmptyTree | Node a (Tree a) (Tree a)，编写中序遍历函数 inorder :: Tree a -> [a]，验证它把任意插入顺序的树还原为升序列表。",
         "hint": "空树返回 []；Node x l r 返回 inorder l ++ [x] ++ inorder r。",
-        "solution": "inorder EmptyTree = []; inorder (Node x l r) = inorder l ++ [x] ++ inorder r",
-        "ghciCode": "data Tree a = EmptyTree | Node a (Tree a) (Tree a)\ntreeInsert x EmptyTree = Node x EmptyTree EmptyTree\ntreeInsert x (Node a l r) | x == a = Node x l r | x < a = Node a (treeInsert x l) r | otherwise = Node a l (treeInsert x r)\ninorder EmptyTree = []\ninorder (Node x l r) = inorder l ++ [x] ++ inorder r\ninorder (foldr treeInsert EmptyTree [8, 6, 4, 1, 7, 3, 5])"
+        "solution": "inorder EmptyTree = []; inorder (Node x l r) = inorder l ++ [x] ++ inorder r"
       },
       {
         "prompt": "编写一个对自定义二叉树做逐节点映射的函数 treeMap :: (a -> b) -> Tree a -> Tree b，把树中所有节点数值乘以 10 后做中序遍历。",
         "hint": "这正是后续 Tree 成为 Functor 实例时 fmap 的核心实现。",
-        "solution": "treeMap _ EmptyTree = EmptyTree; treeMap f (Node x l r) = Node (f x) (treeMap f l) (treeMap f r)",
-        "ghciCode": "data Tree a = EmptyTree | Node a (Tree a) (Tree a)\ntreeMap _ EmptyTree = EmptyTree\ntreeMap f (Node x l r) = Node (f x) (treeMap f l) (treeMap f r)\ninorder EmptyTree = []\ninorder (Node x l r) = inorder l ++ [x] ++ inorder r\nt = Node 5 (Node 2 EmptyTree EmptyTree) (Node 8 EmptyTree EmptyTree)\ninorder (treeMap (*10) t)"
+        "solution": "treeMap _ EmptyTree = EmptyTree; treeMap f (Node x l r) = Node (f x) (treeMap f l) (treeMap f r)"
       },
       {
         "prompt": "用 Either String Double 编写一个安全除法 safeDiv :: Double -> Double -> Either String Double，除以 0 时返回 Left \"Division by zero\"，并用 either 函数将结果格式化为字符串。",
         "hint": "either id (\\v -> \"Result: \" ++ show v) 可以分别处理 Left 和 Right 两种情况。",
-        "solution": "safeDiv _ 0 = Left \"Division by zero\"; safeDiv x y = Right (x / y)",
-        "ghciCode": "let safeDiv _ 0 = Left \"Division by zero\"; safeDiv x y = Right (x / y); render = either (\"Error: \" ++) (\\v -> \"OK: \" ++ show v) in (render (safeDiv 10 2), render (safeDiv 10 0))"
+        "solution": "safeDiv _ 0 = Left \"Division by zero\"; safeDiv x y = Right (x / y)"
       }
     ]
   },
@@ -2606,7 +2582,7 @@
         "code": {
           "id": "ch9-io-blueprint",
           "title": "纯净核心 + 顺序 IO 动作演练",
-          "description": "演示用纯函数构造问候语，并在 do 块中顺序组合多个 putStrLn 动作（离线 GHCi 直接执行 IO 输出）。",
+          "description": "演示用纯函数构造问候语，并在 do 块中顺序组合多个 putStrLn 动作，清晰隔离纯计算与 IO 副作用边界。",
           "code": "formatGreeting name = \"Hello, \" ++ map toUpper name ++ \"!\"\ndo { putStrLn \"=== Pure Core + IO Shell ===\"; putStrLn (formatGreeting \"haskell\"); putStrLn (formatGreeting \"world\") }",
           "displayCode": "formatGreeting name = \"Hello, \" ++ map toUpper name ++ \"!\"\n\ndo\n  putStrLn \"=== Pure Core + IO Shell ===\"\n  putStrLn (formatGreeting \"haskell\")\n  putStrLn (formatGreeting \"world\")",
           "typeQuery": "putStrLn",
@@ -2820,14 +2796,12 @@
       {
         "prompt": "编写一个用于 interact 的纯核心函数 shoutLongLines :: String -> String：只保留长度大于 5 的行，并将这些行全部转为大写。测试输入 \"hi\\nhaskell\\nok\\nfunctional\\n\"。",
         "hint": "用 lines 拆分，filter ((>5) . length) 过滤，map (map toUpper) 转大写，最后 unlines 拼接。",
-        "solution": "shoutLongLines = unlines . map (map toUpper) . filter ((>5) . length) . lines",
-        "ghciCode": "let shoutLongLines = unlines . map (map toUpper) . filter ((>5) . length) . lines in shoutLongLines \"hi\\nhaskell\\nok\\nfunctional\\n\""
+        "solution": "shoutLongLines = unlines . map (map toUpper) . filter ((>5) . length) . lines"
       },
       {
         "prompt": "使用 do 块与 foldr (>>) 顺序打印 \"Step 1\"、\"Step 2\"、\"Step 3\" 三行日志。",
         "hint": "把字符串列表 map putStrLn 得到 [IO ()]，再用 foldr (>>) (return ()) 串联。",
-        "solution": "foldr (>>) (return ()) (map putStrLn [\"Step 1\", \"Step 2\", \"Step 3\"])",
-        "ghciCode": "foldr (>>) (return ()) (map putStrLn [\"Step 1\", \"Step 2\", \"Step 3\"])"
+        "solution": "foldr (>>) (return ()) (map putStrLn [\"Step 1\", \"Step 2\", \"Step 3\"])"
       }
     ]
   },
@@ -2920,7 +2894,7 @@
         "code": {
           "id": "ch10-rpn-basic",
           "title": "可实时运行的纯函数 RPN 计算器",
-          "description": "直接在浏览器 GHCi 中运行完整 solveRPN，同时用 scanl 观察每一步的栈快照。",
+          "description": "完整实现纯函数式逆波兰计算器 solveRPN，并借助 scanl 逐步观察每次规约时的栈快照演化。",
           "code": "let step (x:y:ys) \"*\" = (x * y) : ys; step (x:y:ys) \"+\" = (x + y) : ys; step (x:y:ys) \"-\" = (y - x) : ys; step xs numStr = read numStr : xs; solveRPN = head . foldl step [] . words in (solveRPN \"10 4 3 + 2 * -\", solveRPN \"2 3 + 5 *\", scanl step [] (words \"10 4 3 + 2 * -\"))",
           "displayCode": "let step (x:y:ys) \"*\" = (x * y) : ys\n    step (x:y:ys) \"+\" = (x + y) : ys\n    step (x:y:ys) \"-\" = (y - x) : ys\n    step xs numStr    = read numStr : xs\n    solveRPN = head . foldl step [] . words\nin ( solveRPN \"10 4 3 + 2 * -\"\n   , solveRPN \"2 3 + 5 *\"\n   , scanl step [] (words \"10 4 3 + 2 * -\")\n   )",
           "typeQuery": "foldl",
@@ -3102,14 +3076,12 @@
       {
         "prompt": "在 RPN 计算器中增加取余算子 \"mod\"（整数版，使用 `mod`）与交换栈顶两个元素的指令 \"swap\"，计算 \"10 3 swap -\"（等价于 3 - 10 = -7）。",
         "hint": "swap 匹配 (x:y:ys) 并返回 (y:x:ys)。",
-        "solution": "step (x:y:ys) \"swap\" = y : x : ys",
-        "ghciCode": "let step (x:y:ys) \"-\" = (y - x) : ys; step (x:y:ys) \"swap\" = y : x : ys; step (x:y:ys) \"mod\" = (y `mod` x) : ys; step xs s = read s : xs; solveRPN = head . foldl step [] . words in (solveRPN \"10 3 swap -\", solveRPN \"17 5 mod\")"
+        "solution": "step (x:y:ys) \"swap\" = y : x : ys"
       },
       {
         "prompt": "优化 Heathrow to London 求解器：在 foldl' 累加器中缓存当前总耗时 ((costA, pathA), (costB, pathB))，无需每步调用 sum，以真正 O(n) 复杂度求出原书路网的最优解。",
         "hint": "每步直接用 costA + a 计算 forwardA，新状态同时更新 cost 与头插后的 path。",
-        "solution": "foldl' roadStepFast ((0, []), (0, [])) heathrowToLondon",
-        "ghciCode": "data Section = Section Int Int Int\ndata Label = A | B | C\nroadStepFast ((cA, pA), (cB, pB)) (Section a b c) = let fA = cA + a; xA = cB + b + c; fB = cB + b; xB = cA + a + c; nextA = if fA <= xA then (fA, (A, a) : pA) else (xA, (C, c) : (B, b) : pB); nextB = if fB <= xB then (fB, (B, b) : pB) else (xB, (C, c) : (A, a) : pA) in (nextA, nextB)\noptimalFast rs = let ((cA, pA), (cB, pB)) = foldl' roadStepFast ((0, []), (0, [])) rs in if cA <= cB then (cA, reverse pA) else (cB, reverse pB)\noptimalFast [Section 50 10 30, Section 5 90 20, Section 40 2 25, Section 10 8 0]"
+        "solution": "foldl' roadStepFast ((0, []), (0, [])) heathrowToLondon"
       }
     ]
   },
@@ -3544,14 +3516,12 @@
       {
         "prompt": "使用 Applicative 风格（<$> 与 <*>），将三个 Maybe Int 值 Just 10、Just 20、Just 12 相加，并验证当其中一项替换为 Nothing 时会发生什么。",
         "hint": "先把三元匿名函数 (\\x y z -> x + y + z) 用 <$> 提升进第一个 Maybe，再连续接两次 <*>。",
-        "solution": "(\\x y z -> x + y + z) <$> Just 10 <*> Just 20 <*> Just 12\n-- 结果: Just 42\n(\\x y z -> x + y + z) <$> Just 10 <*> Nothing <*> Just 12\n-- 结果: Nothing",
-        "ghciCode": "((\\x y z -> x + y + z) <$> Just 10 <*> Just 20 <*> Just 12, (\\x y z -> x + y + z) <$> Just 10 <*> Nothing <*> Just 12)"
+        "solution": "(\\x y z -> x + y + z) <$> Just 10 <*> Just 20 <*> Just 12\n-- 结果: Just 42\n(\\x y z -> x + y + z) <$> Just 10 <*> Nothing <*> Just 12\n-- 结果: Nothing"
       },
       {
         "prompt": "利用 Ordering 的 Monoid 实例 (<>)，编写比较函数 cmpRecord (name1, score1) (name2, score2)：优先按分数从高到低排，分数相同再按姓名字母升序排。",
         "hint": "分数降序只需把参数对调写成 compare score2 score1，再 (<>) compare name1 name2。",
-        "solution": "cmpRecord :: (String, Int) -> (String, Int) -> Ordering\ncmpRecord (n1, s1) (n2, s2) = compare s2 s1 <> compare n1 n2",
-        "ghciCode": "let cmpRecord (n1, s1) (n2, s2) = compare s2 s1 <> compare n1 n2 in (cmpRecord (\"Alice\", 95) (\"Bob\", 90), cmpRecord (\"Alice\", 90) (\"Bob\", 90))"
+        "solution": "cmpRecord :: (String, Int) -> (String, Int) -> Ordering\ncmpRecord (n1, s1) (n2, s2) = compare s2 s1 <> compare n1 n2"
       },
       {
         "prompt": "解释为什么表达式 Just (+3) <*> Just 5 需要 Applicative，而 fmap (+3) (Just 5) 只需要 Functor？",
@@ -3972,14 +3942,12 @@
       {
         "prompt": "将 do 代码块手工脱糖为显式的 (>>=) 与 (>>)，并在 GHCi 中验证两者结果一致：\ndo { a <- Just 10; b <- Just 2; if b == 0 then Nothing else Just (a `div` b) }",
         "hint": "将每一行 <- 替换为 >>= (\\var -> ...)，并在最内层保留条件分支。",
-        "solution": "Just 10 >>= (\\a -> Just 2 >>= (\\b -> if b == 0 then Nothing else Just (a `div` b)))\n-- 结果: Just 5",
-        "ghciCode": "Just 10 >>= (\\a -> Just 2 >>= (\\b -> if b == 0 then Nothing else Just (a `div` b)))"
+        "solution": "Just 10 >>= (\\a -> Just 2 >>= (\\b -> if b == 0 then Nothing else Just (a `div` b)))\n-- 结果: Just 5"
       },
       {
         "prompt": "使用 List Monad 的 do 记法与 guard，找出所有满足 x + y == 10 且 x < y 的正整数对 (x, y)（x, y 均取自 [1..9]）。",
         "hint": "先用 x <- [1..9] 与 y <- [1..9] 生成组合，再用 guard (x + y == 10 && x < y) 过滤。",
-        "solution": "do { x <- [1..9]; y <- [1..9]; guard (x + y == 10 && x < y); return (x, y) }\n-- 结果: [(1,9),(2,8),(3,7),(4,6)]",
-        "ghciCode": "do { x <- [1..9]; y <- [1..9]; guard (x + y == 10 && x < y); return (x, y) }"
+        "solution": "do { x <- [1..9]; y <- [1..9]; guard (x + y == 10 && x < y); return (x, y) }\n-- 结果: [(1,9),(2,8),(3,7),(4,6)]"
       },
       {
         "prompt": "在骑士走日（Knight's Quest）问题中，如果不仅想知道能否在 3 步内到达终点，还想打印出完整路径 [[Pos]]，moveKnight 的返回类型应如何调整？",
@@ -4410,14 +4378,12 @@
       {
         "prompt": "使用 foldM 编写一个安全累乘函数 prodLimit :: [Int] -> Maybe Int：依次将列表元素相乘（初始值 1），但一旦乘积超过 100 立刻返回 Nothing。",
         "hint": "定义步进函数 step acc x = if acc * x > 100 then Nothing else Just (acc * x)，再用 foldM step 1 驱动。",
-        "solution": "prodLimit :: [Int] -> Maybe Int\nprodLimit = foldM (\\acc x -> if acc * x > 100 then Nothing else Just (acc * x)) 1",
-        "ghciCode": "let prodLimit = foldM (\\acc x -> if acc * x > 100 then Nothing else Just (acc * x)) 1 in (prodLimit [2, 3, 5], prodLimit [2, 10, 8])"
+        "solution": "prodLimit :: [Int] -> Maybe Int\nprodLimit = foldM (\\acc x -> if acc * x > 100 then Nothing else Just (acc * x)) 1"
       },
       {
         "prompt": "使用 Reader（函数 Monad (->) r）编写一个函数 stats :: [Int] -> (Int, Int, Int)，在不显式写参数 xs 的情况下，用 do 块或 Applicative 同时计算列表的 (长度, 总和, 最大值)。",
         "hint": "在 ((->) [Int]) 中，length、sum、maximum 都是读取同一列表的 Reader 动作。",
-        "solution": "stats :: [Int] -> (Int, Int, Int)\nstats = do { l <- length; s <- sum; m <- maximum; return (l, s, m) }",
-        "ghciCode": "let stats = do { l <- length; s <- sum; m <- maximum; return (l, s, m) } in stats [3, 9, 2, 14, 7]"
+        "solution": "stats :: [Int] -> (Int, Int, Int)\nstats = do { l <- length; s <- sum; m <- maximum; return (l, s, m) }"
       },
       {
         "prompt": "使用 Kleisli 组合算子 (<=<) 与 foldr，写出一个通用函数 inMany :: Int -> (Int, Int) -> [(Int, Int)]，计算国际象棋骑士走任意 n 步所能到达的所有位置。",
@@ -4684,7 +4650,7 @@
       "理解 List Zipper ([a], [a]) 左侧逆序栈的设计原理，知道为什么前进、后退、插删均为 O(1) 以及还原时为何必须 reverse。",
       "能将 Zipper 推广到多叉树（如文件系统 FSCrumb 存父名与左右兄弟列表），并用 Maybe Monad 与 (>>=) 将偏函数导航升级为全函数防越界管道。"
     ],
-    "nextChapterPreview": "至此你已完成全书 14 章从惰性求值、类型类、Monad 到不可变数据结构的主线学习。接下来建议转入站内的 H-99 九十九题按分类刷题巩固，再尝试用 Cabal/Stack 编写命令行工具、解析器（Megaparsec）或状态机项目，把纯函数抽象落到真实工程中。",
+    "nextChapterPreview": "至此你已完成从纯函数基石、类型类到 Monad 与不可变结构的经典主线。接下来进入第五阶段「性能、并发与类型级工程」：第 15 章将系统剖析 Monad Transformers、mtl 与生产级 ReaderT Env IO 架构，打通从学术优雅到工业实战的最后一公里。",
     "quizzes": [
       {
         "id": "ch14-q1",
@@ -4731,8 +4697,7 @@
       {
         "prompt": "在 List Zipper 中编写两个 O(1) 函数：deleteCur（删除当前光标焦点元素）与 goToStart（递归调用 goBack 回到列表最开头）。",
         "hint": "deleteCur 匹配 (x:xs, bs) 返回 (xs, bs)；goToStart 匹配 (xs, []) 为终止条件。",
-        "solution": "deleteCur :: ListZipper a -> ListZipper a\ndeleteCur (_:xs, bs) = (xs, bs)\ndeleteCur ([], bs)   = ([], bs)\n\ngoToStart :: ListZipper a -> ListZipper a\ngoToStart (xs, []) = (xs, [])\ngoToStart z        = goToStart (goBack z)",
-        "ghciCode": "let goBack (xs, b:bs) = (b:xs, bs); deleteCur (_:xs, bs) = (xs, bs); goToStart (xs, []) = (xs, []); goToStart z = goToStart (goBack z) in goToStart (deleteCur ([30,40], [20,10]))"
+        "solution": "deleteCur :: ListZipper a -> ListZipper a\ndeleteCur (_:xs, bs) = (xs, bs)\ndeleteCur ([], bs)   = ([], bs)\n\ngoToStart :: ListZipper a -> ListZipper a\ngoToStart (xs, []) = (xs, [])\ngoToStart z        = goToStart (goBack z)"
       },
       {
         "prompt": "将简易文件系统的 fsTo 与 fsUp 升级为安全版本 safeFsTo / safeFsUp（返回 Maybe FSZipper）：当目标文件名不存在于当前文件夹，或在根目录调用 safeFsUp 时返回 Nothing。",
@@ -4743,6 +4708,849 @@
         "prompt": "在安全二叉树 Zipper 中，使用 return (t, []) >>= goRight >>= goLeft 为一棵二叉树导航，并对比目标节点存在与不存在两种情形的输出。",
         "hint": "确保 goLeft 与 goRight 对 Empty 返回 Nothing，再使用 >>= 连接。",
         "solution": "当右子树的左节点存在时返回 Just (focus, breadcrumbs)；若中途遇到 Empty 则立刻短路返回 Nothing。"
+      }
+    ]
+  },
+  {
+    "id": 15,
+    "slug": "monad-transformers-readert",
+    "partNumber": "第 15 章",
+    "lyahTitle": "Monad Transformers & ReaderT",
+    "title": "Monad Transformers、mtl 与 ReaderT 工程架构",
+    "subtitle": "把只读配置、状态、领域错误与 IO 组合成可扩展效应栈，掌握堆叠顺序语义、liftIO 与生产级 ReaderT Env IO 模式",
+    "stage": "production-systems",
+    "stageLabel": "第五阶段 · 性能、并发与类型级工程",
+    "difficulty": "核心难点",
+    "readingMinutes": 26,
+    "summary": "真实生产服务很少只需要单一 Monad：一个请求处理流程往往同时需要读取只读配置（Reader）、返回可预期领域错误（Except）并访问数据库或网络（IO）。本章从“为什么两个任意 Monad 不能直接复合”出发，系统讲解 Monad Transformer 的包装机制、堆叠顺序如何彻底改变回滚语义、mtl 类型类约束与 Has 模式解耦，以及现代 Haskell 工程界最推崇的 ReaderT AppEnv IO 架构与 effectful 演进。",
+    "epigraph": {
+      "quote": "不要把业务绑死在三层嵌套的具体 Transformer 栈上——用 ReaderT Env IO 保持运行时扁平，用类型类约束保持接口纯粹。",
+      "source": "Michael Snoyman · The ReaderT Design Pattern"
+    },
+    "learningGoals": [
+      "理解为何 Functor/Applicative 封闭可复合而一般 Monad 不可直接复合，掌握 Monad Transformer 的包装思路",
+      "精准分辨 ExceptT e (State s) 与 StateT s (Either e) 在失败时的状态保留 vs 自动回滚语义差异",
+      "掌握 MonadTrans (lift)、MonadIO (liftIO) 以及 mtl 风格的多约束声明（MonadReader / MonadError / Has 模式）",
+      "能够设计生产级 ReaderT AppEnv IO 应用骨架，规避 WriterT 空间泄漏与 StateT 并发陷阱"
+    ],
+    "relatedReduction": "state-monad-threading",
+    "relatedAnimation": null,
+    "relatedLab": "monad",
+    "hackageRefs": [
+      "mtl-monadreader",
+      "mtl-monadstate",
+      "mtl-monaderror",
+      "trans-monadtrans-io",
+      "trans-reader",
+      "effectful-core"
+    ],
+    "sections": [
+      {
+        "id": "ch15-why-transformers",
+        "heading": "为什么 Monad 不能直接复合？Transformer 的本质",
+        "lead": "两个 Functor 嵌套依然是 Functor，两个 Applicative 嵌套依然是 Applicative，但两个任意 Monad 嵌套却无法通用地写出 (>>=)。",
+        "content": [
+          "在构造 `Compose f g a = Compose (f (g a))` 时，只要 f 和 g 都是 Functor，只需 `fmap (fmap h)` 就能实现外层 Functor；只要二者都是 Applicative，只需 `liftA2 (<*>)` 就能自动复合。但当我们试图为任意两个 Monad `m` 与 `n` 写出 `join :: m (n (m (n a))) -> m (n a)` 时，会发现我们必须把内层的 `n` 与 `m` 交换位置（需要分发律 `n (m b) -> m (n b)`），而这并不对所有 Monad 通用存在。",
+          "Monad Transformer 的解决方案极其务实：既然无法对任意未知 `m` 和 `n` 通用复合，那就把**外层效应固定为具体结构**，同时把**内层 Monad `m` 参数化**。例如 `ReaderT r m a` 本质是 `r -> m a`，`ExceptT e m a` 本质是 `m (Either e a)`，`StateT s m a` 本质是 `s -> m (a, s)`。因为外层结构完全已知，我们就能针对任意内层 `Monad m` 写出精确的 `(>>=)`。",
+          "使用 Transformer 时只需要记住两个动作：用 `lift` 把紧邻内层 `m` 的动作提升一层，用 `liftIO` 一步穿透所有层直接执行底层 `IO`；在程序入口（`main`）再用对应的 `runReaderT` / `runExceptT` / `runStateT` 从外到内逐层剥壳（Unwrap）。"
+        ],
+        "imperativeContrast": {
+          "title": "依赖注入 + 错误处理：隐式全局变量/异常 vs 显式 Transformer 栈",
+          "imperativeLabel": "命令式全局上下文 + 异常",
+          "imperative": "// 配置靠隐式全局单例，错误靠未受检异常，签名看不出依赖：\nUser fetchUser(int id) {\n  var db = GlobalContext.getDB();\n  if (!db.has(id)) throw new NotFoundException(id);\n  return db.load(id);\n}",
+          "haskell": "-- 依赖与可预期错误全部显式编码在类型签名中：\nnewtype App a = App { unApp :: ReaderT AppEnv (ExceptT AppErr IO) a }\n  deriving newtype (Functor, Applicative, Monad, MonadReader AppEnv, MonadError AppErr, MonadIO)\n\nfetchUser :: UserId -> App User\nfetchUser uid = do\n  pool <- asks envDbPool\n  mUser <- liftIO (queryUser pool uid)\n  maybe (throwError (UserNotFound uid)) pure mUser",
+          "insight": "把 App 封装成 newtype 并借助 GeneralizedNewtypeDeriving 派生所有 mtl 实例，既隐藏了内部堆叠细节，又保持了零运行时包装开销。"
+        },
+        "keyPoints": [
+          "ReaderT r m a ≅ r -> m a；StateT s m a ≅ s -> m (a, s)；ExceptT e m a ≅ m (Either e a)。",
+          "每多叠一层 Transformer，在入口处就按由外向内的顺序调用一层 run*T 解包函数。",
+          "用 newtype 封装应用自定义 Monad，可随时调整底层栈实现而不破坏业务函数签名。"
+        ],
+        "code": {
+          "id": "ch15-code-stack-basics",
+          "title": "最小可组合栈：ReaderT + ExceptT + IO",
+          "description": "使用 GeneralizedNewtypeDeriving 自动派生 MonadReader、MonadError 与 MonadIO，清晰分离只读环境与领域错误。",
+          "code": "{-# LANGUAGE GeneralizedNewtypeDeriving #-}\nimport Control.Monad.Reader\nimport Control.Monad.Except\n\ndata AppEnv = AppEnv { envMaxRetry :: Int, envApiKey :: String }\ndata AppErr = Unauthorized | QuotaExceeded deriving (Show, Eq)\n\nnewtype App a = App { runApp :: ReaderT AppEnv (ExceptT AppErr IO) a }\n  deriving (Functor, Applicative, Monad, MonadReader AppEnv, MonadError AppErr, MonadIO)\n\ncheckAuth :: String -> App String\ncheckAuth token = do\n  expected <- asks envApiKey\n  if token == expected\n    then pure \"Access Granted\"\n    else throwError Unauthorized\n\nexecApp :: AppEnv -> App a -> IO (Either AppErr a)\nexecApp env action = runExceptT (runReaderT (runApp action) env)",
+          "expectedOutput": "execApp (AppEnv 3 \"secret\") (checkAuth \"wrong\")  ==>  Left Unauthorized"
+        }
+      },
+      {
+        "id": "ch15-stacking-order",
+        "heading": "堆叠顺序决定语义：状态回滚 vs 状态保留",
+        "lead": "Transformer 堆叠不满足交换律！交换 StateT 与 ExceptT 的内外顺序，会直接把“事务失败自动回滚”变成“失败但保留脏状态”。",
+        "content": [
+          "初学者最常踩的坑是把 Monad Transformer 栈当成无序的“功能插件集合”。其实只需展开新类型底层的同构表示，一切语义差异瞬间一目了然：",
+          "方案 A：`StateT s (Either e) a` 展开后等价于 `s -> Either e (a, s)`。一旦发生 `Left err`，整个二元组 `(a, s)` 都不存在——也就是说，错误发生前对状态所做的一切修改都会被**自动回滚（Transactional Rollback）**。",
+          "方案 B：`ExceptT e (State s) a` 展开后等价于 `s -> (Either e a, s)`。无论计算返回 `Left err` 还是 `Right a`，外层二元组的第二个元素 `s` 依然完好无损地返回——也就是说，即使报错，中途已经执行过的状态变更（如错误计数器、审计游标）也会**完整保留**。"
+        ],
+        "derivation": {
+          "title": "展开底层类型同构，一眼看透堆叠顺序差异",
+          "steps": [
+            {
+              "expression": "StateT s (Either e) a  ≅  s -> Either e (a, s)",
+              "note": "失败时返回 Left e，丢失新状态 s' ⇒ 自动事务回滚！"
+            },
+            {
+              "expression": "ExceptT e (State s) a  ≅  s -> (Either e a, s)",
+              "note": "失败时返回 (Left e, s')，保留出错时刻的状态快照 s'！"
+            },
+            {
+              "expression": "WriterT w (Either e) a ≅  Either e (a, w)",
+              "note": "失败时连同出错前的日志 w 一并丢弃。"
+            },
+            {
+              "expression": "ExceptT e (Writer w) a ≅  (Either e a, w)",
+              "note": "失败时依然保留报错之前 tell 写入的全部诊断日志 w！"
+            }
+          ]
+        },
+        "pitfall": {
+          "title": "避坑指南：切勿用传统 WriterT 记录高吞吐长循环日志",
+          "body": "Control.Monad.Trans.Writer.Lazy 与 Strict 版在构造每一步 (a, w) 时都依赖递归模式匹配拼接日志，在长循环中即使使用 Strict 版依然会产生严重的空间泄漏！如果必须使用 WriterT，请务必导入 transformers >= 0.5.6 提供的 Control.Monad.Trans.Writer.CPS，或在 IO 服务中通过 ReaderT 注入日志回调。",
+          "wrongCode": "import Control.Monad.Trans.Writer.Strict -- 长循环下累加器依然可能泄漏！",
+          "rightCode": "import Control.Monad.Trans.Writer.CPS    -- CPS 传递严格累加器，彻底杜绝空间泄漏"
+        }
+      },
+      {
+        "id": "ch15-mtl-has-pattern",
+        "heading": "mtl 类型类约束与 Has 模式解耦",
+        "lead": "如果每个业务函数都写死具体的 App 类型，单元测试就不得不启动真实数据库连接池；改用 mtl 约束即可把副作用与纯逻辑彻底解耦。",
+        "content": [
+          "直接使用 `transformers` 包时，每跨越一层栈就必须手写 `lift`（甚至 `lift . lift . ask`），一旦调整栈顺序所有调用点都要重写。`mtl` 库通过 `MonadReader`、`MonadState`、`MonadError`、`MonadWriter` 等类型类自动提供透传实例，让业务代码无需关心栈层数。",
+          "更进一步，工程中推荐配合 **Has 模式（Has Typeclass Pattern）**：不要让一个仅仅需要打日志的辅助函数依赖庞大的 `MonadReader AppEnv m`，而是定义细粒度访问类 `class HasLogger env where getLogger :: env -> Logger`，函数签名写为 `(MonadReader env m, HasLogger env, MonadIO m) => ...`。这样在单元测试中，只需传入一个仅含伪造 Logger 的微型测试环境即可直接运行测试。"
+        ],
+        "keyPoints": [
+          "mtl 约束只声明函数真正需要的最小能力集（最小权限原则），显著提升代码可读性与可测性。",
+          "Has 模式把巨型 AppEnv 拆解为正交能力（HasDB、HasCache、HasLogger），避免模块间耦合爆炸。",
+          "注意 mtl 存在经典的 N×N 提升实例样板问题；当自定义效应增多时，可评估 effectful 或 Tagless Final。"
+        ],
+        "code": {
+          "id": "ch15-code-has-pattern",
+          "title": "Has 模式 + 细粒度 mtl 约束",
+          "description": "函数只索取它真正需要的配置切片与能力，单元测试无需构造完整生产环境。",
+          "code": "{-# LANGUAGE FlexibleContexts #-}\nimport Control.Monad.Reader\n\nclass HasTimeout env where\n  getTimeoutMs :: env -> Int\n\nclass HasLogger env where\n  getLogFn :: env -> String -> IO ()\n\nlogTimeout :: (MonadReader env m, HasTimeout env, HasLogger env, MonadIO m) => m ()\nlogTimeout = do\n  ms  <- asks getTimeoutMs\n  log <- asks getLogFn\n  liftIO $ log (\"Current timeout: \" <> show ms <> \"ms\")",
+          "expectedOutput": "-- 任何同时实现 HasTimeout 与 HasLogger 的生产或测试环境都可直接运行 logTimeout"
+        }
+      },
+      {
+        "id": "ch15-readert-design-pattern",
+        "heading": "生产级黄金架构：ReaderT AppEnv IO 与 effectful",
+        "lead": "现代工业界 Haskell 服务为什么普遍放弃 4~5 层 Transformer 嵌套，转向扁平的 ReaderT AppEnv IO？",
+        "content": [
+          "在多线程 Web 服务、RPC 后端或 CLI 工具中，把 `StateT` 叠在 `IO` 之上隐藏着两个致命问题：第一，`StateT` 是线程私有的纯状态传递，无法在多个并发请求线程之间共享；第二，一旦线程收到异步异常（如客户端断开或 `timeout` 取消），`StateT` 内部尚未返回的状态修改会直接蒸发，连 `finally` 清理钩子都读不到最新状态。",
+          "因此，现代 Haskell 工程社区形成了著名的 **ReaderT Design Pattern**：整个应用最外层只保留极薄的一层 `ReaderT AppEnv IO`（运行时几乎零开销，且完美实现 `MonadUnliftIO`，与 `bracket`、`withAsync`、`conduit` 无缝协作）。所有不可变配置直接放进 `AppEnv`，而所有真正需要跨线程共享或容忍异常的可变状态，则以 `IORef` 或 STM `TVar` 的句柄形式放进 `AppEnv`！",
+          "对于需要更强静态效应追踪、同时又不想承受多层 Transformer 性能开销的团队，新一代效应库 **`effectful`** 内部正是基于 `ReaderT Env IO` 实现，把效应列表提升到类型级 `Eff '[Reader Config, Error AppErr, IOE] a`，实现 O(1) 效应分派且彻底告别 `lift`。"
+        ],
+        "imperativeContrast": {
+          "title": "可变服务状态：StateT 嵌套 vs ReaderT (TVar s) IO",
+          "imperativeLabel": "反模式：StateT AppState IO",
+          "imperative": "-- ❌ 无法在多线程间共享状态，遇异步异常状态丢失，且不能实现 MonadUnliftIO：\ntype BadApp a = StateT AppState (ReaderT Config IO) a",
+          "haskell": "-- ✅ 工业标准：不可变环境 + 线程安全 TVar 句柄，零额外堆叠开销：\ndata AppEnv = AppEnv\n  { envConfig  :: !Config\n  , envMetrics :: !(TVar Metrics)\n  , envDbPool  :: !DbPool\n  }\nnewtype App a = App { unApp :: ReaderT AppEnv IO a }\n  deriving newtype (Functor, Applicative, Monad, MonadReader AppEnv, MonadIO)",
+          "insight": "ReaderT AppEnv IO 兼具不可变依赖注入的清晰性、STM 并发事务的原子性以及与 GHC 异步异常机制的 100% 兼容性。"
+        },
+        "keyPoints": [
+          "工业界经验法则：外层栈尽量扁平（ReaderT AppEnv IO），局部纯逻辑再按需用纯 Either / State / ExceptT 组合。",
+          "跨线程状态一律放入 TVar/IORef 句柄并由 ReaderT 分发，绝不在 IO 之上堆叠 StateT 充当全局可变状态。",
+          "现代生态中，effectful 在保留 ReaderT IO 级性能的同时提供了声明式多效应组合能力。"
+        ]
+      }
+    ],
+    "pitfallsSummary": [
+      {
+        "title": "忽略 Transformer 堆叠顺序",
+        "detail": "StateT s (Either e) 报错自动回滚状态，而 ExceptT e (State s) 报错保留状态；上线前务必展开底层类型同构确认业务预期。"
+      },
+      {
+        "title": "在 IO 之上堆叠 StateT 处理并发状态",
+        "detail": "StateT 既不能跨线程共享，又在异步异常中止时丢失状态；服务级状态应通过 ReaderT 分发 TVar 或 IORef。"
+      },
+      {
+        "title": "误用非 CPS 版 WriterT 写长循环日志",
+        "detail": "即使是 Writer.Strict 在递归或长循环中也容易泄漏空间；请使用 Writer.CPS 或直接注入日志函数。"
+      }
+    ],
+    "takeaways": [
+      "Monad Transformer 通过固定外层结构、参数化内层 Monad m，解决了任意两个 Monad 无法直接通用复合的问题。",
+      "展开底层函数类型同构（如 s -> Either e (a, s) vs s -> (Either e a, s)）是判断堆叠顺序语义的万能钥匙。",
+      "善用 mtl 约束与 Has 模式可让业务函数摆脱对具体应用栈的耦合，极大简化单元测试。",
+      "生产级服务首选扁平的 ReaderT AppEnv IO（或 effectful），配合 TVar/IORef 与 MonadUnliftIO 安全应对并发与异步异常。"
+    ],
+    "nextChapterPreview": "掌握了效应架构后，第 16 章将深入 GHC 运行时的核心——惰性求值、Thunk、WHNF 与空间泄漏实战，让你写出既优雅又具备 C/Rust 级内存确定性的 Haskell 代码。",
+    "quizzes": [
+      {
+        "id": "ch15-q1",
+        "question": "在堆叠 StateT 与 ExceptT 时，哪种堆叠方式会在抛出错误后保留出错前已经修改过的状态？",
+        "options": [
+          "StateT s (Either e) a",
+          "ExceptT e (State s) a",
+          "二者行为完全相同，Transformer 堆叠满足交换律",
+          "二者都会在抛出错误时清空状态"
+        ],
+        "correctIndex": 1,
+        "hint": "把两种栈展开为 s -> ... 的底层函数类型，看返回值里 s 是在 Either 内部还是外部。",
+        "explanation": "ExceptT e (State s) a 同构于 s -> (Either e a, s)，错误被包在左侧 Either 里，外层二元组的最新状态 s 依然完整返回；而 StateT s (Either e) a 同构于 s -> Either e (a, s)，一旦返回 Left e 状态即回滚丢失。"
+      },
+      {
+        "id": "ch15-q2",
+        "question": "为什么生产级 Haskell 后端普遍采用 ReaderT AppEnv IO（将 TVar/IORef 放进 AppEnv），而不是直接堆叠 StateT AppState IO？",
+        "options": [
+          "因为 StateT 不能和 IO 一起使用",
+          "因为 ReaderT 能在多线程间共享句柄、兼容异步异常与 MonadUnliftIO，且几乎零运行时开销",
+          "因为 ReaderT 允许随意修改不可变配置字段",
+          "因为 GHC 编译器已废弃 StateT"
+        ],
+        "correctIndex": 1,
+        "hint": "思考并发请求线程共享状态以及 timeout 异步异常中断时 StateT 会发生什么。",
+        "explanation": "StateT 的状态仅在单线程纯返回值中传递，无法跨线程共享且异步异常时会丢失；把 TVar/IORef 放入 ReaderT AppEnv IO 既能原子并发共享，又能保持资源释放安全。"
+      },
+      {
+        "id": "ch15-q3",
+        "question": "在多层 Transformer 栈中，lift 与 liftIO 的核心区别是什么？",
+        "options": [
+          "lift 只能提升 IO，liftIO 只能提升 Maybe",
+          "lift 仅把紧邻内层 Monad 提升一层；liftIO 可直接从任意深度穿透到底层 IO",
+          "liftIO 比 lift 慢一个数量级",
+          "二者完全等价，只是命名风格不同"
+        ],
+        "correctIndex": 1,
+        "hint": "回忆 MonadTrans 与 MonadIO 的类型签名。",
+        "explanation": "lift :: (MonadTrans t, Monad m) => m a -> t m a 每次只跨越一层 Transformer；而 liftIO :: MonadIO m => IO a -> m a 通过递归实例一步把 IO 动作提升到整个栈顶。"
+      }
+    ],
+    "exercises": [
+      {
+        "prompt": "写出 ExceptT String (State Int) Int 的一段小计算：先把状态加 10，再抛出错误 \"boom\"，并预测用 runState (runExceptT action) 0 执行后的完整返回值。",
+        "hint": "先 modify' (+10)，再 throwError \"boom\"；记住 ExceptT 在外层，State 在内层。",
+        "solution": "action :: ExceptT String (State Int) Int\naction = do\n  modify' (+ 10)\n  throwError \"boom\"\n-- runState (runExceptT action) 0  ==>  (Left \"boom\", 10)\n-- 状态 10 被完整保留！"
+      },
+      {
+        "prompt": "将上述同一段计算改为 StateT Int (Either String) Int 类型，写出执行表达式并说明返回值有何不同。",
+        "hint": "用 runStateT action 0，观察返回值类型是 Either String (Int, Int)。",
+        "solution": "actionRollback :: StateT Int (Either String) Int\nactionRollback = do\n  modify' (+ 10)\n  throwError \"boom\"\n-- runStateT actionRollback 0  ==>  Left \"boom\"\n-- 错误导致 (+10) 的状态变更被自动丢弃/回滚！"
+      },
+      {
+        "prompt": "为生产应用设计一个满足 ReaderT Design Pattern 的最小 AppEnv（包含只读 Port 和线程安全请求计数器 TVar Int），并写出自增计数的函数 incRequests :: App Int。",
+        "hint": "在 AppEnv 中使用严格字段 (!Int 与 !(TVar Int))，结合 asks 与 liftIO . atomically。",
+        "solution": "data AppEnv = AppEnv { envPort :: !Int, envReqCount :: !(TVar Int) }\nnewtype App a = App { unApp :: ReaderT AppEnv IO a }\n  deriving newtype (Functor, Applicative, Monad, MonadReader AppEnv, MonadIO)\n\nincRequests :: App Int\nincRequests = do\n  counter <- asks envReqCount\n  liftIO . atomically $ do\n    n <- readTVar counter\n    let !n' = n + 1\n    writeTVar counter n'\n    pure n'"
+      }
+    ]
+  },
+  {
+    "id": 16,
+    "slug": "laziness-thunks-space-leaks",
+    "partNumber": "第 16 章",
+    "lyahTitle": "Laziness, Thunks & Space Leaks",
+    "title": "惰性求值、Thunk 与空间泄漏实战",
+    "subtitle": "深入 GHC 堆图归约模型：分清 WHNF 与 NF、彻底消灭 foldl 与累加器空间泄漏，驾驭 BangPatterns、StrictData 与高性能容器",
+    "stage": "production-systems",
+    "stageLabel": "第五阶段 · 性能、并发与类型级工程",
+    "difficulty": "核心难点",
+    "readingMinutes": 28,
+    "summary": "惰性求值是 Haskell 表达力与模块化的源泉，却也是生产系统内存飙升的头号隐形杀手。本章直击 GHC 堆上的 Thunk 生命周期：精准界定弱头范式（WHNF）与范式（NF），剖析空间泄漏的四大经典元凶，系统掌握 BangPatterns、StrictData、UNPACK、deepseq、差异列表（DList）与 Text/ByteString/Vector 选型原则，让你拥有定位与根治任何 Haskell 性能瓶颈的工程直觉。",
+    "epigraph": {
+      "quote": "不要害怕惰性求值，也不要盲目全盘严格——真正的高手知道哪里该用惰性实现流式融合，哪里必须用严格锁住常数内存。",
+      "source": "Don Stewart · Real World Haskell 性能篇"
+    },
+    "learningGoals": [
+      "清晰区分弱头范式（WHNF）与范式（Normal Form），准确预判 seq / ($!) 在何处停止强制求值",
+      "一眼识别四大空间泄漏模式：惰性 foldl、惰性元组/记录累加器、Data.Map.Lazy 计数与非 CPS WriterT",
+      "熟练使用 BangPatterns (!x)、StrictData、{-# UNPACK #-} 与 NFData/deepseq 控制内存布局与 GC 压力",
+      "理解 DList O(1) 拼接、fix 循环打结以及 String vs Text / List vs Unboxed Vector 的工程选型法则"
+    ],
+    "relatedReduction": "whnf-seq-deepseq",
+    "relatedAnimation": "fold-reduction",
+    "relatedLab": "fold",
+    "hackageRefs": [
+      "foldable-foldl-strict",
+      "strict-seq-bang",
+      "deepseq-nfdata",
+      "containers-map-strict",
+      "text-core",
+      "vector-unboxed",
+      "function-fix"
+    ],
+    "sections": [
+      {
+        "id": "ch16-whnf-vs-nf",
+        "heading": "弱头范式（WHNF）与范式（NF）：seq 究竟强迫了多少？",
+        "lead": "表达式只要最外层露出一个数据构造子或 Lambda，就已经是 WHNF！这是理解所有严格性工具的第一块基石。",
+        "content": [
+          "在 GHC 的图归约模型（Spineless Tagless G-Machine, STG）中，未求值的表达式以 **Thunk**（包含代码指针与自由变量指针的堆闭包）形式存在。当模式匹配、`case` 或 `seq` 要求对某个值求值时，GHC **只求值到弱头范式（Weak Head Normal Form, WHNF）** 就会立刻停手。",
+          "一个表达式处于 WHNF，当且仅当它符合以下三者之一：① 最外层是数据构造子（如 `(1+2, 3+4)`、`Just (error \"boom\")`、`x : xs`），哪怕内部字段全是未计算的 Thunk；② 最外层是 Lambda 函数（如 `\\x -> 1 + 2`）；③ 部分应用的内建函数或原始字面量（如 `(+ 1)`、`42`）。",
+          "相反，**范式（Normal Form, NF）** 要求整棵数据结构从根到每一片叶子都没有任何残余 Thunk。理解这个区别至关重要：`seq (1+2, 3+4) ()` 瞬间通过，不会计算任何加法；只有调用 `Control.DeepSeq.deepseq`（或把构造子字段声明为严格字段）才会深入内部强制求值。"
+        ],
+        "derivation": {
+          "title": "速查表：这些表达式是 WHNF 还是 NF？",
+          "steps": [
+            {
+              "expression": "1 + 2",
+              "note": "既不是 WHNF 也不是 NF：最外层是函数应用 (+)（一个 Thunk）。"
+            },
+            {
+              "expression": "(1 + 2, 3 + 4)",
+              "note": "已是 WHNF（最外层是构造子 (,)），但不是 NF（内部两个字段仍是 Thunk）！"
+            },
+            {
+              "expression": "Just (1 + 2)",
+              "note": "已是 WHNF（最外层是构造子 Just），不是 NF；seq 不会触发 1 + 2。"
+            },
+            {
+              "expression": "(3, 7)",
+              "note": "既是 WHNF 也是 NF：所有层级均已完全归约，零悬置 Thunk。"
+            }
+          ]
+        },
+        "embedReduction": "whnf-seq-deepseq",
+        "keyPoints": [
+          "WHNF 只检查“最外层外壳是不是构造子或 Lambda”，绝不递归进入构造子内部。",
+          "seq a b 与 f $! a 都只把目标强制到 WHNF。",
+          "Control.DeepSeq 的 deepseq / force 通过 NFData.rnf 递归强制至 NF，常用于跨线程传值与资源边界物化。"
+        ]
+      },
+      {
+        "id": "ch16-space-leaks",
+        "heading": "空间泄漏四大经典元凶与根治方案",
+        "lead": "所谓空间泄漏（Space Leak），本质是程序保留了大量本可立即算完并释放的 Thunk 链条，使本应 O(1) 的内存膨胀到 O(n) 乃至 OOM。",
+        "content": [
+          "元凶一：**惰性 `foldl`**。对一千万个整数执行 `foldl (+) 0 [1..10^7]` 会先在堆上构建一千万层嵌套加法 `(((0+1)+2)+...+10^7)`，耗尽数 GB 内存甚至触发栈溢出。根治：永远使用 `Data.Foldable.foldl'`。",
+          "元凶二：**`foldl'` 里的惰性元组/记录累加器**。许多人写出 `foldl' (\\(s, c) x -> (s + x, c + 1)) (0, 0) xs` 以为万无一失，结果依然 OOM！因为 `foldl'` 只把二元组 `(,)` 强制到 WHNF，而 `s + x` 和 `c + 1` 在元组内部依然堆积成千万层 Thunk！根治：定义带严格字段的专用累加器 `data MeanAcc = MeanAcc !Double !Int`。",
+          "元凶三：**`Data.Map.Lazy` 统计词频**。用 `Lazy.insertWith (+) k 1 m` 更新字典时，每个键对应的计数都会变成 `1 + (1 + (1 + ...))` 的 Thunk 链。根治：生产代码 99% 场景导入 `Data.Map.Strict` 与 `Data.HashMap.Strict`。",
+          "元凶四：**保留大列表头指针（Holding onto the Head）**。写出 `mean xs = sum xs / fromIntegral (length xs)` 时，计算 `sum xs` 期间 `length xs` 仍握着 `xs` 表头引用，迫使整个千万级列表同时驻留内存！根治：单趟严格折叠同时累计和与长度。"
+        ],
+        "pitfall": {
+          "title": "经典面试与生产陷阱：foldl' 搭配普通元组依然会内存泄漏！",
+          "body": "普通二元组 (a, b) 的两个字段默认是惰性的。foldl' 的严格性只止步于外层 (,) 构造子，必须使用带 ! 严格标注的自定义记录或在步骤内显式使用 BangPatterns 强制两个分量。",
+          "wrongCode": "-- ❌ 内存泄漏！s+x 与 c+1 均未强制，百万元素直接 OOM：\nmeanBad :: [Double] -> Double\nmeanBad xs = s / fromIntegral c\n  where (s, c) = foldl' (\\(acc, n) x -> (acc + x, n + 1)) (0, 0) xs",
+          "rightCode": "-- ✅ O(1) 常数空间、零分配拆箱循环：\ndata Acc = Acc {-# UNPACK #-} !Double {-# UNPACK #-} !Int\n\nmeanGood :: [Double] -> Double\nmeanGood xs = s / fromIntegral c\n  where Acc s c = foldl' (\\(Acc acc n) x -> Acc (acc + x) (n + 1)) (Acc 0 0) xs"
+        }
+      },
+      {
+        "id": "ch16-strictness-toolkit",
+        "heading": "严格性工程工具箱：BangPatterns、StrictData 与 UNPACK",
+        "lead": "一句经验法则：数据结构的字段默认严格（StrictData），控制流与流式管道保持惰性。",
+        "content": [
+          "**`{-# LANGUAGE BangPatterns #-}`**：在函数参数或 `let` 绑定前加感叹号 `!acc`，语义等价于在进入函数体前执行 `acc `seq` ...`，比手写 `seq` 直观得多，特别适合尾递归循环累加器。",
+          "**`{-# LANGUAGE StrictData #-}`**：现代生产 Haskell 项目的标配模块扩展！它自动把当前模块中所有 `data` 类型的字段设为严格（除非显式加 `~` 标注为惰性），从源头消灭“配置记录或领域实体里偷偷藏着未求值 Thunk”的隐患，同时仍保留函数与局部 `let` 的惰性语义。",
+          "**`{-# UNPACK #-}`**：对严格的基本类型字段（`Int`、`Double`、`Word64`、`Bool`），加上 UNPACK（或在 `-O2` 下开启 `-funbox-small-strict-fields`）能直接把数值内联平铺进父对象内存块，消灭一次指针间接寻址与额外堆对象分配，显著降低 GC 停顿时间。"
+        ],
+        "code": {
+          "id": "ch16-code-strictdata-unpack",
+          "title": "StrictData + UNPACK 紧凑内存布局",
+          "description": "使用 StrictData 与 BangPatterns 写出零 Thunk、缓存友好的统计状态更新。",
+          "code": "{-# LANGUAGE BangPatterns #-}\n{-# LANGUAGE StrictData #-}\n\ndata MetricBucket = MetricBucket\n  { bucketCount :: {-# UNPACK #-} !Int\n  , bucketSum   :: {-# UNPACK #-} !Double\n  , bucketMax   :: {-# UNPACK #-} !Double\n  } deriving (Show, Eq)\n\nrecordSample :: MetricBucket -> Double -> MetricBucket\nrecordSample (MetricBucket !c !s !m) !x =\n  MetricBucket (c + 1) (s + x) (max m x)",
+          "expectedOutput": "-- MetricBucket 在堆上仅占紧凑连续字节，零指针跳转、零内部 Thunk"
+        },
+        "keyPoints": [
+          "领域模型、累加器、缓存状态模块一律推荐启用 {-# LANGUAGE StrictData #-}。",
+          "需要按需生成的流、树或循环结构（如 fibs）保留惰性字段（加 ~ 或单独放惰性模块）。",
+          "用 GHC RTS 参数 +RTS -s 与 -hy/-hc 堆剖析器实测验证，绝不靠盲猜优化。"
+        ]
+      },
+      {
+        "id": "ch16-amortized-and-fusion",
+        "heading": "差异列表 DList、打结共享与生产级数据结构选型",
+        "lead": "算法数据结构选错，再怎么加 ! 也救不回来：远离 [Char] 文本与 O(n²) 左结合 (++)。",
+        "content": [
+          "单链表 `[a]` 在 Haskell 中是绝佳的**控制流（流式生成器）**，却往往是糟糕的**持久化容器**。连续左结合拼接 `(([1] ++ [2]) ++ [3]) ++ [4]` 会退化为 O(n²)，将其改写为函数组合形式的差异列表 `DList a = [a] -> [a]`（或使用 `Data.Sequence` / `ByteString.Builder`）即可立刻恢复单趟 O(n) 构造。",
+          "字符串与数组选型更是生产性能的分水岭：`Prelude.String` 是单链表 `[Char]`，每个字符消耗约 24~40 字节且遍布指针；现代工程应全面使用 `Data.Text`（UTF-8 紧凑字节数组）、`Data.ByteString`（原始二进制字节）、`Data.Vector.Unboxed`（连续拆箱数值数组 + Stream Fusion 零中间数组融合）以及 `Data.Map.Strict` / `Data.HashMap.Strict`。"
+        ],
+        "embedReduction": "dlist-append",
+        "imperativeContrast": {
+          "title": "生产数据结构选型速查",
+          "imperativeLabel": "初学常见低效写法",
+          "imperative": "-- ❌ String ([Char])、左结合 (++)、O(n²) nub、Data.Map.Lazy：\nimport Data.List (nub)\nimport qualified Data.Map.Lazy as Map\n-- 文本拼接反复拷贝、字典计数积累巨型 Thunk",
+          "haskell": "-- ✅ 工业标准：Text + Builder + Set/ordNub + Strict Map + Unboxed Vector：\n{-# LANGUAGE OverloadedStrings #-}\nimport qualified Data.Text as T\nimport qualified Data.Map.Strict as Map\nimport qualified Data.Vector.Unboxed as VU\n-- 紧凑内存布局 + GHC Stream Fusion，性能逼近 C/Rust",
+          "insight": "把普通列表 [a] 留给惰性流水线与小规模组合逻辑；一旦涉及大文本、二进制协议、高频查找或数值矩阵，立刻切换至 text / bytestring / containers / vector。"
+        },
+        "keyPoints": [
+          "大文本用 Data.Text，二进制用 Data.ByteString，拼接输出用 Builder，绝不用 String 处理大文件。",
+          "高频随机索引或数值计算用 Data.Vector.Unboxed，享受 O(1) 访问与零分配流融合。",
+          "需要双端 O(1) 插入或日志尾部追加时，优先使用 Data.Sequence 或 DList。"
+        ]
+      }
+    ],
+    "pitfallsSummary": [
+      {
+        "title": "误以为 seq 会递归求值容器内部",
+        "detail": "seq 停在最外层数据构造子（WHNF），对 (1+2, 3+4) 或 Just (error \"x\") 调用 seq 不会求值内部字段。"
+      },
+      {
+        "title": "同时两次遍历同一个大列表导致无法流式 GC",
+        "detail": "sum xs / length xs 会迫使整条列表驻留内存；应改为单趟严格 foldl' 搭配 StrictData 累加器。"
+      },
+      {
+        "title": "在热循环里每步调用 deepseq",
+        "detail": "每步对长度 k 的结构调用 deepseq 会把 O(n) 算法拖慢成 O(n²)；正确做法是保证构造子字段本身严格，仅在边界 force 一次。"
+      }
+    ],
+    "takeaways": [
+      "准确区分 WHNF（最外层露出构造子/Lambda）与 NF（全树零 Thunk），能解释 seq 与 deepseq 的边界。",
+      "识别并根治四大空间泄漏：惰性 foldl、惰性元组累加器、Data.Map.Lazy 与 Holding onto the Head。",
+      "在数据模型中常态化使用 StrictData、BangPatterns 与 UNPACK，做到常数空间与低 GC 停顿。",
+      "根据场景选用 Text、ByteString、Data.Map.Strict、Data.Sequence、DList 与 Unboxed Vector。"
+    ],
+    "nextChapterPreview": "扫清了单线程内存与性能陷阱之后，第 17 章我们将进入 Haskell 最引以为傲的领域之一：并发与并行编程——探索百万级绿色线程、STM 软件事务内存与 async 结构化并发。",
+    "quizzes": [
+      {
+        "id": "ch16-q1",
+        "question": "执行表达式 `let x = Just (1 `div` 0) in x `seq` \"ok\"` 会发生什么？",
+        "options": [
+          "抛出除零异常 DivideByZero",
+          "正常返回 \"ok\"，因为 Just (...) 最外层已经是构造子（WHNF）",
+          "陷入无限循环",
+          "无法通过类型检查"
+        ],
+        "correctIndex": 1,
+        "hint": "回忆 WHNF 的定义：最外层只要出现数据构造子 Just，seq 还会继续向内求值吗？",
+        "explanation": "Just (1 `div` 0) 的最外层已经是数据构造子 Just，处于 WHNF！seq 检查完外层后立即放行并返回 \"ok\"，内部的除零 Thunk 从未被触碰。"
+      },
+      {
+        "id": "ch16-q2",
+        "question": "为什么 `foldl' (\\(s, c) x -> (s + x, c + 1)) (0, 0) [1..10^7]` 在大列表上依然会发生空间泄漏？",
+        "options": [
+          "因为 foldl' 本身不是严格的",
+          "因为二元组 (,) 的字段是惰性的，foldl' 只强制外层 (,) 到 WHNF，未强制内部的 s+x 与 c+1",
+          "因为 [1..10^7] 只能用 foldr 遍历",
+          "因为 Int 不支持严格求值"
+        ],
+        "correctIndex": 1,
+        "hint": "对比普通元组 (s, c) 与带严格字段的 data Acc = Acc !Int !Int。",
+        "explanation": "foldl' 每步只对外层累加器调用 seq；普通二元组 (,) 一旦构造就已是 WHNF，因此内部的 s+x 与 c+1 会堆积成千万层未求值 Thunk。"
+      },
+      {
+        "id": "ch16-q3",
+        "question": "在生产环境中需要把 10 万条日志依次追加到末尾，以下哪种方案时间复杂度最优且最安全？",
+        "options": [
+          "用普通列表反复执行 acc ++ [msg]",
+          "用 Data.Sequence 的 (|>) 或 DList / ByteString.Builder",
+          "用 Prelude.String 反复执行 s ++ msg",
+          "在循环里每次拼接后都调用 deepseq"
+        ],
+        "correctIndex": 1,
+        "hint": "左结合列表 (++) 每次都要重走整个前缀导致 O(n²)。",
+        "explanation": "Data.Sequence 的 (|>)、DList 的函数组合 (.) 以及 Builder 都提供 O(1) 均摊尾部追加，总复杂度为线性 O(n)。"
+      }
+    ],
+    "exercises": [
+      {
+        "prompt": "把存在空间泄漏的 `sumAndLen xs = (sum xs, length xs)` 改写为单趟 O(1) 空间严格折叠，要求使用自定义严格累加器数据类型。",
+        "hint": "定义 data Pair = Pair !Int !Int，配合 Data.Foldable.foldl' 一次遍历完成。",
+        "solution": "import Data.Foldable (foldl')\n\ndata SumLen = SumLen {-# UNPACK #-} !Int {-# UNPACK #-} !Int\n\nsumAndLen :: [Int] -> (Int, Int)\nsumAndLen xs = (s, n)\n  where\n    SumLen s n = foldl' (\\(SumLen acc len) x -> SumLen (acc + x) (len + 1)) (SumLen 0 0) xs"
+      },
+      {
+        "prompt": "写出利用 Data.Map.Strict.fromListWith 统计单词词频的严格函数 `wordFreq :: [Text] -> Map Text Int`，并说明为何换成 Data.Map.Lazy 会有风险。",
+        "hint": "把每个词映射为 (w, 1)，再交给 Map.fromListWith (+)；Lazy 版不会强制累加的 (+)。",
+        "solution": "import Data.Text (Text)\nimport qualified Data.Map.Strict as Map\n\nwordFreq :: [Text] -> Map.Map Text Int\nwordFreq = Map.fromListWith (+) . map (\\w -> (w, 1))\n-- Data.Map.Strict.fromListWith 在合并冲突键时严格求值 (+)，杜绝计数器 Thunk 链。"
+      },
+      {
+        "prompt": "使用 DList 类型别名 `type DList a = [a] -> [a]`，实现 `emptyDL`、`singletonDL`、`appendDL` 与 `toListDL`，并验证 appendDL 的复杂度为 O(1)。",
+        "hint": "emptyDL = id，singletonDL x = (x :)，appendDL = (.)，toListDL dl = dl []。",
+        "solution": "type DList a = [a] -> [a]\n\nemptyDL     :: DList a\nemptyDL      = id\n\nsingletonDL :: a -> DList a\nsingletonDL  = (:)\n\nappendDL    :: DList a -> DList a -> DList a\nappendDL     = (.)\n\ntoListDL    :: DList a -> [a]\ntoListDL dl  = dl []"
+      }
+    ]
+  },
+  {
+    "id": 17,
+    "slug": "concurrent-parallel-haskell",
+    "partNumber": "第 17 章",
+    "lyahTitle": "Concurrent & Parallel Haskell",
+    "title": "并发与并行 Haskell：STM、async 与 MVar",
+    "subtitle": "借助 GHC 百万级绿色线程、无死锁可组合软件事务内存（STM）与结构化并发（async）构建高可靠多核服务",
+    "stage": "production-systems",
+    "stageLabel": "第五阶段 · 性能、并发与类型级工程",
+    "difficulty": "核心难点",
+    "readingMinutes": 26,
+    "summary": "传统锁编程最大的痛点是“锁不可组合”：两个各自线程安全的加锁操作拼在一起却可能立刻死锁。Haskell 凭借纯函数隔离副作用的能力，诞生了软件事务内存（STM）与结构化并发库 async。本章带你深入 GHC 绿色线程调度模型、MVar 同步原语、STM 的 atomically/retry/orElse 原子组合、async 零泄漏并发编排，以及并行计算与并发编程的本质差异。",
+    "epigraph": {
+      "quote": "传统互斥锁破坏了模块化——而 Haskell 的类型系统把副作用挡在 STM 事务之外，让可组合的原子并发事务首次成为现实。",
+      "source": "Simon Peyton Jones · Beautiful Concurrency"
+    },
+    "learningGoals": [
+      "理解 GHC M:N 绿色线程调度机制与 MVar 单槽同步容器的工作原理及死锁成因",
+      "精通 STM 核心原语（TVar、atomically、retry、orElse）与有界背压队列 TBQueue",
+      "掌握 async 结构化并发（concurrently、race、withAsync、mapConcurrently）与异步异常安全（bracket）",
+      "清晰区分并发（Concurrency）与确定性并行（Parallelism），规避跨线程传递未求值 Thunk 的陷阱"
+    ],
+    "relatedReduction": "lazy-sharing",
+    "relatedAnimation": null,
+    "relatedLab": null,
+    "hackageRefs": [
+      "stm-core",
+      "stm-tbqueue",
+      "async-structured",
+      "exception-bracket",
+      "conduit-pipeline"
+    ],
+    "sections": [
+      {
+        "id": "ch17-green-threads-mvar",
+        "heading": "GHC 百万级绿色线程与 MVar 同步原语",
+        "lead": "在 Haskell 中创建十万个并发线程只需几十 MB 内存，因为它们由 GHC 运行时在用户态 M:N 调度，而非昂贵的操作系统内核线程。",
+        "content": [
+          "GHC 运行时使用高效的事件驱动 M:N 调度器（epoll/kqueue + 工作窃取队列）：每个轻量线程（Green Thread）初始栈仅约 1 KB，且遇到网络/定时器阻塞时自动挂起零占用 OS 线程。编译时开启 `-threaded -rtsopts` 并以 `+RTS -N` 运行即可自动铺满所有 CPU 核心。",
+          "`MVar a` 是 Haskell 最基础的线程间通信原语：把它想象成**最多装 1 个元素的同步邮箱**。`takeMVar` 在邮箱为空时阻塞挂起，取出后置空；`putMVar` 在邮箱已满时阻塞挂起。它既能充当互斥锁（`MVar ()`），也能充当单元素生产者-消费者通道。",
+          "然而 `MVar` 依然继承了传统锁的固有缺陷——**不可组合**！假如你有 `withdraw :: MVar Int -> Int -> IO ()` 和 `deposit :: MVar Int -> Int -> IO ()`，直接串联二者在并发转账时既可能暴露中间扣款状态，又会在 A→B 与 B→A 同时加锁时触发经典死锁。"
+        ],
+        "pitfall": {
+          "title": "避坑指南：不要在生产代码里裸写 forkIO 或徒手 takeMVar/putMVar",
+          "body": "裸 forkIO 创建的子线程如果抛出异常，主线程不会自动感知且易沦为孤儿线程；徒手 takeMVar 后若中间抛异常未放回 putMVar，会导致后续线程永久死锁。资源修改请用 modifyMVar，并发任务编排请一律使用 async 库！",
+          "wrongCode": "-- ❌ 中间若发生异常，mvar 永远为空，全部等待线程永久卡死：\nx <- takeMVar m\ny <- riskyWork x\nputMVar m y",
+          "rightCode": "-- ✅ modifyMVar 内部自动 mask 并在异常时恢复原值：\nmodifyMVar_ m riskyWork"
+        },
+        "keyPoints": [
+          "生产并发程序编译务必加上 -threaded，运行时使用 +RTS -N 启用多核 Capability。",
+          "MVar 适合简单异步唤醒信号或受保护的底层 I/O 句柄；涉及多变量原子协调时立刻升级到 STM。",
+          "操作 MVar 始终优先使用异常安全的 withMVar / modifyMVar。"
+        ]
+      },
+      {
+        "id": "ch17-stm-composable",
+        "heading": "STM 软件事务内存：无死锁、可组合的原子并发",
+        "lead": "把两段各自原子的 STM 事务用 do 拼在一起，得到的竟然还是一段更大、完全原子且绝不死锁的新事务！",
+        "content": [
+          "`STM`（Software Transactional Memory）把数据库事务的 ACI（原子性、一致性、隔离性）带进了内存并发。在 `STM` Monad 内部，你只能读写事务变量 `TVar a`，而**编译器严格禁止在 `STM` 里执行任意 `IO` 副作用**（如发 HTTP 请求或写磁盘）。",
+          "正是这一类型级约束让 STM 威力无穷：GHC 运行时乐观执行整个 `atomically` 事务并记录读写日志；提交时若检测到其他线程修改了任何已读 `TVar`，运行时只需**静默回滚并自动重试**——因为事务内不含任何不可逆的外部 IO！",
+          "更惊艳的是 `retry` 与 `orElse`：当账户余额不足时调用 `retry`（或 `check (bal >= amt)`），GHC 会把当前线程精准挂载到本事务读过的所有 `TVar` 等待列表上休眠（零忙等 CPU 消耗！），直到任意相关 `TVar` 被写入才瞬间唤醒重试；`tx1 `orElse` tx2` 则允许在主队列为空时原子切换到备用队列读取，完美实现多路复用。"
+        ],
+        "imperativeContrast": {
+          "title": "跨账户原子转账：传统锁排序 vs STM 可组合事务",
+          "imperativeLabel": "命令式双锁（易死锁、不可组合）",
+          "imperative": "// 必须全局约定锁 ID 顺序才能防死锁，且难以再与第三把锁组合：\nlock(min(a, b)); lock(max(a, b));\ntry {\n  while (a.balance < amt) cond.wait(); // 极易写错条件变量唤醒\n  a.balance -= amt; b.balance += amt;\n} finally { unlock(...); }",
+          "haskell": "-- ✅ 零锁、零死锁，withdraw 与 deposit 天然可组合成更大的原子事务：\nwithdraw :: TVar Int -> Int -> STM ()\nwithdraw acc amt = do\n  bal <- readTVar acc\n  check (bal >= amt)          -- 余额不足自动 retry 挂起，直到有人存款\n  writeTVar acc $! (bal - amt)\n\ndeposit :: TVar Int -> Int -> STM ()\ndeposit acc amt = modifyTVar' acc (+ amt)\n\ntransfer :: TVar Int -> TVar Int -> Int -> IO ()\ntransfer from to amt = atomically $ do\n  withdraw from amt\n  deposit to amt              -- 整体作为一个不可分割的原子事务提交！",
+          "insight": "注意使用 modifyTVar'（严格版）或 writeTVar acc $! ...！惰性 writeTVar 会把未求值的减法 Thunk 塞进 TVar，导致后续读取线程背负整条历史 Thunk 链。"
+        },
+        "code": {
+          "id": "ch17-code-stm-orElse",
+          "title": "orElse 多队列优先级消费 + TBQueue 背压",
+          "description": "优先消费高优队列，若高优队列为空则原子尝试普通队列；两者均空时自动零 CPU 休眠等待任一队列到达新消息。",
+          "code": "import Control.Concurrent.STM\n\nreadPriorityJob :: TBQueue job -> TBQueue job -> IO job\nreadPriorityJob highQ normalQ = atomically $\n  readTBQueue highQ `orElse` readTBQueue normalQ",
+          "expectedOutput": "-- 任意队列有消息立刻唤醒，高优队列始终优先，且队列满时生产者自动背压阻塞"
+        },
+        "keyPoints": [
+          "STM 禁止任意 IO 是刻意设计的安全基石——保证事务冲突重试绝无重复发包/重复扣款风险。",
+          "使用 modifyTVar' 严格更新 TVar，避免跨线程传递 Thunk 引发内存泄漏。",
+          "生产消息队列优先选用有界 TBQueue 施加背压，防止快生产者撑爆内存。"
+        ]
+      },
+      {
+        "id": "ch17-structured-async",
+        "heading": "结构化并发 async 与异步异常安全",
+        "lead": "每个子线程都应有清晰的词法生命周期边界：父任务退出或任一分支失败时，所有兄弟线程自动取消清理，绝不留下僵尸线程。",
+        "content": [
+          "Simon Marlow 编写的 `async` 库是现代 Haskell 并发编排的黄金标准。相比原始 `forkIO`，它提供了四个几乎覆盖 95% 并发需求的声明式组合子：",
+          "① `concurrently ioA ioB`：并发执行两个任务并等待全部返回 `(a, b)`；一旦任一分支抛异常，另一分支会立刻收到异步取消异常（`AsyncCancelled`），异常准确传播到调用方。",
+          "② `race ioA ioB`：竞速执行两个任务（例如“请求主节点 vs 2 秒超时定时器”），谁先完成就立刻取消另一方，返回 `Either a b`。",
+          "③ `withAsync`：在词法作用域内启动后台线程，离开代码块（无论正常返回还是异常退出）保证自动 `cancel` 回收线程。",
+          "④ `Concurrently` Applicative 包装器：用 `(<$>)` / `(<*>)` 或 `mapConcurrently` 以极简代码并发拉取整批任务。"
+        ],
+        "code": {
+          "id": "ch17-code-async-race",
+          "title": "concurrently 并发聚合 + race 超时控制",
+          "description": "并行获取用户档案与订单，并为整组操作施加 3 秒硬超时；超时瞬间自动取消所有仍在途的子请求。",
+          "code": "import Control.Concurrent (threadDelay)\nimport Control.Concurrent.Async\n\nwithTimeout :: Int -> IO a -> IO (Maybe a)\nwithTimeout micros action =\n  either (const Nothing) Just <$> race (threadDelay micros) action\n\nloadDashboard :: UserId -> IO (Maybe (Profile, [Order]))\nloadDashboard uid =\n  withTimeout 3_000_000 $\n    concurrently (fetchProfile uid) (fetchOrders uid)",
+          "expectedOutput": "-- 3 秒内两路并行完成返回 Just (profile, orders)；超时自动取消全部在途请求"
+        },
+        "keyPoints": [
+          "永远优先选择 concurrently / race / withAsync / mapConcurrently，而非裸 forkIO。",
+          "资源获取与释放始终包裹在 Control.Exception.bracket 中，保证收到 AsyncCancelled 时文件/Socket 依然安全关闭。",
+          "使用 Control.Concurrent.Async.Concurrently 可直接通过 Applicative 组合任意多个并行分支。"
+        ]
+      },
+      {
+        "id": "ch17-parallel-eval",
+        "heading": "并发（Concurrency）vs 并行（Parallelism）与跨线程求值陷阱",
+        "lead": "并发是关于“用多个逻辑线程应对非确定性 IO 与交互”，并行则是关于“把纯计算拆到多核上确定性地跑得更快”。",
+        "content": [
+          "由于 Haskell 的纯函数没有隐藏可变共享状态，并行计算（`parallel` 包的 `Eval` Monad、`rpar`、`parMap rdeepseq`）拥有惊人的特性：**完全确定性（Deterministic Parallelism）**——无论多核调度顺序如何变化，结果永远与单核完全一致，绝无数据竞争！",
+          "在并行与并发编程中有一个极易忽略的共同陷阱：**把未求值的 Thunk 传给工作线程（或从工作线程返回）**。如果你在后台线程里写了 `pure (expensiveSum xs)` 却没有强制求值，工作线程会瞬间把一个未计算的 Thunk 交回主线程，导致繁重计算最终还是在主线程上串行执行！",
+          "解决之道：在并行策略中使用 `rdeepseq`（而非只强制 WHNF 的 `rseq`），在 `async`/`MVar` 返回纯计算结果前调用 `evaluate (force result)` 把结果在工作线程内彻底归约到范式。"
+        ],
+        "keyPoints": [
+          "Concurrency（IO / STM / async）处理多任务协作与响应性；Parallelism（Eval / Strategies）纯粹加速确定性 CPU 计算。",
+          "跨线程传值前务必 force / rdeepseq，避免工作线程只返回一个空壳 Thunk 甩锅给主线程。",
+          "并行粒度不宜过细（如对单个加法 spark），应按块（Chunking，如 parListChunk）分派任务以摊薄调度开销。"
+        ]
+      }
+    ],
+    "pitfallsSummary": [
+      {
+        "title": "在 STM 中使用惰性 writeTVar / modifyTVar",
+        "detail": "惰性更新会把 Thunk 链堆在 TVar 里，造成空间泄漏且把计算代价转嫁给之后的读者线程；请使用严格版 modifyTVar'。"
+      },
+      {
+        "title": "生产代码直接用裸 forkIO 启动后台任务",
+        "detail": "子线程崩溃会被静默吞掉、主线程退出或异常时子线程沦为孤儿；务必改用 async 库的 withAsync / concurrently / race。"
+      },
+      {
+        "title": "工作线程返回未强制求值的纯计算 Thunk",
+        "detail": "async (pure (heavyCalc x)) 并不会在子线程里算完 heavyCalc！务必写成 async (evaluate (force (heavyCalc x)))。"
+      }
+    ],
+    "takeaways": [
+      "GHC 提供百万级用户态绿色线程，配合 +RTS -N 轻松驾驭高并发多核服务。",
+      "STM 通过类型系统禁止内部 IO，以 TVar / atomically / retry / orElse 实现了无死锁、可自由组合的乐观并发事务。",
+      "async 库以结构化并发消除孤儿线程与静默异常，搭配 bracket 确保异步取消时的确定性资源清理。",
+      "区分并发与确定性并行，并时刻警惕跨线程传值前的 force / rdeepseq 强制求值。"
+    ],
+    "nextChapterPreview": "收官之章第 18 章，我们将攀登 Haskell 工程与类型系统的巅峰：学习 Parse Don't Validate、GADTs、Type Families、DerivingVia、Optics 与现代生产级测试与 Web 生态。",
+    "quizzes": [
+      {
+        "id": "ch17-q1",
+        "question": "为什么 Haskell 的 STM 类型设计中严格禁止在事务内部执行任意 IO 操作？",
+        "options": [
+          "因为 GHC 运行时不支持在多线程里做 IO",
+          "因为 STM 在冲突或遇到 retry 时会回滚并自动重跑事务，禁止 IO 可防止外部副作用被重复执行",
+          "因为 IO 只能配合 MVar 使用",
+          "只是为了减少代码长度"
+        ],
+        "correctIndex": 1,
+        "hint": "试想如果事务里发了一封邮件或扣了一次第三方支付，冲突重试 3 次会发生什么？",
+        "explanation": "STM 采用乐观并发控制，冲突时会自动丢弃事务日志并重跑。类型系统把 IO 挡在 STM 之外，在编译期保证了重试的绝对幂等与安全。"
+      },
+      {
+        "id": "ch17-q2",
+        "question": "使用 `concurrently actionA actionB` 时，如果 `actionA` 抛出异常，会发生什么？",
+        "options": [
+          "actionB 会继续默默运行直到结束，异常被丢弃",
+          "actionB 会被立即发送异步取消异常，随后 actionA 的异常传播给调用方",
+          "程序立刻触发段错误崩溃",
+          "concurrently 自动返回 Nothing"
+        ],
+        "correctIndex": 1,
+        "hint": "回忆结构化并发（Structured Concurrency）的核心承诺。",
+        "explanation": "concurrently 保证两个分支同生共死：一旦任意一方失败，另一方立即被 cancel，避免泄漏无效的在途请求，同时把异常准确抛回上层。"
+      },
+      {
+        "id": "ch17-q3",
+        "question": "为什么 `async (pure (sum [1..10^7]))` 无法真正把求和计算放到后台线程执行？",
+        "options": [
+          "因为 pure 不能在 async 中使用",
+          "因为 sum [1..10^7] 是惰性 Thunk，子线程只把未求值的 Thunk 包进 Async 返回，真正求值拖到主线程读取时才发生",
+          "因为列表不能跨线程传递",
+          "因为 async 默认运行在单线程"
+        ],
+        "correctIndex": 1,
+        "hint": "回忆 WHNF/NF 与 evaluate . force 的作用。",
+        "explanation": "pure 不会强制参数求值！必须写 `async (evaluate $! foldl' (+) 0 [1..10^7])` 或配合 `force` 才能让后台线程真正完成计算。"
+      }
+    ],
+    "exercises": [
+      {
+        "prompt": "用 STM 实现一个线程安全的限流令牌桶消费函数 `takeToken :: TVar Int -> STM ()`：当桶内令牌大于 0 时严格减 1，否则自动挂起等待补充。",
+        "hint": "使用 readTVar、check (n > 0) 与严格写入 writeTVar tv $! (n - 1)。",
+        "solution": "takeToken :: TVar Int -> STM ()\ntakeToken bucket = do\n  n <- readTVar bucket\n  check (n > 0)\n  writeTVar bucket $! (n - 1)"
+      },
+      {
+        "prompt": "用 `race` 与 `threadDelay` 写出一个通用超时包装器 `timeoutEither :: Int -> IO a -> IO (Either () a)`，说明为何超时瞬间不会留下孤儿工作线程。",
+        "hint": "race (threadDelay micros) action；race 在任一分支完成时自动 cancel 另一分支。",
+        "solution": "timeoutEither :: Int -> IO a -> IO (Either () a)\ntimeoutEither micros action = race (threadDelay micros) action\n-- 若 threadDelay 先结束，race 会自动向 action 所在线程发送 AsyncCancelled 取消它。"
+      },
+      {
+        "prompt": "给定三个相互独立的 IO 查询 `fetchA :: IO Int`、`fetchB :: IO Text`、`fetchC :: IO Bool`，使用 `Concurrently` 的 Applicative 风格写出并发聚合函数 `fetchAll :: IO (Int, Text, Bool)`。",
+        "hint": "把每个 IO 包进 Concurrently，用 (,,) <$> ... <*> ... <*> ...，最后用 runConcurrently 解包。",
+        "solution": "import Control.Concurrent.Async (Concurrently(..))\n\nfetchAll :: IO (Int, Text, Bool)\nfetchAll = runConcurrently $\n  (,,) <$> Concurrently fetchA\n       <*> Concurrently fetchB\n       <*> Concurrently fetchC"
+      }
+    ]
+  },
+  {
+    "id": 18,
+    "slug": "type-level-production-engineering",
+    "partNumber": "第 18 章",
+    "lyahTitle": "Type-Level & Production Haskell",
+    "title": "类型级编程与生产级工程模式",
+    "subtitle": "用 Parse Don't Validate、GADTs、Type Families、DerivingVia、Optics 与现代测试把业务不变量前移至编译期",
+    "stage": "production-systems",
+    "stageLabel": "第五阶段 · 性能、并发与类型级工程",
+    "difficulty": "进阶",
+    "readingMinutes": 28,
+    "summary": "Haskell 最迷人的地方在于：类型系统不是束缚你的枷锁，而是你用来表达领域规则、自动消除一整类运行时 Bug 的强力建模语言。作为全书收官之章，本章串联起现代工业级 Haskell 的核心高阶技法：从 Alexis King 的 Parse, Don't Validate 哲学，到 GADTs 与 Type Families 的编译期不变量证明，再到零成本的 DerivingVia / Coerce、Optics 不可变数据更新、Servant 类型级 API 与 Hedgehog 性质测试。",
+    "epigraph": {
+      "quote": "解析而非校验：一旦在系统边界通过了检查，就用更精确的类型把这条证据永久保存下来，不要把它扔掉后再在下游一遍遍防御性重复判断。",
+      "source": "Alexis King · Parse, Don't Validate"
+    },
+    "learningGoals": [
+      "践行 Parse, Don't Validate 与 Smart Constructor，让非法领域状态在类型层面不可表示",
+      "掌握 GADTs 构造类型安全 AST / 状态机，理解 Type Families 如何编写类型级函数",
+      "熟练运用 newtype、Data.Coerce 与 DerivingVia 实现零运行时开销且零样板的实例派生",
+      "建立现代生产 Haskell 生态全景图：Optics/Lens、Aeson/Megaparsec、Servant 与 QuickCheck/Hedgehog 性质测试"
+    ],
+    "relatedReduction": "adt-zipper",
+    "relatedAnimation": "zipper-navigation",
+    "relatedLab": null,
+    "hackageRefs": [
+      "coerce-zero-cost",
+      "optics-lens-core",
+      "aeson-json",
+      "megaparsec-core",
+      "servant-api",
+      "quickcheck-property",
+      "hedgehog-property"
+    ],
+    "sections": [
+      {
+        "id": "ch18-parse-dont-validate",
+        "heading": "Parse, Don't Validate：把运行时检查升级为编译期证据",
+        "lead": "校验（Validate）返回 Bool 或 ()，随后把证据扔进垃圾桶；解析（Parse）返回更精确的新类型，让下游代码再也不用怀疑数据是否合法。",
+        "content": [
+          "观察这两个函数签名的本质区别：`validateNonEmpty :: [a] -> IO ()` 与 `parseNonEmpty :: [a] -> Maybe (NonEmpty a)`。前者即使校验通过，手里拿的依然是普通 `[a]`，下游函数依然面临空列表崩溃风险，只能层层重复判空；后者在边界解析一次后产出 `NonEmpty a`，编译器静态保证下游绝不会遇到空列表。",
+          "配合 **Smart Constructor（智能构造子）** 技巧——模块只导出类型名 `Email` 与解析函数 `mkEmail :: Text -> Either EmailError Email`，而**隐藏原始数据构造子**——你就能确保系统内部流传的每一个 `Email` 值都 100% 经过格式合法化，绝无漏网之鱼。"
+        ],
+        "imperativeContrast": {
+          "title": "边界防御：到处重复判空 vs Parse, Don't Validate",
+          "imperativeLabel": "命令式/弱类型防御性校验",
+          "imperative": "// 校验完还是裸 string，每个下游函数都得提心吊胆再检查一次：\nvoid sendReceipt(String email, List<Item> items) {\n  if (!email.contains(\"@\")) throw ...;\n  if (items.isEmpty()) throw ...;\n}",
+          "haskell": "-- ✅ 边界解析一次，核心业务函数全部是 100% 全函数：\nmodule Domain.Email (Email, mkEmail, unEmail) where\nnewtype Email = UnsafeEmail { unEmail :: Text } deriving (Eq, Ord, Show)\n\nmkEmail :: Text -> Either EmailErr Email\nmkEmail t = if T.isInfixOf \"@\" t then Right (UnsafeEmail t) else Left InvalidEmail\n\nsendReceipt :: Email -> NonEmpty Item -> App ()  -- 无需任何判空与格式防御！",
+          "insight": "把原始弱类型（String/Int/[a]）挡在系统 I/O 边界（JSON/HTTP/CLI 解析器）外，系统内核只流转携带不变量证据的精确领域类型。"
+        },
+        "keyPoints": [
+          "NonEmpty a、Natural、Smart Constructor newtype 是日常最廉价却收益最高的建模利器。",
+          "核心原则：Make Illegal States Unrepresentable（让非法状态在类型上根本写不出来）。",
+          "在 Aeson FromJSON 实例中直接调用 Smart Constructor，即可在 JSON 反序列化边界一步完成解析与领域验证。"
+        ]
+      },
+      {
+        "id": "ch18-gadts-type-families",
+        "heading": "GADTs 与 Type Families：把类型系统变成编译期定理证明器",
+        "lead": "普通 ADT 的所有构造子必须返回相同类型；而 GADT 允许每个构造子精确细化返回类型参数，让模式匹配自带类型等价证明。",
+        "content": [
+          "开启 `{-# LANGUAGE GADTs #-}` 后，我们可以定义类型安全的表达式抽象语法树 `Expr a`：`LitInt :: Int -> Expr Int`、`LitBool :: Bool -> Expr Bool`、`Add :: Expr Int -> Expr Int -> Expr Int`、`If :: Expr Bool -> Expr a -> Expr a -> Expr a`。此时求值器 `eval :: Expr a -> a` 不需要任何 `Either TypeError Value` 包装——诸如 `Add (LitInt 1) (LitBool True)` 这类非法表达式根本无法通过编译！",
+          "而 `{-# LANGUAGE TypeFamilies #-}` 则是“类型级别的函数”：它允许你把一种类型映射到另一种关联类型（如 `type family Elem c`，使得 `Elem Text = Char`、`Elem ByteString = Word8`、`Elem [a] = a`），从而为单态容器（Text/ByteString）与多态容器（List/Vector）统一抽象出零开销的泛型容器接口。"
+        ],
+        "code": {
+          "id": "ch18-code-gadt-eval",
+          "title": "GADT 类型安全表达式求值器",
+          "description": "每个构造子携带精确类型索引，eval 在模式匹配时自动获知 a ~ Int 或 a ~ Bool，彻底消除运行时类型标签错误。",
+          "code": "{-# LANGUAGE GADTs #-}\n\ndata Expr a where\n  LitInt  :: Int -> Expr Int\n  LitBool :: Bool -> Expr Bool\n  Add     :: Expr Int -> Expr Int -> Expr Int\n  EqInt   :: Expr Int -> Expr Int -> Expr Bool\n  If      :: Expr Bool -> Expr a -> Expr a -> Expr a\n\neval :: Expr a -> a\neval (LitInt n)    = n\neval (LitBool b)   = b\neval (Add x y)     = eval x + eval y\neval (EqInt x y)   = eval x == eval y\neval (If c t f)    = if eval c then eval t else eval f",
+          "expectedOutput": "eval (If (EqInt (Add (LitInt 1) (LitInt 2)) (LitInt 3)) (LitInt 42) (LitInt 0))  ==>  42"
+        },
+        "keyPoints": [
+          "模式匹配 GADT 构造子时，GHC 会在当前分支自动引入局部类型等式（如 a ~ Int），因此 GADT 函数通常必须显式写出类型签名。",
+          "Type Families 分为开放类型族（type family）与闭类型族（type family ... where ...），后者支持自上而下按顺序匹配分支。",
+          "工程克制原则：优先用最简单的 ADT + newtype 解决 90% 问题，仅在真正需要跨构造子静态不变量或类型级 API（如 Servant）时再祭出 GADTs / TypeFamilies。"
+        ]
+      },
+      {
+        "id": "ch18-deriving-via-coerce",
+        "heading": "零成本抽象：newtype、Data.Coerce 与 DerivingVia",
+        "lead": "用新类型区分 UserId、OrderId、Milliseconds 零运行时损耗，再借助 DerivingVia 一行借用任意已有类型的 Semigroup/Monoid/JSON 实例。",
+        "content": [
+          "在大型代码库中，把所有 ID 与金额都写成裸 `Int` 是灾难的开始（一不小心就会把 `orderId` 传进需要 `userId` 的参数）。Haskell 的 `newtype` 在编译到 Core 阶段会被彻底擦除，运行时与底层 `Int` 占用完全相同的字节；需要批量转换容器如 `[UserId] -> [Int]` 时，用 `Data.Coerce.coerce` 即可 O(1) 零成本瞬转，彻底省去 O(n) 的 `fmap`！",
+          "GHC 8.6 引入的 **`DerivingVia`** 更是把实例复用推向极致：想让自定义类型 `newtype Score = Score Int` 按加法形成 Monoid，不再需要手写 `Semigroup`/`Monoid` 样板，直接写 `deriving (Semigroup, Monoid) via (Sum Int)`；想让自定义 `App a` 借用 `ReaderT` 或 `Ap IO` 的实例，同样一行搞定，底层全部编译为零开销 `coerce`。"
+        ],
+        "code": {
+          "id": "ch18-code-derivingvia",
+          "title": "DerivingVia 一行组合零成本领域类型",
+          "description": "用 DerivingStrategies + DerivingVia 明确声明每个实例的派生策略，既杜绝隐式歧义又零运行开销。",
+          "code": "{-# LANGUAGE DerivingStrategies #-}\n{-# LANGUAGE DerivingVia #-}\nimport Data.Monoid (Sum(..))\n\nnewtype Credits = Credits { unCredits :: Int }\n  deriving stock (Eq, Ord, Show)\n  deriving (Semigroup, Monoid) via (Sum Int)\n\n-- mconcat [Credits 10, Credits 25, Credits 7]  ==>  Credits {unCredits = 42}",
+          "expectedOutput": "Credits 10 <> Credits 32  ==>  Credits {unCredits = 42}"
+        },
+        "keyPoints": [
+          "推荐全项目启用 DerivingStrategies，明确标注 stock / newtype / anyclass / via，彻底消除派生歧义。",
+          "Data.Coerce.coerce 只能转换表示等价的类型，且遵循 Role（Nominal/Representational/Phantom）安全检查，绝不会破坏 Map 键序不变量。",
+          "DerivingVia 是消除领域 newtype 样板代码的现代最佳实践。"
+        ]
+      },
+      {
+        "id": "ch18-optics-and-production",
+        "heading": "现代生产 Haskell 生态全景：Optics、Servant 与性质测试",
+        "lead": "从单文件脚本到十万行工业系统，这四块拼图构成了现代 Haskell 工程化的核心竞争力。",
+        "content": [
+          "**1. Optics / Lens（不可变深层更新）**：面对 4~5 层嵌套的领域记录或 JSON 文档，原生记录更新语法极其冗长。`optics` 与 `lens` 把字段访问抽象为一等公民：`Lens` 聚焦积类型（Record），`Prism` 聚焦和类型（ADT 构造子），`Traversal` 聚焦集合中的多目标，通过组合即可像 `company & ceo % salary %~ (+ 1000)` 一样优雅地完成不可变深层修改。",
+          "**2. Aeson + Megaparsec（声明式边界解析）**：JSON 用 `aeson`，结构化文本/DSL 用 `megaparsec`，二者均以 Applicative 风格直连你的 Smart Constructor 领域类型。",
+          "**3. Servant（类型级 Web API）**：将 HTTP 路由、路径参数、请求体与响应类型写成类型级 DSL（如 `\"users\" :> Capture \"id\" UserId :> Get '[JSON] User`），编译期一次定义同时自动派生服务端校验、类型安全客户端与 OpenAPI 文档。",
+          "**4. QuickCheck & Hedgehog（基于性质的测试）**：不再只写几条零散的单元测试，而是直接声明数学不变量与往返定律（如 `tripping x encode eitherDecode`），让框架自动生成数百组极端边界输入并自动收缩出最小反例！"
+        ],
+        "code": {
+          "id": "ch18-code-hedgehog-roundtrip",
+          "title": "Hedgehog 性质测试：自动验证 JSON 往返定律",
+          "description": "无需手写上百条手工断言，用 tripping 声明编解码往返不变量，框架自动生成边界用例并精准收缩反例。",
+          "code": "import Hedgehog\nimport qualified Hedgehog.Gen as Gen\nimport qualified Hedgehog.Range as Range\nimport Data.Aeson (encode, eitherDecode)\n\nprop_userJsonRoundTrip :: Property\nprop_userJsonRoundTrip = property $ do\n  uid  <- forAll $ Gen.int (Range.linear 1 100000)\n  name <- forAll $ Gen.text (Range.linear 1 40) Gen.unicode\n  let user = User uid name\n  tripping user encode eitherDecode",
+          "expectedOutput": "-- 自动测试 100 组含任意 Unicode 字符的随机 User，发现任何编解码漏洞自动收缩至最短反例"
+        },
+        "keyPoints": [
+          "Optics/Lens 在深层嵌套记录、AST 变换与 JSON 穿梭中能节省大量样板，浅层记录直接用标准语法即可。",
+          "性质测试（Hedgehog / QuickCheck）天然契合 Haskell 的纯函数与代数定律思维，是发现边界 Bug 的终极武器。",
+          "善用本应用的「类型类图谱」「等式归约实验室」「Hackage 速查」与「模式手册」持续打磨你的函数式工程直觉！"
+        ]
+      }
+    ],
+    "pitfallsSummary": [
+      {
+        "title": "过度类型体操（Over-Engineering with Type-Level Magic）",
+        "detail": "先用简单的 ADT、newtype 与 Smart Constructor 解决业务问题；仅在团队共识且编译期收益远大于报错复杂度时才引入 GADTs / TypeFamilies。"
+      },
+      {
+        "title": "导出 Smart Constructor 类型的原始数据构造子",
+        "detail": "一旦把原始构造子导出，调用方就能绕过校验直接构造非法值；必须通过模块导出列表精准隐藏构造子。"
+      },
+      {
+        "title": "忘记为新类型启用 DerivingStrategies",
+        "detail": "同时开启 DeriveAnyClass 与 GeneralizedNewtypeDeriving 时，裸写 deriving 可能导致编译器选错策略甚至生成死循环默认实例；务必显式写明 stock / newtype / via。"
+      }
+    ],
+    "takeaways": [
+      "贯彻 Parse, Don't Validate：在 I/O 边界把原始输入解析为携带不变量证据的精确领域类型。",
+      "理解 GADTs 如何通过构造子类型索引提供编译期证明，以及 Type Families 如何定义类型级映射。",
+      "善用 newtype + Data.Coerce + DerivingVia 兼得极致类型安全与零运行时成本。",
+      "熟悉 Optics、Aeson/Megaparsec、Servant、Hedgehog/QuickCheck 组成的现代生产 Haskell 工具链。"
+    ],
+    "nextChapterPreview": "恭喜你完成全部 18 章从纯函数基石到生产级工程架构的完整旅程！建议继续结合「等式归约实验室」、「类型类图谱」、「Hackage 生态索引」与「闪卡与模式手册」反复巩固，并动手用 Cabal 打造你的第一个真实 Haskell 项目。",
+    "quizzes": [
+      {
+        "id": "ch18-q1",
+        "question": "“Parse, Don't Validate” 核心倡导用什么取代返回 `Bool` 或 `IO ()` 的校验函数？",
+        "options": [
+          "在每个业务函数开头多写几个 if 判断",
+          "把校验失败直接用 error 崩溃退出",
+          "在边界将弱类型输入解析为携带合法性证据的更精确类型（如 NonEmpty a、Smart Constructor newtype）",
+          "把所有类型都改成 String 以提高灵活性"
+        ],
+        "correctIndex": 2,
+        "hint": "思考 validate :: [a] -> Bool 与 parse :: [a] -> Maybe (NonEmpty a) 在下游调用方眼中的区别。",
+        "explanation": "校验只回答“是否合法”却丢失了证据；解析则把合法性编码进返回类型中，让编译器替你在整个代码库中永久担保这一不变量。"
+      },
+      {
+        "id": "ch18-q2",
+        "question": "对 `newtype UserId = UserId Int`，把 `[UserId]` 转换为 `[Int]` 性能最优且零运行时开销的方式是？",
+        "options": [
+          "map (\\(UserId n) -> n) xs",
+          "Data.Coerce.coerce xs",
+          "fmap (read . show) xs",
+          "foldr (\\(UserId n) acc -> n : acc) [] xs"
+        ],
+        "correctIndex": 1,
+        "hint": "newtype 在运行时被完全擦除，有没有 O(1) 不遍历列表的转换函数？",
+        "explanation": "Data.Coerce.coerce 利用 newtype 表示等价性，在编译期安全转换类型，运行时完全不遍历列表，复杂度严格为 O(1) 零成本！"
+      },
+      {
+        "id": "ch18-q3",
+        "question": "相比 QuickCheck，现代性质测试库 Hedgehog 最具代表性的设计优势是什么？",
+        "options": [
+          "只能测试整数类型",
+          "集成收缩（Integrated Shrinking）：从任意 Gen 组合子派生的生成器自动具备合规反例收缩，无需手写 Arbitrary/shrink 实例",
+          "完全不需要编写测试性质",
+          "只支持命令式可变状态测试"
+        ],
+        "correctIndex": 1,
+        "hint": "回忆 QuickCheck 中手写自定义 Gen 后容易出现的 shrink 破坏前置条件问题。",
+        "explanation": "Hedgehog 把收缩树直接内嵌进 Gen Monad，任意组合出来的生成器都天然自动收缩且永远不违反生成不变量，同时无需维护孤儿 Arbitrary 实例。"
+      }
+    ],
+    "exercises": [
+      {
+        "prompt": "运用 Smart Constructor 编写 `PositiveInt` 模块接口：隐藏构造子，提供 `mkPositive :: Int -> Maybe PositiveInt` 与 `getPositive :: PositiveInt -> Int`，并利用 `DerivingVia` 为其派生按加法合并的 `Semigroup` 实例。",
+        "hint": "PositiveInt 对加法封闭（正整数 + 正整数 仍是正整数），适合派生 Semigroup via (Sum Int)，但没有 Monoid 单位元 0！",
+        "solution": "{-# LANGUAGE DerivingStrategies #-}\n{-# LANGUAGE DerivingVia #-}\nmodule Positive (PositiveInt, mkPositive, getPositive) where\nimport Data.Monoid (Sum(..))\n\nnewtype PositiveInt = UnsafePos { getPositive :: Int }\n  deriving stock (Eq, Ord, Show)\n  deriving Semigroup via (Sum Int)\n\nmkPositive :: Int -> Maybe PositiveInt\nmkPositive n = if n > 0 then Just (UnsafePos n) else Nothing\n-- 注意：正整数集合不含 0，因此只有 Semigroup 而无 Monoid！"
+      },
+      {
+        "prompt": "扩展本章的 GADT `Expr a`，新增一个构造子 `Pair :: Expr a -> Expr b -> Expr (a, b)` 与 `Fst :: Expr (a, b) -> Expr a`，并补全 `eval` 的对应分支。",
+        "hint": "模式匹配 Pair x y 时 a ~ (t1, t2)；匹配 Fst p 时 p :: Expr (a, b)，直接 fst (eval p)。",
+        "solution": "-- 在 Expr a 中新增：\n  Pair :: Expr a -> Expr b -> Expr (a, b)\n  Fst  :: Expr (a, b) -> Expr a\n\n-- 在 eval 中新增：\neval (Pair x y) = (eval x, eval y)\neval (Fst p)    = fst (eval p)"
+      },
+      {
+        "prompt": "用 Hedgehog 风格写出一条性质测试，验证 `Data.Map.Strict.lookup k (Data.Map.Strict.insert k v m) === Just v` 对任意随机生成的键值与字典均成立。",
+        "hint": "用 forAll 生成 k、v 和 m（Map.fromList <$> Gen.list ...），再用 === 断言。",
+        "solution": "prop_insertLookup :: Property\nprop_insertLookup = property $ do\n  k <- forAll $ Gen.int (Range.linear 0 50)\n  v <- forAll $ Gen.text (Range.linear 0 10) Gen.alpha\n  pairs <- forAll $ Gen.list (Range.linear 0 30)\n    ((,) <$> Gen.int (Range.linear 0 50) <*> Gen.text (Range.linear 0 10) Gen.alpha)\n  let m = Map.fromList pairs\n  Map.lookup k (Map.insert k v m) === Just v"
       }
     ]
   }

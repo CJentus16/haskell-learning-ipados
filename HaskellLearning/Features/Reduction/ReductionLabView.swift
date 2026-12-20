@@ -4,9 +4,14 @@ import SwiftUI
 
 // MARK: - Reduction Lab Studio View
 
-/// Adaptive iPadOS editorial studio combining:
-/// 1. **等式归约步进实验台** — 8 Call-by-Need equational reduction scenarios paired with live custom Lottie plates and Chapter / H-99 deep links.
-/// 2. **数学动效放映厅** — Interactive gallery of all 7 self-built ProMotion Lottie animations and 3 bundled Manim HD MP4 films via native `AVKit`.
+/// Unified iPadOS editorial studio combining:
+/// 1. **等式归约步进实验台** — 14 Call-by-Need, Fold, Monad, Applicative, Zipper & Fixed-Point
+///    equational reduction scenarios with on-demand companion motion plates and curriculum deep links.
+/// 2. **数学动效放映厅** — Single-stage ProMotion gallery for bundled Manim HD MP4 films (`AVKit`)
+///    and interactive vector Lottie plates (zero simultaneous multi-canvas redraws).
+///
+/// Shares the exact unified `EditorialCatalogLayout` / `EditorialCatalogHeader` / `EditorialCatalogRow`
+/// directory system used across Reader, Hackage, Typeclass, and Mastery.
 public struct ReductionLabView: View {
     private enum LabSection: String, CaseIterable, Identifiable {
         case stepper
@@ -16,8 +21,8 @@ public struct ReductionLabView: View {
 
         var title: String {
             switch self {
-            case .stepper: return "等式归约实验台"
-            case .cinema: return "数学动效放映厅"
+            case .stepper: return "等式归约"
+            case .cinema: return "动效放映厅"
             }
         }
 
@@ -31,16 +36,16 @@ public struct ReductionLabView: View {
 
     private enum CinemaFilter: String, CaseIterable, Identifiable {
         case all
-        case lottie
         case video
+        case lottie
 
         var id: String { rawValue }
 
         var title: String {
             switch self {
-            case .all: return "全部作品"
-            case .lottie: return "Lottie 交互矢量"
-            case .video: return "Manim 高清短片"
+            case .all: return "全部"
+            case .video: return "Manim 短片"
+            case .lottie: return "Lottie 矢量"
             }
         }
     }
@@ -51,340 +56,422 @@ public struct ReductionLabView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     @State private var activeSection: LabSection = .stepper
-    @State private var cinemaFilter: CinemaFilter = .all
+    @State private var searchQuery: String = ""
+    @State private var scenarioCategoryId: String = ReductionScenarioCategory.all.id
+    @State private var cinemaFilterId: String = CinemaFilter.all.id
+    @State private var selectedCinemaId: String? = nil
+    @State private var isCompactCatalogPresented: Bool = false
+
+    // On-demand companion Lottie plate (collapsed by default -> 0% idle GPU/CPU cost in stepper)
+    @State private var showCompanionPlate: Bool = false
+
+    // Cached indexes rebuilt ONLY when repository datasets change (never inside `body`)
+    @State private var indexedScenarios: [IndexedScenario] = []
+    @State private var indexedScenariosById: [String: IndexedScenario] = [:]
+    @State private var categoryCounts: [ReductionScenarioCategory: Int] = [:]
+    @State private var lottieByResourceName: [String: AnimationManifestItem] = [:]
+    @State private var indexedCinemaItems: [IndexedCinemaItem] = []
 
     public init() {}
 
-    // MARK: - Derived Data
-
-    private var scenarios: [ReductionScenario] {
-        repository.reductionScenarios
-    }
+    // MARK: - Derived Lightweight Selections
 
     private var activeScenario: ReductionScenario? {
         if let selectedId = store.selectedReductionId,
            let matched = repository.reductionScenario(id: selectedId) {
             return matched
         }
-        return scenarios.first
+        return repository.reductionScenarios.first
     }
 
-    private var lottieItems: [AnimationManifestItem] {
-        repository.animationsManifest.filter { $0.isLottie }
+    private var activeCinemaItem: AnimationManifestItem? {
+        if let selectedCinemaId,
+           let matched = repository.animation(id: selectedCinemaId) {
+            return matched
+        }
+        return repository.videoAnimations.first ?? repository.lottieAnimations.first
     }
 
-    private var videoItems: [AnimationManifestItem] {
-        repository.animationsManifest.filter { $0.isVideo }
+    private var filteredScenarioGroups: [ScenarioGroup] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let selectedCategory = ReductionScenarioCategory(rawValue: scenarioCategoryId) ?? .all
+
+        let matched = indexedScenarios.filter { entry in
+            if selectedCategory != .all && entry.category != selectedCategory {
+                return false
+            }
+            if query.isEmpty { return true }
+            return entry.searchText.contains(query)
+        }
+
+        let orderedCategories: [ReductionScenarioCategory] = [.laziness, .folds, .monadic, .structure]
+        return orderedCategories.compactMap { cat in
+            let items = matched.filter { $0.category == cat }
+            guard !items.isEmpty else { return nil }
+            return ScenarioGroup(category: cat, items: items)
+        }
+    }
+
+    private var filteredCinemaGroups: [CinemaGroup] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let selectedFilter = CinemaFilter(rawValue: cinemaFilterId) ?? .all
+
+        let matched = indexedCinemaItems.filter { entry in
+            switch selectedFilter {
+            case .all: break
+            case .video: guard entry.item.isVideo else { return false }
+            case .lottie: guard entry.item.isLottie else { return false }
+            }
+            if query.isEmpty { return true }
+            return entry.searchText.contains(query)
+        }
+
+        var groups: [CinemaGroup] = []
+        let videos = matched.filter { $0.item.isVideo }
+        if !videos.isEmpty {
+            groups.append(CinemaGroup(id: "video", title: "Manim 高清短片", items: videos))
+        }
+        let lotties = matched.filter { $0.item.isLottie }
+        if !lotties.isEmpty {
+            groups.append(CinemaGroup(id: "lottie", title: "Lottie 交互矢量", items: lotties))
+        }
+        return groups
+    }
+
+    private var compactSelectionTitle: String? {
+        switch activeSection {
+        case .stepper:
+            if let s = activeScenario {
+                return "\(s.num) · \(s.shortTitle)"
+            }
+            return nil
+        case .cinema:
+            return activeCinemaItem?.title
+        }
     }
 
     // MARK: - Body
 
     public var body: some View {
+        EditorialCatalogLayout(
+            sidebarWidth: EditorialMetrics.catalogWidth,
+            compactTitle: activeSection == .stepper ? "归约目录" : "动效目录",
+            compactSelectionTitle: compactSelectionTitle,
+            isCompactCatalogPresented: $isCompactCatalogPresented
+        ) {
+            unifiedCatalogSidebar
+        } detail: {
+            detailWorkspace
+        }
+        .onAppear {
+            rebuildCachesIfNeeded()
+            ensureValidSelections()
+        }
+        .onChange(of: repository.reductionScenarios.count) { _, _ in
+            rebuildCachesIfNeeded()
+            ensureValidSelections()
+        }
+        .onChange(of: repository.animationsManifest.count) { _, _ in
+            rebuildCachesIfNeeded()
+            ensureValidSelections()
+        }
+        .onChange(of: isWorkspaceActive) { _, active in
+            if !active && showCompanionPlate {
+                showCompanionPlate = false
+            }
+        }
+    }
+
+    // MARK: - Unified Catalog Sidebar
+
+    private var unifiedCatalogSidebar: some View {
         VStack(spacing: 0) {
-            studioTopBar
+            EditorialCatalogHeader(
+                eyebrow: activeSection == .stepper ? "REDUCTION LAB" : "MOTION CINEMA",
+                title: "归约与数学动效",
+                subtitle: "\(repository.reductionScenarios.count) 组等式归约 · \(repository.animationsManifest.count) 部交互动效",
+                controls: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        // Primary studio mode toggle using unified filter chips
+                        HStack(spacing: 6) {
+                            ForEach(LabSection.allCases) { section in
+                                let count = section == .stepper
+                                    ? repository.reductionScenarios.count
+                                    : repository.animationsManifest.count
+                                EditorialCatalogFilterChip(
+                                    title: section.title,
+                                    count: count,
+                                    systemImage: section.systemImage,
+                                    isSelected: activeSection == section
+                                ) {
+                                    switchSection(to: section)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+
+                        EditorialCatalogSearchBar(
+                            text: $searchQuery,
+                            placeholder: activeSection == .stepper
+                                ? "搜索归约场景、表达式或规则…"
+                                : "搜索 Manim 短片或 Lottie 动效…"
+                        )
+
+                        if activeSection == .stepper {
+                            EditorialCatalogFilterStrip(
+                                options: scenarioFilterOptions,
+                                selection: $scenarioCategoryId
+                            )
+                        } else {
+                            EditorialCatalogFilterStrip(
+                                options: cinemaFilterOptions,
+                                selection: $cinemaFilterId
+                            )
+                        }
+                    }
+                }
+            )
+
             HairlineDivider()
 
             Group {
                 switch activeSection {
                 case .stepper:
-                    stepperStudioContent
+                    scenarioCatalogList
                 case .cinema:
-                    cinemaGalleryContent
+                    cinemaCatalogList
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(palette.canvas.ignoresSafeArea())
-        .onAppear {
-            if store.selectedReductionId == nil, let first = scenarios.first {
-                store.selectedReductionId = first.id
-            }
-        }
     }
 
-    // MARK: - Top Studio Switcher Bar
-
-    private var studioTopBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 16) {
-                studioTitleBlock
-                Spacer(minLength: 12)
-                sectionSegmentedControl
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                studioTitleBlock
-                sectionSegmentedControl
-            }
-        }
-        .padding(.horizontal, horizontalSizeClass == .regular ? 24 : 16)
-        .padding(.vertical, 14)
-        .background(palette.folio)
+    private var scenarioFilterOptions: [EditorialCatalogFilterOption] {
+        [
+            EditorialCatalogFilterOption(
+                id: ReductionScenarioCategory.all.id,
+                title: ReductionScenarioCategory.all.title,
+                count: indexedScenarios.count
+            ),
+            EditorialCatalogFilterOption(
+                id: ReductionScenarioCategory.laziness.id,
+                title: ReductionScenarioCategory.laziness.title,
+                count: categoryCounts[.laziness, default: 0]
+            ),
+            EditorialCatalogFilterOption(
+                id: ReductionScenarioCategory.folds.id,
+                title: ReductionScenarioCategory.folds.title,
+                count: categoryCounts[.folds, default: 0]
+            ),
+            EditorialCatalogFilterOption(
+                id: ReductionScenarioCategory.monadic.id,
+                title: ReductionScenarioCategory.monadic.title,
+                count: categoryCounts[.monadic, default: 0]
+            ),
+            EditorialCatalogFilterOption(
+                id: ReductionScenarioCategory.structure.id,
+                title: ReductionScenarioCategory.structure.title,
+                count: categoryCounts[.structure, default: 0]
+            ),
+        ]
     }
 
-    private var studioTitleBlock: some View {
-        HStack(spacing: 12) {
-            LottieAnimationView(
-                name: "fold_reduction_flow",
-                loopMode: .loop,
-                speed: 0.75,
-                isPlaying: !reduceMotion,
-                isDarkTheme: palette.isDark
-            )
-            .frame(width: 44, height: 32)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: 1)
-            )
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("EQUATIONAL REDUCTION & MOTION STUDIO")
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.accent)
-
-                Text(activeSection == .stepper ? "等式归约步进实验台" : "数学动效放映厅")
-                    .font(EditorialFonts.subheading)
-                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
-                    .foregroundStyle(palette.ink)
-            }
-        }
+    private var cinemaFilterOptions: [EditorialCatalogFilterOption] {
+        [
+            EditorialCatalogFilterOption(
+                id: CinemaFilter.all.id,
+                title: CinemaFilter.all.title,
+                count: repository.animationsManifest.count
+            ),
+            EditorialCatalogFilterOption(
+                id: CinemaFilter.video.id,
+                title: CinemaFilter.video.title,
+                count: repository.videoAnimations.count,
+                systemImage: "film"
+            ),
+            EditorialCatalogFilterOption(
+                id: CinemaFilter.lottie.id,
+                title: CinemaFilter.lottie.title,
+                count: repository.lottieAnimations.count,
+                systemImage: "sparkles.tv"
+            ),
+        ]
     }
-
-    private var sectionSegmentedControl: some View {
-        HStack(spacing: 6) {
-            ForEach(LabSection.allCases) { section in
-                let isSelected = activeSection == section
-                Button {
-                    if reduceMotion {
-                        activeSection = section
-                    } else {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            activeSection = section
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: section.systemImage)
-                            .font(.caption.weight(.semibold))
-                        Text(section.title)
-                            .font(EditorialFonts.captionProse)
-                            .fontWeight(isSelected ? .semibold : .medium)
-                        Text(section == .stepper ? "\(scenarios.count)" : "\(repository.animationsManifest.count)")
-                            .font(EditorialFonts.monoBadge)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule()
-                                    .fill(isSelected ? Color.white.opacity(0.22) : palette.linen)
-                            )
-                    }
-                    .foregroundStyle(
-                        isSelected
-                            ? (palette.isDark ? Color(hex: "#0F1115") : Color(hex: "#FCFBF8"))
-                            : palette.ink
-                    )
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(
-                        RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                            .fill(isSelected ? palette.accent : palette.canvas)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                            .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .frame(minHeight: 38)
-                .hoverEffect(.highlight)
-                .accessibilityLabel(section.title)
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
-            }
-        }
-    }
-
-    // MARK: - Section 1: Reduction Stepper Studio
 
     @ViewBuilder
-    private var stepperStudioContent: some View {
-        if scenarios.isEmpty {
-            emptyDatasetState(
-                icon: "arrow.triangle.branch",
+    private var scenarioCatalogList: some View {
+        let groups = filteredScenarioGroups
+
+        if repository.reductionScenarios.isEmpty {
+            EditorialEmptyCatalogState(
+                systemImage: "arrow.triangle.branch",
                 title: "正在载入等式归约场景",
-                detail: "8 组 Call-by-Need、Fold 与 Monad 归约模型将很快准备就绪。"
+                message: "Call-by-Need、Fold、Monad 与不动点归约模型即将就绪。",
+                resetLabel: nil,
+                onReset: nil
             )
-        } else if horizontalSizeClass == .regular {
-            HStack(spacing: 0) {
-                scenarioRailList
-                    .frame(width: 280)
-                    .background(palette.folio.opacity(0.75))
-
-                Rectangle()
-                    .fill(palette.hairline)
-                    .frame(width: 1)
-
-                scenarioDetailScrollView
+        } else if groups.isEmpty {
+            EditorialEmptyCatalogState(
+                systemImage: "magnifyingglass",
+                title: "未找到匹配的归约场景",
+                message: "尝试搜索 foldl、thunk、monad、zipper 或清除当前筛选。",
+                resetLabel: "重置筛选"
+            ) {
+                searchQuery = ""
+                scenarioCategoryId = ReductionScenarioCategory.all.id
             }
         } else {
-            VStack(spacing: 0) {
-                compactScenarioChipStrip
-                HairlineDivider()
-                scenarioDetailScrollView
-            }
-        }
-    }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(groups) { group in
+                        EditorialCatalogSectionHeader(
+                            group.category.title,
+                            countText: "\(group.items.count) 组"
+                        )
 
-    private var scenarioRailList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                Text("归约场景 · \(scenarios.count) 组")
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.mutedInk)
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4)
+                        ForEach(group.items) { entry in
+                            let item = entry.scenario
+                            let isSelected = activeScenario?.id == item.id
 
-                ForEach(scenarios) { item in
-                    let isSelected = activeScenario?.id == item.id
-                    Button {
-                        selectScenario(item)
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .fill(isSelected ? palette.accent : Color.clear)
-                                .frame(width: 3)
-                                .padding(.vertical, 2)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 6) {
-                                    Text(item.num)
-                                        .font(EditorialFonts.monoNumeral)
-                                        .fontWeight(.semibold)
-                                        .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-
-                                    Spacer(minLength: 4)
-
-                                    Text("\(item.variants.count) 变体")
-                                        .font(EditorialFonts.monoBadge)
-                                        .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            Capsule()
-                                                .fill(isSelected ? palette.accentTint : palette.linen)
-                                        )
+                            EditorialCatalogRow(
+                                title: item.shortTitle,
+                                subtitle: item.enTitle,
+                                tags: entry.tags,
+                                isSelected: isSelected,
+                                action: {
+                                    selectScenario(item)
+                                },
+                                leading: {
+                                    EditorialCatalogIndexBadge(item.num, isSelected: isSelected)
                                 }
-
-                                Text(item.shortTitle)
-                                    .font(EditorialFonts.captionProse)
-                                    .fontWeight(isSelected ? .semibold : .medium)
-                                    .foregroundStyle(palette.ink)
-                                    .multilineTextAlignment(.leading)
-                                    .lineLimit(2)
-
-                                Text(item.enTitle)
-                                    .font(EditorialFonts.monoBadge)
-                                    .foregroundStyle(palette.mutedInk)
-                                    .lineLimit(1)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            )
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
-                                .fill(isSelected ? palette.accentTint : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
-                                .strokeBorder(
-                                    isSelected ? palette.accent.opacity(0.42) : palette.hairline.opacity(0.65),
-                                    lineWidth: isSelected ? 1.2 : 0.75
-                                )
-                        )
                     }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("场景 \(item.num)：\(item.title)，共 \(item.variants.count) 个变体")
-                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
                 }
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
             }
-            .padding(12)
         }
     }
 
-    private var compactScenarioChipStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(scenarios) { item in
-                    let isSelected = activeScenario?.id == item.id
-                    Button {
-                        selectScenario(item)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(item.num)
-                                .font(EditorialFonts.monoBadge)
-                            Text(item.shortTitle)
-                                .font(EditorialFonts.captionProse)
-                                .fontWeight(isSelected ? .semibold : .medium)
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(
-                            isSelected
-                                ? (palette.isDark ? Color(hex: "#0F1115") : Color(hex: "#FCFBF8"))
-                                : palette.ink
-                        )
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? palette.accent : palette.folio)
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .frame(minHeight: 38)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("场景 \(item.num)：\(item.title)")
-                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
-                }
+    @ViewBuilder
+    private var cinemaCatalogList: some View {
+        let groups = filteredCinemaGroups
+
+        if repository.animationsManifest.isEmpty {
+            EditorialEmptyCatalogState(
+                systemImage: "film.stack",
+                title: "暂无动效资源",
+                message: "请确认 animations_manifest.json 已随包加载。",
+                resetLabel: nil,
+                onReset: nil
+            )
+        } else if groups.isEmpty {
+            EditorialEmptyCatalogState(
+                systemImage: "magnifyingglass",
+                title: "未找到匹配的动效作品",
+                message: "请调整搜索关键词或切换筛选分类。",
+                resetLabel: "显示全部"
+            ) {
+                searchQuery = ""
+                cinemaFilterId = CinemaFilter.all.id
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(groups) { group in
+                        EditorialCatalogSectionHeader(
+                            group.title,
+                            countText: "\(group.items.count) 部"
+                        )
+
+                        ForEach(group.items) { entry in
+                            let item = entry.item
+                            let isSelected = activeCinemaItem?.id == item.id
+
+                            EditorialCatalogRow(
+                                title: item.title,
+                                subtitle: item.subtitle,
+                                tags: entry.tags,
+                                isSelected: isSelected,
+                                action: {
+                                    selectCinemaItem(item)
+                                },
+                                leading: {
+                                    CinemaCatalogLeadingIcon(
+                                        systemImage: item.isVideo ? "film" : "sparkles.tv",
+                                        isSelected: isSelected,
+                                        palette: palette
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
         }
-        .background(palette.folio.opacity(0.85))
     }
 
-    private var scenarioDetailScrollView: some View {
+    // MARK: - Detail Workspace
+
+    @ViewBuilder
+    private var detailWorkspace: some View {
+        switch activeSection {
+        case .stepper:
+            stepperDetailPane
+        case .cinema:
+            cinemaDetailPane
+        }
+    }
+
+    private var stepperDetailPane: some View {
         ScrollView {
             if let scenario = activeScenario {
-                VStack(alignment: .leading, spacing: 20) {
-                    scenarioOverviewHeader(scenario)
+                let entry = indexedScenariosById[scenario.id]
+
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    scenarioOverviewHeader(scenario, category: entry?.category)
 
                     ReductionStepperView(scenario: scenario, compact: false)
 
-                    companionLottieSection(for: scenario)
+                    companionMotionSection(for: scenario)
 
-                    relatedLinksSection(for: scenario)
+                    relatedCurriculumSection(
+                        for: scenario,
+                        suggestedTypeclassId: entry?.relatedTypeclassId
+                    )
                 }
                 .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
                 .padding(.horizontal, horizontalSizeClass == .regular ? 28 : 16)
                 .padding(.vertical, 22)
                 .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                EditorialEmptyCatalogState(
+                    systemImage: "arrow.triangle.branch",
+                    title: "请选择一组等式归约场景",
+                    message: "从左侧目录任选一个 Haskell 求值模型开始步进推导。",
+                    resetLabel: nil,
+                    onReset: nil
+                )
+                .padding(.top, 80)
             }
         }
     }
 
-    private func scenarioOverviewHeader(_ scenario: ReductionScenario) -> some View {
+    private func scenarioOverviewHeader(_ scenario: ReductionScenario, category: ReductionScenarioCategory?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                EditorialBadge("场景 \(scenario.num)", tone: .accent, systemImage: "sparkles")
+                EditorialBadge("场景 \(scenario.num)", tone: .accent, systemImage: "arrow.triangle.branch")
+                if let category, category != .all {
+                    EditorialBadge(category.title, tone: .neutral)
+                }
                 Text(scenario.enTitle)
                     .font(EditorialFonts.codeCaption)
                     .foregroundStyle(palette.mutedInk)
@@ -403,51 +490,122 @@ public struct ReductionLabView: View {
         }
     }
 
-    private func companionLottieSection(for scenario: ReductionScenario) -> some View {
+    private func companionMotionSection(for scenario: ReductionScenario) -> some View {
         let spec = companionAnimationSpec(for: scenario)
 
         return VStack(alignment: .leading, spacing: 12) {
             EditorialSectionHeader(
                 eyebrow: "COMPANION MOTION PLATE",
                 title: "配套交互矢量图板",
-                subtitle: "与上方等式归约步骤对照观察，拖动时间轴可逐帧审视求值结构变化。"
+                subtitle: "按需展开观察求值结构的动态演变，收起时零后台渲染开销。"
             ) {
-                Button {
-                    activeSection = .cinema
-                } label: {
-                    Label("查看全部动效", systemImage: "film.stack")
+                HStack(spacing: 8) {
+                    Button {
+                        if reduceMotion {
+                            showCompanionPlate.toggle()
+                        } else {
+                            withAnimation(EditorialMotion.snappy) {
+                                showCompanionPlate.toggle()
+                            }
+                        }
+                    } label: {
+                        Label(
+                            showCompanionPlate ? "收起图板" : "展开动效图板",
+                            systemImage: showCompanionPlate ? "chevron.up" : "play.rectangle"
+                        )
+                    }
+                    .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                    .accessibilityLabel(showCompanionPlate ? "收起配套动效图板" : "展开配套交互矢量图板")
+
+                    Button {
+                        openInCinema(resourceName: spec.resourceName)
+                    } label: {
+                        Label("放映厅", systemImage: "film.stack")
+                    }
+                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+                    .accessibilityLabel("前往数学动效放映厅查看全部动效与短片")
                 }
-                .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
-                .accessibilityLabel("前往数学动效放映厅查看全部 10 部动效与短片")
             }
 
-            LottieInteractivePlateView(
-                name: spec.resourceName,
-                title: spec.title,
-                subtitle: spec.subtitle,
-                concepts: spec.concepts,
-                isDarkTheme: palette.isDark
-            )
+            if showCompanionPlate && isWorkspaceActive {
+                LottieInteractivePlateView(
+                    name: spec.resourceName,
+                    title: spec.title,
+                    subtitle: spec.subtitle,
+                    concepts: spec.concepts,
+                    isDarkTheme: palette.isDark
+                )
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            } else {
+                // Lightweight zero-cost editorial preview card when collapsed
+                HStack(alignment: .center, spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(palette.accentTint)
+                        Image(systemName: "waveform.path.ecg.rectangle")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(palette.accent)
+                    }
+                    .frame(width: 48, height: 48)
+                    .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(spec.title)
+                            .font(EditorialFonts.cardTitle)
+                            .foregroundStyle(palette.ink)
+                            .lineLimit(1)
+
+                        Text(spec.subtitle)
+                            .font(EditorialFonts.captionProse)
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineLimit(2)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        if reduceMotion {
+                            showCompanionPlate = true
+                        } else {
+                            withAnimation(EditorialMotion.snappy) {
+                                showCompanionPlate = true
+                            }
+                        }
+                    } label: {
+                        Label("加载交互图板", systemImage: "play.fill")
+                    }
+                    .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                }
+                .padding(16)
+                .background(
+                    palette.folio,
+                    in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 1)
+                )
+            }
         }
     }
 
-    private func relatedLinksSection(for scenario: ReductionScenario) -> some View {
+    private func relatedCurriculumSection(for scenario: ReductionScenario, suggestedTypeclassId: String?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             EditorialSectionHeader(
-                eyebrow: "CURRICULUM & PRACTICE LINKS",
-                title: "延伸精读与 H-99 实战关联",
-                subtitle: "把等式归约直觉直接带回对应章节讲解与经典习题。"
+                eyebrow: "CURRICULUM CONNECTIONS",
+                title: "延伸精读与类型类图谱",
+                subtitle: "将当前归约模型与对应专著章节和代数抽象层级互相印证。"
             )
 
-            ViewThatFits(in: .horizontal) {
+            if horizontalSizeClass == .regular {
                 HStack(alignment: .top, spacing: 12) {
                     relatedChapterCard(scenario)
-                    relatedH99Card(scenario)
+                    relatedTypeclassCard(suggestedTypeclassId: suggestedTypeclassId)
                 }
-
+            } else {
                 VStack(alignment: .leading, spacing: 12) {
                     relatedChapterCard(scenario)
-                    relatedH99Card(scenario)
+                    relatedTypeclassCard(suggestedTypeclassId: suggestedTypeclassId)
                 }
             }
         }
@@ -496,60 +654,59 @@ public struct ReductionLabView: View {
         )
     }
 
-    private func relatedH99Card(_ scenario: ReductionScenario) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func relatedTypeclassCard(suggestedTypeclassId: String?) -> some View {
+        let node = suggestedTypeclassId.flatMap { repository.typeclassNode(id: $0) }
+            ?? repository.typeclassNode(id: "Monad")
+            ?? repository.typeclassGraph.nodes.first
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Image(systemName: "terminal")
+                Image(systemName: "point.3.connected.trianglepath.dotted")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.accent)
-                Text("关联 H-99 练习题")
+                Text("关联类型类图谱")
                     .font(EditorialFonts.monoBadge)
                     .foregroundStyle(palette.accent)
             }
 
-            if scenario.relatedH99Ids.isEmpty {
-                Text("当前场景侧重概念推导，可前往 H-99 自由探索。")
+            if let node {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(node.id)
+                        .font(EditorialFonts.cardTitle)
+                        .foregroundStyle(palette.ink)
+
+                    Text(node.kindShort)
+                        .font(EditorialFonts.codeCaption)
+                        .foregroundStyle(palette.mutedInk)
+                }
+
+                Text(node.intuition)
                     .font(EditorialFonts.captionProse)
                     .foregroundStyle(palette.secondaryInk)
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(scenario.relatedH99Ids, id: \.self) { problemId in
-                        let problem = repository.h99Problem(id: problemId)
-                        Button {
-                            store.jumpToH99(problemId)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(problem?.displayNumber ?? "P\(problemId)")
-                                    .font(EditorialFonts.monoBadge)
-                                    .foregroundStyle(palette.accent)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .lineLimit(3)
 
-                                Text(problem?.zhSummary ?? problem?.title ?? "H-99 Problem #\(problemId)")
-                                    .font(EditorialFonts.captionProse)
-                                    .foregroundStyle(palette.ink)
-                                    .lineLimit(1)
+                Spacer(minLength: 4)
 
-                                Spacer(minLength: 4)
-
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(palette.mutedInk)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(palette.canvas.opacity(palette.isDark ? 0.55 : 0.7), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(palette.hairline, lineWidth: 0.75)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .hoverEffect(.highlight)
-                        .accessibilityLabel("前往 H-99 题 \(problem?.displayNumber ?? problemId)：\(problem?.zhSummary ?? "")")
-                    }
+                Button {
+                    store.jumpToTypeclass(node.id)
+                } label: {
+                    Label("在图谱中查看 \(node.id)", systemImage: "arrow.right")
                 }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                .accessibilityLabel("在类型类图谱中查看 \(node.id)")
+            } else {
+                Text("在交互式类型类图谱中探索 Functor、Applicative、Monad 与 Foldable 的代数关系。")
+                    .font(EditorialFonts.captionProse)
+                    .foregroundStyle(palette.secondaryInk)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    store.activeMode = .typeclass
+                } label: {
+                    Label("前往类型类图谱", systemImage: "arrow.right")
+                }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
             }
         }
         .padding(16)
@@ -561,143 +718,41 @@ public struct ReductionLabView: View {
         )
     }
 
-    // MARK: - Section 2: Lottie & Manim Cinema Gallery
+    // MARK: - Single-Stage Cinema Detail Pane (Zero Multi-Canvas Overhead)
 
-    private var cinemaGalleryContent: some View {
+    private var cinemaDetailPane: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                cinemaFilterBar
-
-                if cinemaFilter == .all || cinemaFilter == .video {
-                    manimFilmsSection
-                }
-
-                if cinemaFilter == .all || cinemaFilter == .lottie {
-                    lottieGallerySection
-                }
-            }
-            .frame(maxWidth: 1080, alignment: .leading)
-            .padding(.horizontal, horizontalSizeClass == .regular ? 28 : 16)
-            .padding(.vertical, 22)
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
-    }
-
-    private var cinemaFilterBar: some View {
-        HStack(spacing: 8) {
-            ForEach(CinemaFilter.allCases) { filter in
-                let isSelected = cinemaFilter == filter
-                let count: Int = {
-                    switch filter {
-                    case .all: return repository.animationsManifest.count
-                    case .lottie: return lottieItems.count
-                    case .video: return videoItems.count
-                    }
-                }()
-
-                Button {
-                    if reduceMotion {
-                        cinemaFilter = filter
-                    } else {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            cinemaFilter = filter
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(filter.title)
-                            .font(EditorialFonts.captionProse)
-                            .fontWeight(isSelected ? .semibold : .medium)
-                        Text("\(count)")
-                            .font(EditorialFonts.monoBadge)
-                            .foregroundStyle(
-                                isSelected
-                                    ? (palette.isDark ? Color(hex: "#0F1115") : Color(hex: "#FCFBF8"))
-                                    : palette.mutedInk
+            if let item = activeCinemaItem {
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            EditorialBadge(
+                                item.isVideo ? "MANIM HD FILM" : "PROMOTION VECTOR",
+                                tone: .accent,
+                                systemImage: item.isVideo ? "film" : "sparkles.tv"
                             )
+                            EditorialBadge("时长 \(item.durationLabel)", tone: .neutral, systemImage: "clock")
+                        }
+
+                        Text(item.title)
+                            .font(EditorialFonts.chapterTitle)
+                            .foregroundStyle(palette.ink)
+
+                        Text(item.subtitle)
+                            .font(EditorialFonts.bodyProse)
+                            .foregroundStyle(palette.secondaryInk)
                     }
-                    .foregroundStyle(
-                        isSelected
-                            ? (palette.isDark ? Color(hex: "#0F1115") : Color(hex: "#FCFBF8"))
-                            : palette.ink
-                    )
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .background(
-                        Capsule()
-                            .fill(isSelected ? palette.accent : palette.folio)
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .frame(minHeight: 38)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("筛选 \(filter.title)，共 \(count) 项")
-                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
-            }
 
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var manimFilmsSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            EditorialSectionHeader(
-                eyebrow: "MANIM HD FILMS · AVKIT NATIVE",
-                title: "Manim 数学高清短片（\(videoItems.count) 部）",
-                subtitle: "由 Manim 渲染并随包内嵌的高清视频短片，支持原生 iPadOS 播放控制、全屏与画中画。"
-            )
-
-            if videoItems.isEmpty {
-                emptyDatasetState(
-                    icon: "film",
-                    title: "暂无 Manim 短片条目",
-                    detail: "请检查 animations_manifest.json 中的视频清单。"
-                )
-            } else {
-                let columns: [GridItem] = horizontalSizeClass == .regular
-                    ? [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)]
-                    : [GridItem(.flexible())]
-
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
-                    ForEach(videoItems) { item in
-                        ManimVideoPlateCard(
+                    if item.isVideo {
+                        ManimVideoStageCard(
                             item: item,
+                            isWorkspaceActive: isWorkspaceActive,
                             onJumpChapter: { chapterId in
                                 store.jumpToChapter(chapterId)
                             }
                         )
-                    }
-                }
-            }
-        }
-    }
-
-    private var lottieGallerySection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            EditorialSectionHeader(
-                eyebrow: "PROMOTION VECTOR LOTTIE ENGINE",
-                title: "自研交互矢量动效（\(lottieItems.count) 组）",
-                subtitle: "零第三方依赖、原生 SwiftUI Canvas + TimelineView 驱动，支持 120Hz ProMotion、拖拽逐帧审视与倍速调节。"
-            )
-
-            if lottieItems.isEmpty {
-                emptyDatasetState(
-                    icon: "sparkles.tv",
-                    title: "暂无 Lottie 矢量动效",
-                    detail: "请检查 Resources/Lottie 目录及 animations_manifest.json。"
-                )
-            } else {
-                let columns: [GridItem] = horizontalSizeClass == .regular
-                    ? [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)]
-                    : [GridItem(.flexible())]
-
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
-                    ForEach(lottieItems) { item in
-                        VStack(alignment: .leading, spacing: 10) {
+                    } else if isWorkspaceActive {
+                        VStack(alignment: .leading, spacing: 14) {
                             LottieInteractivePlateView(
                                 name: item.resourceName,
                                 title: item.title,
@@ -706,69 +761,187 @@ public struct ReductionLabView: View {
                                 isDarkTheme: palette.isDark
                             )
 
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(item.description)
-                                    .font(EditorialFonts.captionProse)
-                                    .foregroundStyle(palette.secondaryInk)
-                                    .lineSpacing(4)
-                                    .fixedSize(horizontal: false, vertical: true)
-
-                                HStack {
-                                    EditorialBadge("时长 \(item.durationLabel)", tone: .neutral, systemImage: "clock")
-
-                                    Spacer()
-
-                                    if let chapterId = item.relatedChapterId {
-                                        Button {
-                                            store.jumpToChapter(chapterId)
-                                        } label: {
-                                            Label("第 \(String(format: "%02d", chapterId)) 章", systemImage: "book.closed")
-                                        }
-                                        .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
-                                        .accessibilityLabel("前往第 \(chapterId) 章精读")
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 6)
+                            cinemaMetaFooter(for: item)
                         }
                     }
+
+                    if item.isVideo {
+                        cinemaMetaFooter(for: item)
+                    }
                 }
+                .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
+                .padding(.horizontal, horizontalSizeClass == .regular ? 28 : 16)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                EditorialEmptyCatalogState(
+                    systemImage: "film.stack",
+                    title: "请选择一部数学动效作品",
+                    message: "从左侧目录选择 Manim 高清短片或 Lottie 交互矢量图板。",
+                    resetLabel: nil,
+                    onReset: nil
+                )
+                .padding(.top, 80)
             }
         }
     }
 
-    // MARK: - Helpers
+    private func cinemaMetaFooter(for item: AnimationManifestItem) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(item.description)
+                .font(EditorialFonts.bodyProse)
+                .foregroundStyle(palette.secondaryInk)
+                .lineSpacing(5)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                if let chapterId = item.relatedChapterId {
+                    Button {
+                        store.jumpToChapter(chapterId)
+                    } label: {
+                        Label("跳至第 \(String(format: "%02d", chapterId)) 章精读", systemImage: "book.closed")
+                    }
+                    .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                    .accessibilityLabel("跳转至第 \(chapterId) 章精读")
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    switchSection(to: .stepper)
+                } label: {
+                    Label("返回等式归约台", systemImage: "arrow.triangle.branch")
+                }
+                .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Selection & Cache Helpers
+
+    private func switchSection(to section: LabSection) {
+        guard section != activeSection else { return }
+        searchQuery = ""
+        if section == .cinema {
+            showCompanionPlate = false
+        }
+        if reduceMotion {
+            activeSection = section
+        } else {
+            withAnimation(EditorialMotion.quick) {
+                activeSection = section
+            }
+        }
+    }
 
     private func selectScenario(_ scenario: ReductionScenario) {
+        isCompactCatalogPresented = false
+        guard store.selectedReductionId != scenario.id else { return }
         if reduceMotion {
             store.selectedReductionId = scenario.id
         } else {
-            withAnimation(.easeInOut(duration: 0.18)) {
+            withAnimation(EditorialMotion.quick) {
                 store.selectedReductionId = scenario.id
             }
         }
     }
 
-    private func companionAnimationSpec(for scenario: ReductionScenario) -> CompanionLottieSpec {
-        let resourceName: String
-        switch scenario.id {
-        case "lazy-sharing":
-            resourceName = "lazy_thunk_sharing"
-        case "fold-comparison":
-            resourceName = "fold_reduction_flow"
-        case "monad-desugar", "applicative-validation":
-            resourceName = "functor_applicative_monad"
-        case "adt-zipper":
-            resourceName = "zipper_tree_focus"
-        case "state-monad-threading":
-            resourceName = "typeclass_constellation"
-        case "currying-compose", "infinite-fibs":
-            resourceName = "lambda_masthead_pulse"
-        default:
-            resourceName = "lambda_masthead_pulse"
+    private func selectCinemaItem(_ item: AnimationManifestItem) {
+        isCompactCatalogPresented = false
+        guard selectedCinemaId != item.id else { return }
+        if reduceMotion {
+            selectedCinemaId = item.id
+        } else {
+            withAnimation(EditorialMotion.quick) {
+                selectedCinemaId = item.id
+            }
+        }
+    }
+
+    private func openInCinema(resourceName: String) {
+        showCompanionPlate = false
+        if let matched = lottieByResourceName[resourceName] {
+            selectedCinemaId = matched.id
+        }
+        switchSection(to: .cinema)
+    }
+
+    private func ensureValidSelections() {
+        if store.selectedReductionId == nil, let first = repository.reductionScenarios.first {
+            store.selectedReductionId = first.id
+        }
+        if selectedCinemaId == nil {
+            selectedCinemaId = repository.videoAnimations.first?.id ?? repository.lottieAnimations.first?.id
+        }
+    }
+
+    private func rebuildCachesIfNeeded() {
+        let scenarios = repository.reductionScenarios
+        if indexedScenarios.count != scenarios.count {
+            var builtList: [IndexedScenario] = []
+            builtList.reserveCapacity(scenarios.count)
+            var builtMap: [String: IndexedScenario] = [:]
+            builtMap.reserveCapacity(scenarios.count)
+            var counts: [ReductionScenarioCategory: Int] = [:]
+
+            for scenario in scenarios {
+                let totalSteps = scenario.variants.reduce(0) { $0 + $1.steps.count }
+                let exprs = scenario.variants.map(\.expression).joined(separator: " ")
+                let searchText = "\(scenario.num) \(scenario.title) \(scenario.shortTitle) \(scenario.enTitle) \(scenario.tagline) \(exprs)".lowercased()
+                let category = Self.classifyScenario(scenario.id)
+                counts[category, default: 0] += 1
+                let entry = IndexedScenario(
+                    scenario: scenario,
+                    category: category,
+                    relatedTypeclassId: Self.suggestedTypeclass(for: scenario.id),
+                    tags: ["\(scenario.variants.count) 变体", "\(totalSteps) 步"],
+                    searchText: searchText
+                )
+                builtList.append(entry)
+                builtMap[scenario.id] = entry
+            }
+
+            indexedScenarios = builtList
+            indexedScenariosById = builtMap
+            categoryCounts = counts
         }
 
-        if let manifestItem = repository.animationsManifest.first(where: { $0.isLottie && $0.resourceName == resourceName }) {
+        let manifest = repository.animationsManifest
+        if indexedCinemaItems.count != manifest.count {
+            var lottieMap: [String: AnimationManifestItem] = [:]
+            var cinemaList: [IndexedCinemaItem] = []
+            cinemaList.reserveCapacity(manifest.count)
+
+            for item in manifest {
+                if item.isLottie {
+                    lottieMap[item.resourceName] = item
+                }
+                let conceptsText = item.concepts.joined(separator: " ")
+                let searchText = "\(item.title) \(item.subtitle) \(item.description) \(conceptsText)".lowercased()
+                cinemaList.append(
+                    IndexedCinemaItem(
+                        item: item,
+                        tags: [item.durationLabel, item.isVideo ? "Manim" : "Lottie"],
+                        searchText: searchText
+                    )
+                )
+            }
+            lottieByResourceName = lottieMap
+            indexedCinemaItems = cinemaList
+        }
+    }
+
+    private func companionAnimationSpec(for scenario: ReductionScenario) -> CompanionLottieSpec {
+        let resourceName = Self.companionResourceName(for: scenario.id)
+
+        if let manifestItem = lottieByResourceName[resourceName] {
             return CompanionLottieSpec(
                 resourceName: manifestItem.resourceName,
                 title: manifestItem.title,
@@ -785,22 +958,118 @@ public struct ReductionLabView: View {
         )
     }
 
-    private func emptyDatasetState(icon: String, title: String, detail: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.largeTitle)
-                .foregroundStyle(palette.mutedInk)
-            Text(title)
-                .font(EditorialFonts.subheading)
-                .foregroundStyle(palette.ink)
-            Text(detail)
-                .font(EditorialFonts.captionProse)
-                .foregroundStyle(palette.secondaryInk)
-                .multilineTextAlignment(.center)
+    private static func classifyScenario(_ id: String) -> ReductionScenarioCategory {
+        switch id {
+        case "lazy-sharing", "whnf-seq-deepseq":
+            return .laziness
+        case "fold-comparison", "foldr-infinite-any", "infinite-fibs":
+            return .folds
+        case "monad-desugar", "state-monad-threading", "applicative-validation",
+             "list-comprehension-desugar", "applicative-lift":
+            return .monadic
+        default:
+            return .structure
         }
-        .frame(maxWidth: .infinity)
-        .padding(40)
     }
+
+    private static func suggestedTypeclass(for id: String) -> String? {
+        switch id {
+        case "lazy-sharing", "whnf-seq-deepseq":
+            return "Eq"
+        case "fold-comparison", "foldr-infinite-any":
+            return "Foldable"
+        case "monad-desugar":
+            return "Monad"
+        case "list-comprehension-desugar":
+            return "MonadPlus"
+        case "state-monad-threading":
+            return "MonadState"
+        case "applicative-validation", "applicative-lift":
+            return "Applicative"
+        case "adt-zipper":
+            return "Functor"
+        case "currying-compose", "fix-combinator":
+            return "Category"
+        case "dlist-append":
+            return "Monoid"
+        case "infinite-fibs":
+            return "Traversable"
+        default:
+            return "Monad"
+        }
+    }
+
+    private static func companionResourceName(for id: String) -> String {
+        switch id {
+        case "lazy-sharing", "whnf-seq-deepseq", "infinite-fibs":
+            return "lazy_thunk_sharing"
+        case "fold-comparison", "foldr-infinite-any", "dlist-append":
+            return "fold_reduction_flow"
+        case "monad-desugar", "applicative-validation", "applicative-lift", "list-comprehension-desugar":
+            return "functor_applicative_monad"
+        case "adt-zipper":
+            return "zipper_tree_focus"
+        case "state-monad-threading":
+            return "typeclass_constellation"
+        case "currying-compose", "fix-combinator":
+            return "lambda_masthead_pulse"
+        default:
+            return "lambda_masthead_pulse"
+        }
+    }
+}
+
+// MARK: - Lightweight Cached Catalog Models
+
+private enum ReductionScenarioCategory: String, CaseIterable, Identifiable, Hashable {
+    case all
+    case laziness
+    case folds
+    case monadic
+    case structure
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .laziness: return "惰性与求值"
+        case .folds: return "折叠与流"
+        case .monadic: return "函子与单子"
+        case .structure: return "组合与结构"
+        }
+    }
+}
+
+private struct IndexedScenario: Identifiable {
+    let scenario: ReductionScenario
+    let category: ReductionScenarioCategory
+    let relatedTypeclassId: String?
+    let tags: [String]
+    let searchText: String
+
+    var id: String { scenario.id }
+}
+
+private struct ScenarioGroup: Identifiable {
+    let category: ReductionScenarioCategory
+    let items: [IndexedScenario]
+
+    var id: String { category.id }
+}
+
+private struct IndexedCinemaItem: Identifiable {
+    let item: AnimationManifestItem
+    let tags: [String]
+    let searchText: String
+
+    var id: String { item.id }
+}
+
+private struct CinemaGroup: Identifiable {
+    let id: String
+    let title: String
+    let items: [IndexedCinemaItem]
 }
 
 private struct CompanionLottieSpec {
@@ -810,38 +1079,42 @@ private struct CompanionLottieSpec {
     let concepts: [String]
 }
 
-// MARK: - Native AVKit Manim Video Plate Card
+// MARK: - Static Leading Icon for Cinema Catalog Row
 
-private struct ManimVideoPlateCard: View {
+private struct CinemaCatalogLeadingIcon: View {
+    let systemImage: String
+    let isSelected: Bool
+    let palette: EditorialPalette
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+            .frame(width: 26, height: 24)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(isSelected ? palette.folio : palette.linen)
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Single-Stage Native AVKit Manim Video Player
+
+private struct ManimVideoStageCard: View {
     let item: AnimationManifestItem
+    let isWorkspaceActive: Bool
     let onJumpChapter: (Int) -> Void
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var player: AVPlayer? = nil
+    @State private var loadedResourceName: String? = nil
     @State private var clipMissing: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title)
-                        .font(EditorialFonts.cardTitle)
-                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
-                        .foregroundStyle(palette.ink)
-
-                    Text(item.subtitle)
-                        .font(EditorialFonts.codeCaption)
-                        .foregroundStyle(palette.secondaryInk)
-                }
-
-                Spacer(minLength: 6)
-
-                EditorialBadge(item.durationLabel, tone: .accent, systemImage: "film")
-            }
-
-            // Native AVKit Video Stage
             Group {
                 if let player {
                     VideoPlayer(player: player)
@@ -864,12 +1137,6 @@ private struct ManimVideoPlateCard: View {
                     }
                 }
             }
-
-            Text(item.description)
-                .font(EditorialFonts.captionProse)
-                .foregroundStyle(palette.secondaryInk)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
 
             if !item.concepts.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -899,7 +1166,7 @@ private struct ManimVideoPlateCard: View {
                     Button {
                         onJumpChapter(chapterId)
                     } label: {
-                        Label("跳至第 \(String(format: "%02d", chapterId)) 章", systemImage: "book.closed")
+                        Label("第 \(String(format: "%02d", chapterId)) 章", systemImage: "book.closed")
                     }
                     .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
                     .accessibilityLabel("跳转至第 \(chapterId) 章精读")
@@ -907,16 +1174,30 @@ private struct ManimVideoPlateCard: View {
             }
         }
         .padding(18)
-        .background(palette.folio, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(palette.folio, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
         )
         .onAppear {
-            loadVideoIfNeeded()
+            loadVideoIfNeeded(for: item.resourceName)
+        }
+        .onChange(of: item.resourceName) { _, newName in
+            player?.pause()
+            player = nil
+            loadedResourceName = nil
+            clipMissing = false
+            loadVideoIfNeeded(for: newName)
+        }
+        .onChange(of: isWorkspaceActive) { _, active in
+            if !active {
+                player?.pause()
+            }
         }
         .onDisappear {
             player?.pause()
+            player = nil
+            loadedResourceName = nil
         }
     }
 
@@ -944,12 +1225,12 @@ private struct ManimVideoPlateCard: View {
         .accessibilityLabel("视频片段 \(item.resourceName) 暂不可用")
     }
 
-    private func loadVideoIfNeeded() {
-        guard player == nil, !clipMissing else { return }
+    private func loadVideoIfNeeded(for resourceName: String) {
+        guard loadedResourceName != resourceName else { return }
 
-        let baseName = item.resourceName.hasSuffix(".mp4")
-            ? String(item.resourceName.dropLast(4))
-            : item.resourceName
+        let baseName = resourceName.hasSuffix(".mp4")
+            ? String(resourceName.dropLast(4))
+            : resourceName
 
         let resolvedURL = Bundle.main.url(forResource: baseName, withExtension: "mp4", subdirectory: "Media")
             ?? Bundle.main.url(forResource: baseName, withExtension: "mp4", subdirectory: "Resources/Media")
@@ -957,7 +1238,11 @@ private struct ManimVideoPlateCard: View {
 
         if let url = resolvedURL {
             player = AVPlayer(url: url)
+            loadedResourceName = resourceName
+            clipMissing = false
         } else {
+            player = nil
+            loadedResourceName = resourceName
             clipMissing = true
         }
     }

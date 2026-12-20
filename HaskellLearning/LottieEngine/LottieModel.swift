@@ -15,6 +15,10 @@ public struct LottieAnimationData: Codable, Sendable {
     public let name: String?
     public let layers: [LottieLayer]
 
+    // Pre-indexed once at decode time to avoid per-frame allocations during rendering.
+    public let layersByIndex: [Int: LottieLayer]
+    public let renderableShapeLayers: [LottieLayer]
+
     public var totalFrames: Double {
         max(1.0, outPoint - inPoint)
     }
@@ -44,7 +48,30 @@ public struct LottieAnimationData: Codable, Sendable {
         self.width = (try? c.decode(Double.self, forKey: .width)) ?? 200.0
         self.height = (try? c.decode(Double.self, forKey: .height)) ?? 200.0
         self.name = try? c.decode(String.self, forKey: .name)
-        self.layers = (try? c.decode([LottieLayer].self, forKey: .layers)) ?? []
+        let decodedLayers = (try? c.decode([LottieLayer].self, forKey: .layers)) ?? []
+        self.layers = decodedLayers
+
+        var map: [Int: LottieLayer] = [:]
+        map.reserveCapacity(decodedLayers.count)
+        for layer in decodedLayers {
+            if let idx = layer.index {
+                map[idx] = layer
+            }
+        }
+        self.layersByIndex = map
+        self.renderableShapeLayers = decodedLayers.reversed().filter { !$0.hidden && $0.type == 4 }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(frameRate, forKey: .frameRate)
+        try c.encode(inPoint, forKey: .inPoint)
+        try c.encode(outPoint, forKey: .outPoint)
+        try c.encode(width, forKey: .width)
+        try c.encode(height, forKey: .height)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encode(layers, forKey: .layers)
     }
 }
 

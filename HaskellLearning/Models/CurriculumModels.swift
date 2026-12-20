@@ -197,15 +197,13 @@ public struct ChapterExercise: Codable, Hashable, Sendable, Identifiable {
     public let prompt: String
     public let hint: String
     public let solution: String
-    public let ghciCode: String?
 
     public var id: String { prompt }
 
-    public init(prompt: String, hint: String, solution: String, ghciCode: String? = nil) {
+    public init(prompt: String, hint: String, solution: String) {
         self.prompt = prompt
         self.hint = hint
         self.solution = solution
-        self.ghciCode = ghciCode
     }
 }
 
@@ -237,6 +235,40 @@ public struct Chapter: Codable, Hashable, Sendable, Identifiable {
     public var formattedNumber: String {
         String(format: "%02d", id)
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, slug, partNumber, lyahTitle, title, subtitle, stage, stageLabel
+        case difficulty, readingMinutes, summary, epigraph, learningGoals
+        case relatedReduction, relatedAnimation, relatedLab, hackageRefs
+        case sections, pitfallsSummary, takeaways, nextChapterPreview, quizzes, exercises
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(Int.self, forKey: .id)
+        self.slug = try c.decodeIfPresent(String.self, forKey: .slug) ?? "ch-\(id)"
+        self.partNumber = try c.decodeIfPresent(String.self, forKey: .partNumber) ?? String(format: "%02d", id)
+        self.lyahTitle = try c.decodeIfPresent(String.self, forKey: .lyahTitle) ?? ""
+        self.title = try c.decode(String.self, forKey: .title)
+        self.subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle) ?? ""
+        self.stage = try c.decodeIfPresent(String.self, forKey: .stage) ?? "core"
+        self.stageLabel = try c.decodeIfPresent(String.self, forKey: .stageLabel) ?? "核心篇章"
+        self.difficulty = try c.decodeIfPresent(String.self, forKey: .difficulty) ?? "进阶"
+        self.readingMinutes = try c.decodeIfPresent(Int.self, forKey: .readingMinutes) ?? 15
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.epigraph = try c.decodeIfPresent(Epigraph.self, forKey: .epigraph)
+        self.learningGoals = try c.decodeIfPresent([String].self, forKey: .learningGoals) ?? []
+        self.relatedReduction = try c.decodeIfPresent(String.self, forKey: .relatedReduction)
+        self.relatedAnimation = try c.decodeIfPresent(String.self, forKey: .relatedAnimation)
+        self.relatedLab = try c.decodeIfPresent(String.self, forKey: .relatedLab)
+        self.hackageRefs = try c.decodeIfPresent([String].self, forKey: .hackageRefs) ?? []
+        self.sections = try c.decodeIfPresent([ChapterSection].self, forKey: .sections) ?? []
+        self.pitfallsSummary = try c.decodeIfPresent([PitfallSummaryItem].self, forKey: .pitfallsSummary)
+        self.takeaways = try c.decodeIfPresent([String].self, forKey: .takeaways)
+        self.nextChapterPreview = try c.decodeIfPresent(String.self, forKey: .nextChapterPreview)
+        self.quizzes = try c.decodeIfPresent([QuizQuestion].self, forKey: .quizzes) ?? []
+        self.exercises = try c.decodeIfPresent([ChapterExercise].self, forKey: .exercises) ?? []
+    }
 }
 
 // MARK: - 2. Chapter Knowledge Dataset (`chapter_knowledge.json` -> `[ChapterKnowledge]`)
@@ -262,23 +294,27 @@ public struct DeepInsightItem: Codable, Hashable, Sendable, Identifiable {
     public var id: String { title }
 }
 
-public struct RelatedH99Item: Codable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public let title: String
-    public let difficulty: String?
-    public let categoryZh: String
-    public let why: String
-}
-
 public struct ChapterKnowledge: Codable, Hashable, Sendable, Identifiable {
     public let chapterId: Int
     public let ghcExtensions: [GhcExtensionItem]
     public let deepInsights: [DeepInsightItem]
     public let relatedReductionIds: [String]
     public let relatedTypeclassIds: [String]
-    public let relatedH99: [RelatedH99Item]
 
     public var id: Int { chapterId }
+
+    private enum CodingKeys: String, CodingKey {
+        case chapterId, ghcExtensions, deepInsights, relatedReductionIds, relatedTypeclassIds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.chapterId = try c.decode(Int.self, forKey: .chapterId)
+        self.ghcExtensions = try c.decodeIfPresent([GhcExtensionItem].self, forKey: .ghcExtensions) ?? []
+        self.deepInsights = try c.decodeIfPresent([DeepInsightItem].self, forKey: .deepInsights) ?? []
+        self.relatedReductionIds = try c.decodeIfPresent([String].self, forKey: .relatedReductionIds) ?? []
+        self.relatedTypeclassIds = try c.decodeIfPresent([String].self, forKey: .relatedTypeclassIds) ?? []
+    }
 }
 
 // MARK: - 3. Equational Reduction Scenarios (`reduction_scenarios.json` -> `[ReductionScenario]`)
@@ -305,11 +341,23 @@ public struct ReductionVariant: Codable, Hashable, Sendable, Identifiable {
     public let shortLabel: String
     public let expression: String
     public let summary: String
-    public let ghciCode: String
-    public let ghciLabel: String
     public let relatedChapterId: Int
-    public let relatedH99Ids: [String]?
     public let steps: [ReductionStep]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, label, shortLabel, expression, summary, relatedChapterId, steps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.shortLabel = try c.decodeIfPresent(String.self, forKey: .shortLabel) ?? label
+        self.expression = try c.decode(String.self, forKey: .expression)
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.relatedChapterId = try c.decodeIfPresent(Int.self, forKey: .relatedChapterId) ?? 1
+        self.steps = try c.decodeIfPresent([ReductionStep].self, forKey: .steps) ?? []
+    }
 }
 
 public struct ReductionScenario: Codable, Hashable, Sendable, Identifiable {
@@ -321,8 +369,24 @@ public struct ReductionScenario: Codable, Hashable, Sendable, Identifiable {
     public let tagline: String
     public let relatedChapterId: Int
     public let relatedChapterLabel: String
-    public let relatedH99Ids: [String]
     public let variants: [ReductionVariant]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, num, title, shortTitle, enTitle, tagline, relatedChapterId, relatedChapterLabel, variants
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.num = try c.decodeIfPresent(String.self, forKey: .num) ?? "01"
+        self.title = try c.decode(String.self, forKey: .title)
+        self.shortTitle = try c.decodeIfPresent(String.self, forKey: .shortTitle) ?? title
+        self.enTitle = try c.decodeIfPresent(String.self, forKey: .enTitle) ?? ""
+        self.tagline = try c.decodeIfPresent(String.self, forKey: .tagline) ?? ""
+        self.relatedChapterId = try c.decodeIfPresent(Int.self, forKey: .relatedChapterId) ?? 1
+        self.relatedChapterLabel = try c.decodeIfPresent(String.self, forKey: .relatedChapterLabel) ?? "第 \(relatedChapterId) 章"
+        self.variants = try c.decodeIfPresent([ReductionVariant].self, forKey: .variants) ?? []
+    }
 }
 
 // MARK: - 4. Typeclass Graph & Typed Holes (`typeclass_graph.json` -> `TypeclassGraphDataset`)
@@ -335,6 +399,39 @@ public struct TypeclassCluster: Codable, Hashable, Sendable, Identifiable {
     public let y: Double
     public let width: Double
     public let height: Double
+
+    private enum CodingKeys: String, CodingKey {
+        case id, labelZh, labelEn, x, y, width, height
+    }
+
+    public init(
+        id: String,
+        labelZh: String,
+        labelEn: String,
+        x: Double = 0,
+        y: Double = 0,
+        width: Double = 0,
+        height: Double = 0
+    ) {
+        self.id = id
+        self.labelZh = labelZh
+        self.labelEn = labelEn
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.labelZh = try c.decode(String.self, forKey: .labelZh)
+        self.labelEn = try c.decodeIfPresent(String.self, forKey: .labelEn) ?? labelZh
+        self.x = try c.decodeIfPresent(Double.self, forKey: .x) ?? 0
+        self.y = try c.decodeIfPresent(Double.self, forKey: .y) ?? 0
+        self.width = try c.decodeIfPresent(Double.self, forKey: .width) ?? 0
+        self.height = try c.decodeIfPresent(Double.self, forKey: .height) ?? 0
+    }
 }
 
 public struct TypeclassLaw: Codable, Hashable, Sendable, Identifiable {
@@ -372,7 +469,34 @@ public struct TypeclassNode: Codable, Hashable, Sendable, Identifiable {
     public let coreSignature: String
     public let laws: [TypeclassLaw]
     public let instances: [TypeclassInstanceNote]
-    public let ghciExample: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id, cluster, x, y, kind, kindShort, module, hackageUrl
+        case chapterId, chapterLabel, superclasses, subclasses, companions
+        case intuition, minimalDefinition, coreSignature, laws, instances
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.cluster = try c.decodeIfPresent(String.self, forKey: .cluster) ?? "core"
+        self.x = try c.decodeIfPresent(Double.self, forKey: .x) ?? 0
+        self.y = try c.decodeIfPresent(Double.self, forKey: .y) ?? 0
+        self.kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? "(* -> *) -> Constraint"
+        self.kindShort = try c.decodeIfPresent(String.self, forKey: .kindShort) ?? kind
+        self.module = try c.decodeIfPresent(String.self, forKey: .module) ?? "Prelude"
+        self.hackageUrl = try c.decodeIfPresent(String.self, forKey: .hackageUrl) ?? "https://hackage.haskell.org/package/base"
+        self.chapterId = try c.decodeIfPresent(Int.self, forKey: .chapterId) ?? 1
+        self.chapterLabel = try c.decodeIfPresent(String.self, forKey: .chapterLabel) ?? "第 \(chapterId) 章"
+        self.superclasses = try c.decodeIfPresent([String].self, forKey: .superclasses) ?? []
+        self.subclasses = try c.decodeIfPresent([String].self, forKey: .subclasses) ?? []
+        self.companions = try c.decodeIfPresent([String].self, forKey: .companions)
+        self.intuition = try c.decodeIfPresent(String.self, forKey: .intuition) ?? ""
+        self.minimalDefinition = try c.decodeIfPresent(String.self, forKey: .minimalDefinition) ?? ""
+        self.coreSignature = try c.decodeIfPresent(String.self, forKey: .coreSignature) ?? ""
+        self.laws = try c.decodeIfPresent([TypeclassLaw].self, forKey: .laws) ?? []
+        self.instances = try c.decodeIfPresent([TypeclassInstanceNote].self, forKey: .instances) ?? []
+    }
 }
 
 public struct TypeclassEdgeLabelPos: Codable, Hashable, Sendable {
@@ -407,7 +531,10 @@ public struct TypedHoleCandidate: Codable, Hashable, Sendable, Identifiable {
     public let evalResult: String?
     public let ghcError: String?
     public let explanation: String
-    public let ghciCode: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id, code, typeSignature, isValid, evalResult, ghcError, explanation
+    }
 }
 
 public struct TypedHoleChallenge: Codable, Hashable, Sendable, Identifiable {
@@ -423,7 +550,12 @@ public struct TypedHoleChallenge: Codable, Hashable, Sendable, Identifiable {
     public let ghcHoleDiagnostic: String
     public let unificationSteps: [TypedHoleStep]
     public let candidates: [TypedHoleCandidate]
-    public let defaultGhciTypeQuery: String
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, conceptTag, relatedTypeclass, exprBefore, exprAfter
+        case holeDisplay, fullTemplate, inferredHoleType, ghcHoleDiagnostic
+        case unificationSteps, candidates
+    }
 }
 
 public struct TypeclassGraphDataset: Codable, Hashable, Sendable {
@@ -446,6 +578,9 @@ public struct HackageSignature: Codable, Hashable, Sendable, Identifiable {
     public let category: String
     public let summary: String
     public let laws: [TypeclassLaw]?
+    public let complexity: String?
+    public let example: String?
+    public let pitfall: String?
 }
 
 // MARK: - 6. Hackage Full Index (`hackage_index.json` -> `HackageIndexDataset`)
@@ -565,128 +700,7 @@ public struct HackageIndexDataset: Codable, Hashable, Sendable {
     )
 }
 
-// MARK: - 7. H-99 Problems Dataset (`h99_problems.json` -> `H99Dataset`)
-
-public struct H99CategoryMeta: Codable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public let labelZh: String
-    public let count: Int
-}
-
-public struct H99OtherExample: Codable, Hashable, Sendable, Identifiable {
-    public let lang: String
-    public let text: String
-
-    public var id: String { "\(lang)::\(text)" }
-}
-
-public struct H99Solution: Codable, Hashable, Sendable, Identifiable {
-    public let variant: Int
-    public let note: String
-    public let code: String
-
-    public var id: Int { variant }
-}
-
-public struct H99Hints: Codable, Hashable, Sendable {
-    public let approach: String
-    public let signature: String
-    public let keywords: [String]
-}
-
-public struct H99Problem: Codable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public let numberSort: Int
-    public let title: String
-    public let zhSummary: String
-    public let category: String
-    public let categoryZh: String
-    public let group: String
-    public let groupUrl: String
-    public let difficulty: String?
-    public let difficultyLevel: Int?
-    public let description: String
-    public let definitions: [String]
-    public let examplesHaskell: [String]
-    public let examplesOther: [H99OtherExample]
-    public let solutionExpected: Bool
-    public let noSolutionNote: String?
-    public let specialKind: String
-    public let solutionsUrl: String
-    public let solutionCount: Int
-    public let solutions: [H99Solution]
-    public let signatures: [String]
-    public let hints: H99Hints
-    public let relatedChapters: [Int]
-    public let relatedReductionId: String?
-
-    private enum CodingKeys: String, CodingKey {
-        case id, numberSort, title, zhSummary, category, categoryZh, group, groupUrl
-        case difficulty, difficultyLevel, description, definitions, examplesHaskell
-        case examplesOther, solutionExpected, noSolutionNote, specialKind, solutionsUrl
-        case solutionCount, solutions, signatures, hints, relatedChapters, relatedReductionId
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try c.decode(String.self, forKey: .id)
-        self.numberSort = try c.decode(Int.self, forKey: .numberSort)
-        self.title = try c.decode(String.self, forKey: .title)
-        self.zhSummary = try c.decode(String.self, forKey: .zhSummary)
-        self.category = try c.decode(String.self, forKey: .category)
-        self.categoryZh = try c.decode(String.self, forKey: .categoryZh)
-        self.group = try c.decode(String.self, forKey: .group)
-        self.groupUrl = try c.decode(String.self, forKey: .groupUrl)
-        self.difficulty = try c.decodeIfPresent(String.self, forKey: .difficulty)
-        self.difficultyLevel = try c.decodeIfPresent(Int.self, forKey: .difficultyLevel)
-        self.description = try c.decode(String.self, forKey: .description)
-        self.definitions = try c.decodeIfPresent([String].self, forKey: .definitions) ?? []
-        self.examplesHaskell = try c.decodeIfPresent([String].self, forKey: .examplesHaskell) ?? []
-        self.examplesOther = try c.decodeIfPresent([H99OtherExample].self, forKey: .examplesOther) ?? []
-        self.solutionExpected = try c.decodeIfPresent(Bool.self, forKey: .solutionExpected) ?? true
-        self.noSolutionNote = try c.decodeIfPresent(String.self, forKey: .noSolutionNote)
-        self.specialKind = try c.decodeIfPresent(String.self, forKey: .specialKind) ?? "standard"
-        // Some discussion/open problems in h99_problems.json have null solutionsUrl.
-        self.solutionsUrl = try c.decodeIfPresent(String.self, forKey: .solutionsUrl) ?? ""
-        self.solutionCount = try c.decodeIfPresent(Int.self, forKey: .solutionCount) ?? 0
-        self.solutions = try c.decodeIfPresent([H99Solution].self, forKey: .solutions) ?? []
-        self.signatures = try c.decodeIfPresent([String].self, forKey: .signatures) ?? []
-        self.hints = try c.decode(H99Hints.self, forKey: .hints)
-        self.relatedChapters = try c.decodeIfPresent([Int].self, forKey: .relatedChapters) ?? []
-        self.relatedReductionId = try c.decodeIfPresent(String.self, forKey: .relatedReductionId)
-    }
-
-    public var displayNumber: String {
-        String(format: "P%02d", numberSort)
-    }
-
-    public var difficultyLabel: String {
-        switch difficulty {
-        case "*": return "入门 ★"
-        case "**": return "进阶 ★★"
-        case "***": return "挑战 ★★★"
-        default: return "开放讨论"
-        }
-    }
-}
-
-public struct H99Dataset: Codable, Hashable, Sendable {
-    public let source: String
-    public let attribution: String
-    public let problemCount: Int
-    public let categories: [H99CategoryMeta]
-    public let problems: [H99Problem]
-
-    public static let empty = H99Dataset(
-        source: "",
-        attribution: "",
-        problemCount: 0,
-        categories: [],
-        problems: []
-    )
-}
-
-// MARK: - 8. FP Real-World Patterns (`fp_patterns.json` -> `[FPPatternItem]`)
+// MARK: - 7. FP Real-World Patterns (`fp_patterns.json` -> `[FPPatternItem]`)
 
 public struct FPPatternItem: Codable, Hashable, Sendable, Identifiable {
     public let id: String
@@ -700,12 +714,34 @@ public struct FPPatternItem: Codable, Hashable, Sendable, Identifiable {
     public let solutionExplanation: String
     public let antiPatternCode: String
     public let idiomaticCode: String
-    public let ghciDemo: String
     public let relatedChapterIds: [Int]
     public let keyTakeaways: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, num, title, enTitle, category, difficulty, summary
+        case problemStatement, solutionExplanation, antiPatternCode, idiomaticCode
+        case relatedChapterIds, keyTakeaways
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.num = try c.decodeIfPresent(String.self, forKey: .num) ?? "01"
+        self.title = try c.decode(String.self, forKey: .title)
+        self.enTitle = try c.decodeIfPresent(String.self, forKey: .enTitle) ?? ""
+        self.category = try c.decodeIfPresent(String.self, forKey: .category) ?? "架构模式"
+        self.difficulty = try c.decodeIfPresent(String.self, forKey: .difficulty) ?? "进阶"
+        self.summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        self.problemStatement = try c.decodeIfPresent(String.self, forKey: .problemStatement) ?? ""
+        self.solutionExplanation = try c.decodeIfPresent(String.self, forKey: .solutionExplanation) ?? ""
+        self.antiPatternCode = try c.decodeIfPresent(String.self, forKey: .antiPatternCode) ?? ""
+        self.idiomaticCode = try c.decodeIfPresent(String.self, forKey: .idiomaticCode) ?? ""
+        self.relatedChapterIds = try c.decodeIfPresent([Int].self, forKey: .relatedChapterIds) ?? []
+        self.keyTakeaways = try c.decodeIfPresent([String].self, forKey: .keyTakeaways) ?? []
+    }
 }
 
-// MARK: - 9. Concept Flashcards (`flashcards.json` -> `[FlashcardItem]`)
+// MARK: - 8. Concept Flashcards (`flashcards.json` -> `[FlashcardItem]`)
 
 public struct FlashcardItem: Codable, Hashable, Sendable, Identifiable {
     public let id: String
@@ -718,10 +754,14 @@ public struct FlashcardItem: Codable, Hashable, Sendable, Identifiable {
     public let backAnswer: String
     public let backCode: String?
     public let intuitionNote: String
-    public let ghciCheck: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, chapterId, stageLabel, category, frontTitle, frontPrompt
+        case frontCode, backAnswer, backCode, intuitionNote
+    }
 }
 
-// MARK: - 10. Animations Manifest (`animations_manifest.json` -> `[AnimationManifestItem]`)
+// MARK: - 9. Animations Manifest (`animations_manifest.json` -> `[AnimationManifestItem]`)
 
 public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
     public let id: String
@@ -736,122 +776,4 @@ public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
 
     public var isLottie: Bool { kind.lowercased() == "lottie" }
     public var isVideo: Bool { kind.lowercased() == "video" }
-}
-
-// MARK: - GHCi Runtime Models
-
-public enum GhciCommand: String, CaseIterable, Codable, Sendable, Identifiable {
-    case eval
-    case type
-    case kind
-    case info
-
-    public var id: String { rawValue }
-
-    public var promptPrefix: String {
-        switch self {
-        case .eval: return "ghci>"
-        case .type: return ":t"
-        case .kind: return ":k"
-        case .info: return ":info"
-        }
-    }
-
-    public var displayLabel: String {
-        switch self {
-        case .eval: return "求值 Eval"
-        case .type: return "类型 :t"
-        case .kind: return "种类 :k"
-        case .info: return "信息 :info"
-        }
-    }
-}
-
-public enum GhciEnginePreference: String, CaseIterable, Codable, Sendable, Identifiable {
-    case auto
-    case playground
-    case offline
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .auto: return "自动（在线优先 / 离线回退）"
-        case .playground: return "Haskell Playground (GHC)"
-        case .offline: return "内置离线引擎 (JavaScriptCore)"
-        }
-    }
-
-    public var shortName: String {
-        switch self {
-        case .auto: return "自动"
-        case .playground: return "在线 GHC"
-        case .offline: return "离线引擎"
-        }
-    }
-}
-
-public enum GhciEngineUsed: String, Codable, Sendable {
-    case haskellPlayground = "haskell-playground"
-    case builtinOffline = "builtin-offline"
-
-    public var displayLabel: String {
-        switch self {
-        case .haskellPlayground: return "Playground GHC"
-        case .builtinOffline: return "内置离线引擎"
-        }
-    }
-}
-
-public struct GhciEvalResult: Codable, Hashable, Sendable {
-    public let ok: Bool
-    public let stdout: String
-    public let stderr: String
-    public let inferredType: String?
-    public let engine: GhciEngineUsed
-    public let ghcVersion: String?
-    public let elapsedMs: Int
-    public let fallbackNotice: String?
-
-    public init(
-        ok: Bool,
-        stdout: String,
-        stderr: String,
-        inferredType: String? = nil,
-        engine: GhciEngineUsed,
-        ghcVersion: String? = nil,
-        elapsedMs: Int,
-        fallbackNotice: String? = nil
-    ) {
-        self.ok = ok
-        self.stdout = stdout
-        self.stderr = stderr
-        self.inferredType = inferredType
-        self.engine = engine
-        self.ghcVersion = ghcVersion
-        self.elapsedMs = elapsedMs
-        self.fallbackNotice = fallbackNotice
-    }
-}
-
-public struct GhciHistoryEntry: Identifiable, Codable, Hashable, Sendable {
-    public let id: UUID
-    public let timestamp: Date
-    public let command: GhciCommand
-    public let input: String
-    public let result: GhciEvalResult
-
-    public init(
-        id: UUID = UUID(),
-        timestamp: Date = Date(),
-        command: GhciCommand,
-        input: String,
-        result: GhciEvalResult
-    ) {
-        self.id = id
-        self.timestamp = timestamp
-        self.command = command
-        self.input = input
-        self.result = result
-    }
 }

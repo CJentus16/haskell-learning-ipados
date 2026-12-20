@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Chapter Reader View
 
@@ -15,10 +16,6 @@ public struct ChapterReaderView: View {
 
     @State private var standaloneChapterId: Int?
     @State private var isLearningGoalsExpanded: Bool = true
-    @State private var revealedQuizHints: Set<String> = []
-    @State private var revealedExerciseHints: Set<String> = []
-    @State private var revealedExerciseSolutions: Set<String> = []
-    @State private var checkedTakeaways: Set<String> = []
     @State private var hasSavedScratchpad: Bool = false
 
     public init(
@@ -104,7 +101,7 @@ public struct ChapterReaderView: View {
     private func chapterScrollCanvas(_ chapter: Chapter) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .center, spacing: 36) {
+                LazyVStack(alignment: .center, spacing: 26) {
                     // Top scroll anchor
                     Color.clear
                         .frame(height: 1)
@@ -122,15 +119,14 @@ public struct ChapterReaderView: View {
                         }
                     }
 
-                    // 2. Main Sections
+                    // 2. Main Sections — flattened inside LazyVStack so each heavy plate materializes lazily on scroll
                     ForEach(Array(chapter.sections.enumerated()), id: \.element.id) { index, section in
-                        chapterSectionBlock(section, index: index)
-                            .id(section.id)
+                        chapterSectionItems(section, index: index)
                     }
 
-                    // 3. Chapter Knowledge Appendix (GHC Extensions, Deep Insights, Cross-Links, H-99)
+                    // 3. Chapter Knowledge Appendix (GHC Extensions, Deep Insights, Cross-Links)
                     if let knowledge = activeKnowledge {
-                        knowledgeAppendix(chapter: chapter, knowledge: knowledge)
+                        knowledgeAppendixItems(chapter: chapter, knowledge: knowledge)
                     }
 
                     // 4. Pitfalls Summary
@@ -140,30 +136,42 @@ public struct ChapterReaderView: View {
                         }
                     }
 
-                    // 5. Takeaways Self-Check Checklist
+                    // 5. Takeaways Self-Check Checklist (isolated state)
                     if let takeaways = chapter.takeaways, !takeaways.isEmpty {
                         proseContainer {
-                            takeawaysChecklistSection(chapterId: chapter.id, takeaways: takeaways)
+                            ChapterTakeawaysChecklistView(
+                                chapterId: chapter.id,
+                                takeaways: takeaways
+                            )
                         }
                     }
 
-                    // 6. Interactive Quizzes
+                    // 6. Interactive Quizzes (isolated card state)
                     if !chapter.quizzes.isEmpty {
                         breakoutContainer {
                             quizzesSection(chapter.quizzes)
                         }
                     }
 
-                    // 7. Interactive Exercises
+                    // 7. Interactive Exercises (isolated card state)
                     if !chapter.exercises.isEmpty {
                         breakoutContainer {
                             exercisesSection(chapterId: chapter.id, exercises: chapter.exercises)
                         }
                     }
 
-                    // 8. Per-Chapter Study Notes & Apple Pencil Scratchpad
+                    // 8. Per-Chapter Study Notes & Apple Pencil Scratchpad (isolated editor state)
                     proseContainer {
-                        notesAndScratchpadSection(chapter)
+                        ChapterNotesSectionView(
+                            chapterId: chapter.id,
+                            hasSavedScratchpad: hasSavedScratchpad,
+                            onOpenScratchpad: {
+                                if chapterIdOverride == nil {
+                                    store.activeChapterId = chapter.id
+                                }
+                                store.showScratchpad = true
+                            }
+                        )
                     }
 
                     // 9. Next Chapter Preview
@@ -201,7 +209,7 @@ public struct ChapterReaderView: View {
         if reduceMotion {
             proxy.scrollTo(targetId, anchor: .top)
         } else {
-            withAnimation(.easeInOut(duration: 0.34)) {
+            withAnimation(EditorialMotion.smooth) {
                 proxy.scrollTo(targetId, anchor: .top)
             }
         }
@@ -232,7 +240,7 @@ public struct ChapterReaderView: View {
         return VStack(alignment: .leading, spacing: 18) {
             // Top eyebrow + chapter index plate
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("\(chapter.partNumber) · \(chapter.lyahTitle)")
+                Text(chapter.lyahTitle.isEmpty ? chapter.partNumber : "\(chapter.partNumber) · \(chapter.lyahTitle)")
                     .font(EditorialFonts.monoNumeral)
                     .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
                     .foregroundStyle(palette.accent)
@@ -242,20 +250,17 @@ public struct ChapterReaderView: View {
 
                 if isCompleted {
                     HStack(spacing: 5) {
-                        LottieAnimationView(
-                            name: "chapter_complete_seal",
-                            loopMode: .playOnce,
-                            isDarkTheme: palette.isDark
-                        )
-                        .frame(width: 24, height: 24)
-                        .accessibilityHidden(true)
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.verified)
+                            .accessibilityHidden(true)
 
                         Text("已精读")
                             .font(EditorialFonts.monoBadge)
                             .foregroundStyle(palette.verified)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
                     .background(palette.verifiedTint, in: Capsule())
                     .accessibilityLabel("本章已精读完成")
                 }
@@ -269,11 +274,13 @@ public struct ChapterReaderView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
-                Text(chapter.subtitle)
-                    .font(EditorialFonts.leadProse)
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineSpacing(5)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !chapter.subtitle.isEmpty {
+                    Text(chapter.subtitle)
+                        .font(EditorialFonts.leadProse)
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineSpacing(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.trailing, isRegularWidth ? 44 : 0)
 
@@ -353,11 +360,8 @@ public struct ChapterReaderView: View {
             if !chapter.learningGoals.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Button {
-                        let toggle = { isLearningGoalsExpanded.toggle() }
-                        if reduceMotion {
-                            toggle()
-                        } else {
-                            withAnimation(.easeOut(duration: 0.2)) { toggle() }
+                        withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+                            isLearningGoalsExpanded.toggle()
                         }
                     } label: {
                         HStack(spacing: 10) {
@@ -471,114 +475,94 @@ public struct ChapterReaderView: View {
         }
     }
 
-    // MARK: - 2. Chapter Section Block
+    // MARK: - 2. Chapter Section Items (Flattened for LazyVStack Virtualization)
 
-    private func chapterSectionBlock(_ section: ChapterSection, index: Int) -> some View {
-        VStack(alignment: .center, spacing: 20) {
-            // Heading, lead, paragraphs, and keyPoints in prose measure
-            proseContainer {
-                VStack(alignment: .leading, spacing: 16) {
-                    EditorialSectionHeader(
-                        eyebrow: "SECTION \(String(format: "%02d", index + 1))",
-                        title: section.heading,
-                        subtitle: nil
-                    )
+    @ViewBuilder
+    private func chapterSectionItems(_ section: ChapterSection, index: Int) -> some View {
+        // Heading, lead, paragraphs, and keyPoints in prose measure
+        proseContainer {
+            VStack(alignment: .leading, spacing: 16) {
+                EditorialSectionHeader(
+                    eyebrow: "SECTION \(String(format: "%02d", index + 1))",
+                    title: section.heading,
+                    subtitle: nil
+                )
 
-                    if let lead = section.lead, !lead.isEmpty {
-                        Text(lead)
-                            .font(EditorialFonts.leadProse)
-                            .foregroundStyle(palette.ink.opacity(0.92))
-                            .lineSpacing(6)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                if let lead = section.lead, !lead.isEmpty {
+                    Text(lead)
+                        .font(EditorialFonts.leadProse)
+                        .foregroundStyle(palette.ink.opacity(0.92))
+                        .lineSpacing(6)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
-                    ForEach(Array(section.content.enumerated()), id: \.offset) { _, paragraph in
-                        Text(paragraph)
-                            .font(EditorialFonts.bodyProse)
-                            .foregroundStyle(palette.ink.opacity(0.90))
-                            .lineSpacing(7)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                ForEach(Array(section.content.enumerated()), id: \.offset) { _, paragraph in
+                    Text(paragraph)
+                        .font(EditorialFonts.bodyProse)
+                        .foregroundStyle(palette.ink.opacity(0.90))
+                        .lineSpacing(7)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
-                    if let keyPoints = section.keyPoints, !keyPoints.isEmpty {
-                        keyPointsCallout(keyPoints)
-                    }
+                if let keyPoints = section.keyPoints, !keyPoints.isEmpty {
+                    keyPointsCallout(keyPoints)
                 }
             }
+            .padding(.top, index == 0 ? 0 : 10)
+        }
+        .id(section.id)
 
-            // Breakout Plates: Imperative Contrast
-            if let contrast = section.imperativeContrast {
+        // Breakout Plates: Imperative Contrast
+        if let contrast = section.imperativeContrast {
+            breakoutContainer {
+                imperativeContrastPlate(contrast)
+            }
+        }
+
+        // Breakout Plates: Equational Derivation
+        if let derivation = section.derivation {
+            breakoutContainer {
+                derivationPlate(derivation)
+            }
+        }
+
+        // Breakout Plates: Pitfall Callout
+        if let pitfall = section.pitfall {
+            breakoutContainer {
+                PitfallCalloutView(pitfall: pitfall)
+            }
+        }
+
+        // Breakout Plates: Primary Code Snippet
+        if let code = section.code {
+            breakoutContainer {
+                CodePlateView(snippet: code)
+            }
+        }
+
+        // Breakout Plates: Extra Code Snippets
+        if let extraCodes = section.extraCodes, !extraCodes.isEmpty {
+            ForEach(extraCodes) { extra in
                 breakoutContainer {
-                    imperativeContrastPlate(contrast)
+                    CodePlateView(snippet: extra)
                 }
             }
+        }
 
-            // Breakout Plates: Equational Derivation
-            if let derivation = section.derivation {
-                breakoutContainer {
-                    derivationPlate(derivation)
-                }
+        // Breakout Plates: Embedded Reduction Stepper
+        if let reductionId = section.embedReduction,
+           let scenario = repository.reductionScenario(id: reductionId) {
+            breakoutContainer {
+                embeddedReductionPlate(scenario)
             }
+        }
 
-            // Breakout Plates: Pitfall Callout
-            if let pitfall = section.pitfall {
-                breakoutContainer {
-                    PitfallCalloutView(
-                        pitfall: pitfall,
-                        onRunRightCode: { code in
-                            store.openInGhci(code: code, command: .eval, autoRun: true)
-                        }
-                    )
-                }
-            }
-
-            // Breakout Plates: Primary Code Snippet
-            if let code = section.code {
-                breakoutContainer {
-                    CodePlateView(
-                        snippet: code,
-                        onRunInGhci: { snippetCode in
-                            store.openInGhci(code: snippetCode, command: .eval, autoRun: true)
-                        },
-                        onCheckType: { expr in
-                            store.openInGhci(code: expr, command: .type, autoRun: true)
-                        }
-                    )
-                }
-            }
-
-            // Breakout Plates: Extra Code Snippets
-            if let extraCodes = section.extraCodes, !extraCodes.isEmpty {
-                ForEach(extraCodes) { extra in
-                    breakoutContainer {
-                        CodePlateView(
-                            snippet: extra,
-                            onRunInGhci: { snippetCode in
-                                store.openInGhci(code: snippetCode, command: .eval, autoRun: true)
-                            },
-                            onCheckType: { expr in
-                                store.openInGhci(code: expr, command: .type, autoRun: true)
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Breakout Plates: Embedded Reduction Stepper
-            if let reductionId = section.embedReduction,
-               let scenario = repository.reductionScenario(id: reductionId) {
-                breakoutContainer {
-                    embeddedReductionPlate(scenario)
-                }
-            }
-
-            // Breakout Plates: Embedded Lottie Interactive Animation
-            if let animationKey = section.embedAnimation {
-                breakoutContainer {
-                    embeddedAnimationPlate(for: animationKey)
-                }
+        // Breakout Plates: Embedded Lottie Interactive Animation
+        if let animationKey = section.embedAnimation {
+            breakoutContainer {
+                embeddedAnimationPlate(for: animationKey)
             }
         }
     }
@@ -636,12 +620,12 @@ public struct ChapterReaderView: View {
 
             if isRegularWidth {
                 HStack(alignment: .top, spacing: 14) {
-                    contrastCodePane(
+                    ChapterContrastCodePane(
                         label: contrast.imperativeLabel ?? "命令式写法",
                         code: contrast.imperative,
                         isHaskell: false
                     )
-                    contrastCodePane(
+                    ChapterContrastCodePane(
                         label: "Haskell 纯函数式",
                         code: contrast.haskell,
                         isHaskell: true
@@ -649,12 +633,12 @@ public struct ChapterReaderView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    contrastCodePane(
+                    ChapterContrastCodePane(
                         label: contrast.imperativeLabel ?? "命令式写法",
                         code: contrast.imperative,
                         isHaskell: false
                     )
-                    contrastCodePane(
+                    ChapterContrastCodePane(
                         label: "Haskell 纯函数式",
                         code: contrast.haskell,
                         isHaskell: true
@@ -693,56 +677,6 @@ public struct ChapterReaderView: View {
         )
     }
 
-    private func contrastCodePane(label: String, code: String, isHaskell: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(label)
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(isHaskell ? palette.codeAccent : palette.codeMuted)
-
-                Spacer(minLength: 4)
-
-                if isHaskell {
-                    Button {
-                        store.openInGhci(code: code, command: .eval, autoRun: true)
-                    } label: {
-                        Label("GHCi", systemImage: "play.fill")
-                            .font(EditorialFonts.monoBadge)
-                            .foregroundStyle(Color(hex: "#0F1115"))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(palette.codeAccent, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("在 GHCi 中运行对照 Haskell 代码")
-                }
-            }
-
-            ScrollView(.horizontal, showsIndicators: true) {
-                Text(code)
-                    .font(EditorialFonts.codeInline)
-                    .foregroundStyle(palette.codeInk)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
-                .fill(palette.codeWell)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
-                .strokeBorder(
-                    isHaskell ? palette.codeAccent.opacity(0.35) : Color.white.opacity(0.10),
-                    lineWidth: 1
-                )
-        )
-        .draggable(code)
-    }
-
     private func derivationPlate(_ derivation: SectionDerivation) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
@@ -755,6 +689,7 @@ public struct ChapterReaderView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(derivation.steps.enumerated()), id: \.offset) { idx, step in
+                    let highlightedExpr = HaskellSyntaxHighlighter.highlight(step.expression, onDarkWell: palette.isDark)
                     HStack(alignment: .top, spacing: 12) {
                         Text(String(format: "%02d", idx + 1))
                             .font(EditorialFonts.monoNumeral)
@@ -766,9 +701,8 @@ public struct ChapterReaderView: View {
 
                         VStack(alignment: .leading, spacing: 5) {
                             ScrollView(.horizontal, showsIndicators: false) {
-                                Text(step.expression)
+                                Text(highlightedExpr)
                                     .font(EditorialFonts.codeInline)
-                                    .foregroundStyle(palette.ink)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: true, vertical: false)
                             }
@@ -871,101 +805,74 @@ public struct ChapterReaderView: View {
             fallbackSubtitle = "Focus Ring · Breadcrumbs 结构共享"
             fallbackConcepts = ["Zipper", "Breadcrumbs", "O(1) 局部更新"]
         default:
-            if let direct = repository.animationsManifest.first(where: {
-                $0.isLottie && ($0.id == key || $0.resourceName == key)
+            if let direct = repository.lottieAnimations.first(where: {
+                $0.id == key || $0.resourceName == key
             }) {
                 return (direct.resourceName, direct.title, direct.subtitle, direct.concepts)
             }
-            lottieName = "lambda_masthead_pulse"
-            fallbackTitle = "λ 演算脉冲徽记"
-            fallbackSubtitle = "Lambda Calculus · 抽象与归约之源"
-            fallbackConcepts = ["Lambda", "Beta Reduction"]
+            lottieName = "fold_reduction_flow"
+            fallbackTitle = "等式归约与惰性求值示意"
+            fallbackSubtitle = "Equational Reasoning · Call-by-Need"
+            fallbackConcepts = ["Lazy Evaluation", "WHNF", "Thunk"]
         }
 
-        if let manifest = repository.animationsManifest.first(where: {
-            $0.isLottie && $0.resourceName == lottieName
+        if let manifest = repository.lottieAnimations.first(where: {
+            $0.resourceName == lottieName
         }) {
             return (manifest.resourceName, manifest.title, manifest.subtitle, manifest.concepts)
         }
         return (lottieName, fallbackTitle, fallbackSubtitle, fallbackConcepts)
     }
 
-    // MARK: - 3. Chapter Knowledge Appendix
+    // MARK: - 3. Chapter Knowledge Appendix (Flattened for LazyVStack)
 
     @ViewBuilder
-    private func knowledgeAppendix(chapter: Chapter, knowledge: ChapterKnowledge) -> some View {
+    private func knowledgeAppendixItems(chapter: Chapter, knowledge: ChapterKnowledge) -> some View {
         let hasExtensions = !knowledge.ghcExtensions.isEmpty
         let hasInsights = !knowledge.deepInsights.isEmpty
         let hasLinks = !knowledge.relatedReductionIds.isEmpty ||
             !knowledge.relatedTypeclassIds.isEmpty ||
             !chapter.hackageRefs.isEmpty
-        let hasH99 = !knowledge.relatedH99.isEmpty
 
-        if hasExtensions || hasInsights || hasLinks || hasH99 {
-            VStack(alignment: .center, spacing: 26) {
+        if hasExtensions || hasInsights || hasLinks {
+            proseContainer {
+                EditorialSectionHeader(
+                    eyebrow: "APPENDIX · 延伸典籍与生态联动",
+                    title: "GHC 扩展、深度洞察与跨模块跳转",
+                    subtitle: "结合 GHC User's Guide、HaskellWiki 经典讨论与站内交互模块巩固本章抽象。"
+                )
+            }
+
+            if hasLinks {
                 proseContainer {
-                    EditorialSectionHeader(
-                        eyebrow: "APPENDIX · 延伸典籍与生态联动",
-                        title: "GHC 扩展、深度洞察与跨模块跳转",
-                        subtitle: "结合 GHC User's Guide、HaskellWiki 经典讨论与 H-99 实战题巩固本章抽象。"
-                    )
+                    crossLinksCard(chapter: chapter, knowledge: knowledge)
+                }
+            }
+
+            if hasExtensions {
+                breakoutContainer {
+                    Text("GHC 语言扩展（GHC User's Guide）")
+                        .font(EditorialFonts.subheading)
+                        .foregroundStyle(palette.ink)
                 }
 
-                // Cross-Link Interactive Chips
-                if hasLinks {
-                    proseContainer {
-                        crossLinksCard(chapter: chapter, knowledge: knowledge)
+                ForEach(knowledge.ghcExtensions) { ext in
+                    breakoutContainer {
+                        ghcExtensionCard(ext)
                     }
                 }
+            }
 
-                // GHC User's Guide Extension Cards
-                if hasExtensions {
-                    breakoutContainer {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text("GHC 语言扩展（GHC User's Guide）")
-                                .font(EditorialFonts.subheading)
-                                .foregroundStyle(palette.ink)
-
-                            ForEach(knowledge.ghcExtensions) { ext in
-                                ghcExtensionCard(ext)
-                            }
-                        }
-                    }
+            if hasInsights {
+                breakoutContainer {
+                    Text("HaskellWiki 深度洞察")
+                        .font(EditorialFonts.subheading)
+                        .foregroundStyle(palette.ink)
                 }
 
-                // HaskellWiki Deep Insights
-                if hasInsights {
+                ForEach(knowledge.deepInsights) { insight in
                     breakoutContainer {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text("HaskellWiki 深度洞察")
-                                .font(EditorialFonts.subheading)
-                                .foregroundStyle(palette.ink)
-
-                            ForEach(knowledge.deepInsights) { insight in
-                                deepInsightCard(insight)
-                            }
-                        }
-                    }
-                }
-
-                // Curated H-99 Problem Cards
-                if hasH99 {
-                    breakoutContainer {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text("本章精选 H-99 实战题")
-                                .font(EditorialFonts.subheading)
-                                .foregroundStyle(palette.ink)
-
-                            let columns = isRegularWidth
-                                ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-                                : [GridItem(.flexible())]
-
-                            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
-                                ForEach(knowledge.relatedH99) { item in
-                                    h99CrossLinkCard(item)
-                                }
-                            }
-                        }
+                        deepInsightCard(insight)
                     }
                 }
             }
@@ -1077,13 +984,7 @@ public struct ChapterReaderView: View {
 
             CodePlateView(
                 title: "\(ext.name) 示例",
-                code: ext.example,
-                onRunInGhci: { code in
-                    store.openInGhci(code: code, command: .eval, autoRun: true)
-                },
-                onCheckType: { code in
-                    store.openInGhci(code: code, command: .type, autoRun: true)
-                }
+                code: ext.example
             )
         }
         .padding(18)
@@ -1120,14 +1021,8 @@ public struct ChapterReaderView: View {
 
             if let code = insight.code, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 CodePlateView(
-                    title: "验证代码",
-                    code: code,
-                    onRunInGhci: { snippet in
-                        store.openInGhci(code: snippet, command: .eval, autoRun: true)
-                    },
-                    onCheckType: { snippet in
-                        store.openInGhci(code: snippet, command: .type, autoRun: true)
-                    }
+                    title: "示例代码",
+                    code: code
                 )
             }
         }
@@ -1140,62 +1035,6 @@ public struct ChapterReaderView: View {
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
         )
-    }
-
-    private func h99CrossLinkCard(_ item: RelatedH99Item) -> some View {
-        let isSolved = store.solvedH99Ids.contains(item.id)
-
-        return Button {
-            store.jumpToH99(item.id)
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    EditorialBadge("H-99 #\(item.id)", tone: isSolved ? .verified : .accent)
-                    if let difficulty = item.difficulty, !difficulty.isEmpty {
-                        EditorialBadge(difficulty, tone: .neutral)
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: isSolved ? "checkmark.circle.fill" : "arrow.up.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(isSolved ? palette.verified : palette.accent)
-                        .accessibilityHidden(true)
-                }
-
-                Text(item.title)
-                    .font(EditorialFonts.cardTitle)
-                    .foregroundStyle(palette.ink)
-                    .multilineTextAlignment(.leading)
-
-                Text(item.categoryZh)
-                    .font(EditorialFonts.monoBadge)
-                    .foregroundStyle(palette.mutedInk)
-
-                Text(item.why)
-                    .font(EditorialFonts.footnote)
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineSpacing(4)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(15)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .fill(palette.folio)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .strokeBorder(
-                        isSolved ? palette.verified.opacity(0.45) : palette.hairline,
-                        lineWidth: palette.isHighContrast ? 1.5 : 1
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityLabel("H-99 第 \(item.id) 题：\(item.title)，分类 \(item.categoryZh)\(isSolved ? "，已完成" : "")")
-        .accessibilityHint("轻点前往 H-99 练习场解答此题")
     }
 
     // MARK: - 4. Pitfalls Summary
@@ -1241,84 +1080,6 @@ public struct ChapterReaderView: View {
         }
     }
 
-    // MARK: - 5. Takeaways Self-Check Checklist
-
-    private func takeawaysChecklistSection(chapterId: Int, takeaways: [String]) -> some View {
-        let checkedCount = takeaways.indices.filter {
-            checkedTakeaways.contains("\(chapterId)::\($0)")
-        }.count
-
-        return VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader(
-                eyebrow: "SELF-CHECK · 掌握度自测",
-                title: "本章核心收获清单"
-            ) {
-                EditorialBadge(
-                    "\(checkedCount) / \(takeaways.count)",
-                    tone: checkedCount == takeaways.count ? .verified : .neutral
-                )
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(takeaways.enumerated()), id: \.offset) { idx, takeaway in
-                    let key = "\(chapterId)::\(idx)"
-                    let isChecked = checkedTakeaways.contains(key)
-
-                    Button {
-                        let toggle = {
-                            if isChecked {
-                                checkedTakeaways.remove(key)
-                            } else {
-                                checkedTakeaways.insert(key)
-                            }
-                        }
-                        if reduceMotion {
-                            toggle()
-                        } else {
-                            withAnimation(.easeOut(duration: 0.16)) { toggle() }
-                        }
-                    } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                                .font(.body)
-                                .foregroundStyle(isChecked ? palette.verified : palette.mutedInk)
-                                .padding(.top, 1)
-                                .accessibilityHidden(true)
-
-                            Text(takeaway)
-                                .font(EditorialFonts.bodyProse)
-                                .foregroundStyle(isChecked ? palette.secondaryInk : palette.ink)
-                                .strikethrough(isChecked, color: palette.mutedInk)
-                                .lineSpacing(5)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            Spacer(minLength: 4)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                                .fill(isChecked ? palette.verifiedTint : palette.folio)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                                .strokeBorder(
-                                    isChecked ? palette.verified.opacity(0.4) : palette.hairline,
-                                    lineWidth: palette.isHighContrast ? 1.25 : 1
-                                )
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("收获项 \(idx + 1)：\(takeaway)，\(isChecked ? "已勾选掌握" : "未勾选")")
-                    .accessibilityAddTraits(isChecked ? .isSelected : [])
-                }
-            }
-        }
-    }
-
     // MARK: - 6. Interactive Quizzes
 
     private func quizzesSection(_ quizzes: [QuizQuestion]) -> some View {
@@ -1336,203 +1097,10 @@ public struct ChapterReaderView: View {
 
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(Array(quizzes.enumerated()), id: \.element.id) { index, quiz in
-                    quizCard(quiz, number: index + 1)
+                    ChapterQuizCardView(quiz: quiz, number: index + 1)
                 }
             }
         }
-    }
-
-    private func quizCard(_ quiz: QuizQuestion, number: Int) -> some View {
-        let selectedIndex = store.quizAnswers[quiz.id]
-        let isAnswered = selectedIndex != nil
-        let isCorrect = selectedIndex == quiz.correctIndex
-        let showHint = revealedQuizHints.contains(quiz.id)
-        let letters = ["A", "B", "C", "D", "E", "F"]
-
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                EditorialBadge("Q\(number)", tone: isAnswered ? (isCorrect ? .verified : .fault) : .accent)
-
-                Text(quiz.question)
-                    .font(EditorialFonts.cardTitle)
-                    .foregroundStyle(palette.ink)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer(minLength: 4)
-            }
-
-            // Selectable options
-            VStack(alignment: .leading, spacing: 8) {
-                ForEach(Array(quiz.options.enumerated()), id: \.offset) { optIdx, optionText in
-                    let isChosen = selectedIndex == optIdx
-                    let isOptionCorrect = optIdx == quiz.correctIndex
-
-                    let borderColor: Color = {
-                        if isAnswered {
-                            if isOptionCorrect { return palette.verified }
-                            if isChosen && !isOptionCorrect { return palette.fault }
-                        }
-                        return palette.hairline
-                    }()
-
-                    let fillColor: Color = {
-                        if isAnswered {
-                            if isOptionCorrect { return palette.verifiedTint }
-                            if isChosen && !isOptionCorrect { return palette.faultTint }
-                        }
-                        return palette.canvas
-                    }()
-
-                    Button {
-                        let newlyCorrect = (optIdx == quiz.correctIndex) && (selectedIndex != quiz.correctIndex)
-                        store.recordQuizAnswer(
-                            optIdx,
-                            for: quiz.id,
-                            isCorrect: newlyCorrect ? true : nil
-                        )
-                    } label: {
-                        HStack(alignment: .top, spacing: 10) {
-                            let letter = optIdx < letters.count ? letters[optIdx] : "\(optIdx + 1)"
-                            Text(letter)
-                                .font(EditorialFonts.monoBadge)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(
-                                    isAnswered && isOptionCorrect
-                                        ? palette.verified
-                                        : (isChosen ? palette.fault : palette.accent)
-                                )
-                                .frame(width: 24, height: 24)
-                                .background(palette.folio, in: Circle())
-                                .overlay(Circle().strokeBorder(borderColor, lineWidth: 1))
-
-                            Text(optionText)
-                                .font(EditorialFonts.codeInline)
-                                .foregroundStyle(palette.ink)
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.top, 2)
-
-                            Spacer(minLength: 6)
-
-                            if isAnswered && isOptionCorrect {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(palette.verified)
-                                    .accessibilityHidden(true)
-                            } else if isAnswered && isChosen && !isOptionCorrect {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundStyle(palette.fault)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                                .fill(fillColor)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                                .strokeBorder(borderColor, lineWidth: (isChosen || (isAnswered && isOptionCorrect)) ? 1.5 : 1)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("选项 \(optIdx < letters.count ? letters[optIdx] : "\(optIdx + 1)")：\(optionText)")
-                    .accessibilityAddTraits(isChosen ? .isSelected : [])
-                }
-            }
-
-            // Action bar: Progressive Hint + GHCi Verification + Retry
-            EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                Button {
-                    let toggle = {
-                        if showHint {
-                            revealedQuizHints.remove(quiz.id)
-                        } else {
-                            revealedQuizHints.insert(quiz.id)
-                        }
-                    }
-                    if reduceMotion { toggle() } else { withAnimation(.easeOut(duration: 0.18)) { toggle() } }
-                } label: {
-                    Label(showHint ? "隐藏提示" : "渐进提示", systemImage: "lightbulb")
-                }
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                .accessibilityLabel(showHint ? "隐藏本题提示" : "显示本题提示")
-
-                if let codeCheck = quiz.codeCheck, !codeCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button {
-                        store.openInGhci(code: codeCheck, command: .eval, autoRun: true)
-                    } label: {
-                        Label("在 GHCi 验证", systemImage: "play.fill")
-                    }
-                    .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
-                    .accessibilityLabel("在 GHCi 中运行验证表达式")
-                }
-
-                if isAnswered {
-                    Button {
-                        store.quizAnswers.removeValue(forKey: quiz.id)
-                    } label: {
-                        Label("重做", systemImage: "arrow.counterclockwise")
-                    }
-                    .buttonStyle(EditorialGhostButtonStyle())
-                    .accessibilityLabel("清除本题作答记录")
-                }
-            }
-
-            if showHint {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "sparkle")
-                        .font(.caption)
-                        .foregroundStyle(palette.warn)
-                        .padding(.top, 3)
-                        .accessibilityHidden(true)
-                    Text("提示：\(quiz.hint)")
-                        .font(EditorialFonts.footnote)
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineSpacing(4)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.warnTint, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-            }
-
-            if isAnswered {
-                VStack(alignment: .leading, spacing: 6) {
-                    Label(
-                        isCorrect ? "回答正确" : "再对照一下解析",
-                        systemImage: isCorrect ? "checkmark.seal.fill" : "info.circle.fill"
-                    )
-                    .font(EditorialFonts.captionProse)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(isCorrect ? palette.verified : palette.fault)
-
-                    Text(quiz.explanation)
-                        .font(EditorialFonts.captionProse)
-                        .foregroundStyle(palette.ink.opacity(0.92))
-                        .lineSpacing(5)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                        .fill(isCorrect ? palette.verifiedTint : palette.faultTint)
-                )
-            }
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
-        )
     }
 
     // MARK: - 7. Interactive Exercises
@@ -1546,180 +1114,10 @@ public struct ChapterReaderView: View {
 
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(Array(exercises.enumerated()), id: \.offset) { idx, exercise in
-                    exerciseCard(exercise, key: "\(chapterId)::ex::\(idx)", number: idx + 1)
-                }
-            }
-        }
-    }
-
-    private func exerciseCard(_ exercise: ChapterExercise, key: String, number: Int) -> some View {
-        let showHint = revealedExerciseHints.contains(key)
-        let showSolution = revealedExerciseSolutions.contains(key)
-        let runnableCode = (exercise.ghciCode?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-            ? (exercise.ghciCode ?? exercise.solution)
-            : exercise.solution
-
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                EditorialBadge("练习 \(number)", tone: .accent, systemImage: "chevron.left.forwardslash.chevron.right")
-                Text(exercise.prompt)
-                    .font(EditorialFonts.bodyProse)
-                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-                    .foregroundStyle(palette.ink)
-                    .lineSpacing(5)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                Button {
-                    let toggle = {
-                        if showHint {
-                            revealedExerciseHints.remove(key)
-                        } else {
-                            revealedExerciseHints.insert(key)
-                        }
-                    }
-                    if reduceMotion { toggle() } else { withAnimation(.easeOut(duration: 0.18)) { toggle() } }
-                } label: {
-                    Label(showHint ? "隐藏思路提示" : "查看思路提示", systemImage: "lightbulb")
-                }
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-
-                Button {
-                    let toggle = {
-                        if showSolution {
-                            revealedExerciseSolutions.remove(key)
-                        } else {
-                            revealedExerciseSolutions.insert(key)
-                        }
-                    }
-                    if reduceMotion { toggle() } else { withAnimation(.easeOut(duration: 0.18)) { toggle() } }
-                } label: {
-                    Label(showSolution ? "收起参考解答" : "展开参考解答", systemImage: showSolution ? "eye.slash" : "eye")
-                }
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
-            }
-
-            if showHint {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "lightbulb.fill")
-                        .font(.caption)
-                        .foregroundStyle(palette.warn)
-                        .padding(.top, 3)
-                        .accessibilityHidden(true)
-                    Text(exercise.hint)
-                        .font(EditorialFonts.captionProse)
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineSpacing(5)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.warnTint, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-            }
-
-            if showSolution {
-                CodePlateView(
-                    title: "参考解答（点击运行将在 GHCi 执行测试用例）",
-                    code: runnableCode,
-                    displayCode: exercise.solution,
-                    description: exercise.ghciCode != nil ? "GHCi 测试表达式：\(runnableCode)" : nil,
-                    onRunInGhci: { code in
-                        store.openInGhci(code: code, command: .eval, autoRun: true)
-                    },
-                    onCheckType: { code in
-                        store.openInGhci(code: code, command: .type, autoRun: true)
-                    }
-                )
-            }
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
-        )
-    }
-
-    // MARK: - 8. Study Notes & Apple Pencil Scratchpad
-
-    private func notesAndScratchpadSection(_ chapter: Chapter) -> some View {
-        let noteBinding = Binding<String>(
-            get: { store.chapterNotes[chapter.id] ?? "" },
-            set: { store.saveChapterNote($0, for: chapter.id) }
-        )
-
-        return VStack(alignment: .leading, spacing: 14) {
-            EditorialSectionHeader(
-                eyebrow: "MARGINALIA · 学习笔记与手写演算",
-                title: "学习笔记 & Apple Pencil 草稿纸",
-                subtitle: "文字笔记支持 Apple Pencil 随手写（Scribble）自动转文字；需要画归约树与类型图时可打开全屏草稿纸。"
-            ) {
-                Button {
-                    if chapterIdOverride == nil {
-                        store.activeChapterId = chapter.id
-                    }
-                    store.showScratchpad = true
-                } label: {
-                    Label(
-                        hasSavedScratchpad ? "继续手写草稿" : "打开草稿纸",
-                        systemImage: "scribble.variable"
+                    ChapterExerciseCardView(
+                        exercise: exercise,
+                        number: idx + 1
                     )
-                }
-                .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-                .accessibilityLabel("打开第 \(chapter.id) 章 Apple Pencil 草稿纸")
-            }
-
-            ZStack(alignment: .topLeading) {
-                TextEditor(text: noteBinding)
-                    .font(EditorialFonts.bodyProse)
-                    .foregroundStyle(palette.ink)
-                    .scrollContentBackground(.hidden)
-                    .frame(minHeight: 150)
-                    .padding(12)
-                    .accessibilityLabel("第 \(chapter.id) 章学习笔记输入框")
-
-                if noteBinding.wrappedValue.isEmpty {
-                    Text("在此记录你对本章的理解、类型推导心得或疑问（支持 Apple Pencil Scribble 手写输入）…")
-                        .font(EditorialFonts.captionProse)
-                        .foregroundStyle(palette.mutedInk)
-                        .padding(.horizontal, 17)
-                        .padding(.vertical, 20)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .fill(palette.folio)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
-            )
-
-            HStack(spacing: 10) {
-                Image(systemName: hasSavedScratchpad ? "checkmark.circle.fill" : "applepencil")
-                    .font(.caption)
-                    .foregroundStyle(hasSavedScratchpad ? palette.verified : palette.mutedInk)
-                    .accessibilityHidden(true)
-
-                Text(
-                    hasSavedScratchpad
-                        ? "本章已保存 Apple Pencil 手写草稿（scratchpad_ch\(chapter.id).pkdrawing）"
-                        : "手写草稿纸按章节独立持久保存，支持导出 PNG"
-                )
-                .font(EditorialFonts.footnote)
-                .foregroundStyle(palette.mutedInk)
-
-                Spacer(minLength: 4)
-
-                if !noteBinding.wrappedValue.isEmpty {
-                    Text("\(noteBinding.wrappedValue.count) 字")
-                        .font(EditorialFonts.monoBadge)
-                        .foregroundStyle(palette.mutedInk)
                 }
             }
         }
@@ -1879,7 +1277,8 @@ public struct ChapterReaderView: View {
     // MARK: - Helpers
 
     private func navigateToChapter(_ targetId: Int) {
-        let clamped = min(max(targetId, 1), 14)
+        let maxChapterId = max(repository.chapters.map(\.id).max() ?? 1, 1)
+        let clamped = min(max(targetId, 1), maxChapterId)
         scrollTargetSectionId = nil
         if chapterIdOverride != nil {
             standaloneChapterId = clamped
@@ -1890,6 +1289,590 @@ public struct ChapterReaderView: View {
 
     private func refreshScratchpadStatus() {
         hasSavedScratchpad = ScratchpadStorage.hasSavedDrawing(for: effectiveChapterId)
+    }
+}
+
+// MARK: - Isolated Subview: Contrast Code Pane
+
+private struct ChapterContrastCodePane: View {
+    let label: String
+    let code: String
+    let isHaskell: Bool
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var didCopy: Bool = false
+
+    var body: some View {
+        let rendered = isHaskell
+            ? HaskellSyntaxHighlighter.highlight(code, onDarkWell: true)
+            : AttributedString(code)
+
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text(label)
+                    .font(EditorialFonts.monoBadge)
+                    .foregroundStyle(isHaskell ? palette.codeAccent : palette.codeMuted)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    copyCode()
+                } label: {
+                    Label(didCopy ? "已复制" : "复制", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+                        .font(EditorialFonts.monoBadge)
+                        .foregroundStyle(didCopy ? palette.codeAccent : palette.codeMuted)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("复制\(label)代码")
+            }
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(rendered)
+                    .font(EditorialFonts.codeInline)
+                    .foregroundStyle(palette.codeInk)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
+                .fill(palette.codeWell)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius + 2, style: .continuous)
+                .strokeBorder(
+                    isHaskell ? palette.codeAccent.opacity(0.35) : Color.white.opacity(0.10),
+                    lineWidth: 1
+                )
+        )
+        .draggable(code)
+    }
+
+    private func copyCode() {
+        UIPasteboard.general.string = code
+        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+            didCopy = true
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run {
+                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+                    didCopy = false
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Isolated Subview: Takeaways Checklist
+
+private struct ChapterTakeawaysChecklistView: View {
+    let chapterId: Int
+    let takeaways: [String]
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var checkedKeys: Set<String> = []
+
+    var body: some View {
+        let checkedCount = takeaways.indices.filter {
+            checkedKeys.contains("\(chapterId)::\($0)")
+        }.count
+
+        VStack(alignment: .leading, spacing: 14) {
+            EditorialSectionHeader(
+                eyebrow: "SELF-CHECK · 掌握度自测",
+                title: "本章核心收获清单"
+            ) {
+                EditorialBadge(
+                    "\(checkedCount) / \(takeaways.count)",
+                    tone: checkedCount == takeaways.count ? .verified : .neutral
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(takeaways.enumerated()), id: \.offset) { idx, takeaway in
+                    let key = "\(chapterId)::\(idx)"
+                    let isChecked = checkedKeys.contains(key)
+
+                    Button {
+                        withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+                            if isChecked {
+                                checkedKeys.remove(key)
+                            } else {
+                                checkedKeys.insert(key)
+                            }
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                                .font(.body)
+                                .foregroundStyle(isChecked ? palette.verified : palette.mutedInk)
+                                .padding(.top, 1)
+                                .accessibilityHidden(true)
+
+                            Text(takeaway)
+                                .font(EditorialFonts.bodyProse)
+                                .foregroundStyle(isChecked ? palette.secondaryInk : palette.ink)
+                                .strikethrough(isChecked, color: palette.mutedInk)
+                                .lineSpacing(5)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(
+                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                                .fill(isChecked ? palette.verifiedTint : palette.folio)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                                .strokeBorder(
+                                    isChecked ? palette.verified.opacity(0.4) : palette.hairline,
+                                    lineWidth: palette.isHighContrast ? 1.25 : 1
+                                )
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("收获项 \(idx + 1)：\(takeaway)，\(isChecked ? "已勾选掌握" : "未勾选")")
+                    .accessibilityAddTraits(isChecked ? .isSelected : [])
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Isolated Subview: Quiz Card
+
+private struct ChapterQuizCardView: View {
+    let quiz: QuizQuestion
+    let number: Int
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var showHint: Bool = false
+    @State private var showCodeCheck: Bool = false
+    @State private var copiedCheck: Bool = false
+
+    private static let letters = ["A", "B", "C", "D", "E", "F"]
+
+    var body: some View {
+        let selectedIndex = store.quizAnswers[quiz.id]
+        let isAnswered = selectedIndex != nil
+        let isCorrect = selectedIndex == quiz.correctIndex
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                EditorialBadge("Q\(number)", tone: isAnswered ? (isCorrect ? .verified : .fault) : .accent)
+
+                Text(quiz.question)
+                    .font(EditorialFonts.cardTitle)
+                    .foregroundStyle(palette.ink)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 4)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(quiz.options.enumerated()), id: \.offset) { optIdx, optionText in
+                    let isChosen = selectedIndex == optIdx
+                    let isOptionCorrect = optIdx == quiz.correctIndex
+
+                    let borderColor: Color = {
+                        if isAnswered {
+                            if isOptionCorrect { return palette.verified }
+                            if isChosen && !isOptionCorrect { return palette.fault }
+                        }
+                        return palette.hairline
+                    }()
+
+                    let fillColor: Color = {
+                        if isAnswered {
+                            if isOptionCorrect { return palette.verifiedTint }
+                            if isChosen && !isOptionCorrect { return palette.faultTint }
+                        }
+                        return palette.canvas
+                    }()
+
+                    Button {
+                        let newlyCorrect = (optIdx == quiz.correctIndex) && (selectedIndex != quiz.correctIndex)
+                        store.recordQuizAnswer(
+                            optIdx,
+                            for: quiz.id,
+                            isCorrect: newlyCorrect ? true : nil
+                        )
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            let letter = optIdx < Self.letters.count ? Self.letters[optIdx] : "\(optIdx + 1)"
+                            Text(letter)
+                                .font(EditorialFonts.monoBadge)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(
+                                    isAnswered && isOptionCorrect
+                                        ? palette.verified
+                                        : (isChosen ? palette.fault : palette.accent)
+                                )
+                                .frame(width: 24, height: 24)
+                                .background(palette.folio, in: Circle())
+                                .overlay(Circle().strokeBorder(borderColor, lineWidth: 1))
+
+                            Text(optionText)
+                                .font(EditorialFonts.codeInline)
+                                .foregroundStyle(palette.ink)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 2)
+
+                            Spacer(minLength: 6)
+
+                            if isAnswered && isOptionCorrect {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(palette.verified)
+                                    .accessibilityHidden(true)
+                            } else if isAnswered && isChosen && !isOptionCorrect {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(palette.fault)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                                .fill(fillColor)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                                .strokeBorder(borderColor, lineWidth: (isChosen || (isAnswered && isOptionCorrect)) ? 1.5 : 1)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("选项 \(optIdx < Self.letters.count ? Self.letters[optIdx] : "\(optIdx + 1)")：\(optionText)")
+                    .accessibilityAddTraits(isChosen ? .isSelected : [])
+                }
+            }
+
+            // Action bar: Progressive Hint + Mental-Evaluation Expression Toggle + Retry
+            EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                Button {
+                    withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+                        showHint.toggle()
+                    }
+                } label: {
+                    Label(showHint ? "隐藏提示" : "渐进提示", systemImage: "lightbulb")
+                }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                .accessibilityLabel(showHint ? "隐藏本题提示" : "显示本题提示")
+
+                if let codeCheck = quiz.codeCheck, !codeCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button {
+                        withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+                            showCodeCheck.toggle()
+                        }
+                    } label: {
+                        Label(showCodeCheck ? "收起推演式" : "心算推演表达式", systemImage: "function")
+                    }
+                    .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                    .accessibilityLabel(showCodeCheck ? "收起心算推演表达式" : "展开心算推演表达式")
+                }
+
+                if isAnswered {
+                    Button {
+                        store.quizAnswers.removeValue(forKey: quiz.id)
+                    } label: {
+                        Label("重做", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(EditorialGhostButtonStyle())
+                    .accessibilityLabel("清除本题作答记录")
+                }
+            }
+
+            if showHint {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "sparkle")
+                        .font(.caption)
+                        .foregroundStyle(palette.warn)
+                        .padding(.top, 3)
+                        .accessibilityHidden(true)
+                    Text("提示：\(quiz.hint)")
+                        .font(EditorialFonts.footnote)
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineSpacing(4)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.warnTint, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+            }
+
+            if showCodeCheck, let codeCheck = quiz.codeCheck, !codeCheck.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                HStack(spacing: 10) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Text(HaskellSyntaxHighlighter.highlight(codeCheck, onDarkWell: true))
+                            .font(EditorialFonts.codeInline)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = codeCheck
+                        copiedCheck = true
+                        Task {
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            await MainActor.run { copiedCheck = false }
+                        }
+                    } label: {
+                        Label(copiedCheck ? "已复制" : "复制", systemImage: copiedCheck ? "checkmark" : "doc.on.doc")
+                            .font(EditorialFonts.monoBadge)
+                            .foregroundStyle(copiedCheck ? palette.codeAccent : palette.codeMuted)
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+            }
+
+            if isAnswered {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(
+                        isCorrect ? "回答正确" : "再对照一下解析",
+                        systemImage: isCorrect ? "checkmark.seal.fill" : "info.circle.fill"
+                    )
+                    .font(EditorialFonts.captionProse)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(isCorrect ? palette.verified : palette.fault)
+
+                    Text(quiz.explanation)
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.ink.opacity(0.92))
+                        .lineSpacing(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                        .fill(isCorrect ? palette.verifiedTint : palette.faultTint)
+                )
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
+        )
+    }
+}
+
+// MARK: - Isolated Subview: Exercise Card
+
+private struct ChapterExerciseCardView: View {
+    let exercise: ChapterExercise
+    let number: Int
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    @State private var showHint: Bool = false
+    @State private var showSolution: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                EditorialBadge("练习 \(number)", tone: .accent, systemImage: "chevron.left.forwardslash.chevron.right")
+                Text(exercise.prompt)
+                    .font(EditorialFonts.bodyProse)
+                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
+                    .foregroundStyle(palette.ink)
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                Button {
+                    withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+                        showHint.toggle()
+                    }
+                } label: {
+                    Label(showHint ? "隐藏思路提示" : "查看思路提示", systemImage: "lightbulb")
+                }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+
+                Button {
+                    withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+                        showSolution.toggle()
+                    }
+                } label: {
+                    Label(showSolution ? "收起参考解答" : "展开参考解答", systemImage: showSolution ? "eye.slash" : "eye")
+                }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+            }
+
+            if showHint {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "lightbulb.fill")
+                        .font(.caption)
+                        .foregroundStyle(palette.warn)
+                        .padding(.top, 3)
+                        .accessibilityHidden(true)
+                    Text(exercise.hint)
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineSpacing(5)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.warnTint, in: RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+            }
+
+            if showSolution {
+                CodePlateView(
+                    title: "参考解答",
+                    code: exercise.solution
+                )
+            }
+        }
+        .padding(18)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
+        )
+    }
+}
+
+// MARK: - Isolated Subview: Study Notes & Pencil Scratchpad
+
+private struct ChapterNotesSectionView: View {
+    let chapterId: Int
+    let hasSavedScratchpad: Bool
+    let onOpenScratchpad: () -> Void
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    @State private var draftNote: String = ""
+    @State private var syncTask: Task<Void, Never>? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            EditorialSectionHeader(
+                eyebrow: "MARGINALIA · 学习笔记与手写演算",
+                title: "学习笔记 & Apple Pencil 草稿纸",
+                subtitle: "文字笔记支持 Apple Pencil 随手写（Scribble）自动转文字；需要画归约树与类型图时可打开全屏草稿纸。"
+            ) {
+                Button(action: onOpenScratchpad) {
+                    Label(
+                        hasSavedScratchpad ? "继续手写草稿" : "打开草稿纸",
+                        systemImage: "scribble.variable"
+                    )
+                }
+                .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                .accessibilityLabel("打开第 \(chapterId) 章 Apple Pencil 草稿纸")
+            }
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $draftNote)
+                    .font(EditorialFonts.bodyProse)
+                    .foregroundStyle(palette.ink)
+                    .scrollContentBackground(.hidden)
+                    .frame(minHeight: 150)
+                    .padding(12)
+                    .accessibilityLabel("第 \(chapterId) 章学习笔记输入框")
+
+                if draftNote.isEmpty {
+                    Text("在此记录你对本章的理解、类型推导心得或疑问（支持 Apple Pencil Scribble 手写输入）…")
+                        .font(EditorialFonts.captionProse)
+                        .foregroundStyle(palette.mutedInk)
+                        .padding(.horizontal, 17)
+                        .padding(.vertical, 20)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .fill(palette.folio)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.5 : 1)
+            )
+
+            HStack(spacing: 10) {
+                Image(systemName: hasSavedScratchpad ? "checkmark.circle.fill" : "applepencil")
+                    .font(.caption)
+                    .foregroundStyle(hasSavedScratchpad ? palette.verified : palette.mutedInk)
+                    .accessibilityHidden(true)
+
+                Text(
+                    hasSavedScratchpad
+                        ? "本章已保存 Apple Pencil 手写草稿"
+                        : "手写草稿纸按章节独立持久保存，支持导出 PNG"
+                )
+                .font(EditorialFonts.footnote)
+                .foregroundStyle(palette.mutedInk)
+
+                Spacer(minLength: 4)
+
+                if !draftNote.isEmpty {
+                    Text("\(draftNote.count) 字")
+                        .font(EditorialFonts.monoBadge)
+                        .foregroundStyle(palette.mutedInk)
+                }
+            }
+        }
+        .onAppear {
+            draftNote = store.chapterNotes[chapterId] ?? ""
+        }
+        .onChange(of: chapterId) { oldChapterId, newChapterId in
+            syncTask?.cancel()
+            store.saveChapterNote(draftNote, for: oldChapterId)
+            draftNote = store.chapterNotes[newChapterId] ?? ""
+        }
+        .onChange(of: draftNote) { _, newValue in
+            syncTask?.cancel()
+            let targetChapter = chapterId
+            syncTask = Task {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    store.saveChapterNote(newValue, for: targetChapter)
+                }
+            }
+        }
+        .onDisappear {
+            syncTask?.cancel()
+            store.saveChapterNote(draftNote, for: chapterId)
+        }
     }
 }
 

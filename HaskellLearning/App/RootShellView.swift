@@ -14,19 +14,19 @@ struct RootShellView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var scrollTargetSectionId: String? = nil
 
+    // Keep-alive lazy mounted modes so switching sections never destroys/recreates heavy views.
+    @State private var mountedModes: Set<AppMode> = [.reader]
+
     // Compact size class navigation state (Slide Over & 1/3 Split View)
     @State private var compactTab: CompactRootTab = .reader
     @State private var compactMorePath: [AppMode] = []
     @State private var showCompactChapterSheet: Bool = false
 
-    private static let coreModes: [AppMode] = [.reader, .reduction, .typeclass, .h99]
-    private static let advancedModes: [AppMode] = [.patterns, .flashcards, .sandbox, .hackage]
+    private static let coreModes: [AppMode] = [.reader, .reduction, .typeclass]
+    private static let referenceModes: [AppMode] = [.hackage, .patterns, .flashcards]
 
-    private var inspectorPresentedBinding: Binding<Bool> {
-        Binding(
-            get: { store.showGhciInspector && store.activeMode != .sandbox },
-            set: { store.showGhciInspector = $0 }
-        )
+    private var totalChapters: Int {
+        max(repository.chapters.count, 1)
     }
 
     private var scratchpadPresentedBinding: Binding<Bool> {
@@ -55,7 +55,7 @@ struct RootShellView: View {
                     if reduceMotion {
                         store.dismissCelebration()
                     } else {
-                        withAnimation(.easeOut(duration: 0.2)) {
+                        withAnimation(EditorialMotion.quick) {
                             store.dismissCelebration()
                         }
                     }
@@ -65,28 +65,30 @@ struct RootShellView: View {
                 .zIndex(100)
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: store.celebrationMessage)
+        .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: store.celebrationMessage)
         .sheet(isPresented: scratchpadPresentedBinding) {
             PencilScratchpadView(chapterId: store.activeChapterId)
                 .presentationDetents([.large])
         }
         .onChange(of: store.activeMode) { _, newMode in
+            mountedModes.insert(newMode)
             syncCompactNavigation(for: newMode)
         }
         .onAppear {
+            mountedModes.insert(store.activeMode)
             syncCompactNavigation(for: store.activeMode)
         }
     }
 
-    // MARK: - Regular Width Layout (NavigationSplitView + Trailing GHCi Inspector)
+    // MARK: - Regular Width Layout (NavigationSplitView + Keep-Alive Workspaces)
 
     private var regularWorkspace: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             regularSidebar
-                .navigationSplitViewColumnWidth(min: 268, ideal: 304, max: 356)
+                .navigationSplitViewColumnWidth(min: 268, ideal: EditorialMetrics.catalogWidth, max: 356)
                 .toolbar(.hidden, for: .navigationBar)
         } detail: {
-            activeWorkspaceView
+            keepAliveWorkspaceDeck
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(palette.canvas.ignoresSafeArea())
                 .navigationTitle(detailNavigationTitle)
@@ -96,9 +98,23 @@ struct RootShellView: View {
                 }
         }
         .navigationSplitViewStyle(.balanced)
-        .inspector(isPresented: inspectorPresentedBinding) {
-            GhciWorkbenchView(isEmbedded: false)
-                .inspectorColumnWidth(min: 320, ideal: 390, max: 480)
+    }
+
+    /// Lazily mounts each visited mode once and keeps it alive in a GPU-composited ZStack,
+    /// passing `\.isWorkspaceActive` = false to hidden modes so timers/Lottie pause automatically.
+    private var keepAliveWorkspaceDeck: some View {
+        ZStack {
+            ForEach(AppMode.allCases) { mode in
+                if mountedModes.contains(mode) {
+                    let isActive = store.activeMode == mode
+                    workspaceView(for: mode)
+                        .environment(\.isWorkspaceActive, isActive)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 1 : 0)
+                }
+            }
         }
     }
 
@@ -109,8 +125,8 @@ struct RootShellView: View {
             HairlineDivider()
 
             if store.activeMode == .reader {
-                // Compact 2-column mode grid keeps all 8 modes one tap away
-                // while reserving generous vertical space for the 14-chapter outline.
+                // Compact 2-column mode grid keeps all 6 modes one tap away
+                // while reserving generous vertical space for the chapter directory.
                 compactModeGridInSidebar
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -121,13 +137,13 @@ struct RootShellView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        sidebarModeSection(title: "核心学习", modes: Self.coreModes)
-                        sidebarModeSection(title: "进阶与工具", modes: Self.advancedModes)
+                    VStack(alignment: .leading, spacing: 14) {
+                        sidebarModeSection(title: "核心研读", modes: Self.coreModes)
+                        sidebarModeSection(title: "速查与精进", modes: Self.referenceModes)
                         sidebarQuickResumeCard
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 14)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 12)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -137,15 +153,7 @@ struct RootShellView: View {
 
     private var sidebarMasthead: some View {
         HStack(spacing: 10) {
-            LottieAnimationView(
-                name: "lambda_masthead_pulse",
-                loopMode: .loop,
-                speed: 0.9,
-                isPlaying: true,
-                isDarkTheme: palette.isDark
-            )
-            .frame(width: 38, height: 38)
-            .accessibilityHidden(true)
+            EditorialStaticBrandMark(size: 36)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("λ Haskell")
@@ -153,7 +161,7 @@ struct RootShellView: View {
                     .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
                     .foregroundStyle(palette.ink)
 
-                Text("已精读 \(store.completedChapterIds.count)/14 章 · H-99 \(store.solvedH99Ids.count) 题")
+                Text("已精读 \(store.completedChapterCount)/\(totalChapters) 章 · 已掌握 \(store.masteredFlashcardCount) 卡")
                     .font(EditorialFonts.monoBadge)
                     .foregroundStyle(palette.mutedInk)
                     .lineLimit(1)
@@ -182,8 +190,8 @@ struct RootShellView: View {
 
     private var compactModeGridInSidebar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sidebarGridGroup(label: "核心学习", modes: Self.coreModes)
-            sidebarGridGroup(label: "进阶与工具", modes: Self.advancedModes)
+            sidebarGridGroup(label: "核心研读", modes: Self.coreModes)
+            sidebarGridGroup(label: "速查与精进", modes: Self.referenceModes)
         }
     }
 
@@ -197,6 +205,7 @@ struct RootShellView: View {
             LazyVGrid(
                 columns: [
                     GridItem(.flexible(), spacing: 6),
+                    GridItem(.flexible(), spacing: 6),
                     GridItem(.flexible(), spacing: 6)
                 ],
                 spacing: 6
@@ -206,14 +215,13 @@ struct RootShellView: View {
                     Button {
                         selectMode(mode)
                     } label: {
-                        HStack(spacing: 6) {
+                        VStack(spacing: 4) {
                             Image(systemName: mode.systemImage)
-                                .font(.caption.weight(.medium))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-                                .frame(width: 16)
 
                             Text(mode.shortTitle)
-                                .font(EditorialFonts.footnote)
+                                .font(.caption2)
                                 .fontWeight(EditorialFonts.weight(
                                     for: legibilityWeight,
                                     regular: isSelected ? .semibold : .medium,
@@ -221,15 +229,13 @@ struct RootShellView: View {
                                 ))
                                 .foregroundStyle(isSelected ? palette.ink : palette.secondaryInk)
                                 .lineLimit(1)
-
-                            Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background(
                             RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                                .fill(isSelected ? palette.accentTint : palette.canvas.opacity(0.65))
+                                .fill(isSelected ? palette.accentTint : palette.canvas.opacity(0.75))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
@@ -253,71 +259,30 @@ struct RootShellView: View {
     }
 
     private func sidebarModeSection(title: String, modes: [AppMode]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(EditorialFonts.monoBadge)
-                .foregroundStyle(palette.mutedInk)
-                .padding(.horizontal, 8)
+        VStack(alignment: .leading, spacing: 4) {
+            EditorialCatalogSectionHeader(title)
 
-            VStack(spacing: 4) {
-                ForEach(modes) { mode in
-                    let isSelected = store.activeMode == mode
-                    Button {
-                        selectMode(mode)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: mode.systemImage)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-                                .frame(width: 22)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(mode.title)
-                                    .font(EditorialFonts.captionProse)
-                                    .fontWeight(EditorialFonts.weight(
-                                        for: legibilityWeight,
-                                        regular: isSelected ? .semibold : .medium,
-                                        bold: .bold
-                                    ))
-                                    .foregroundStyle(isSelected ? palette.ink : palette.secondaryInk)
-
-                                Text(mode.subtitle)
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.mutedInk)
-                                    .lineLimit(1)
-                            }
-
-                            Spacer(minLength: 4)
-
-                            if let badgeText = progressBadgeText(for: mode) {
-                                Text(badgeText)
-                                    .font(EditorialFonts.monoBadge)
-                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isSelected ? palette.accentTint : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(
-                                    isSelected ? palette.accent.opacity(palette.isHighContrast ? 0.85 : 0.42) : Color.clear,
-                                    lineWidth: 1
-                                )
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            ForEach(modes) { mode in
+                let isSelected = store.activeMode == mode
+                EditorialCatalogRow(
+                    title: mode.title,
+                    subtitle: mode.subtitle,
+                    isSelected: isSelected,
+                    action: { selectMode(mode) }
+                ) {
+                    Image(systemName: mode.systemImage)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
+                        .frame(width: 22)
+                } trailing: {
+                    if let badgeText = progressBadgeText(for: mode) {
+                        Text(badgeText)
+                            .font(EditorialFonts.monoBadge)
+                            .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
                     }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .contextMenu {
-                        modeContextMenu(for: mode)
-                    }
-                    .accessibilityLabel("\(mode.title)，\(mode.subtitle)")
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+                .contextMenu {
+                    modeContextMenu(for: mode)
                 }
             }
         }
@@ -325,54 +290,32 @@ struct RootShellView: View {
 
     private var sidebarQuickResumeCard: some View {
         let currentChapter = repository.chapter(id: store.activeChapterId)
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             HairlineDivider()
+                .padding(.vertical, 4)
 
-            Text("继续精读")
-                .font(EditorialFonts.monoBadge)
-                .foregroundStyle(palette.mutedInk)
-                .padding(.horizontal, 8)
+            EditorialCatalogSectionHeader("继续精读")
 
-            Button {
-                store.activeMode = .reader
-            } label: {
-                HStack(spacing: 10) {
-                    Text(String(format: "%02d", store.activeChapterId))
-                        .font(EditorialFonts.monoNumeral)
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(currentChapter?.title ?? "第 \(store.activeChapterId) 章")
-                            .font(EditorialFonts.footnote)
-                            .fontWeight(.medium)
-                            .foregroundStyle(palette.ink)
-                            .lineLimit(1)
-
-                        Text(currentChapter?.lyahTitle ?? "返回 LYAH 精读正文")
-                            .font(.caption2)
-                            .foregroundStyle(palette.mutedInk)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Image(systemName: "arrow.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                }
-                .padding(10)
-                .background(palette.canvas, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(palette.hairline, lineWidth: 1)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            EditorialCatalogRow(
+                title: currentChapter?.title ?? "第 \(store.activeChapterId) 章",
+                subtitle: currentChapter?.lyahTitle ?? "返回 Haskell 精读正文",
+                isSelected: false,
+                action: { selectMode(.reader) }
+            ) {
+                EditorialCatalogIndexBadge(String(format: "%02d", store.activeChapterId), isSelected: true)
+            } trailing: {
+                Image(systemName: "arrow.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(palette.accent)
             }
-            .buttonStyle(.plain)
-            .hoverEffect(.highlight)
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.catalogRowCornerRadius, style: .continuous)
+                    .fill(palette.canvas)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: EditorialMetrics.catalogRowCornerRadius, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 1)
+            )
             .accessibilityLabel("返回第 \(store.activeChapterId) 章精读")
         }
     }
@@ -385,11 +328,6 @@ struct RootShellView: View {
         if mode == .reader {
             Button("在新窗口精读当前章节", systemImage: "rectangle.badge.plus") {
                 openWindow(id: "chapter-window", value: store.activeChapterId)
-            }
-        }
-        if mode == .sandbox {
-            Button("打开独立 GHCi 窗口", systemImage: "macwindow.badge.plus") {
-                openWindow(id: "ghci-window")
             }
         }
     }
@@ -415,27 +353,6 @@ struct RootShellView: View {
             }
             .hoverEffect(.highlight)
             .accessibilityLabel("打开 Apple Pencil 推导演算板")
-
-            if store.activeMode != .sandbox {
-                Button {
-                    store.showGhciInspector.toggle()
-                } label: {
-                    Label(
-                        store.showGhciInspector ? "收起 GHCi" : "GHCi 侧栏",
-                        systemImage: store.showGhciInspector ? "sidebar.trailing" : "terminal"
-                    )
-                }
-                .hoverEffect(.highlight)
-                .accessibilityLabel(store.showGhciInspector ? "收起右侧 GHCi 侧栏" : "展开右侧 GHCi 侧栏")
-            }
-
-            Button {
-                openWindow(id: "ghci-window")
-            } label: {
-                Label("独立 GHCi 窗口", systemImage: "macwindow.badge.plus")
-            }
-            .hoverEffect(.highlight)
-            .accessibilityLabel("打开独立 GHCi 窗口")
         }
     }
 
@@ -449,6 +366,7 @@ struct RootShellView: View {
                     chapterIdOverride: nil,
                     scrollTargetSectionId: $scrollTargetSectionId
                 )
+                .environment(\.isWorkspaceActive, compactTab == .reader)
                 .navigationTitle(compactReaderTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -472,6 +390,7 @@ struct RootShellView: View {
             // Tab 2: Reduction Lab
             NavigationStack {
                 ReductionLabView()
+                    .environment(\.isWorkspaceActive, compactTab == .reduction)
                     .navigationTitle(AppMode.reduction.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -486,6 +405,7 @@ struct RootShellView: View {
             // Tab 3: Typeclass Graph & Typed Holes
             NavigationStack {
                 TypeclassGraphView()
+                    .environment(\.isWorkspaceActive, compactTab == .typeclass)
                     .navigationTitle(AppMode.typeclass.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -497,16 +417,17 @@ struct RootShellView: View {
             }
             .tag(CompactRootTab.typeclass)
 
-            // Tab 4: Tools & Practice Hub (H-99, Patterns, Flashcards, GHCi, Hackage)
+            // Tab 4: Reference & Mastery Hub (Hackage, Patterns, Flashcards)
             NavigationStack(path: $compactMorePath) {
-                compactToolsHubView
-                    .navigationTitle("练习与工具")
+                compactReferenceHubView
+                    .navigationTitle("速查与精进")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         compactTrailingToolbar
                     }
                     .navigationDestination(for: AppMode.self) { mode in
                         workspaceView(for: mode)
+                            .environment(\.isWorkspaceActive, compactTab == .reference && compactMorePath.last == mode)
                             .navigationTitle(mode.title)
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar {
@@ -515,9 +436,9 @@ struct RootShellView: View {
                     }
             }
             .tabItem {
-                Label("工具", systemImage: "square.grid.2x2")
+                Label("速查", systemImage: "books.vertical")
             }
-            .tag(CompactRootTab.tools)
+            .tag(CompactRootTab.reference)
         }
         .onChange(of: compactTab) { _, newTab in
             switch newTab {
@@ -527,7 +448,7 @@ struct RootShellView: View {
                 if store.activeMode != .reduction { store.activeMode = .reduction }
             case .typeclass:
                 if store.activeMode != .typeclass { store.activeMode = .typeclass }
-            case .tools:
+            case .reference:
                 if let top = compactMorePath.last, store.activeMode != top {
                     store.activeMode = top
                 }
@@ -536,7 +457,7 @@ struct RootShellView: View {
         .sheet(isPresented: $showCompactChapterSheet) {
             NavigationStack {
                 ChapterSidebarView(selectedSectionId: $scrollTargetSectionId)
-                    .navigationTitle("14 章精读目录")
+                    .navigationTitle("精读章节目录")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -557,90 +478,63 @@ struct RootShellView: View {
                 }
             }
         }
-        .sheet(isPresented: inspectorPresentedBinding) {
-            NavigationStack {
-                GhciWorkbenchView(isEmbedded: false)
-                    .navigationTitle("GHCi 交互求值")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("关闭") {
-                                store.showGhciInspector = false
-                            }
-                            .hoverEffect(.highlight)
-                        }
-                    }
-            }
-            .presentationDetents([.medium, .large])
-        }
     }
 
-    private var compactToolsHubView: some View {
-        let toolModes: [AppMode] = [.h99, .patterns, .flashcards, .sandbox, .hackage]
-
-        return ScrollView {
+    private var compactReferenceHubView: some View {
+        ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 EditorialSectionHeader(
-                    eyebrow: "λ HASKELL WORKBENCH",
-                    title: "进阶练习与速查工具",
-                    subtitle: "适配分屏与侧拉模式的完整功能入口"
+                    eyebrow: "λ HASKELL REFERENCE & MASTERY",
+                    title: "速查与精进工作区",
+                    subtitle: "Hackage 签名索引、生产级实战模式与间隔复习记忆卡"
                 )
 
-                ForEach(toolModes) { mode in
-                    NavigationLink(value: mode) {
-                        HStack(spacing: 12) {
-                            Image(systemName: mode.systemImage)
-                                .font(.title3)
-                                .foregroundStyle(palette.accent)
-                                .frame(width: 38, height: 38)
-                                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(spacing: 8) {
+                    ForEach(Self.referenceModes) { mode in
+                        NavigationLink(value: mode) {
+                            HStack(spacing: 12) {
+                                Image(systemName: mode.systemImage)
+                                    .font(.title3)
+                                    .foregroundStyle(palette.accent)
+                                    .frame(width: 38, height: 38)
+                                    .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    Text(mode.title)
-                                        .font(EditorialFonts.cardTitle)
-                                        .foregroundStyle(palette.ink)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 8) {
+                                        Text(mode.title)
+                                            .font(EditorialFonts.cardTitle)
+                                            .foregroundStyle(palette.ink)
 
-                                    if let badge = progressBadgeText(for: mode) {
-                                        EditorialBadge(badge, tone: .accent)
+                                        if let badge = progressBadgeText(for: mode) {
+                                            EditorialBadge(badge, tone: .accent)
+                                        }
                                     }
+
+                                    Text(mode.subtitle)
+                                        .font(EditorialFonts.footnote)
+                                        .foregroundStyle(palette.secondaryInk)
+                                        .multilineTextAlignment(.leading)
                                 }
 
-                                Text(mode.subtitle)
-                                    .font(EditorialFonts.footnote)
-                                    .foregroundStyle(palette.secondaryInk)
-                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 8)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.mutedInk)
                             }
-
-                            Spacer(minLength: 8)
-
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.mutedInk)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+                            .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                                    .strokeBorder(palette.hairline, lineWidth: 1)
+                            )
                         }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-                        .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                                .strokeBorder(palette.hairline, lineWidth: 1)
-                        )
+                        .buttonStyle(.plain)
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("\(mode.title)，\(mode.subtitle)")
                     }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel("\(mode.title)，\(mode.subtitle)")
                 }
-
-                HairlineDivider()
-                    .padding(.top, 4)
-
-                Button {
-                    openWindow(id: "ghci-window")
-                } label: {
-                    Label("在独立窗口打开 GHCi 工作台", systemImage: "macwindow.badge.plus")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(EditorialOutlineButtonStyle())
             }
             .padding(16)
         }
@@ -659,14 +553,6 @@ struct RootShellView: View {
             .accessibilityLabel("打开 Apple Pencil 演算板")
 
             Button {
-                store.showGhciInspector.toggle()
-            } label: {
-                Image(systemName: "terminal")
-            }
-            .hoverEffect(.highlight)
-            .accessibilityLabel("打开 GHCi 面板")
-
-            Button {
                 store.readerTheme.toggle()
             } label: {
                 Image(systemName: store.readerTheme == .paper ? "moon.stars" : "sun.max")
@@ -676,12 +562,7 @@ struct RootShellView: View {
         }
     }
 
-    // MARK: - Active Workspace Router
-
-    @ViewBuilder
-    private var activeWorkspaceView: some View {
-        workspaceView(for: store.activeMode)
-    }
+    // MARK: - Workspace Router
 
     @ViewBuilder
     private func workspaceView(for mode: AppMode) -> some View {
@@ -695,16 +576,12 @@ struct RootShellView: View {
             ReductionLabView()
         case .typeclass:
             TypeclassGraphView()
-        case .h99:
-            H99ArenaView()
+        case .hackage:
+            HackageExplorerView()
         case .patterns:
             PatternsCheatsheetView()
         case .flashcards:
             FlashcardsStudyView()
-        case .sandbox:
-            GhciWorkbenchView(isEmbedded: true)
-        case .hackage:
-            HackageExplorerView()
         }
     }
 
@@ -725,10 +602,11 @@ struct RootShellView: View {
     }
 
     private func selectMode(_ mode: AppMode) {
+        mountedModes.insert(mode)
         if reduceMotion {
             store.activeMode = mode
         } else {
-            withAnimation(.easeInOut(duration: 0.16)) {
+            withAnimation(EditorialMotion.quick) {
                 store.activeMode = mode
             }
         }
@@ -742,8 +620,8 @@ struct RootShellView: View {
             compactTab = .reduction
         case .typeclass:
             compactTab = .typeclass
-        case .h99, .patterns, .flashcards, .sandbox, .hackage:
-            compactTab = .tools
+        case .hackage, .patterns, .flashcards:
+            compactTab = .reference
             if compactMorePath.last != mode {
                 compactMorePath = [mode]
             }
@@ -753,19 +631,22 @@ struct RootShellView: View {
     private func progressBadgeText(for mode: AppMode) -> String? {
         switch mode {
         case .reader:
-            return "\(store.completedChapterIds.count)/14"
-        case .h99:
-            let total = repository.h99Dataset.problems.count
-            return total > 0 ? "\(store.solvedH99Ids.count)/\(total)" : nil
-        case .flashcards:
-            let total = repository.flashcards.count
-            let mastered = store.flashcardMastery.values.filter { $0 == 3 }.count
-            return total > 0 ? "\(mastered)/\(total)" : nil
+            return "\(store.completedChapterCount)/\(totalChapters)"
+        case .reduction:
+            let count = repository.reductionScenarios.count
+            return count > 0 ? "\(count) 组" : nil
+        case .typeclass:
+            let count = repository.typeclassGraph.nodes.count
+            return count > 0 ? "\(count) 类" : nil
+        case .hackage:
+            let count = repository.hackageSignatures.count
+            return count > 0 ? "\(count)+ 签名" : nil
         case .patterns:
             let count = repository.fpPatterns.count
             return count > 0 ? "\(count) 篇" : nil
-        default:
-            return nil
+        case .flashcards:
+            let total = repository.flashcards.count
+            return total > 0 ? "\(store.masteredFlashcardCount)/\(total)" : nil
         }
     }
 }
@@ -776,49 +657,29 @@ private enum CompactRootTab: Hashable {
     case reader
     case reduction
     case typeclass
-    case tools
+    case reference
 }
 
-// MARK: - Calm Editorial Loading Splash
+// MARK: - Calm Static Editorial Loading Splash (Zero Spinning Icons)
 
 struct EditorialLoadingSplashView: View {
     @Environment(\.editorialPalette) private var palette
 
     var body: some View {
-        VStack(spacing: 18) {
-            LottieAnimationView(
-                name: "lambda_masthead_pulse",
-                loopMode: .loop,
-                speed: 1.0,
-                isPlaying: true,
-                isDarkTheme: palette.isDark
-            )
-            .frame(width: 96, height: 96)
-            .accessibilityHidden(true)
+        VStack(spacing: 16) {
+            EditorialStaticBrandMark(size: 72)
 
             VStack(spacing: 6) {
                 Text("λ Haskell")
-                    .font(EditorialFonts.displayTitle)
+                    .font(EditorialFonts.chapterTitle)
                     .foregroundStyle(palette.ink)
 
-                Text("Learn You a Haskell · iPadOS 交互式中文专著")
+                Text("正在准备纯函数式精读专著与归约工作区…")
                     .font(EditorialFonts.captionProse)
                     .foregroundStyle(palette.secondaryInk)
             }
-
-            HStack(spacing: 10) {
-                ProgressView()
-                    .tint(palette.accent)
-                Text("正在载入 14 章专著、归约引擎与 H-99 题库…")
-                    .font(EditorialFonts.footnote)
-                    .foregroundStyle(palette.mutedInk)
-            }
-            .padding(.top, 6)
         }
-        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.canvas.ignoresSafeArea())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("正在载入 Haskell 交互式学习专著")
     }
 }

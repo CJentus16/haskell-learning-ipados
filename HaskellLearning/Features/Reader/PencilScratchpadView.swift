@@ -43,11 +43,11 @@ public enum ScratchpadStorage {
 
     public static func hasSavedDrawing(for chapterId: Int) -> Bool {
         guard let url = fileURL(for: chapterId),
-              let data = try? Data(contentsOf: url),
-              let drawing = try? PKDrawing(data: data) else {
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let fileSize = attrs[.size] as? NSNumber else {
             return false
         }
-        return !drawing.strokes.isEmpty
+        return fileSize.intValue > 0
     }
 
     public static func loadDrawing(for chapterId: Int) -> PKDrawing {
@@ -67,6 +67,36 @@ public enum ScratchpadStorage {
         }
         let data = drawing.dataRepresentation()
         try? data.write(to: url, options: .atomic)
+    }
+
+    nonisolated static func writeDrawingData(_ data: Data?, for chapterId: Int) {
+        guard let url = FileManager.default
+            .urls(for: .documentDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("scratchpad_ch\(chapterId).pkdrawing") else {
+            return
+        }
+        guard let data, !data.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    nonisolated static func loadDrawingAsync(for chapterId: Int) async -> PKDrawing? {
+        guard let url = FileManager.default
+            .urls(for: .documentDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("scratchpad_ch\(chapterId).pkdrawing"),
+              FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        guard let data = try? Data(contentsOf: url),
+              let drawing = try? PKDrawing(data: data),
+              !drawing.strokes.isEmpty else {
+            return nil
+        }
+        return drawing
     }
 
     public static func clearDrawing(for chapterId: Int) {
@@ -94,6 +124,7 @@ public struct PencilScratchpadView: View {
     @State private var strokeCount: Int = 0
     @State private var showClearConfirmation: Bool = false
     @State private var toastMessage: String? = nil
+    @State private var toastDismissTask: Task<Void, Never>? = nil
     @State private var shareImageItem: ShareImagePayload? = nil
 
     public init(chapterId: Int) {
@@ -103,8 +134,9 @@ public struct PencilScratchpadView: View {
     public var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
-                // Paper / Ink surface + subtle grid or lined paper texture
+                // Paper / Ink surface + subtle grid or lined paper texture (GPU-cached & Equatable)
                 ScratchpadPaperBackground(style: paperStyle, palette: palette)
+                    .equatable()
                     .ignoresSafeArea(edges: .bottom)
 
                 // PencilKit drawing surface
@@ -157,11 +189,10 @@ public struct PencilScratchpadView: View {
                     .background(
                         Capsule()
                             .fill(palette.folio)
-                            .shadow(color: Color.black.opacity(palette.isDark ? 0.35 : 0.12), radius: 10, y: 4)
                     )
                     .overlay(
                         Capsule()
-                            .strokeBorder(palette.verified.opacity(0.4), lineWidth: 1)
+                            .strokeBorder(palette.verified.opacity(palette.isHighContrast ? 0.8 : 0.45), lineWidth: 1.25)
                     )
                     .padding(.top, 14)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
@@ -285,6 +316,7 @@ public struct PencilScratchpadView: View {
                     .presentationDetents([.medium, .large])
             }
             .onDisappear {
+                toastDismissTask?.cancel()
                 canvasController.saveNow(for: chapterId)
             }
         }
@@ -318,6 +350,7 @@ public struct PencilScratchpadView: View {
     }
 
     private func showToast(_ message: String) {
+        toastDismissTask?.cancel()
         if reduceMotion {
             toastMessage = message
         } else {
@@ -325,8 +358,9 @@ public struct PencilScratchpadView: View {
                 toastMessage = message
             }
         }
-        Task {
+        toastDismissTask = Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled else { return }
             await MainActor.run {
                 if reduceMotion {
                     toastMessage = nil
@@ -359,7 +393,7 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
 
 // MARK: - Paper / Ink Grid & Lined Background
 
-private struct ScratchpadPaperBackground: View {
+private struct ScratchpadPaperBackground: View, Equatable {
     let style: ScratchpadPaperStyle
     let palette: EditorialPalette
 
@@ -368,27 +402,24 @@ private struct ScratchpadPaperBackground: View {
             palette.canvas
 
             if style != .blank {
-                Canvas { context, size in
+                Canvas(opaque: false, rendersAsynchronously: true) { context, size in
                     let ruleColor = palette.hairline
                     switch style {
                     case .dotGrid:
                         let step: CGFloat = 28
                         let dotSize: CGFloat = 2.0
+                        let half = dotSize / 2
+                        var dotsPath = Path()
                         var y: CGFloat = step
                         while y < size.height {
                             var x: CGFloat = step
                             while x < size.width {
-                                let rect = CGRect(
-                                    x: x - dotSize / 2,
-                                    y: y - dotSize / 2,
-                                    width: dotSize,
-                                    height: dotSize
-                                )
-                                context.fill(Path(ellipseIn: rect), with: .color(ruleColor))
+                                dotsPath.addEllipse(in: CGRect(x: x - half, y: y - half, width: dotSize, height: dotSize))
                                 x += step
                             }
                             y += step
                         }
+                        context.fill(dotsPath, with: .color(ruleColor))
 
                     case .squareGrid:
                         let step: CGFloat = 32
@@ -432,6 +463,7 @@ private struct ScratchpadPaperBackground: View {
                         break
                     }
                 }
+                .drawingGroup()
             }
         }
     }
@@ -444,6 +476,7 @@ private final class PencilCanvasController {
     weak var canvasView: PKCanvasView?
     var lastInkingTool: PKTool = PKInkingTool(.pen, color: UIColor(red: 0.10, green: 0.11, blue: 0.12, alpha: 1), width: 3.5)
     var onStateSync: (@MainActor () -> Void)?
+    var onCancelPendingSave: (() -> Void)?
 
     func undo() {
         canvasView?.undoManager?.undo()
@@ -457,6 +490,7 @@ private final class PencilCanvasController {
 
     func clear(for chapterId: Int) {
         guard let canvasView else { return }
+        onCancelPendingSave?()
         canvasView.drawing = PKDrawing()
         ScratchpadStorage.clearDrawing(for: chapterId)
         onStateSync?()
@@ -464,7 +498,9 @@ private final class PencilCanvasController {
 
     func saveNow(for chapterId: Int) {
         guard let canvasView else { return }
-        ScratchpadStorage.saveDrawing(canvasView.drawing, for: chapterId)
+        onCancelPendingSave?()
+        let data = canvasView.drawing.strokes.isEmpty ? nil : canvasView.drawing.dataRepresentation()
+        ScratchpadStorage.writeDrawingData(data, for: chapterId)
     }
 
     func togglePenEraser(isDarkTheme: Bool) {
@@ -593,8 +629,7 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
         canvas.tool = defaultTool
         controller.lastInkingTool = defaultTool
 
-        // Load persisted chapter drawing
-        canvas.drawing = ScratchpadStorage.loadDrawing(for: chapterId)
+        // Attach delegate before async restore
         canvas.delegate = context.coordinator
 
         // Attach Apple Pencil double-tap interaction
@@ -613,10 +648,23 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
             guard let coordinator, let canvas else { return }
             coordinator.syncState(from: canvas)
         }
+        controller.onCancelPendingSave = { [weak coordinator = context.coordinator] in
+            coordinator?.cancelPendingSave()
+        }
 
-        // Become first responder once attached to window so PKToolPicker appears cleanly
+        // Load persisted chapter drawing off the main thread so sheet presentation stays 120fps
+        let targetChapterId = chapterId
         let coordinator = context.coordinator
-        Task { @MainActor in
+        coordinator.loadTask = Task { @MainActor [weak canvas, weak coordinator] in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                await ScratchpadStorage.loadDrawingAsync(for: targetChapterId)
+            }.value
+            guard !Task.isCancelled, let canvas, let coordinator else { return }
+            if let loaded, canvas.drawing.strokes.isEmpty {
+                coordinator.isApplyingLoadedDrawing = true
+                canvas.drawing = loaded
+                coordinator.isApplyingLoadedDrawing = false
+            }
             canvas.becomeFirstResponder()
             coordinator.syncState(from: canvas)
         }
@@ -633,18 +681,33 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: PKCanvasView, coordinator: Coordinator) {
-        ScratchpadStorage.saveDrawing(uiView.drawing, for: coordinator.parent.chapterId)
+        coordinator.loadTask?.cancel()
+        coordinator.cancelPendingSave()
+        let data = uiView.drawing.strokes.isEmpty ? nil : uiView.drawing.dataRepresentation()
+        let chapterId = coordinator.parent.chapterId
+        Task.detached(priority: .utility) {
+            ScratchpadStorage.writeDrawingData(data, for: chapterId)
+        }
         coordinator.toolPicker.setVisible(false, forFirstResponder: uiView)
         coordinator.toolPicker.removeObserver(uiView)
         coordinator.toolPicker.removeObserver(coordinator)
+        uiView.resignFirstResponder()
     }
 
     final class Coordinator: NSObject, PKCanvasViewDelegate, PKToolPickerObserver, UIPencilInteractionDelegate {
         var parent: PencilKitCanvasRepresentable
         let toolPicker = PKToolPicker()
+        var loadTask: Task<Void, Never>?
+        var pendingSaveTask: Task<Void, Never>?
+        var isApplyingLoadedDrawing: Bool = false
 
         init(parent: PencilKitCanvasRepresentable) {
             self.parent = parent
+        }
+
+        func cancelPendingSave() {
+            pendingSaveTask?.cancel()
+            pendingSaveTask = nil
         }
 
         @MainActor
@@ -669,9 +732,22 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
+            guard !isApplyingLoadedDrawing else { return }
             let chapterId = parent.chapterId
             let drawing = canvasView.drawing
-            ScratchpadStorage.saveDrawing(drawing, for: chapterId)
+            let isEmpty = drawing.strokes.isEmpty
+
+            // Debounce disk I/O off the main thread so Apple Pencil strokes stay zero-latency
+            pendingSaveTask?.cancel()
+            pendingSaveTask = Task {
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                guard !Task.isCancelled else { return }
+                await Task.detached(priority: .utility) {
+                    let data = isEmpty ? nil : drawing.dataRepresentation()
+                    ScratchpadStorage.writeDrawingData(data, for: chapterId)
+                }.value
+            }
+
             Task { @MainActor in
                 self.syncState(from: canvasView)
             }

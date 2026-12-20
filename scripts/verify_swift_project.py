@@ -13,15 +13,14 @@ Checks:
      - Balanced delimiters, zero dangling 24-hex UUID references.
      - Every `.swift` file on disk is registered in `PBXSourcesBuildPhase`.
      - `Info.plist` is NOT in `PBXResourcesBuildPhase`.
-     - `Assets.xcassets` and `Data`/`JS`/`Lottie`/`Media` are in `PBXResourcesBuildPhase`.
+     - `Assets.xcassets` and `Data`/`Lottie`/`Media` are in `PBXResourcesBuildPhase`.
      - Required Xcode 26.6 / iPadOS 17.0 / Swift 5.0 build settings are present.
      - Shared `.xcscheme` is valid XML matching the `PBXNativeTarget` UUID.
-  3. Bundled JSON, Lottie, JS, and Media resources:
+  3. Bundled JSON, Lottie, and Media resources:
      - All JSON files under `Resources/Data/` and `Resources/Lottie/` parse cleanly.
      - Every Lottie animation referenced in Swift code or `animations_manifest.json`
        exists under `Resources/Lottie/`.
      - Every video in `animations_manifest.json` exists under `Resources/Media/`.
-     - `Resources/JS/ghci-offline-core.js` exists and is non-empty.
   4. `Info.plist` parsed with `plistlib`:
      - `UIRequiresFullScreen == False`
      - `UIApplicationSupportsMultipleScenes == True`
@@ -50,7 +49,6 @@ ALLOWED_IMPORTS: Set[str] = {
     "Combine",
     "CoreGraphics",
     "Foundation",
-    "JavaScriptCore",
     "Lottie",  # guarded via #if canImport(Lottie)
     "Observation",
     "OSLog",
@@ -410,7 +408,7 @@ def audit_xcodeproj(repo_root: Path, swift_files: List[Path], report: AuditRepor
     if "Info.plist" in registered_resource_names:
         report.error("Info.plist must NOT be in PBXResourcesBuildPhase (causes duplicate output error in Xcode)")
 
-    for required_res in ["Assets.xcassets", "Data", "JS", "Lottie", "Media"]:
+    for required_res in ["Assets.xcassets", "Data", "Lottie", "Media"]:
         if required_res not in registered_resource_names:
             report.error(f"Required resource '{required_res}' missing from PBXResourcesBuildPhase")
 
@@ -466,7 +464,6 @@ def audit_resources(repo_root: Path, referenced_lotties: Set[str], report: Audit
     data_dir = res_root / "Data"
     lottie_dir = res_root / "Lottie"
     media_dir = res_root / "Media"
-    js_file = res_root / "JS" / "ghci-offline-core.js"
 
     # Parse all Data JSON files
     data_jsons = sorted(data_dir.glob("*.json")) if data_dir.is_dir() else []
@@ -510,10 +507,6 @@ def audit_resources(repo_root: Path, referenced_lotties: Set[str], report: Audit
                 video_path = media_dir / f"{stem}.mp4"
                 if not video_path.is_file() or video_path.stat().st_size == 0:
                     report.error(f"animations_manifest.json references missing/empty video '{video_path.relative_to(repo_root)}'")
-
-    # Offline JS engine
-    if not js_file.is_file() or js_file.stat().st_size == 0:
-        report.error("Missing or empty HaskellLearning/Resources/JS/ghci-offline-core.js")
 
     report.ok(
         f"Bundled resources validated ({len(data_jsons)} Data JSONs, {len(lottie_jsons)} Lottie JSONs, "

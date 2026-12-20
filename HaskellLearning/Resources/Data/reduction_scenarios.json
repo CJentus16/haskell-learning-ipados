@@ -8,10 +8,6 @@
     "tagline": "外层按需驱动（Normal-Order）+ 堆节点原地覆写共享（Graph Reduction），延迟计算且绝不重复求值同一个绑定。",
     "relatedChapterId": 1,
     "relatedChapterLabel": "第 01 章 · 纯函数、惰性与类型思维",
-    "relatedH99Ids": [
-      "1",
-      "22"
-    ],
     "variants": [
       {
         "id": "let-sharing",
@@ -19,13 +15,7 @@
         "shortLabel": "let 共享求值",
         "expression": "let x = 1 + 2 in x * x",
         "summary": "对比 Call-by-Name 与 Call-by-Need：绑定 x 最初只分配一个 Thunk；首次被 (*) 需求时才强制求值并原地覆写堆节点为 3，第二次引用直接复用。",
-        "ghciCode": "let x = 1 + 2 in x * x",
-        "ghciLabel": "等式归约 · Call-by-Need 共享求值",
         "relatedChapterId": 1,
-        "relatedH99Ids": [
-          "1",
-          "22"
-        ],
         "steps": [
           {
             "before": "",
@@ -89,13 +79,7 @@
         "shortLabel": "take 3 [1..]",
         "expression": "take 3 [1..]",
         "summary": "外部消费者 take 3 驱动生产者 [1..]（即 enumFrom 1）：每次仅剥离一个 (:) 构造子，尾部 [4..] 始终保持休眠 Thunk，无限列表在有限步内安全终结。",
-        "ghciCode": "take 3 [1..]",
-        "ghciLabel": "等式归约 · 无限列表按需展开",
         "relatedChapterId": 2,
-        "relatedH99Ids": [
-          "22",
-          "1"
-        ],
         "steps": [
           {
             "before": "take 3 ",
@@ -173,11 +157,6 @@
     "tagline": "同一份列表 [1, 2, 3]，三种折叠的堆空间与终止性截然不同：foldl 堆叠 O(n) Thunk，foldl' 用 seq 保持 O(1)，foldr 支持右结合短路。",
     "relatedChapterId": 6,
     "relatedChapterLabel": "第 06 章 · 高阶函数",
-    "relatedH99Ids": [
-      "5",
-      "8",
-      "46"
-    ],
     "variants": [
       {
         "id": "foldl-lazy",
@@ -185,13 +164,7 @@
         "shortLabel": "foldl（Thunk 堆积）",
         "expression": "foldl (+) 0 [1, 2, 3]",
         "summary": "foldl 虽形似尾递归，但在惰性语义下并不立即算加法，而是在堆上筑起左嵌套 Thunk 链 (((0 + 1) + 2) + 3)，列表走完才被迫压栈坍缩。",
-        "ghciCode": "foldl (+) 0 [1, 2, 3]",
-        "ghciLabel": "等式归约 · foldl 惰性左折叠",
         "relatedChapterId": 6,
-        "relatedH99Ids": [
-          "5",
-          "1"
-        ],
         "steps": [
           {
             "before": "",
@@ -264,13 +237,7 @@
         "shortLabel": "foldl'（O(1) 严格）",
         "expression": "foldl' (+) 0 [1, 2, 3]",
         "summary": "Data.List.foldl' 在每次递归前经 seq 将新累加器强制求值至 WHNF：0 → 1 → 3 → 6，堆上始终只保留单个整数，实现恒定 O(1) 空间。",
-        "ghciCode": "foldl' (+) 0 [1, 2, 3]",
-        "ghciLabel": "等式归约 · foldl' 严格左折叠",
         "relatedChapterId": 6,
-        "relatedH99Ids": [
-          "5",
-          "1"
-        ],
         "steps": [
           {
             "before": "",
@@ -343,13 +310,7 @@
         "shortLabel": "foldr（遇 False 短路）",
         "expression": "foldr (&&) True (True : False : undefined)",
         "summary": "foldr 将二元函数放在最外层：x `f` (foldr f z xs)。当 (&&) 遇见 False 时直接忽略第二参数，尾部的 undefined 永不被触碰。",
-        "ghciCode": "foldr (&&) True (True : False : undefined)",
-        "ghciLabel": "等式归约 · foldr 短路求值",
         "relatedChapterId": 6,
-        "relatedH99Ids": [
-          "8",
-          "46"
-        ],
         "steps": [
           {
             "before": "",
@@ -409,10 +370,6 @@
     "tagline": "do 语法块并非命令式语句序列，而是编译器按固定等式机械重写为嵌套 (>>=) 与 lambda 的语法糖；失败态借助实例定义自动短路。",
     "relatedChapterId": 12,
     "relatedChapterLabel": "第 12 章 · 来看看几种 Monad",
-    "relatedH99Ids": [
-      "1",
-      "31"
-    ],
     "variants": [
       {
         "id": "do-desugar-ok",
@@ -420,13 +377,7 @@
         "shortLabel": "do 脱糖成功链",
         "expression": "do { x <- Just 4; y <- safeDiv 12 x; return (y + 1) }",
         "summary": "先观察 GHC 把三行 do 块逐层脱糖为嵌套 >>= lambda，再追踪 Maybe 实例 Just v >>= f = f v 如何逐步代换求值至 Just 4。",
-        "ghciCode": "let safeDiv a b = if b == 0 then Nothing else Just (div a b) in do { x <- Just 4; y <- safeDiv 12 x; return (y + 1) }",
-        "ghciLabel": "等式归约 · Maybe do 语法去糖",
         "relatedChapterId": 12,
-        "relatedH99Ids": [
-          "1",
-          "31"
-        ],
         "steps": [
           {
             "before": "do { ",
@@ -499,12 +450,7 @@
         "shortLabel": "Nothing 短路传播",
         "expression": "Just 4 >>= safeDiv 12 >>= const Nothing >>= (\\z -> Just (z + 1))",
         "summary": "一旦链路中任意一环返回 Nothing，借助左结合性与 Nothing >>= _ = Nothing，后续所有 lambda 立即跳过，零额外执行。",
-        "ghciCode": "let safeDiv a b = if b == 0 then Nothing else Just (div a b) in Just 4 >>= safeDiv 12 >>= const Nothing >>= (\\z -> Just (z + 1))",
-        "ghciLabel": "等式归约 · Maybe Nothing 短路传播",
         "relatedChapterId": 12,
-        "relatedH99Ids": [
-          "1"
-        ],
         "steps": [
           {
             "before": "",
@@ -564,11 +510,6 @@
     "tagline": "不可变数据从不“就地覆写”；无论是列表构造子模式匹配还是 Zipper 焦点上浮，都只重塑路径节点，未动子树零拷贝共享。",
     "relatedChapterId": 14,
     "relatedChapterLabel": "第 14 章 · Zippers 数据结构",
-    "relatedH99Ids": [
-      "14",
-      "55",
-      "61"
-    ],
     "variants": [
       {
         "id": "map-list-adt",
@@ -576,13 +517,7 @@
         "shortLabel": "map 列表匹配",
         "expression": "map (*2) (1 : 2 : [])",
         "summary": "列表是代数数据类型 data [a] = [] | a : [a]。逐步追踪 map 对构造子 (:) 与 [] 的模式解构与惰性逐层产出。",
-        "ghciCode": "map (*2) (1 : 2 : [])",
-        "ghciLabel": "等式归约 · 列表 ADT 模式匹配",
         "relatedChapterId": 4,
-        "relatedH99Ids": [
-          "14",
-          "5"
-        ],
         "steps": [
           {
             "before": "",
@@ -646,14 +581,7 @@
         "shortLabel": "Zipper 零拷贝共享",
         "expression": "goUp (modify (+10) (goLeft (Node 8 (Node 3 (Leaf 1) (Leaf 6)) R, [])))",
         "summary": "在不可变树 Node 8 (Node 3 (Leaf 1) (Leaf 6)) (Node 10 ..) 上左潜、修改并上浮：Breadcrumbs 暂存右子树指针 R，goUp 重建时 R 与双叶零拷贝共享。",
-        "ghciCode": "data Tree a = Leaf a | Node a (Tree a) (Tree a) deriving (Show)\ndata Crumb a = LeftCrumb a (Tree a) | RightCrumb a (Tree a) deriving (Show)\ngoLeft (Node x l r, bs) = (l, LeftCrumb x r : bs)\nmodify f (Node x l r, bs) = (Node (f x) l r, bs)\ngoUp (t, LeftCrumb x r : bs) = (Node x t r, bs)\ntree = Node 8 (Node 3 (Leaf 1) (Leaf 6)) (Node 10 (Leaf 9) (Leaf 14))\ngoUp (modify (+10) (goLeft (tree, [])))",
-        "ghciLabel": "等式归约 · Zipper 面包屑导航",
         "relatedChapterId": 14,
-        "relatedH99Ids": [
-          "55",
-          "61",
-          "62"
-        ],
         "steps": [
           {
             "before": "goUp (modify (+10) (",
@@ -713,11 +641,6 @@
     "tagline": "Haskell 中所有函数在语义上都只接受一个参数；部分应用天然构造专用函数，而 (.) 让多层变换以纯代数等式向右向左衔接。",
     "relatedChapterId": 6,
     "relatedChapterLabel": "第 06 章 · 高阶函数",
-    "relatedH99Ids": [
-      "1",
-      "5",
-      "14"
-    ],
     "variants": [
       {
         "id": "compose-sections",
@@ -725,13 +648,7 @@
         "shortLabel": "((+1) . (*2)) 5",
         "expression": "((+1) . (*2)) 5",
         "summary": "展开组合定律 (f . g) x = f (g x)，观察实参 5 如何从右向左穿过操作符切片 (*2) 与 (+1)，揭示 Point-free 组合的代数求值顺序。",
-        "ghciCode": "((+1) . (*2)) 5",
-        "ghciLabel": "等式归约 · 函数组合与操作符切片",
         "relatedChapterId": 6,
-        "relatedH99Ids": [
-          "1",
-          "5"
-        ],
         "steps": [
           {
             "before": "",
@@ -795,13 +712,7 @@
         "shortLabel": "map (+1) 柯里化",
         "expression": "map (+1) [1, 2, 3]",
         "summary": "函数应用左结合：map (+1) [1, 2, 3] 实为 (map (+1)) [1, 2, 3]。先部分应用产出一个 [Int] -> [Int] 函数，再逐元素映射。",
-        "ghciCode": "map (+1) [1, 2, 3]",
-        "ghciLabel": "等式归约 · 柯里化与部分应用",
         "relatedChapterId": 6,
-        "relatedH99Ids": [
-          "14",
-          "21"
-        ],
         "steps": [
           {
             "before": "",
@@ -870,10 +781,6 @@
     "tagline": "一行定义 fibs = 0 : 1 : zipWith (+) fibs (tail fibs)，靠堆上两个错位共享指针，以 O(n) 线性时间源源产出斐波那契无穷流。",
     "relatedChapterId": 5,
     "relatedChapterLabel": "第 05 章 · 递归思维与无穷结构",
-    "relatedH99Ids": [
-      "22",
-      "31"
-    ],
     "variants": [
       {
         "id": "take-5-fibs",
@@ -881,13 +788,7 @@
         "shortLabel": "take 5 fibs",
         "expression": "let fibs = 0 : 1 : zipWith (+) fibs (tail fibs) in take 5 fibs",
         "summary": "fibs 与 tail fibs 并非各自重复计算，而是共享堆上同一条渐长链表的两个相邻节点指针；每推进一步只做 1 次加法并原地覆写下一个节点。",
-        "ghciCode": "let fibs = 0 : 1 : zipWith (+) fibs (tail fibs) in take 5 fibs",
-        "ghciLabel": "等式归约 · 共递归斐波那契流",
         "relatedChapterId": 5,
-        "relatedH99Ids": [
-          "22",
-          "31"
-        ],
         "steps": [
           {
             "before": "take 5 (",
@@ -974,10 +875,6 @@
     "tagline": "看似可变的局部状态，本质是纯函数 s -> (a, s) 经由 (>>=) 隐式穿针引线；runState 在最外层一次性传入初始状态触发整条转换链。",
     "relatedChapterId": 13,
     "relatedChapterLabel": "第 13 章 · 再来看看更多 Monad",
-    "relatedH99Ids": [
-      "20",
-      "25"
-    ],
     "variants": [
       {
         "id": "stack-push-pop",
@@ -985,12 +882,7 @@
         "shortLabel": "栈 push / pop 穿线",
         "expression": "runState (push 3 >> pop) [1, 2]",
         "summary": "完整展开 State 的 (>>=) 组合子：先将初始栈 [1, 2] 传入 push 3 得到新栈 [3, 1, 2]，再自动将新栈喂给 pop 弹出栈顶 3，全程无任何原地可变写入。",
-        "ghciCode": "let push x s = ((), x:s); pop (x:xs) = (x, xs); bindS m f s = let (a, s1) = m s in f a s1 in bindS (push 3) (\\_ -> pop) [1, 2]",
-        "ghciLabel": "State Monad · 栈状态穿线求值",
         "relatedChapterId": 13,
-        "relatedH99Ids": [
-          "20"
-        ],
         "steps": [
           {
             "before": "runState (",
@@ -1054,12 +946,7 @@
         "shortLabel": "modify / gets 计数器",
         "expression": "runState (modify (*2) >> gets (+1)) 5",
         "summary": "演示 mtl 风格最常用的两个基础组合子：modify f 原地变换状态而不产出有意义的值，gets g 读取当前状态并做纯投影而不改变状态。",
-        "ghciCode": "let modifyS f s = ((), f s); getsS g s = (g s, s); bindS m f s = let (a, s1) = m s in f a s1 in bindS (modifyS (*2)) (\\_ -> getsS (+1)) 5",
-        "ghciLabel": "State Monad · modify 与 gets 组合",
         "relatedChapterId": 13,
-        "relatedH99Ids": [
-          "25"
-        ],
         "steps": [
           {
             "before": "runState (",
@@ -1128,10 +1015,6 @@
     "tagline": "Monad (>>=) 因后续步骤依赖前值而必然在首个错误处短路；Applicative (<*>) 各分支彼此独立，配合 Semigroup 可一次性收集全部表单校验错误。",
     "relatedChapterId": 11,
     "relatedChapterLabel": "第 11 章 · Functors、Applicative Functors 与 Monoids",
-    "relatedH99Ids": [
-      "14",
-      "16"
-    ],
     "variants": [
       {
         "id": "either-short-circuit",
@@ -1139,12 +1022,7 @@
         "shortLabel": "Either Monad 短路",
         "expression": "Left [\"邮箱无效\"] >>= \\e -> Left [\"密码过短\"] >>= \\p -> Right (e, p)",
         "summary": "当用 Either Monad 串联多个字段校验时，第一项返回 Left 后 (>>=) 立刻短路，第二个校验动作根本没有机会运行，用户一次只能看到第一条错误。",
-        "ghciCode": "Left [\"邮箱无效\"] >>= (\\e -> Left [\"密码过短\"] >>= (\\p -> Right (e, p)))",
-        "ghciLabel": "Either Monad · 首个 Left 即短路",
         "relatedChapterId": 11,
-        "relatedH99Ids": [
-          "14"
-        ],
         "steps": [
           {
             "before": "",
@@ -1199,12 +1077,7 @@
         "shortLabel": "Validation 错误聚合",
         "expression": "(,) <$> Failure [\"邮箱无效\"] <*> Failure [\"密码过短\"]",
         "summary": "借助同构于 Either 但专为 Applicative 设计的 Validation e a，(<*>) 在左右皆为 Failure 时利用 Semigroup (<>) 合并全部错误，展示 Applicative 相比 Monad 的静态并行优势。",
-        "ghciCode": "data Validation e a = Failure e | Success a\nlet vAp (Failure e1) (Failure e2) = Failure (e1 ++ e2); vAp (Failure e) _ = Failure e; vAp _ (Failure e) = Failure e; vAp (Success f) (Success x) = Success (f x) in vAp (Failure [\"邮箱无效\"]) (Failure [\"密码过短\"])",
-        "ghciLabel": "Applicative Validation · 错误累加",
         "relatedChapterId": 11,
-        "relatedH99Ids": [
-          "16"
-        ],
         "steps": [
           {
             "before": "(",
@@ -1259,6 +1132,765 @@
             "ruleKind": "share",
             "explanation": "一次校验收集全部字段错误！这是 Haskell 中“最少权力原则（Principle of Least Power）”的经典范例：只需要独立组合时选 Applicative 而非 Monad。",
             "heapNote": "最终范式：Failure [\"邮箱无效\", \"密码过短\"]"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "list-comprehension-desugar",
+    "num": "09",
+    "title": "列表推导式与 Monad 去糖",
+    "shortTitle": "列表推导式去糖",
+    "enTitle": "List Comprehension · concatMap & guard",
+    "tagline": "列表推导式并非魔法循环，GHC 将其等价去糖为列表 Monad 的 (>>=) / concatMap 与 guard 过滤剪枝。",
+    "relatedChapterId": 12,
+    "relatedChapterLabel": "第 12 章 · 来看看几种 Monad",
+    "variants": [
+      {
+        "id": "pythagorean-guard",
+        "label": "守卫剪枝 · [(x, y) | x <- [1,2], y <- [1,2], x < y]",
+        "shortLabel": "guard 剪枝去糖",
+        "expression": "[(x, y) | x <- [1,2], y <- [1,2], x < y]",
+        "summary": "展示列表推导式如何去糖为 do 块与 (>>=) + guard：满足条件返回 [()] 放行，不满足返回 [] 通过左零律剪枝。",
+        "relatedChapterId": 12,
+        "steps": [
+          {
+            "before": "",
+            "redex": "[(x, y) | x <- [1,2], y <- [1,2], x < y]",
+            "after": "",
+            "rule": "列表推导式去糖",
+            "ruleKind": "desugar",
+            "explanation": "每个生成器 x <- xs 去糖为列表 Monad 的 (>>= \\x -> ...)，布尔条件去糖为 guard (x < y) >> ...。",
+            "heapNote": "静态语法去糖，无运行时额外抽象成本"
+          },
+          {
+            "before": "",
+            "redex": "[1,2] >>= \\x -> [1,2] >>= \\y -> guard (x < y) >> [(x, y)]",
+            "after": "",
+            "rule": "列表 Monad 展开",
+            "ruleKind": "beta",
+            "explanation": "列表的 xs >>= f 定义为 concatMap f xs：分别对 x = 1 与 x = 2 展开内层计算并用 (++) 拼接。",
+            "heapNote": "外层展开 2 个分支：x=1 与 x=2"
+          },
+          {
+            "before": "",
+            "redex": "([1,2] >>= \\y -> guard (1 < y) >> [(1, y)])",
+            "after": " ++ ([1,2] >>= \\y -> guard (2 < y) >> [(2, y)])",
+            "rule": "外层分支 x = 1",
+            "ruleKind": "beta",
+            "explanation": "惰性求值先按需展开左侧 x = 1 的分支；右侧 x = 2 仍保持为悬置 Thunk。",
+            "heapNote": "右分支 x=2 暂未求值 (THUNK)"
+          },
+          {
+            "before": "(",
+            "redex": "guard (1 < 1) >> [(1, 1)]",
+            "after": ") ++ (guard (1 < 2) >> [(1, 2)]) ++ ...",
+            "rule": "guard False ⇒ [] 剪枝",
+            "ruleKind": "shortcircuit",
+            "explanation": "1 < 1 为 False，guard False 求值为 []；根据 MonadPlus 左零律 [] >> m == []，直接丢弃 (1, 1)。",
+            "heapNote": "左零律 [] >>= _ == [] 剪枝"
+          },
+          {
+            "before": "[] ++ (",
+            "redex": "guard (1 < 2) >> [(1, 2)]",
+            "after": ") ++ ([1,2] >>= \\y -> guard (2 < y) >> [(2, y)])",
+            "rule": "guard True ⇒ [()] 放行",
+            "ruleKind": "pattern",
+            "explanation": "1 < 2 为 True，guard True 求值为 [()]；[()] >> [(1, 2)] 产出第一个合法结果 (1, 2)。",
+            "heapNote": "首个 WHNF 头部 (1,2) : THUNK 已就绪"
+          },
+          {
+            "before": "(1, 2) : (",
+            "redex": "guard (2 < 1) >> [(2, 1)] ++ guard (2 < 2) >> [(2, 2)]",
+            "after": ")",
+            "rule": "x = 2 全部剪枝",
+            "ruleKind": "shortcircuit",
+            "explanation": "x = 2 时 2 < 1 与 2 < 2 皆为 False，两支均化为 []，空列表拼接后得到尾部 []。",
+            "heapNote": "两个空分支均归约为 []"
+          },
+          {
+            "before": "",
+            "redex": "[(1, 2)]",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "整个列表推导式归约完成，等价于按需生成并剪枝的纯函数搜索树。",
+            "heapNote": "归约完成 · 结果 [(1, 2)]"
+          }
+        ]
+      },
+      {
+        "id": "nested-cartesian",
+        "label": "笛卡尔积 · [x * 10 + y | x <- [1,2], y <- [3,4]]",
+        "shortLabel": "双层 concatMap",
+        "expression": "[x * 10 + y | x <- [1,2], y <- [3,4]]",
+        "summary": "无守卫的多生成器列表推导式直接对应嵌套 concatMap，元素按字典序惰性产出。",
+        "relatedChapterId": 12,
+        "steps": [
+          {
+            "before": "",
+            "redex": "[x * 10 + y | x <- [1,2], y <- [3,4]]",
+            "after": "",
+            "rule": "去糖为 concatMap",
+            "ruleKind": "desugar",
+            "explanation": "双层生成器等价于外层 concatMap 嵌套内层 map。",
+            "heapNote": "静态去糖为 concatMap (\\x -> map ...)"
+          },
+          {
+            "before": "",
+            "redex": "concatMap (\\x -> map (\\y -> x * 10 + y) [3,4]) [1,2]",
+            "after": "",
+            "rule": "外层展开 [1,2]",
+            "ruleKind": "beta",
+            "explanation": "将 x = 1 与 x = 2 分别代入内层映射并拼接。",
+            "heapNote": "分配 2 个子列表 Thunk"
+          },
+          {
+            "before": "",
+            "redex": "map (\\y -> 1 * 10 + y) [3,4]",
+            "after": " ++ map (\\y -> 2 * 10 + y) [3,4]",
+            "rule": "展开第一段 x = 1",
+            "ruleKind": "whnf",
+            "explanation": "计算第一组映射得到 [13, 14]，此时若只需 take 2，右侧 x = 2 根本不会被计算。",
+            "heapNote": "前两项 13, 14 就绪，右侧仍悬置"
+          },
+          {
+            "before": "[13, 14] ++ ",
+            "redex": "map (\\y -> 2 * 10 + y) [3,4]",
+            "after": "",
+            "rule": "展开第二段 x = 2",
+            "ruleKind": "whnf",
+            "explanation": "消费完前两项后继续强迫第二段映射得到 [23, 24]。",
+            "heapNote": "计算 2*10+3 与 2*10+4"
+          },
+          {
+            "before": "",
+            "redex": "[13, 14, 23, 24]",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "所有元素全部拼接完毕，结果 [13, 14, 23, 24]。",
+            "heapNote": "归约完成"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "fix-combinator",
+    "num": "10",
+    "title": "不动点组合子 fix 与打结",
+    "shortTitle": "fix 不动点与打结",
+    "enTitle": "Data.Function.fix · Tying the Knot",
+    "tagline": "无需递归命名即可构造递归函数与循环堆图：fix f = let x = f x in x 如何利用惰性共享把空间复杂度压至 O(1)。",
+    "relatedChapterId": 16,
+    "relatedChapterLabel": "第 16 章 · 惰性求值、Thunk 与空间泄漏实战",
+    "variants": [
+      {
+        "id": "fix-factorial",
+        "label": "无名递归 · fix (\\rec n -> if n == 0 then 1 else n * rec (n-1)) 3",
+        "shortLabel": "fix 阶乘展开",
+        "expression": "fix (\\rec n -> if n == 0 then 1 else n * rec (n - 1)) 3",
+        "summary": "展示不动点方程 fix f = f (fix f) 如何把自身引用 rec 作为普通参数注入，在惰性求值下当 n == 0 时自然终止展开。",
+        "relatedChapterId": 16,
+        "steps": [
+          {
+            "before": "",
+            "redex": "fix f",
+            "after": " 3   -- 其中 f = \\rec n -> if n==0 then 1 else n * rec (n-1)",
+            "rule": "不动点展开 fix f = let x = f x in x",
+            "ruleKind": "share",
+            "explanation": "标准库定义 fix f = let x = f x in x 在堆上构造一个自指共享节点 x，避免每层重复分配 fix f。",
+            "heapNote": "共享节点：x ↦ THUNK(f x)"
+          },
+          {
+            "before": "",
+            "redex": "f (fix f) 3",
+            "after": "",
+            "rule": "β-代换 n = 3",
+            "ruleKind": "beta",
+            "explanation": "把 rec 替换为共享节点 fix f、n 替换为 3；因为 3 == 0 为 False，进入 else 分支。",
+            "heapNote": "rec 指向堆上同一个 x，无额外闭包复制"
+          },
+          {
+            "before": "3 * (",
+            "redex": "fix f 2",
+            "after": ")",
+            "rule": "按需展开 n = 2",
+            "ruleKind": "beta",
+            "explanation": "(*) 强制右侧 fix f 2；2 /= 0 继续展开为 2 * fix f 1。",
+            "heapNote": "乘法栈深度：1 (等待 3 * _)"
+          },
+          {
+            "before": "3 * (2 * (",
+            "redex": "fix f 1",
+            "after": "))",
+            "rule": "按需展开 n = 1",
+            "ruleKind": "beta",
+            "explanation": "1 /= 0 继续展开为 1 * fix f 0。",
+            "heapNote": "乘法栈深度：2"
+          },
+          {
+            "before": "3 * (2 * (1 * (",
+            "redex": "fix f 0",
+            "after": ")))",
+            "rule": "基例短路 n = 0",
+            "ruleKind": "shortcircuit",
+            "explanation": "0 == 0 为 True，直接返回 1，不再触碰 rec 参数，惰性递归在此截断！",
+            "heapNote": "rec 未被需求，无穷展开终止"
+          },
+          {
+            "before": "",
+            "redex": "3 * (2 * (1 * 1))",
+            "after": "",
+            "rule": "WHNF 逐层回算",
+            "ruleKind": "whnf",
+            "explanation": "由内向外完成三次原生乘法：1 * 1 ⇒ 1，2 * 1 ⇒ 2，3 * 2 ⇒ 6。",
+            "heapNote": "释放栈帧，得到原子整数"
+          },
+          {
+            "before": "",
+            "redex": "6",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "归约结果为 6，证明递归可完全由高阶函数 fix 表达。",
+            "heapNote": "归约完成 · 6"
+          }
+        ]
+      },
+      {
+        "id": "fix-infinite-ones",
+        "label": "堆图打结 · take 3 (fix (1 :))",
+        "shortLabel": "循环链表打结",
+        "expression": "take 3 (fix (1 :))",
+        "summary": "fix (1 :) 在堆上仅分配一个 Cons 单元：head = 1，tail 指针指向自身！take 3 只需顺着同一个环走三步。",
+        "relatedChapterId": 16,
+        "steps": [
+          {
+            "before": "take 3 (",
+            "redex": "fix (1 :)",
+            "after": ")",
+            "rule": "循环打结 let x = 1 : x in x",
+            "ruleKind": "share",
+            "explanation": "fix (1 :) 展开为 let x = 1 : x in x。堆上仅创建一个 (:) 构造子，其尾指针直接回指自身地址 x！",
+            "heapNote": "单节点自环：x ↦ (1 : ↩x)  · 内存 O(1)"
+          },
+          {
+            "before": "",
+            "redex": "take 3 (1 : x)",
+            "after": "",
+            "rule": "模式匹配第 1 项",
+            "ruleKind": "pattern",
+            "explanation": "take 3 匹配到构造子 (1 : x)，产出首个元素 1，并递归取 tail（依然指向 x）的前 2 项。",
+            "heapNote": "复用同一堆节点 x，无新 Cons 分配"
+          },
+          {
+            "before": "1 : ",
+            "redex": "take 2 (1 : x)",
+            "after": "",
+            "rule": "模式匹配第 2 项",
+            "ruleKind": "pattern",
+            "explanation": "再次沿自环指针读取同一个节点 x = (1 : x)，产出第二个 1。",
+            "heapNote": "复用节点 x"
+          },
+          {
+            "before": "1 : 1 : ",
+            "redex": "take 1 (1 : x)",
+            "after": "",
+            "rule": "模式匹配第 3 项",
+            "ruleKind": "pattern",
+            "explanation": "产出第三个 1，剩余 take 0 x。",
+            "heapNote": "复用节点 x"
+          },
+          {
+            "before": "1 : 1 : 1 : ",
+            "redex": "take 0 x",
+            "after": "",
+            "rule": "take 0 截断",
+            "ruleKind": "shortcircuit",
+            "explanation": "take 0 _ 直接返回 []，不再追踪循环指针 x，计算优雅终止。",
+            "heapNote": "断开无穷循环引用"
+          },
+          {
+            "before": "",
+            "redex": "[1, 1, 1]",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "对比非共享版 fix' f = f (fix' f) 每次都会分配新节点，let 共享打结将无穷流内存固定为常数 O(1)。",
+            "heapNote": "归约完成 · [1, 1, 1]"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "whnf-seq-deepseq",
+    "num": "11",
+    "title": "WHNF、seq 与 deepseq 强制深度",
+    "shortTitle": "WHNF vs NF 强制",
+    "enTitle": "WHNF vs Normal Form · seq & rnf",
+    "tagline": "彻底分清弱头范式（WHNF）与范式（NF）：为什么 seq (a, b) 对元组内部 Thunk 无动于衷，何时必须用 BangPatterns 或 deepseq。",
+    "relatedChapterId": 16,
+    "relatedChapterLabel": "第 16 章 · 惰性求值、Thunk 与空间泄漏实战",
+    "variants": [
+      {
+        "id": "seq-stops-at-whnf",
+        "label": "浅强制 · let p = (1+2, 3+4) in p `seq` fst p",
+        "shortLabel": "seq 停在 WHNF",
+        "expression": "let p = (1 + 2, 3 + 4) in p `seq` fst p",
+        "summary": "seq 只把第一参数强迫到最外层数据构造子（WHNF）。对元组 (1+2, 3+4) 而言，外层 (,) 已经是 WHNF，内部两个加法 Thunk 完全不会被触动！",
+        "relatedChapterId": 16,
+        "steps": [
+          {
+            "before": "",
+            "redex": "let p = (1 + 2, 3 + 4)",
+            "after": " in p `seq` fst p",
+            "rule": "构建元组与内部 Thunk",
+            "ruleKind": "thunk",
+            "explanation": "外层元组构造子 (,) 直接就位（已是 WHNF），但其两个字段指针分别指向悬置的 THUNK(1+2) 与 THUNK(3+4)。",
+            "heapNote": "p ↦ (THUNK(1+2), THUNK(3+4))  [外层已 WHNF]"
+          },
+          {
+            "before": "",
+            "redex": "p `seq`",
+            "after": " fst p",
+            "rule": "seq 检查最外层 WHNF",
+            "ruleKind": "whnf",
+            "explanation": "seq 强制 p 到达 WHNF：发现 p 的最外层已经是数据构造子 (,)！于是 seq 立刻放行，根本不进入元组内部。",
+            "heapNote": "⚠️ 陷阱：两个内部加法均未求值，仍为 THUNK！"
+          },
+          {
+            "before": "",
+            "redex": "fst (THUNK(1+2), THUNK(3+4))",
+            "after": "",
+            "rule": "模式匹配取出第一字段",
+            "ruleKind": "pattern",
+            "explanation": "fst 拆开元组返回第一个字段指针 THUNK(1+2)；第二个字段 THUNK(3+4) 随元组失去引用等待 GC 回收。",
+            "heapNote": "THUNK(3+4) 永远不会被求值"
+          },
+          {
+            "before": "",
+            "redex": "1 + 2",
+            "after": "",
+            "rule": "消费端需求 WHNF",
+            "ruleKind": "whnf",
+            "explanation": "最终输出需求整数结果，此时才真正求值 1 + 2 ⇒ 3。",
+            "heapNote": "仅求值了 1 + 2"
+          },
+          {
+            "before": "",
+            "redex": "3",
+            "after": "",
+            "rule": "归约完成",
+            "ruleKind": "share",
+            "explanation": "这就是为什么在 foldl' 中累积元组 (sum, count) 时只对元组本身用 seq 依然会内存泄漏——必须对字段加严格字段标注 (!Int, !Int) 或使用 strict Pair！",
+            "heapNote": "结论：seq 只剥一层构造子"
+          }
+        ]
+      },
+      {
+        "id": "deepseq-forces-nf",
+        "label": "深强制 · let p = (1+2, 3+4) in p `deepseq` fst p",
+        "shortLabel": "deepseq 强制 NF",
+        "expression": "let p = (1 + 2, 3 + 4) in p `deepseq` fst p",
+        "summary": "Control.DeepSeq 的 deepseq 通过 NFData 类型的 rnf 递归强制每一个字段，把整个数据结构彻底归约到范式（Normal Form），不留任何 Thunk。",
+        "relatedChapterId": 16,
+        "steps": [
+          {
+            "before": "",
+            "redex": "p `deepseq` fst p",
+            "after": "",
+            "rule": "展开 deepseq = rnf p `seq` ...",
+            "ruleKind": "desugar",
+            "explanation": "deepseq a b 定义为 rnf a `seq` b。对二元组，NFData 实例定义 rnf (x, y) = rnf x `seq` rnf y。",
+            "heapNote": "p ↦ (THUNK(1+2), THUNK(3+4))"
+          },
+          {
+            "before": "rnf (",
+            "redex": "1 + 2",
+            "after": ") `seq` rnf (3 + 4) `seq` fst p",
+            "rule": "强制第一字段",
+            "ruleKind": "whnf",
+            "explanation": "rnf 先强制第一字段 1 + 2 ⇒ 3，并覆写堆上第一字段为已求值整数 3。",
+            "heapNote": "p ↦ (3, THUNK(3+4))"
+          },
+          {
+            "before": "() `seq` rnf (",
+            "redex": "3 + 4",
+            "after": ") `seq` fst p",
+            "rule": "强制第二字段",
+            "ruleKind": "whnf",
+            "explanation": "接着强制第二字段 3 + 4 ⇒ 7，此时元组 p 已完全不含任何未求值 Thunk（达到 NF）。",
+            "heapNote": "p ↦ (3, 7)  [全树 Normal Form，零 Thunk]"
+          },
+          {
+            "before": "",
+            "redex": "fst (3, 7)",
+            "after": "",
+            "rule": "读取已就绪字段",
+            "ruleKind": "pattern",
+            "explanation": "fst 直接取出已经算好的 3，不再触发任何延迟计算。",
+            "heapNote": "直接命中 WHNF 整数 3"
+          },
+          {
+            "before": "",
+            "redex": "3",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "deepseq 常用于跨线程传递结果（async/MVar）、关闭文件句柄前物化数据，以及 Benchmark 精确计时；注意避免在热循环内反复 O(n) 调用 deepseq。",
+            "heapNote": "归约完成 · 3"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "foldr-infinite-any",
+    "num": "12",
+    "title": "foldr 无穷流提前短路退出",
+    "shortTitle": "foldr 无穷流短路",
+    "enTitle": "foldr Early Exit · Lazy Operators (||) & (&&)",
+    "tagline": "为什么 foldr 能安全处理无穷列表 [1..] 而 foldl/foldl' 会死循环？关键在于右结合结构把控制权交给二元算子 f。",
+    "relatedChapterId": 6,
+    "relatedChapterLabel": "第 06 章 · 高阶函数",
+    "variants": [
+      {
+        "id": "any-infinite",
+        "label": "无穷流查找 · any (> 2) [1..]",
+        "shortLabel": "any 无穷流提前终止",
+        "expression": "any (> 2) [1..]",
+        "summary": "any p = foldr (\\x acc -> p x || acc) False。由于 (||) 在左参数为 True 时完全忽略右参数 acc，foldr 在第 3 个元素立刻终止无穷遍历。",
+        "relatedChapterId": 6,
+        "steps": [
+          {
+            "before": "",
+            "redex": "any (> 2) [1..]",
+            "after": "",
+            "rule": "展开为 foldr",
+            "ruleKind": "desugar",
+            "explanation": "标准库把 any 定义为 foldr (\\x acc -> x > 2 || acc) False。无穷列表 [1..] 以 1 : THUNK([2..]) 形式按需生成。",
+            "heapNote": "仅展开表头 1，尾部 [2..] 为 THUNK"
+          },
+          {
+            "before": "(",
+            "redex": "1 > 2",
+            "after": ") || foldr f False [2..]",
+            "rule": "第 1 步：x = 1",
+            "ruleKind": "whnf",
+            "explanation": "(||) 强制左操作数 1 > 2 ⇒ False；根据 False || b = b，丢弃外层 (||) 继续展开尾部。",
+            "heapNote": "尾递归释放，常数栈空间 O(1)"
+          },
+          {
+            "before": "(",
+            "redex": "2 > 2",
+            "after": ") || foldr f False [3..]",
+            "rule": "第 2 步：x = 2",
+            "ruleKind": "whnf",
+            "explanation": "2 > 2 ⇒ False，再次化简为右侧 foldr f False [3..]。",
+            "heapNote": "常数栈空间 O(1)"
+          },
+          {
+            "before": "(",
+            "redex": "3 > 2",
+            "after": ") || foldr f False [4..]",
+            "rule": "第 3 步：x = 3 命中！",
+            "ruleKind": "whnf",
+            "explanation": "3 > 2 ⇒ True！此时表达式变为 True || THUNK(foldr f False [4..])。",
+            "heapNote": "左侧已得 True，右侧无穷流尚未触碰"
+          },
+          {
+            "before": "",
+            "redex": "True || foldr f False [4..]",
+            "after": "",
+            "rule": "True || _ 短路退出",
+            "ruleKind": "shortcircuit",
+            "explanation": "(||) 的第一条方程为 True || _ = True，直接忽略右侧无穷计算，在有限 3 步内返回 True！",
+            "heapNote": "[4..] 从未生成，彻底截断"
+          },
+          {
+            "before": "",
+            "redex": "True",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "对比 foldl'：左折叠必须一路走到列表末尾才能交出最终结果，因此在无穷列表上必然发散；右结合 + 右参惰性是 foldr 的核心超能力。",
+            "heapNote": "归约完成 · True"
+          }
+        ]
+      },
+      {
+        "id": "and-shortcircuit",
+        "label": "避开底值 · and [True, False, undefined]",
+        "shortLabel": "and 跳过 undefined",
+        "expression": "and [True, False, undefined]",
+        "summary": "and = foldr (&&) True。遇到第一个 False 后直接短路，连列表中埋伏的异常值 undefined 都永远不会触发。",
+        "relatedChapterId": 6,
+        "steps": [
+          {
+            "before": "",
+            "redex": "and [True, False, undefined]",
+            "after": "",
+            "rule": "展开为 foldr (&&) True",
+            "ruleKind": "desugar",
+            "explanation": "右折叠构造出 True && (False && (undefined && True)) 的惰性骨架，但并不会预先展开内层。",
+            "heapNote": "undefined 仅是未求值的异常 Thunk"
+          },
+          {
+            "before": "",
+            "redex": "True && (foldr (&&) True [False, undefined])",
+            "after": "",
+            "rule": "模式匹配 True && b = b",
+            "ruleKind": "pattern",
+            "explanation": "左参数为 True，(&&) 把控制权交给右参数，继续检查下一个元素。",
+            "heapNote": "步进至第二元素"
+          },
+          {
+            "before": "",
+            "redex": "False && (foldr (&&) True [undefined])",
+            "after": "",
+            "rule": "False && _ 立即短路",
+            "ruleKind": "shortcircuit",
+            "explanation": "(&&) 匹配第一方程 False && _ = False，完全不求值右侧包含 undefined 的 Thunk，程序不会抛出任何异常！",
+            "heapNote": "undefined Thunk 被安全丢弃"
+          },
+          {
+            "before": "",
+            "redex": "False",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "在非严格语义中，函数只要不需求某个参数，该参数是否为 ⊥（undefined/死循环）不会影响整体结果。",
+            "heapNote": "归约完成 · False"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "applicative-lift",
+    "num": "13",
+    "title": "Applicative 提升 (<$>) 与 (<*>)",
+    "shortTitle": "Applicative (<*>)",
+    "enTitle": "Applicative Lifting · (<$>) & (<*>)",
+    "tagline": "把普通多元纯函数柯里化后装进容器，再通过 (<*>) 逐参喂入容器里的参数——静态效应组合的标准范式。",
+    "relatedChapterId": 11,
+    "relatedChapterLabel": "第 11 章 · Functors、Applicative 与 Monoids",
+    "variants": [
+      {
+        "id": "maybe-ap-chain",
+        "label": "容器内部分应用 · (+) <$> Just 10 <*> Just 32",
+        "shortLabel": "Maybe 链式 (<*>)",
+        "expression": "(+) <$> Just 10 <*> Just 32",
+        "summary": "追踪 (+) 如何先经 fmap 变成容器内的部分应用函数 Just (10 +)，再经 (<*>) 应用到第二个 Just 32。",
+        "relatedChapterId": 11,
+        "steps": [
+          {
+            "before": "(",
+            "redex": "(+) <$> Just 10",
+            "after": ") <*> Just 32",
+            "rule": "左结合解析 (<$>) 与 (<*>)",
+            "ruleKind": "desugar",
+            "explanation": "(<$>) 与 (<*>) 均为左结合、优先级 4（infixl 4），先执行左侧 fmap (+) (Just 10)。",
+            "heapNote": "类型变化：Int -> Int -> Int 提升至 Maybe (Int -> Int)"
+          },
+          {
+            "before": "",
+            "redex": "Just (10 +)",
+            "after": " <*> Just 32",
+            "rule": "Functor 映射产生容器内函数",
+            "ruleKind": "beta",
+            "explanation": "fmap (+) (Just 10) 返回 Just (10 +)：函数已经被部分应用了第一参数 10，并装在 Maybe 上下文中。",
+            "heapNote": "容器内部载荷为闭包 (10 +) :: Int -> Int"
+          },
+          {
+            "before": "",
+            "redex": "Just (10 +) <*> Just 32",
+            "after": "",
+            "rule": "Applicative (<*>) 匹配",
+            "ruleKind": "pattern",
+            "explanation": "Maybe 的 (<*>) 定义为 Just f <*> m = fmap f m。取出函数 (10 +) 映射到 Just 32。",
+            "heapNote": "若左侧为 Nothing 则直接短路为 Nothing"
+          },
+          {
+            "before": "Just (",
+            "redex": "10 + 32",
+            "after": ")",
+            "rule": "应用函数到内部值",
+            "ruleKind": "whnf",
+            "explanation": "fmap (10 +) (Just 32) 计算 10 + 32 ⇒ 42 并保留外层 Just。",
+            "heapNote": "构造 Just 42"
+          },
+          {
+            "before": "",
+            "redex": "Just 42",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "也等价于 liftA2 (+) (Just 10) (Just 32)：两路输入彼此独立，无需 Monad 的动态依赖能力。",
+            "heapNote": "归约完成 · Just 42"
+          }
+        ]
+      },
+      {
+        "id": "list-ap-cartesian",
+        "label": "非确定性交叉应用 · [(*2), (+10)] <*> [1, 2, 3]",
+        "shortLabel": "列表函数交叉应用",
+        "expression": "[(*2), (+10)] <*> [1, 2, 3]",
+        "summary": "列表的 Applicative 实例把左侧的每个函数依次应用到右侧的每个值上，自然形成非确定性组合空间。",
+        "relatedChapterId": 11,
+        "steps": [
+          {
+            "before": "",
+            "redex": "[(*2), (+10)] <*> [1, 2, 3]",
+            "after": "",
+            "rule": "列表 (<*>) 定义展开",
+            "ruleKind": "desugar",
+            "explanation": "列表的 fs <*> xs 定义为 [f x | f <- fs, x <- xs]，即依次将每个函数映射到 xs 并拼接。",
+            "heapNote": "2 个函数 × 3 个参数 ⇒ 6 个结果"
+          },
+          {
+            "before": "",
+            "redex": "map (*2) [1, 2, 3]",
+            "after": " ++ map (+10) [1, 2, 3]",
+            "rule": "应用第一个函数 (*2)",
+            "ruleKind": "beta",
+            "explanation": "先把 (*2) 映射到 [1, 2, 3] 得到 [2, 4, 6]；右侧 map (+10) 暂为 Thunk。",
+            "heapNote": "前半段 [2, 4, 6] 就绪"
+          },
+          {
+            "before": "[2, 4, 6] ++ ",
+            "redex": "map (+10) [1, 2, 3]",
+            "after": "",
+            "rule": "应用第二个函数 (+10)",
+            "ruleKind": "beta",
+            "explanation": "将 (+10) 映射到 [1, 2, 3] 得到 [11, 12, 13]。",
+            "heapNote": "后半段 [11, 12, 13] 就绪"
+          },
+          {
+            "before": "",
+            "redex": "[2, 4, 6, 11, 12, 13]",
+            "after": "",
+            "rule": "范式 Normal Form",
+            "ruleKind": "share",
+            "explanation": "若需按位置逐项配对（zip 语义）而非笛卡尔积，可使用 Control.Applicative.ZipList 包装器。",
+            "heapNote": "归约完成 · 6 项"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "dlist-append",
+    "num": "14",
+    "title": "差异列表 DList O(1) 拼接 vs 左结合 (++)",
+    "shortTitle": "DList vs (++) 复杂度",
+    "enTitle": "Difference Lists · O(1) Append via (.)",
+    "tagline": "为何连续左结合 (++) 会退化为 O(n²)？看看把列表表示为函数 ([a] -> [a]) 后，函数组合 (.) 如何把拼接改写为单趟 O(n) 构造。",
+    "relatedChapterId": 16,
+    "relatedChapterLabel": "第 16 章 · 惰性求值、Thunk 与空间泄漏实战",
+    "variants": [
+      {
+        "id": "list-left-nested",
+        "label": "左结合陷阱 · (([1] ++ [2]) ++ [3]) ++ [4]",
+        "shortLabel": "左结合 (++) O(n²)",
+        "expression": "(([1] ++ [2]) ++ [3]) ++ [4]",
+        "summary": "(++) 的耗时与左操作数长度成正比。左结合嵌套导致元素 1 被重复拆解并重新 cons 构造 3 次，N 次追加总代价 O(N²)！",
+        "relatedChapterId": 16,
+        "steps": [
+          {
+            "before": "((",
+            "redex": "[1] ++ [2]",
+            "after": ") ++ [3]) ++ [4]",
+            "rule": "第 1 轮遍历元素 1",
+            "ruleKind": "pattern",
+            "explanation": "最外层 (++) 必须先求值左参数，被迫一路钻到最内层 [1] ++ [2]，首次拆解并重建 1 : [2]。",
+            "heapNote": "Cons 重建计数：1（元素 1 被访问 1 次）"
+          },
+          {
+            "before": "(",
+            "redex": "(1 : [2]) ++ [3]",
+            "after": ") ++ [4]",
+            "rule": "第 2 轮重复遍历 1, 2",
+            "ruleKind": "pattern",
+            "explanation": "中层 (++) 再次从头遍历刚才建好的 1 : [2]，把 1 和 2 又全部复制一遍得到 1 : 2 : [3]。",
+            "heapNote": "Cons 重建计数：1 + 2 = 3（元素 1 第 2 次被复制！）"
+          },
+          {
+            "before": "",
+            "redex": "(1 : 2 : [3]) ++ [4]",
+            "after": "",
+            "rule": "第 3 轮重复遍历 1, 2, 3",
+            "ruleKind": "pattern",
+            "explanation": "外层 (++) 第三次从头遍历 1, 2, 3，重建全部 3 个节点。",
+            "heapNote": "Cons 重建计数：1 + 2 + 3 = 6 ⇒ 推广到 N 次即 O(N²)"
+          },
+          {
+            "before": "",
+            "redex": "[1, 2, 3, 4]",
+            "after": "",
+            "rule": "范式（二次代价）",
+            "ruleKind": "thunk",
+            "explanation": "在 Writer [Log] 或递归日志收集里，这种左结合 (++) 会迅速拖垮吞吐量。下面切换到 DList 变体看如何根治！",
+            "heapNote": "总步数 6 = 3×4/2"
+          }
+        ]
+      },
+      {
+        "id": "dlist-compose",
+        "label": "差异列表 · ((([1] ++) . ([2] ++)) . ([3] ++)) [4]",
+        "shortLabel": "DList 组合 O(n)",
+        "expression": "((([1] ++) . ([2] ++)) . ([3] ++)) [4]",
+        "summary": "DList a = [a] -> [a] 用函数组合 (.) 表示拼接。因为 (.) 满足结合律，即使左结合拼接，应用终态 [4] 时也会自动转为右结合单趟构造！",
+        "relatedChapterId": 16,
+        "steps": [
+          {
+            "before": "",
+            "redex": "((([1] ++) . ([2] ++)) . ([3] ++)) [4]",
+            "after": "",
+            "rule": "应用外层组合 (f . g) x = f (g x)",
+            "ruleKind": "law",
+            "explanation": "把 [4] 传给外层组合函数，立刻展开为 (([1] ++) . ([2] ++)) ([3] ++ [4])。",
+            "heapNote": "未触碰 [1] 或 [2]，常数步展开"
+          },
+          {
+            "before": "",
+            "redex": "(([1] ++) . ([2] ++)) ([3] ++ [4])",
+            "after": "",
+            "rule": "再次应用组合律",
+            "ruleKind": "law",
+            "explanation": "继续展开组合得到右结合形式 [1] ++ ([2] ++ ([3] ++ [4]))！这就是 ShowS（String -> String）的秘密。",
+            "heapNote": "成功将左嵌套改写为右嵌套！"
+          },
+          {
+            "before": "",
+            "redex": "[1] ++ ([2] ++ ([3] ++ [4]))",
+            "after": "",
+            "rule": "单趟 O(1) 产出头节点 1",
+            "ruleKind": "pattern",
+            "explanation": "[1] ++ tail 只需 1 步即产出 1 : tail，完全不复制任何已有前缀！",
+            "heapNote": "Cons 构造计数：1（每个元素仅访问 1 次）"
+          },
+          {
+            "before": "1 : ",
+            "redex": "[2] ++ ([3] ++ [4])",
+            "after": "",
+            "rule": "单趟产出节点 2 与 3",
+            "ruleKind": "pattern",
+            "explanation": "依次在 O(1) 步内产出 2 : 3 : [4]，总构造步数严格为 3 步 = O(N)。",
+            "heapNote": "总 Cons 构造计数：3（vs 左结合 6 步）"
+          },
+          {
+            "before": "",
+            "redex": "[1, 2, 3, 4]",
+            "after": "",
+            "rule": "范式 Normal Form (O(n))",
+            "ruleKind": "share",
+            "explanation": "这就是标准库 ShowS、dlist 包与 CPS 变换把 O(n²) 降为 O(n) 的经典技巧！",
+            "heapNote": "归约完成 · 线性时间 O(n)"
           }
         ]
       }

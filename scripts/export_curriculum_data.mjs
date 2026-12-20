@@ -5,7 +5,6 @@
  * Reads ONLY from /home/antigravity/michaelshu1022-boop/haskell-learning (never mutates it)
  * and writes validated iPadOS app resources under:
  *   - HaskellLearning/Resources/Data/
- *   - HaskellLearning/Resources/JS/ghci-offline-core.js
  *   - HaskellLearning/Resources/Media/
  *
  * Uses Node.js 22 built-in `module.stripTypeScriptTypes` — zero npm dependencies required.
@@ -24,11 +23,9 @@ const TARGET_ROOT = path.resolve(__dirname, '..');
 const SOURCE_ROOT = path.resolve(TARGET_ROOT, '../haskell-learning');
 
 const DATA_OUT_DIR = path.join(TARGET_ROOT, 'HaskellLearning/Resources/Data');
-const JS_OUT_DIR = path.join(TARGET_ROOT, 'HaskellLearning/Resources/JS');
 const MEDIA_OUT_DIR = path.join(TARGET_ROOT, 'HaskellLearning/Resources/Media');
 
 fs.mkdirSync(DATA_OUT_DIR, { recursive: true });
-fs.mkdirSync(JS_OUT_DIR, { recursive: true });
 fs.mkdirSync(MEDIA_OUT_DIR, { recursive: true });
 
 /**
@@ -971,10 +968,6 @@ function exportHackageSignatures() {
 // ============================================================================
 function copyStaticAssets() {
   fs.copyFileSync(
-    path.join(SOURCE_ROOT, 'public/data/h99-problems.json'),
-    path.join(DATA_OUT_DIR, 'h99_problems.json'),
-  );
-  fs.copyFileSync(
     path.join(SOURCE_ROOT, 'public/data/hackage-index.json'),
     path.join(DATA_OUT_DIR, 'hackage_index.json'),
   );
@@ -990,135 +983,6 @@ function copyStaticAssets() {
 }
 
 // ============================================================================
-// 7. Bundle offline GHCi evaluator for iPadOS JavaScriptCore -> ghci-offline-core.js
-// ============================================================================
-function bundleGhciOfflineCore() {
-  const srcPath = path.join(SOURCE_ROOT, 'src/services/ghciEngine.ts');
-  const rawTs = fs.readFileSync(srcPath, 'utf8');
-  const lines = rawTs.split('\n');
-
-  // Extract only the pure offline parts:
-  // - Type declarations (lines 1..30) — stripped by stripTypeScriptTypes
-  // - parseLeadingCommand (lines 115..137)
-  // - Tier 3 offline evaluator & HM type inferencer (lines 223..end)
-  // This guarantees ZERO references to fetch, AbortController, setTimeout, or DOM APIs!
-  const parseCmdStart = lines.findIndex((l) => l.startsWith('function parseLeadingCommand('));
-  const evalHaskellStart = lines.findIndex((l) => l.startsWith('/** Main unified entrypoint'));
-  const tier3Start = lines.findIndex((l) => l.includes('TIER 3: BUILT-IN ZERO-DEPENDENCY'));
-
-  if (parseCmdStart < 0 || evalHaskellStart < 0 || tier3Start < 0) {
-    throw new Error('Could not locate offline evaluator boundaries in ghciEngine.ts');
-  }
-
-  const offlineTs = [
-    ...lines.slice(0, 31),
-    ...lines.slice(parseCmdStart, evalHaskellStart),
-    ...lines.slice(tier3Start),
-  ].join('\n');
-
-  let strippedJs = stripTypeScriptTypes(offlineTs, { mode: 'transform' });
-  // Remove remaining `export` keywords from function/const declarations inside the IIFE
-  strippedJs = strippedJs.replace(/^export\s+(?=(?:async\s+)?function|const|let|var)/gm, '');
-
-  const bundle = `/* eslint-disable */
-/**
- * Self-contained Offline Haskell Evaluator & Hindley-Milner Type Inferencer
- * Compiled from haskell-learning/src/services/ghciEngine.ts for Apple JavaScriptCore (iPadOS 17+).
- * Zero DOM / fetch / timer dependencies.
- */
-(function (root) {
-  'use strict';
-
-  // Safe performance.now() shim for JavaScriptCore JSContext (where performance is undefined)
-  var performance = (typeof root !== 'undefined' && root && root.performance && typeof root.performance.now === 'function')
-    ? root.performance
-    : { now: function () { return Date.now(); } };
-
-${strippedJs}
-
-  // Enrich offline GHC 9.x signature/kind/info tables for iPadOS new curriculum nodes
-  Object.assign(AUTHORITATIVE_TYPES, {
-    lift: '(MonadTrans t, Monad m) => m a -> t m a',
-    liftIO: 'MonadIO m => IO a -> m a',
-    traverse: '(Traversable t, Applicative f) => (a -> f b) -> t a -> f (t b)',
-    sequenceA: '(Traversable t, Applicative f) => t (f a) -> f (t a)',
-    dimap: 'Profunctor p => (a -> b) -> (c -> d) -> p b c -> p a d',
-    lmap: 'Profunctor p => (a -> b) -> p b c -> p a c',
-    rmap: 'Profunctor p => (b -> c) -> p a b -> p a c',
-  });
-  Object.assign(AUTHORITATIVE_KINDS, {
-    MonadTrans: 'MonadTrans :: ((* -> *) -> * -> *) -> Constraint',
-    MonadIO: 'MonadIO :: (* -> *) -> Constraint',
-    Profunctor: 'Profunctor :: (* -> * -> *) -> Constraint',
-  });
-  Object.assign(AUTHORITATIVE_INFO, {
-    MonadTrans: 'type MonadTrans :: ((* -> *) -> * -> *) -> Constraint\\nclass MonadTrans t where\\n  lift :: Monad m => m a -> t m a\\n  {-# MINIMAL lift #-}\\n  \\t-- Defined in Control.Monad.Trans.Class (transformers)',
-    MonadIO: 'type MonadIO :: (* -> *) -> Constraint\\nclass Monad m => MonadIO m where\\n  liftIO :: IO a -> m a\\n  {-# MINIMAL liftIO #-}\\n  \\t-- Defined in Control.Monad.IO.Class (base)',
-    Profunctor: 'type Profunctor :: (* -> * -> *) -> Constraint\\nclass Profunctor p where\\n  dimap :: (a -> b) -> (c -> d) -> p b c -> p a d\\n  lmap :: (a -> b) -> p b c -> p a c\\n  rmap :: (b -> c) -> p a b -> p a c\\n  {-# MINIMAL dimap | (lmap, rmap) #-}\\n  \\t-- Defined in Data.Profunctor (profunctors)',
-  });
-
-  function safeEvaluate(code, command) {
-    var started = performance.now();
-    try {
-      var cmd = (command === 'eval' || command === 'type' || command === 'info' || command === 'kind')
-        ? command
-        : undefined;
-      var raw = (code === null || code === undefined) ? '' : String(code);
-      var res = evaluateOfflineHaskell(raw, cmd);
-      return {
-        ok: Boolean(res && res.ok),
-        stdout: (res && typeof res.stdout === 'string') ? res.stdout : '',
-        stderr: (res && typeof res.stderr === 'string') ? res.stderr : '',
-        inferredType: (res && typeof res.inferredType === 'string') ? res.inferredType : null,
-        engine: 'builtin-offline',
-        elapsedMs: (res && typeof res.elapsedMs === 'number') ? res.elapsedMs : Math.round(performance.now() - started),
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        stdout: '',
-        stderr: (err && err.message) ? String(err.message) : String(err),
-        inferredType: null,
-        engine: 'builtin-offline',
-        elapsedMs: Math.round(performance.now() - started),
-      };
-    }
-  }
-
-  function safeEvaluateJSON(code, command) {
-    return JSON.stringify(safeEvaluate(code, command));
-  }
-
-  function safeReset() {
-    try {
-      resetOfflineSession();
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  var api = {
-    evaluate: safeEvaluate,
-    evaluateJSON: safeEvaluateJSON,
-    reset: safeReset,
-  };
-
-  if (typeof globalThis !== 'undefined') {
-    globalThis.HaskellOfflineCore = api;
-  }
-  if (root && typeof root === 'object') {
-    root.HaskellOfflineCore = api;
-  }
-})(typeof globalThis !== 'undefined' ? globalThis : (typeof self !== 'undefined' ? self : this));
-`;
-
-  const outPath = path.join(JS_OUT_DIR, 'ghci-offline-core.js');
-  fs.writeFileSync(outPath, bundle, 'utf8');
-  return { outPath, bytes: Buffer.byteLength(bundle, 'utf8') };
-}
-
-// ============================================================================
 // Execute pipeline
 // ============================================================================
 const chapterCount = exportChapters();
@@ -1127,7 +991,6 @@ const reductionCount = exportReductionScenarios();
 const typeclassStats = exportTypeclassGraph();
 const hackageSigCount = exportHackageSignatures();
 const mediaCount = copyStaticAssets();
-const jsBundleStats = bundleGhciOfflineCore();
 
 console.log(JSON.stringify({
   chapters: chapterCount,
@@ -1136,5 +999,4 @@ console.log(JSON.stringify({
   typeclass_graph: typeclassStats,
   hackage_signatures: hackageSigCount,
   media_mp4_copied: mediaCount,
-  ghci_offline_core_bytes: jsBundleStats.bytes,
 }, null, 2));

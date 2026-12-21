@@ -27,37 +27,37 @@ struct RootShellView: View {
         )
     }
 
-    var body: some View {
-        ZStack(alignment: .top) {
-            Group {
-                if !repository.isCoreLoaded {
-                    EditorialLoadingSplashView()
-                } else if sizeClass == .regular {
-                    regularWorkspace
-                } else {
-                    compactWorkspace
-                }
-            }
-            .background(palette.canvas.ignoresSafeArea())
+    private var hudBottomInset: CGFloat {
+        switch store.activeMode {
+        case .reader:
+            // Clears the floating AppleBooksReadingFolioPill (~44pt tall at 16pt inset) with a crisp 14pt air gap.
+            return 74
+        case .flashcards:
+            // Clears the bottom Flashcard mastery dock cleanly at all 3 font scales.
+            return 112
+        default:
+            return 26
+        }
+    }
 
-            // Floating Celebration Toast Banner
-            if let message = store.celebrationMessage {
-                CelebrationToastBanner(message: message) {
-                    if reduceMotion {
-                        store.dismissCelebration()
-                    } else {
-                        withAnimation(EditorialMotion.quick) {
-                            store.dismissCelebration()
-                        }
+    var body: some View {
+        Group {
+            if !repository.isCoreLoaded {
+                EditorialLoadingSplashView()
+            } else if sizeClass == .regular {
+                regularWorkspace
+            } else {
+                compactWorkspace
+                    .overlay(alignment: .top) {
+                        celebrationOverlay
                     }
-                }
-                .padding(.top, 12)
-                .padding(.horizontal, 20)
-                .zIndex(100)
+                    .overlay(alignment: .bottom) {
+                        hudToastOverlay(extraBottom: 52)
+                    }
             }
         }
+        .background(palette.canvas.ignoresSafeArea())
         .environment(\.studioFontScale, store.readerFontScale)
-        .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: store.celebrationMessage)
         .sheet(isPresented: scratchpadPresentedBinding) {
             PencilScratchpadView(chapterId: store.activeChapterId)
                 .environment(\.studioFontScale, store.readerFontScale)
@@ -66,14 +66,56 @@ struct RootShellView: View {
         .onChange(of: store.activeMode) { _, newMode in
             syncCompactNavigation(for: newMode)
         }
+        .onChange(of: store.isFocusReadingMode) { _, isFocus in
+            let targetVisibility: NavigationSplitViewVisibility = isFocus ? .detailOnly : .all
+            if columnVisibility != targetVisibility {
+                if reduceMotion {
+                    columnVisibility = targetVisibility
+                } else {
+                    withAnimation(EditorialMotion.smooth) {
+                        columnVisibility = targetVisibility
+                    }
+                }
+            }
+        }
+        .onChange(of: columnVisibility) { _, newVisibility in
+            // If learner manually reopens sidebar via native iPadOS chrome, exit focus reading state cleanly.
+            if store.isFocusReadingMode && newVisibility != .detailOnly {
+                store.isFocusReadingMode = false
+            }
+        }
+        .onChange(of: store.pendingScrollSectionId) { _, sectionId in
+            if let sectionId {
+                scrollTargetSectionId = sectionId
+                store.pendingScrollSectionId = nil
+            }
+        }
         .onAppear {
             if !didApplyInitialVisibility {
                 didApplyInitialVisibility = true
-                if store.initialHideSidebar {
+                if store.initialHideSidebar || store.isFocusReadingMode {
                     columnVisibility = .detailOnly
                 }
             }
             syncCompactNavigation(for: store.activeMode)
+            if let pendingSection = store.pendingScrollSectionId {
+                scrollTargetSectionId = pendingSection
+                store.pendingScrollSectionId = nil
+            }
+            #if DEBUG
+            if store.debugShowHudDemo {
+                store.debugShowHudDemo = false
+                store.bookmarkedChapterIds.insert(store.activeChapterId)
+                let num = String(format: "%02d", store.activeChapterId)
+                store.showHud(
+                    icon: "bookmark.fill",
+                    message: "已收藏第 \(num) 章 · 精读进度已同步",
+                    badge: "+20 XP",
+                    tone: .jade,
+                    durationSeconds: 15.0
+                )
+            }
+            #endif
         }
     }
 
@@ -91,6 +133,12 @@ struct RootShellView: View {
             activeDetailView
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(palette.canvas.ignoresSafeArea())
+                .overlay(alignment: .top) {
+                    celebrationOverlay
+                }
+                .overlay(alignment: .bottom) {
+                    hudToastOverlay(extraBottom: 0)
+                }
                 .environment(\.isWorkspaceActive, true)
                 .navigationTitle(detailNavigationTitle)
                 .navigationBarTitleDisplayMode(.inline)
@@ -99,6 +147,48 @@ struct RootShellView: View {
                 }
         }
         .navigationSplitViewStyle(.balanced)
+    }
+
+    // MARK: - Active Workspace Floating Overlays (Centered in Detail Canvas)
+
+    @ViewBuilder
+    private var celebrationOverlay: some View {
+        ZStack {
+            if let message = store.celebrationMessage {
+                CelebrationToastBanner(message: message) {
+                    if reduceMotion {
+                        store.dismissCelebration()
+                    } else {
+                        withAnimation(EditorialMotion.quick) {
+                            store.dismissCelebration()
+                        }
+                    }
+                }
+                .padding(.top, 12)
+                .padding(.horizontal, 20)
+            }
+        }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+            value: store.celebrationMessage
+        )
+    }
+
+    @ViewBuilder
+    private func hudToastOverlay(extraBottom: CGFloat) -> some View {
+        ZStack {
+            if let toast = store.activeHudToast {
+                StudioHudToastView(toast: toast)
+                    .id(toast.id)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, hudBottomInset + extraBottom)
+            }
+        }
+        .allowsHitTesting(false)
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.hud, reduceMotion: reduceMotion),
+            value: store.activeHudToast
+        )
     }
 
     @ViewBuilder
@@ -394,6 +484,7 @@ struct RootShellView: View {
 
     private func selectMode(_ mode: AppMode) {
         guard store.activeMode != mode else { return }
+        StudioHaptics.selection()
         if reduceMotion {
             store.activeMode = mode
         } else {
@@ -604,7 +695,7 @@ private struct StudioModeSwitcherCapsule: View {
         }
         .buttonStyle(StudioModeCapsuleButtonStyle(isSelected: isSelected))
         .hoverEffect(.highlight)
-        .accessibilityLabel("\(mode.title)，快捷键 Command \(String(mode.shortcutDigit.character))")
+        .accessibilityLabel(mode.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

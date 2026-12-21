@@ -89,26 +89,29 @@ public struct ChapterSidebarView: View {
         "\(searchText)|\(activeFilterId)|\(repository.chapters.count)|\(store.completedChapterCount)|\(store.bookmarkedChapterIds.count)"
     }
 
+    private var activeStageIndex: Int {
+        if let idx = repository.chapterStageGroups.firstIndex(where: { group in
+            group.chapters.contains { $0.id == store.activeChapterId }
+        }) {
+            return idx
+        }
+        return 0
+    }
+
     public var body: some View {
         List {
-            // Unified Studio Sidebar Header & Filter Chips
+            // Brilliant Guided Path Momentum Strip & Filter Chips
             Section {
-                StudioSidebarHeader(
-                    subtitle: "Haskell 纯函数式专著",
-                    progress: progressFraction
-                ) {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(palette.verified)
-                            .frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                        Text("\(completedCount)/\(totalChapters)")
-                            .font(EditorialFonts.scaledCode(12, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.secondaryInk)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("已完成 \(completedCount) 章，共 \(totalChapters) 章")
-                } controls: {
+                VStack(alignment: .leading, spacing: 10) {
+                    BrilliantSidebarMomentumStrip(
+                        stageGroups: repository.chapterStageGroups,
+                        activeStageIndex: activeStageIndex,
+                        completedChapterIds: store.completedChapterIds,
+                        completedCount: completedCount,
+                        totalChapters: totalChapters,
+                        progressFraction: progressFraction
+                    )
+
                     StudioSidebarFilterStrip(
                         options: filterOptions,
                         selection: $activeFilterId
@@ -270,6 +273,7 @@ public struct ChapterSidebarView: View {
         }
         .contextMenu {
             Button {
+                StudioHaptics.tap()
                 store.toggleChapterCompleted(chapter.id, chapterTitle: chapter.title)
             } label: {
                 Label(
@@ -279,7 +283,13 @@ public struct ChapterSidebarView: View {
             }
 
             Button {
-                store.toggleChapterBookmarked(chapter.id)
+                StudioHaptics.tap()
+                let nowBookmarked = store.toggleChapterBookmarked(chapter.id)
+                store.showHud(
+                    icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
+                    message: nowBookmarked ? "已收藏第 \(chapter.formattedNumber) 章" : "已取消收藏第 \(chapter.formattedNumber) 章",
+                    tone: nowBookmarked ? .vermilion : .neutral
+                )
             } label: {
                 Label(
                     isBookmarked ? "取消收藏" : "收藏本章",
@@ -290,6 +300,7 @@ public struct ChapterSidebarView: View {
             Divider()
 
             Button {
+                StudioHaptics.tap()
                 openWindow(id: "chapter-window", value: chapter.id)
             } label: {
                 Label("在新窗口打开", systemImage: "macwindow.badge.plus")
@@ -312,6 +323,7 @@ public struct ChapterSidebarView: View {
         let indexText = String(format: "%02d", index + 1)
 
         return Button {
+            StudioHaptics.selection()
             store.activeChapterId = chapter.id
             store.activeMode = .reader
             if selectedSectionId == section.id {
@@ -430,6 +442,7 @@ public struct ChapterSidebarView: View {
     }
 
     private func selectChapter(_ chapter: Chapter) {
+        StudioHaptics.selection()
         let changingChapter = store.activeChapterId != chapter.id
         store.activeChapterId = chapter.id
         store.activeMode = .reader
@@ -448,6 +461,7 @@ public struct ChapterSidebarView: View {
     }
 
     private func toggleExpanded(_ chapterId: Int) {
+        StudioHaptics.tap()
         if reduceMotion {
             if expandedChapterIds.contains(chapterId) {
                 expandedChapterIds.remove(chapterId)
@@ -478,5 +492,247 @@ public struct ChapterSidebarView: View {
         if isCompleted { parts.append("已精读") }
         if isBookmarked { parts.append("已收藏") }
         return parts.joined(separator: "，")
+    }
+}
+
+// MARK: - Brilliant Guided Path Momentum Strip (5-Stage Path + Streak/XP + 1-Tap Touch Jump)
+
+private struct BrilliantSidebarMomentumStrip: View {
+    let stageGroups: [ChapterStageGroup]
+    let activeStageIndex: Int
+    let completedChapterIds: Set<Int>
+    let completedCount: Int
+    let totalChapters: Int
+    let progressFraction: Double
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    private var stageCount: Int {
+        max(stageGroups.count, 5)
+    }
+
+    private var activeStageTitle: String {
+        guard stageGroups.indices.contains(activeStageIndex) else {
+            return "基础奠基"
+        }
+        return stageGroups[activeStageIndex].stageLabel
+    }
+
+    private func isStageCompleted(at index: Int) -> Bool {
+        guard stageGroups.indices.contains(index) else { return false }
+        let chapters = stageGroups[index].chapters
+        return !chapters.isEmpty && chapters.allSatisfy { completedChapterIds.contains($0.id) }
+    }
+
+    var body: some View {
+        let nextAction = store.recommendedNextAction
+
+        VStack(alignment: .leading, spacing: 10) {
+            // 1. Top Momentum Bar: Chapter ratio + Crisp SF-Symbol Streak & XP Pill (ZERO emojis)
+            HStack(alignment: .center, spacing: 4) {
+                HStack(spacing: 4) {
+                    Text("精读路径")
+                        .font(
+                            EditorialFonts.scaled(
+                                12,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
+                        )
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+
+                    Text("\(completedCount)/\(totalChapters)")
+                        .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(completedCount > 0 ? palette.jade : palette.mutedInk)
+                        .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 5) {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(store.dailyStreakDays > 0 ? palette.vermilion : palette.mutedInk)
+                            .accessibilityHidden(true)
+                        Text("\(store.dailyStreakDays) 天")
+                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(palette.ink)
+                            .lineLimit(1)
+                    }
+
+                    Rectangle()
+                        .fill(palette.hairline)
+                        .frame(width: 0.75, height: 10)
+                        .accessibilityHidden(true)
+
+                    HStack(spacing: 2.5) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
+                        Text("\(store.learningXP) XP")
+                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(palette.accent)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(palette.linen, in: Capsule())
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("连续学习 \(store.dailyStreakDays) 天，累计 \(store.learningXP) 经验值")
+            }
+            .minimumScaleFactor(0.85)
+
+            // 2. 5-Stage Visual Guided Path Nodes (Jade completed · Indigo active · Clean connectors)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 0) {
+                    ForEach(0..<stageCount, id: \.self) { index in
+                        let completed = isStageCompleted(at: index)
+                        let active = index == activeStageIndex
+
+                        stageNode(completed: completed, active: active)
+
+                        if index < stageCount - 1 {
+                            let connectorPassed = completed || index < activeStageIndex
+                            Capsule(style: .continuous)
+                                .fill(connectorPassed ? palette.jade.opacity(0.65) : palette.hairline)
+                                .frame(height: 1.5)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 4)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                }
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                    value: activeStageIndex
+                )
+
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("阶段 \(min(activeStageIndex + 1, stageCount))/\(stageCount) · \(activeStageTitle)")
+                        .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    if store.solvedCheckpointCount > 0 {
+                        Text("\(store.solvedCheckpointCount) 检查点")
+                            .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(palette.jade)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("学习路径共 \(stageCount) 阶段，当前在第 \(min(activeStageIndex + 1, stageCount)) 阶段 \(activeStageTitle)")
+
+            // 3. Subtle Continuous Progress Hairline
+            GeometryReader { proxy in
+                let clamped = min(max(progressFraction, 0.0), 1.0)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(palette.linen)
+                    Capsule()
+                        .fill(clamped >= 1.0 ? palette.jade : palette.accent)
+                        .frame(width: max(clamped > 0 ? 6 : 0, proxy.size.width * clamped))
+                }
+            }
+            .frame(height: 3)
+            .accessibilityHidden(true)
+
+            // 4. 1-Tap Touch "继续精进" Guided Action Pill
+            Button {
+                StudioHaptics.impact()
+                store.executeRecommendedNextAction()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: nextAction.icon)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+
+                    Text(nextAction.title)
+                        .font(
+                            EditorialFonts.scaled(
+                                12.5,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
+                        )
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                        .layoutPriority(1)
+
+                    Spacer(minLength: 4)
+
+                    Text("+\(nextAction.xpHint) XP")
+                        .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.jade)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(palette.jadeTint, in: Capsule())
+                        .fixedSize()
+
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+                .background(palette.accentTint.opacity(0.68), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityLabel("继续精进：\(nextAction.title)，可获得 \(nextAction.xpHint) 经验值")
+            .accessibilityHint("轻点立即前往推荐学习步骤")
+        }
+        .padding(11)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(palette.folio)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+        )
+    }
+
+    @ViewBuilder
+    private func stageNode(completed: Bool, active: Bool) -> some View {
+        if completed {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(palette.jade)
+                .accessibilityHidden(true)
+        } else if active {
+            Capsule(style: .continuous)
+                .fill(palette.accent)
+                .frame(width: 18, height: 7)
+                .accessibilityHidden(true)
+        } else {
+            Capsule(style: .continuous)
+                .fill(palette.linen)
+                .frame(width: 8, height: 7)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 0.75)
+                )
+                .accessibilityHidden(true)
+        }
     }
 }

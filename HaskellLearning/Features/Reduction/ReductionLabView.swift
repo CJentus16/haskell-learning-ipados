@@ -171,6 +171,7 @@ public struct ReductionSidebarView: View {
 
     private func selectScenario(_ scenario: ReductionScenario) {
         guard store.selectedReductionId != scenario.id else { return }
+        StudioHaptics.selection()
         if reduceMotion {
             store.selectedReductionId = scenario.id
         } else {
@@ -244,6 +245,25 @@ public struct ReductionDetailView: View {
         return repository.reductionScenarios.first
     }
 
+    private var predictModeBinding: Binding<Bool> {
+        Binding(
+            get: {
+                #if DEBUG
+                if store.debugReductionPredictMode {
+                    return true
+                }
+                #endif
+                return store.prefersReductionPredictMode
+            },
+            set: { newValue in
+                #if DEBUG
+                store.debugReductionPredictMode = false
+                #endif
+                store.prefersReductionPredictMode = newValue
+            }
+        )
+    }
+
     public var body: some View {
         ZStack {
             // Static Metal 柔白 / 墨夜 studio micro-grain backdrop (applied once behind ScrollView)
@@ -271,16 +291,23 @@ public struct ReductionDetailView: View {
                             relatedChapterTitle: chapterLinkTitle,
                             relatedTypeclassId: relatedTypeclass?.id,
                             relatedTypeclassKind: relatedTypeclass?.kindShort,
+                            isPredictMode: predictModeBinding,
+                            predictedStepKeys: store.predictedReductionStepKeys,
                             onActiveVariantChange: nil,
                             onCanResetChange: { resettable in
                                 if canReset != resettable {
                                     canReset = resettable
                                 }
                             },
+                            onStepPredicted: { stepKey in
+                                store.markReductionStepPredicted(stepKey)
+                            },
                             onJumpToChapter: { chapterId in
+                                StudioHaptics.tap()
                                 store.jumpToChapter(chapterId)
                             },
                             onJumpToTypeclass: { typeclassId in
+                                StudioHaptics.tap()
                                 store.jumpToTypeclass(typeclassId)
                             }
                         )
@@ -294,7 +321,7 @@ public struct ReductionDetailView: View {
                     }
                     .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
                     .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
-                    .padding(.top, 24)
+                    .padding(.top, 20)
                     .padding(.bottom, 40)
                     .frame(maxWidth: .infinity, alignment: .center)
                 } else {
@@ -305,6 +332,7 @@ public struct ReductionDetailView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
+                    StudioHaptics.tap()
                     resetNonce &+= 1
                 } label: {
                     Label("重置", systemImage: "arrow.counterclockwise")
@@ -313,10 +341,24 @@ public struct ReductionDetailView: View {
                 .accessibilityLabel("重置当前归约步骤")
             }
         }
+        .onAppear {
+            applyDebugPredictModeIfNeeded()
+        }
+        .onChange(of: store.debugReductionPredictMode) { _, _ in
+            applyDebugPredictModeIfNeeded()
+        }
         .onChange(of: store.selectedReductionId) { _, _ in
             canReset = false
             isConceptMediaExpanded = false
         }
+    }
+
+    private func applyDebugPredictModeIfNeeded() {
+        #if DEBUG
+        if store.debugReductionPredictMode && !store.prefersReductionPredictMode {
+            store.prefersReductionPredictMode = true
+        }
+        #endif
     }
 
     private var emptyDetailPlaceholder: some View {

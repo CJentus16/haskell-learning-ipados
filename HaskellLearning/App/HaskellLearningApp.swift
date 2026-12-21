@@ -25,9 +25,6 @@ struct HaskellLearningApp: App {
                 RootShellView()
             }
         }
-        .commands {
-            HaskellLearningCommands(store: store, repository: repository)
-        }
 
         // Secondary Multi-Window Scene: Independent Chapter Reader (Side-by-Side Comparison)
         WindowGroup("章节精读窗口", id: "chapter-window", for: Int.self) { $chapterId in
@@ -50,6 +47,10 @@ struct HaskellLearningApp: App {
     ///   -selectFlashcard <0-based index>
     ///   -showAppearancePopover
     ///   -openTypeclassSheet
+    ///   -focusReading
+    ///   -reductionPredictMode
+    ///   -scrollToCheckpoint
+    ///   -showHudDemo
     @MainActor
     private static func applyDebugLaunchArguments(to store: AppStateStore) {
         let args = ProcessInfo.processInfo.arguments
@@ -107,6 +108,24 @@ struct HaskellLearningApp: App {
 
         if args.contains("-openTypeclassSheet") {
             store.debugOpenTypeclassSheet = true
+        }
+
+        if args.contains("-focusReading") {
+            store.isFocusReadingMode = true
+            store.initialHideSidebar = true
+        }
+
+        if args.contains("-reductionPredictMode") {
+            store.debugReductionPredictMode = true
+            store.prefersReductionPredictMode = true
+        }
+
+        if args.contains("-scrollToCheckpoint") {
+            store.debugScrollToCheckpoint = true
+        }
+
+        if args.contains("-showHudDemo") {
+            store.debugShowHudDemo = true
         }
     }
     #endif
@@ -177,76 +196,6 @@ private struct EditorialSceneContainer<Content: View>: View {
         }
     }
     #endif
-}
-
-// MARK: - iPadOS Hardware Keyboard Commands (Cmd-Hold Overlay)
-
-private struct HaskellLearningCommands: Commands {
-    let store: AppStateStore
-    let repository: CurriculumRepository
-    @Environment(\.openWindow) private var openWindow
-
-    private var maxChapterId: Int {
-        repository.chapters.last?.id ?? 18
-    }
-
-    var body: some Commands {
-        CommandMenu("学习模式") {
-            ForEach(AppMode.allCases) { mode in
-                Button {
-                    store.activeMode = mode
-                } label: {
-                    Label(mode.title, systemImage: mode.systemImage)
-                }
-                .keyboardShortcut(mode.shortcutDigit, modifiers: .command)
-            }
-        }
-
-        CommandMenu("工作区与阅读") {
-            Button("上一章") {
-                store.activeMode = .reader
-                store.activeChapterId = max(1, store.activeChapterId - 1)
-            }
-            .keyboardShortcut("[", modifiers: .command)
-            .disabled(store.activeChapterId <= 1)
-
-            Button("下一章") {
-                store.activeMode = .reader
-                store.activeChapterId = min(maxChapterId, store.activeChapterId + 1)
-            }
-            .keyboardShortcut("]", modifiers: .command)
-            .disabled(store.activeChapterId >= maxChapterId)
-
-            Divider()
-
-            Menu("外观主题") {
-                ForEach(ReaderAppearance.studioSwatches) { appearance in
-                    Button {
-                        store.readerAppearance = appearance
-                    } label: {
-                        Label(appearance.displayName, systemImage: appearance.iconName)
-                    }
-                }
-            }
-
-            Button("切换外观主题") {
-                store.readerAppearance.cycle()
-            }
-            .keyboardShortcut("t", modifiers: .command)
-
-            Button(store.showScratchpad ? "关闭 Pencil 演算板" : "打开 Pencil 演算板") {
-                store.showScratchpad.toggle()
-            }
-            .keyboardShortcut("p", modifiers: [.command, .shift])
-
-            Divider()
-
-            Button("在新窗口精读当前章节") {
-                openWindow(id: "chapter-window", value: store.activeChapterId)
-            }
-            .keyboardShortcut("o", modifiers: [.command, .shift])
-        }
-    }
 }
 
 // MARK: - Secondary Scene: Independent Chapter Window

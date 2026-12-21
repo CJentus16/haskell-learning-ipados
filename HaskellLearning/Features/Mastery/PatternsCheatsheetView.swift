@@ -84,6 +84,7 @@ public struct PatternsSidebarView: View {
                                 subtitle: conciseSubtitle(for: pattern),
                                 isSelected: isSelected,
                                 action: {
+                                    StudioHaptics.selection()
                                     store.selectedPatternId = pattern.id
                                 },
                                 leading: {
@@ -551,6 +552,7 @@ private struct PatternEditorialArticleView: View {
                         ForEach(pattern.relatedChapterIds, id: \.self) { chapterId in
                             let title = repository.chapter(id: chapterId)?.title ?? "第 \(String(format: "%02d", chapterId)) 章"
                             Button {
+                                StudioHaptics.tap()
                                 store.jumpToChapter(chapterId)
                             } label: {
                                 Label("Ch.\(String(format: "%02d", chapterId)) · \(title)", systemImage: "book.closed")
@@ -560,6 +562,7 @@ private struct PatternEditorialArticleView: View {
 
                         ForEach(relatedTypeclasses) { node in
                             Button {
+                                StudioHaptics.tap()
                                 store.jumpToTypeclass(node.id)
                             } label: {
                                 Label(node.id, systemImage: "point.3.connected.trianglepath.dotted")

@@ -6,13 +6,12 @@ import SwiftUI
 /// Call-by-Need evaluation, fold comparison, Monad desugaring, and lazy stream sharing.
 ///
 /// Architecture & 120fps Performance:
-/// - Precomputes O(n) Light/Dark syntax highlights, redex-to-contractum diffs, and semantic rule
-///   presentations ONCE per scenario load (never inside `body`).
-/// - Presents the Hero Equational Stage on an ultra-clean, recessed architectural tonal plate
-///   (`palette.codeWell`, 0.5pt hairline border, 2.5pt semantic left rail — zero distracting graphics).
-/// - Responds smoothly to global `@Environment(\.studioFontScale)` across every text tier while
-///   isolating Hero Stage, GPU-scaled Scrubber, single-row Transport Bar, Step Insight, and
-///   Lazy Proof Ledger into `.equatable()` subviews with zero shadows/blurs.
+/// - Precomputes O(n) Light/Dark syntax highlights, redex-to-contractum diffs, semantic rule
+///   presentations, and deterministic 3-option Brilliant prediction decks ONCE per scenario load
+///   (never inside `body`).
+/// - Supports both classic `观察推演` step-through and Brilliant.org-inspired `预测挑战`
+///   ("Play First, Predict, Then Explain") with gentle `EditorialShakeEffect`, Socratic hints,
+///   jade mastery feedback, `StudioHaptics`, and locked 60–120fps `.equatable()` subviews.
 public struct ReductionStepperView: View {
     public let scenario: ReductionScenario
     public var compact: Bool
@@ -23,8 +22,11 @@ public struct ReductionStepperView: View {
     private let relatedChapterTitle: String?
     private let relatedTypeclassId: String?
     private let relatedTypeclassKind: String?
+    private let externalPredictMode: Binding<Bool>?
+    private let predictedStepKeys: Set<String>
     private let onActiveVariantChange: ((Int) -> Void)?
     private let onCanResetChange: ((Bool) -> Void)?
+    private let onStepPredicted: ((String) -> Void)?
     private let onJumpToChapter: ((Int) -> Void)?
     private let onJumpToTypeclass: ((String) -> Void)?
 
@@ -46,6 +48,15 @@ public struct ReductionStepperView: View {
     @State private var isWideTransport: Bool = true
     @State private var isWideTransportLarge: Bool = true
 
+    // Brilliant.org "Predict Next Step" interaction state (100% touch-first)
+    @State private var localPredictMode: Bool = false
+    @State private var wrongOptionIdsForCurrentStep: Set<String> = []
+    @State private var shakeTriggerByOptionId: [String: Int] = [:]
+    @State private var activeMisconceptionHint: String? = nil
+    @State private var solvedCurrentStepInSession: Bool = false
+    @State private var revealedMaxStepIndex: Int = 0
+    @State private var autoAdvanceTask: Task<Void, Never>? = nil
+
     /// Primary public initializer (fully source-compatible with embedded `ChapterReaderView`).
     public init(scenario: ReductionScenario, compact: Bool = false) {
         self.scenario = scenario
@@ -55,8 +66,11 @@ public struct ReductionStepperView: View {
         self.relatedChapterTitle = nil
         self.relatedTypeclassId = nil
         self.relatedTypeclassKind = nil
+        self.externalPredictMode = nil
+        self.predictedStepKeys = []
         self.onActiveVariantChange = nil
         self.onCanResetChange = nil
+        self.onStepPredicted = nil
         self.onJumpToChapter = nil
         self.onJumpToTypeclass = nil
         self._prepared = State(initialValue: PreparedReductionScenario(scenario: scenario))
@@ -70,8 +84,11 @@ public struct ReductionStepperView: View {
         relatedChapterTitle: String?,
         relatedTypeclassId: String?,
         relatedTypeclassKind: String?,
+        isPredictMode: Binding<Bool>? = nil,
+        predictedStepKeys: Set<String> = [],
         onActiveVariantChange: ((Int) -> Void)?,
         onCanResetChange: ((Bool) -> Void)?,
+        onStepPredicted: ((String) -> Void)? = nil,
         onJumpToChapter: ((Int) -> Void)?,
         onJumpToTypeclass: ((String) -> Void)?
     ) {
@@ -82,8 +99,11 @@ public struct ReductionStepperView: View {
         self.relatedChapterTitle = relatedChapterTitle
         self.relatedTypeclassId = relatedTypeclassId
         self.relatedTypeclassKind = relatedTypeclassKind
+        self.externalPredictMode = isPredictMode
+        self.predictedStepKeys = predictedStepKeys
         self.onActiveVariantChange = onActiveVariantChange
         self.onCanResetChange = onCanResetChange
+        self.onStepPredicted = onStepPredicted
         self.onJumpToChapter = onJumpToChapter
         self.onJumpToTypeclass = onJumpToTypeclass
         self._prepared = State(initialValue: PreparedReductionScenario(scenario: scenario))
@@ -124,6 +144,36 @@ public struct ReductionStepperView: View {
         EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)
     }
 
+    private var isPredictModeActive: Bool {
+        guard !compact else { return false }
+        return externalPredictMode?.wrappedValue ?? localPredictMode
+    }
+
+    private var interactionModeBinding: Binding<ReductionInteractionMode> {
+        Binding(
+            get: { isPredictModeActive ? .predict : .observe },
+            set: { newMode in
+                setPredictMode(newMode == .predict)
+            }
+        )
+    }
+
+    private func predictionStepKey(variantId: String, stepIndex: Int) -> String {
+        "\(prepared.scenarioId)::\(variantId)::\(stepIndex)"
+    }
+
+    private func predictedIndices(for variant: PreparedReductionVariant) -> Set<Int> {
+        guard !predictedStepKeys.isEmpty else { return [] }
+        let predictableCount = max(0, variant.steps.count - 1)
+        var result: Set<Int> = []
+        for idx in 0..<predictableCount {
+            if predictedStepKeys.contains(predictionStepKey(variantId: variant.id, stepIndex: idx)) {
+                result.insert(idx)
+            }
+        }
+        return result
+    }
+
     private var variantSelectionBinding: Binding<Int> {
         Binding(
             get: { safeVariantIndex },
@@ -134,11 +184,17 @@ public struct ReductionStepperView: View {
     // MARK: - Body
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 14 : 22) {
+        VStack(alignment: .leading, spacing: compact ? 14 : 20) {
             if let variant = activeVariant, let step = activeStep {
-                // Studio Header (clean title + subtitle + native segmented variant picker)
+                let predictedSet = predictedIndices(for: variant)
+                let isPredictChallengeStep = isPredictModeActive && !step.isFinalStep && !step.predictionOptions.isEmpty
+                let hideContractumSpoiler = isPredictChallengeStep && !solvedCurrentStepInSession
+                let currentStepKey = predictionStepKey(variantId: variant.id, stepIndex: step.index)
+                let isCurrentStepAlreadyMastered = predictedStepKeys.contains(currentStepKey)
+
+                // Studio Header (clean title + subtitle + native segmented variant & mode pickers)
                 if !compact {
-                    studioHeader(variant: variant)
+                    studioHeader(variant: variant, predictedCount: predictedSet.count)
                 } else if prepared.variants.count > 1 {
                     Picker("求值变体", selection: variantSelectionBinding) {
                         ForEach(Array(prepared.variants.enumerated()), id: \.element.id) { idx, item in
@@ -156,11 +212,53 @@ public struct ReductionStepperView: View {
                     previousStep: previousStep,
                     stepDirection: stepDirection,
                     compact: compact,
+                    hideContractumSpoiler: hideContractumSpoiler,
                     palette: palette,
                     fontScale: fontScale,
                     reduceMotion: reduceMotion
                 )
                 .equatable()
+
+                // Tier 1.5 — Brilliant.org Active Prediction Deck ("Play First, Predict, Then Explain")
+                if isPredictChallengeStep {
+                    ReductionPredictionDeck(
+                        variantId: variant.id,
+                        step: step,
+                        totalPredictableSteps: max(steps.count - 1, 1),
+                        wrongOptionIds: wrongOptionIdsForCurrentStep,
+                        shakeTriggerByOptionId: shakeTriggerByOptionId,
+                        activeMisconceptionHint: activeMisconceptionHint,
+                        isSolved: solvedCurrentStepInSession,
+                        isAlreadyMastered: isCurrentStepAlreadyMastered,
+                        palette: palette,
+                        fontScale: fontScale,
+                        reduceMotion: reduceMotion,
+                        legibilityWeight: legibilityWeight,
+                        onPickOption: { option in
+                            handlePredictionSelection(option, for: step, in: variant)
+                        },
+                        onAdvanceNext: {
+                            advanceAfterSolvedPrediction()
+                        }
+                    )
+                    .equatable()
+                } else if isPredictModeActive && step.isFinalStep {
+                    ReductionPredictCompletionBanner(
+                        variant: variant,
+                        totalVariants: prepared.variants.count,
+                        currentVariantIndex: safeVariantIndex,
+                        predictedIndices: predictedSet,
+                        palette: palette,
+                        fontScale: fontScale,
+                        onReplay: {
+                            StudioHaptics.tap()
+                            resetSteps()
+                        },
+                        onNextVariant: prepared.variants.count > 1 ? {
+                            selectVariant((safeVariantIndex + 1) % prepared.variants.count)
+                        } : nil
+                    )
+                }
 
                 // Tier 2 — Clean Single-Row Scrubber & Native Transport Bar (NEVER wraps!)
                 VStack(alignment: .leading, spacing: compact ? 10 : 12) {
@@ -168,6 +266,8 @@ public struct ReductionStepperView: View {
                         variantId: variant.id,
                         steps: steps,
                         currentIndex: safeStepIndex,
+                        predictedIndices: predictedSet,
+                        hideRuleSpoiler: hideContractumSpoiler,
                         palette: palette,
                         fontScale: fontScale,
                         reduceMotion: reduceMotion,
@@ -184,6 +284,7 @@ public struct ReductionStepperView: View {
                         isAtFirstStep: safeStepIndex == 0,
                         isAtLastStep: steps.isEmpty || safeStepIndex >= steps.count - 1,
                         isAutoPlaying: isAutoPlaying,
+                        isPredictMode: isPredictModeActive,
                         playbackSpeed: playbackSpeed,
                         compact: compact,
                         showButtonTitles: !compact && (fontScale == .large ? isWideTransportLarge : isWideTransport),
@@ -204,13 +305,19 @@ public struct ReductionStepperView: View {
                         step: step,
                         variantSummary: variant.summary,
                         compact: true,
+                        hideSpoiler: false,
                         palette: palette,
                         fontScale: fontScale,
                         legibilityWeight: legibilityWeight
                     )
                     .equatable()
                 } else {
-                    studioTierThree(variant: variant, step: step)
+                    studioTierThree(
+                        variant: variant,
+                        step: step,
+                        hideSpoiler: hideContractumSpoiler,
+                        predictedIndices: predictedSet
+                    )
                 }
             } else {
                 emptyScenarioPlaceholder
@@ -234,10 +341,13 @@ public struct ReductionStepperView: View {
         }
         .onChange(of: scenario) { _, newScenario in
             stopAutoPlay()
+            cancelAutoAdvance()
             prepared = PreparedReductionScenario(scenario: newScenario)
             selectedVariantIndex = 0
             currentStepIndex = 0
             stepDirection = 1
+            revealedMaxStepIndex = 0
+            resetPredictionStateForStep()
             onActiveVariantChange?(0)
             onCanResetChange?(false)
         }
@@ -245,33 +355,48 @@ public struct ReductionStepperView: View {
             resetSteps()
         }
         .onChange(of: currentStepIndex) { _, newValue in
+            if newValue > revealedMaxStepIndex {
+                revealedMaxStepIndex = newValue
+            }
             onCanResetChange?(newValue > 0 || isAutoPlaying)
         }
         .onChange(of: isAutoPlaying) { _, playing in
             onCanResetChange?(safeStepIndex > 0 || playing)
         }
+        .onChange(of: isPredictModeActive) { _, predict in
+            if predict {
+                stopAutoPlay()
+            }
+            cancelAutoAdvance()
+            resetPredictionStateForStep()
+        }
         .onChange(of: isWorkspaceActive) { _, active in
             if !active {
                 stopAutoPlay()
+                cancelAutoAdvance()
             }
         }
         .onDisappear {
             stopAutoPlay()
+            cancelAutoAdvance()
         }
         .accessibilityElement(children: .contain)
     }
 
     // MARK: - Studio Header (Swiss-Japanese Atelier Opener)
 
-    private func studioHeader(variant: PreparedReductionVariant) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private func studioHeader(variant: PreparedReductionVariant, predictedCount: Int) -> some View {
+        let totalPredictable = max(variant.steps.count - 1, 1)
+        let shouldSideBySidePickers = isWideCanvas && prepared.variants.count <= 2
+
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(prepared.num)
                     .font(EditorialFonts.scaled(32, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.accent)
                     .fixedSize()
 
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     if let categoryTitle, !categoryTitle.isEmpty {
                         Text(categoryTitle)
                             .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
@@ -300,27 +425,77 @@ public struct ReductionStepperView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Native segmented Picker for multi-variant comparison (clean, zero tag soup)
-            if prepared.variants.count > 1 {
-                Picker("求值变体", selection: variantSelectionBinding) {
-                    ForEach(Array(prepared.variants.enumerated()), id: \.element.id) { idx, item in
-                        Text(item.shortLabel).tag(idx)
+            // Native segmented controls: Variant Switcher + Brilliant Mode Toggle (`观察推演` | `预测挑战`)
+            if shouldSideBySidePickers {
+                HStack(alignment: .center, spacing: 12) {
+                    if prepared.variants.count > 1 {
+                        Picker("求值变体", selection: variantSelectionBinding) {
+                            ForEach(Array(prepared.variants.enumerated()), id: \.element.id) { idx, item in
+                                Text(item.shortLabel).tag(idx)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 420, alignment: .leading)
+                        .accessibilityLabel("切换归约对比变体")
+                    } else {
+                        singleVariantReadout(variant: variant)
                     }
+
+                    Spacer(minLength: 8)
+
+                    modeTogglePicker(predictedCount: predictedCount, totalPredictable: totalPredictable)
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 640, alignment: .leading)
-                .accessibilityLabel("切换归约对比变体")
             } else {
-                HStack(spacing: 8) {
-                    Image(systemName: "function")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .accessibilityHidden(true)
-                    Text(variant.label)
-                        .font(EditorialFonts.scaledCodeInline(fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 10) {
+                    if prepared.variants.count > 1 {
+                        Picker("求值变体", selection: variantSelectionBinding) {
+                            ForEach(Array(prepared.variants.enumerated()), id: \.element.id) { idx, item in
+                                Text(item.shortLabel).tag(idx)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 640, alignment: .leading)
+                        .accessibilityLabel("切换归约对比变体")
+                    } else {
+                        singleVariantReadout(variant: variant)
+                    }
+
+                    modeTogglePicker(predictedCount: predictedCount, totalPredictable: totalPredictable)
                 }
+            }
+        }
+    }
+
+    private func singleVariantReadout(variant: PreparedReductionVariant) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "function")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                .accessibilityHidden(true)
+            Text(variant.label)
+                .font(EditorialFonts.scaledCodeInline(fontScale))
+                .foregroundStyle(palette.secondaryInk)
+                .lineLimit(1)
+        }
+    }
+
+    private func modeTogglePicker(predictedCount: Int, totalPredictable: Int) -> some View {
+        HStack(spacing: 10) {
+            Picker("演练模式", selection: interactionModeBinding) {
+                ForEach(ReductionInteractionMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(minWidth: fontScale == .large ? 204 : 186, maxWidth: fontScale == .large ? 240 : 216)
+            .accessibilityLabel("切换观察推演与预测挑战模式")
+
+            if isPredictModeActive && predictedCount > 0 {
+                EditorialBadge(
+                    "\(predictedCount)/\(totalPredictable)",
+                    tone: predictedCount >= totalPredictable ? .verified : .accent,
+                    systemImage: predictedCount >= totalPredictable ? "checkmark.seal.fill" : "sparkles"
+                )
             }
         }
     }
@@ -328,11 +503,17 @@ public struct ReductionStepperView: View {
     // MARK: - Studio Tier 3 (Balanced 2-Column Insight & Proof Ledger)
 
     @ViewBuilder
-    private func studioTierThree(variant: PreparedReductionVariant, step: PreparedReductionStep) -> some View {
+    private func studioTierThree(
+        variant: PreparedReductionVariant,
+        step: PreparedReductionStep,
+        hideSpoiler: Bool,
+        predictedIndices: Set<Int>
+    ) -> some View {
         let insightColumn = ReductionStepInsightPanel(
             step: step,
             variantSummary: variant.summary,
             compact: false,
+            hideSpoiler: hideSpoiler,
             palette: palette,
             fontScale: fontScale,
             legibilityWeight: legibilityWeight
@@ -343,6 +524,9 @@ public struct ReductionStepperView: View {
             ReductionProofLedger(
                 steps: steps,
                 currentIndex: safeStepIndex,
+                isPredictMode: isPredictModeActive,
+                revealedMaxIndex: max(revealedMaxStepIndex, safeStepIndex),
+                predictedIndices: predictedIndices,
                 palette: palette,
                 fontScale: fontScale,
                 legibilityWeight: legibilityWeight,
@@ -444,20 +628,136 @@ public struct ReductionStepperView: View {
         .padding(.vertical, 12)
     }
 
-    // MARK: - Actions & Auto-Play
+    // MARK: - Actions, Prediction Challenge & Auto-Play
+
+    private func setPredictMode(_ enabled: Bool) {
+        guard isPredictModeActive != enabled else { return }
+        StudioHaptics.selection()
+        stopAutoPlay()
+        cancelAutoAdvance()
+        let update = {
+            if let externalPredictMode {
+                externalPredictMode.wrappedValue = enabled
+            } else {
+                localPredictMode = enabled
+            }
+            resetPredictionStateForStep()
+        }
+        if reduceMotion {
+            update()
+        } else {
+            withAnimation(EditorialMotion.snappy, update)
+        }
+    }
+
+    private func handlePredictionSelection(
+        _ option: PreparedPredictionOption,
+        for step: PreparedReductionStep,
+        in variant: PreparedReductionVariant
+    ) {
+        guard !solvedCurrentStepInSession else { return }
+
+        if option.isCorrect {
+            StudioHaptics.success()
+            cancelAutoAdvance()
+            let key = predictionStepKey(variantId: variant.id, stepIndex: step.index)
+            onStepPredicted?(key)
+
+            let markSolved = {
+                solvedCurrentStepInSession = true
+                activeMisconceptionHint = nil
+                revealedMaxStepIndex = max(revealedMaxStepIndex, min(step.index + 1, steps.count - 1))
+            }
+            if reduceMotion {
+                markSolved()
+            } else {
+                withAnimation(EditorialMotion.snappy, markSolved)
+            }
+
+            let targetIndex = step.index + 1
+            let shouldAnimate = !reduceMotion
+            let delayNanos: UInt64 = reduceMotion ? 700_000_000 : 920_000_000
+            autoAdvanceTask = Task {
+                try? await Task.sleep(nanoseconds: delayNanos)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard isPredictModeActive,
+                          safeStepIndex == step.index,
+                          targetIndex < steps.count else { return }
+                    stepDirection = 1
+                    if shouldAnimate {
+                        withAnimation(EditorialMotion.snappy) {
+                            currentStepIndex = targetIndex
+                            resetPredictionStateForStep()
+                        }
+                    } else {
+                        currentStepIndex = targetIndex
+                        resetPredictionStateForStep()
+                    }
+                }
+            }
+        } else {
+            StudioHaptics.softError()
+            let applyWrong = {
+                wrongOptionIdsForCurrentStep.insert(option.id)
+                shakeTriggerByOptionId[option.id, default: 0] &+= 1
+                activeMisconceptionHint = option.misconceptionCue
+            }
+            if reduceMotion {
+                applyWrong()
+            } else {
+                withAnimation(EditorialMotion.disclosure, applyWrong)
+            }
+        }
+    }
+
+    private func advanceAfterSolvedPrediction() {
+        cancelAutoAdvance()
+        guard safeStepIndex < steps.count - 1 else { return }
+        StudioHaptics.selection()
+        stepDirection = 1
+        let target = safeStepIndex + 1
+        if reduceMotion {
+            currentStepIndex = target
+            resetPredictionStateForStep()
+        } else {
+            withAnimation(EditorialMotion.snappy) {
+                currentStepIndex = target
+                resetPredictionStateForStep()
+            }
+        }
+    }
+
+    private func resetPredictionStateForStep() {
+        wrongOptionIdsForCurrentStep.removeAll()
+        shakeTriggerByOptionId.removeAll()
+        activeMisconceptionHint = nil
+        solvedCurrentStepInSession = false
+    }
+
+    private func cancelAutoAdvance() {
+        autoAdvanceTask?.cancel()
+        autoAdvanceTask = nil
+    }
 
     private func selectVariant(_ index: Int) {
         let clamped = min(max(index, 0), max(prepared.variants.count - 1, 0))
         guard clamped != safeVariantIndex else { return }
+        StudioHaptics.selection()
         stopAutoPlay()
+        cancelAutoAdvance()
         stepDirection = 1
         if reduceMotion {
             selectedVariantIndex = clamped
             currentStepIndex = 0
+            revealedMaxStepIndex = 0
+            resetPredictionStateForStep()
         } else {
             withAnimation(stepAnimation) {
                 selectedVariantIndex = clamped
                 currentStepIndex = 0
+                revealedMaxStepIndex = 0
+                resetPredictionStateForStep()
             }
         }
         onActiveVariantChange?(clamped)
@@ -466,60 +766,80 @@ public struct ReductionStepperView: View {
     private func jumpToStep(_ index: Int, fromScrub: Bool) {
         let clamped = min(max(index, 0), max(steps.count - 1, 0))
         guard clamped != safeStepIndex else { return }
+        StudioHaptics.selection()
         if isAutoPlaying || !fromScrub {
             stopAutoPlay()
         }
+        cancelAutoAdvance()
         stepDirection = clamped >= safeStepIndex ? 1 : -1
         if reduceMotion || fromScrub {
             currentStepIndex = clamped
+            resetPredictionStateForStep()
         } else {
             withAnimation(stepAnimation) {
                 currentStepIndex = clamped
+                resetPredictionStateForStep()
             }
         }
     }
 
     private func resetSteps() {
         stopAutoPlay()
-        guard safeStepIndex != 0 else { return }
+        cancelAutoAdvance()
+        let needsPredictionReset = !wrongOptionIdsForCurrentStep.isEmpty || solvedCurrentStepInSession || activeMisconceptionHint != nil
+        guard safeStepIndex != 0 || needsPredictionReset else { return }
+        StudioHaptics.tap()
         stepDirection = -1
         if reduceMotion {
             currentStepIndex = 0
+            revealedMaxStepIndex = 0
+            resetPredictionStateForStep()
         } else {
             withAnimation(stepAnimation) {
                 currentStepIndex = 0
+                revealedMaxStepIndex = 0
+                resetPredictionStateForStep()
             }
         }
     }
 
     private func stepBackward() {
         stopAutoPlay()
+        cancelAutoAdvance()
         guard safeStepIndex > 0 else { return }
+        StudioHaptics.selection()
         stepDirection = -1
         if reduceMotion {
             currentStepIndex = safeStepIndex - 1
+            resetPredictionStateForStep()
         } else {
             withAnimation(stepAnimation) {
                 currentStepIndex = safeStepIndex - 1
+                resetPredictionStateForStep()
             }
         }
     }
 
     private func stepForward() {
         stopAutoPlay()
+        cancelAutoAdvance()
         guard safeStepIndex < steps.count - 1 else { return }
+        StudioHaptics.selection()
         stepDirection = 1
         if reduceMotion {
             currentStepIndex = safeStepIndex + 1
+            resetPredictionStateForStep()
         } else {
             withAnimation(stepAnimation) {
                 currentStepIndex = safeStepIndex + 1
+                resetPredictionStateForStep()
             }
         }
     }
 
     private func selectPlaybackSpeed(_ speed: PlaybackSpeed) {
         guard playbackSpeed != speed else { return }
+        StudioHaptics.selection()
         playbackSpeed = speed
         if isAutoPlaying {
             startAutoPlayLoop()
@@ -527,6 +847,7 @@ public struct ReductionStepperView: View {
     }
 
     private func toggleAutoPlay() {
+        StudioHaptics.tap()
         if isAutoPlaying {
             stopAutoPlay()
             return
@@ -585,6 +906,22 @@ public struct ReductionStepperView: View {
         autoPlayTask = nil
         if isAutoPlaying {
             isAutoPlaying = false
+        }
+    }
+}
+
+// MARK: - Interaction Mode (`观察推演` | `预测挑战`)
+
+private enum ReductionInteractionMode: String, CaseIterable, Identifiable {
+    case observe
+    case predict
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .observe: return "观察推演"
+        case .predict: return "预测挑战"
         }
     }
 }
@@ -670,9 +1007,42 @@ private struct PreparedReductionScenario: Equatable {
         self.shortTitle = scenario.shortTitle
         self.enTitle = scenario.enTitle
         self.tagline = scenario.tagline
-        self.variants = scenario.variants.map { variant in
-            PreparedReductionVariant(scenarioTitle: scenario.title, variant: variant)
+        let allVariants = scenario.variants
+        self.variants = allVariants.map { variant in
+            let siblings = allVariants.filter { $0.id != variant.id }
+            return PreparedReductionVariant(
+                scenarioTitle: scenario.title,
+                variant: variant,
+                siblingVariants: siblings
+            )
         }
+    }
+}
+
+private struct PreparedPredictionOption: Equatable, Identifiable {
+    let id: String
+    let expression: String
+    let isCorrect: Bool
+    let misconceptionCue: String
+    let highlightedLight: AttributedString
+    let highlightedDark: AttributedString
+
+    init(
+        id: String,
+        expression: String,
+        isCorrect: Bool,
+        misconceptionCue: String
+    ) {
+        self.id = id
+        self.expression = expression
+        self.isCorrect = isCorrect
+        self.misconceptionCue = misconceptionCue
+        self.highlightedLight = HaskellExpressionHighlighter.highlight(expression, isDark: false)
+        self.highlightedDark = HaskellExpressionHighlighter.highlight(expression, isDark: true)
+    }
+
+    func attributed(isDark: Bool) -> AttributedString {
+        isDark ? highlightedDark : highlightedLight
     }
 }
 
@@ -684,7 +1054,11 @@ private struct PreparedReductionVariant: Equatable, Identifiable {
     let summary: String
     let steps: [PreparedReductionStep]
 
-    init(scenarioTitle: String, variant: ReductionVariant) {
+    init(
+        scenarioTitle: String,
+        variant: ReductionVariant,
+        siblingVariants: [ReductionVariant]
+    ) {
         self.id = variant.id
         self.label = variant.label
         self.shortLabel = variant.shortLabel
@@ -708,6 +1082,14 @@ private struct PreparedReductionVariant: Equatable, Identifiable {
             let isFinal = (idx == count - 1)
             let incomingDiff: RedexContractumDiff? = idx > 0 ? forwardDiffs[idx - 1] : nil
             let outgoingDiff: RedexContractumDiff? = forwardDiffs[idx]
+            let predictionOptions: [PreparedPredictionOption] = isFinal
+                ? []
+                : Self.buildPredictionOptions(
+                    stepIndex: idx,
+                    rawSteps: rawSteps,
+                    variant: variant,
+                    siblingVariants: siblingVariants
+                )
 
             builtSteps.append(
                 PreparedReductionStep(
@@ -715,11 +1097,280 @@ private struct PreparedReductionVariant: Equatable, Identifiable {
                     raw: raw,
                     isFinalStep: isFinal,
                     incomingDiff: incomingDiff,
-                    outgoingDiff: outgoingDiff
+                    outgoingDiff: outgoingDiff,
+                    predictionOptions: predictionOptions
                 )
             )
         }
         self.steps = builtSteps
+    }
+
+    // MARK: - Deterministic Brilliant Prediction Deck Generator (Zero Runtime Allocation)
+
+    private static func buildPredictionOptions(
+        stepIndex: Int,
+        rawSteps: [ReductionStep],
+        variant: ReductionVariant,
+        siblingVariants: [ReductionVariant]
+    ) -> [PreparedPredictionOption] {
+        guard stepIndex + 1 < rawSteps.count else { return [] }
+        let current = rawSteps[stepIndex]
+        let next = rawSteps[stepIndex + 1]
+        let currentExpr = current.fullExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+        let correctExpr = next.fullExpression.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !correctExpr.isEmpty else { return [] }
+
+        var distractors: [(expr: String, cue: String)] = []
+        var usedExpressions: Set<String> = [correctExpr, currentExpr]
+
+        func appendDistractor(_ rawExpr: String, cue: String) {
+            guard distractors.count < 2 else { return }
+            let trimmed = rawExpr.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count <= 140, !usedExpressions.contains(trimmed) else { return }
+            usedExpressions.insert(trimmed)
+            distractors.append((trimmed, cue))
+        }
+
+        let initialBinding = extractLetBinding(from: rawSteps.first?.fullExpression ?? "")
+
+        // 1. Pedagogical Call-by-Need misconception distractors (let-thunk, skipped sharing, eager inner reduction)
+        if let binding = extractLetBinding(from: currentExpr) {
+            let duplicated = replaceIdentifier(binding.name, with: "(\(binding.rhs))", in: binding.body)
+            appendDistractor(
+                duplicated,
+                cue: "这是 Call-by-Name 的重复展开；Call-by-Need 只在堆上建立单个共享 Thunk，不会急着把绑定体复制多份。"
+            )
+            if let eagerRhs = evaluateSimpleBinaryArithmetic(in: binding.rhs) {
+                appendDistractor(
+                    "let \(binding.name) = \(eagerRhs) in \(binding.body)",
+                    cue: "这是急切求值（Call-by-Value）；惰性求值在绑定阶段不会立即计算右侧算术表达式。"
+                )
+                let eagerBody = replaceIdentifier(binding.name, with: eagerRhs, in: binding.body)
+                appendDistractor(
+                    eagerBody,
+                    cue: "急切求值会提前算完绑定并代入；GHC 会先进入主体，等真正需求时再强制求值。"
+                )
+            }
+        }
+
+        if current.ruleKind.lowercased() == "share", let binding = initialBinding {
+            let unshared = replaceIdentifier(binding.name, with: "(\(binding.rhs))", in: currentExpr)
+            appendDistractor(
+                unshared,
+                cue: "忽略了堆节点共享（Sharing）：第一次求值后 Thunk 已被原地覆写，第二次引用直接复用结果。"
+            )
+        }
+
+        if let eagerInner = reduceOneParenthesizedArithmetic(in: correctExpr) {
+            appendDistractor(
+                eagerInner,
+                cue: "过早对内部子表达式执行了严格求值；惰性归约会在堆中保留未求值的 Thunk，而非立即折叠算术。"
+            )
+        }
+
+        if currentExpr.contains("take ") && currentExpr.contains("[1..]") {
+            appendDistractor(
+                "take 3 [1, 2, 3]",
+                cue: "无限流不会一次性展开完整列表；take 每次仅按需驱动 enumFrom 吐出一个 (:) 构造子。"
+            )
+        }
+
+        if current.ruleKind.lowercased() == "shortcircuit" {
+            if currentExpr.contains("False &&") {
+                appendDistractor(
+                    "False && undefined",
+                    cue: "(&&) 对右操作数非严格：遇到 False 即立刻短路，绝不会去触碰右支的 undefined。"
+                )
+            } else if currentExpr.contains("Nothing >>=") {
+                appendDistractor(
+                    "Just (Nothing + 1)",
+                    cue: "Monad 失败态命中 Nothing >>= _ = Nothing，会直接跳过右侧整个 lambda。"
+                )
+            } else if currentExpr.contains("take 0") {
+                appendDistractor(
+                    "1 : 2 : 3 : enumFrom 4",
+                    cue: "take 0 _ = [] 是短路基准情形，会立即以 [] 收尾并丢弃尾部休眠 Thunk。"
+                )
+            }
+        }
+
+        if currentExpr.hasPrefix("do {") {
+            let wrongSeq = correctExpr.replacingOccurrences(of: ">>=", with: ">>")
+            appendDistractor(
+                wrongSeq,
+                cue: "注意 `<-` 绑定必须把解包出的值传给后续作用域，去糖后应使用 `(>>=)` 与 lambda，而非丢弃值的 `(>>)`。"
+            )
+        }
+
+        // 2. Plausible step-skipping distractors from later steps of the same variant
+        if stepIndex + 2 < rawSteps.count {
+            appendDistractor(
+                rawSteps[stepIndex + 2].fullExpression,
+                cue: "这一步跳过了中间的按需归约环节；请追踪当前外层 Redex 精确的下一步重写。"
+            )
+        }
+        if stepIndex + 1 < rawSteps.count - 1, let lastStep = rawSteps.last {
+            appendDistractor(
+                lastStep.fullExpression,
+                cue: "这是最终范式而非当前单步结果；先确认紧接在当前 Redex 之后的中间状态。"
+            )
+        }
+        if stepIndex + 3 < rawSteps.count {
+            appendDistractor(
+                rawSteps[stepIndex + 3].fullExpression,
+                cue: "步幅跨得太远了，当前只需完成单个 Redex 的等式替换。"
+            )
+        }
+
+        // 3. Analogous steps from sibling variants (e.g. foldl vs foldl' vs foldr)
+        for sibling in siblingVariants {
+            if distractors.count >= 2 { break }
+            let candidateIndices = [stepIndex + 1, stepIndex, max(0, sibling.steps.count - 1)]
+            for sIdx in candidateIndices where sibling.steps.indices.contains(sIdx) {
+                appendDistractor(
+                    sibling.steps[sIdx].fullExpression,
+                    cue: "这是对照变体的求值路径，注意当前变体在严格性与求值顺序上的差异。"
+                )
+            }
+        }
+
+        // 4. Earlier-step or safe structural fallback (guarantees strictly 3 options for every step)
+        if stepIndex > 0 {
+            appendDistractor(
+                rawSteps[stepIndex - 1].fullExpression,
+                cue: "这是上一步的表达式，归约应当向前推进而不是回退。"
+            )
+        }
+
+        for idx in 0..<rawSteps.count where idx != stepIndex && idx != stepIndex + 1 {
+            appendDistractor(
+                rawSteps[idx].fullExpression,
+                cue: "该表达式属于本推演中的其他阶段，并非当前 Redex 的直接下一步。"
+            )
+        }
+
+        if distractors.count < 2 {
+            let trimmedRedex = current.redex.trimmingCharacters(in: .whitespacesAndNewlines)
+            appendDistractor(
+                "\(current.before)THUNK(\(trimmedRedex))\(current.after)",
+                cue: "此处并不会将当前 Redex 原样再次封装为 Thunk。"
+            )
+        }
+        if distractors.count < 2 {
+            appendDistractor(
+                "(\(correctExpr)) `seq` \(currentExpr)",
+                cue: "GHC 不会在无 `seq` 标注时插入额外的强制求值屏障。"
+            )
+        }
+
+        let rawOptions: [PreparedPredictionOption] = [
+            PreparedPredictionOption(
+                id: "\(variant.id)-\(stepIndex)-correct",
+                expression: correctExpr,
+                isCorrect: true,
+                misconceptionCue: ""
+            )
+        ] + distractors.enumerated().map { offset, item in
+            PreparedPredictionOption(
+                id: "\(variant.id)-\(stepIndex)-d\(offset)",
+                expression: item.expr,
+                isCorrect: false,
+                misconceptionCue: item.cue
+            )
+        }
+
+        // Deterministic stable sort using FNV-1a hash so option order is evenly distributed across A/B/C with zero flicker
+        return rawOptions.sorted { lhs, rhs in
+            let lh = fnv1a64("\(variant.id)::\(stepIndex)::\(lhs.expression)")
+            let rh = fnv1a64("\(variant.id)::\(stepIndex)::\(rhs.expression)")
+            if lh != rh { return lh < rh }
+            return lhs.expression < rhs.expression
+        }
+    }
+
+    private static func fnv1a64(_ string: String) -> UInt64 {
+        var hash: UInt64 = 14695981039346656037
+        for byte in string.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return hash
+    }
+
+    private static func extractLetBinding(from expr: String) -> (name: String, rhs: String, body: String)? {
+        guard expr.hasPrefix("let "),
+              let eqRange = expr.range(of: " = "),
+              let inRange = expr.range(of: " in ", range: eqRange.upperBound..<expr.endIndex) else {
+            return nil
+        }
+        let name = String(expr[expr.index(expr.startIndex, offsetBy: 4)..<eqRange.lowerBound])
+            .trimmingCharacters(in: .whitespaces)
+        let rhs = String(expr[eqRange.upperBound..<inRange.lowerBound])
+            .trimmingCharacters(in: .whitespaces)
+        let body = String(expr[inRange.upperBound...])
+            .trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, name.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "'" }),
+              !rhs.isEmpty, !body.isEmpty else {
+            return nil
+        }
+        return (name, rhs, body)
+    }
+
+    private static func replaceIdentifier(_ identifier: String, with replacement: String, in source: String) -> String {
+        let chars = Array(source)
+        let count = chars.count
+        var output = ""
+        var i = 0
+        while i < count {
+            if chars[i].isLetter || chars[i] == "_" {
+                let start = i
+                while i < count && (chars[i].isLetter || chars[i].isNumber || chars[i] == "_" || chars[i] == "'") {
+                    i += 1
+                }
+                let word = String(chars[start..<i])
+                output.append(word == identifier ? replacement : word)
+            } else {
+                output.append(chars[i])
+                i += 1
+            }
+        }
+        return output
+    }
+
+    private static func evaluateSimpleBinaryArithmetic(in expr: String) -> String? {
+        let parts = expr.split(separator: " ").map(String.init)
+        guard parts.count == 3, let lhs = Int(parts[0]), let rhs = Int(parts[2]) else {
+            return nil
+        }
+        switch parts[1] {
+        case "+": return String(lhs + rhs)
+        case "-": return String(lhs - rhs)
+        case "*": return String(lhs * rhs)
+        default: return nil
+        }
+    }
+
+    private static func reduceOneParenthesizedArithmetic(in expr: String) -> String? {
+        let chars = Array(expr)
+        var i = 0
+        while i < chars.count {
+            if chars[i] == "(" {
+                var j = i + 1
+                while j < chars.count && chars[j] != ")" && chars[j] != "(" {
+                    j += 1
+                }
+                if j < chars.count && chars[j] == ")" {
+                    let inner = String(chars[(i + 1)..<j]).trimmingCharacters(in: .whitespaces)
+                    if let evaluated = evaluateSimpleBinaryArithmetic(in: inner) {
+                        let prefix = String(chars[0..<i])
+                        let suffix = String(chars[(j + 1)...])
+                        return prefix + evaluated + suffix
+                    }
+                }
+            }
+            i += 1
+        }
+        return nil
     }
 
     private static func computeDiff(from current: ReductionStep, to next: ReductionStep) -> RedexContractumDiff? {
@@ -790,6 +1441,7 @@ private struct PreparedReductionStep: Equatable, Identifiable {
     let presentation: RuleKindPresentation
     let incomingDiff: RedexContractumDiff?
     let outgoingDiff: RedexContractumDiff?
+    let predictionOptions: [PreparedPredictionOption]
 
     // Pre-highlighted AttributedStrings for 柔白 and 墨夜 wells (zero work in `body`)
     let beforeLight: AttributedString
@@ -804,7 +1456,8 @@ private struct PreparedReductionStep: Equatable, Identifiable {
         raw: ReductionStep,
         isFinalStep: Bool,
         incomingDiff: RedexContractumDiff?,
-        outgoingDiff: RedexContractumDiff?
+        outgoingDiff: RedexContractumDiff?,
+        predictionOptions: [PreparedPredictionOption]
     ) {
         self.index = index
         self.stepNumberLabel = String(format: "%02d", index + 1)
@@ -818,6 +1471,7 @@ private struct PreparedReductionStep: Equatable, Identifiable {
         self.presentation = RuleKindPresentation(kind: raw.ruleKind, isFinalStep: isFinalStep)
         self.incomingDiff = incomingDiff
         self.outgoingDiff = outgoingDiff
+        self.predictionOptions = predictionOptions
 
         let trimmed = raw.heapNote?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.trimmedHeapNote = (trimmed?.isEmpty == false) ? trimmed : nil
@@ -962,6 +1616,7 @@ private struct ReductionHeroStage: View, Equatable {
     let previousStep: PreparedReductionStep?
     let stepDirection: Int
     let compact: Bool
+    let hideContractumSpoiler: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
@@ -972,6 +1627,7 @@ private struct ReductionHeroStage: View, Equatable {
             && lhs.previousStep?.index == rhs.previousStep?.index
             && lhs.stepDirection == rhs.stepDirection
             && lhs.compact == rhs.compact
+            && lhs.hideContractumSpoiler == rhs.hideContractumSpoiler
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.reduceMotion == rhs.reduceMotion
@@ -1100,9 +1756,43 @@ private struct ReductionHeroStage: View, Equatable {
 
             HairlineDivider()
 
-            // Unmistakable single-line transformation bar (`redex  ⟹  contractum`) + quiet rule kind indicator
+            // Unmistakable single-line transformation bar (`redex  ⟹  contractum` or `redex  ⟹  ?` in Predict mode)
             HStack(alignment: .center, spacing: 12) {
-                if let outgoing = step.outgoingDiff {
+                if hideContractumSpoiler {
+                    let redexPreview = step.outgoingDiff?.fromRedex ?? step.redex
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Text(redexPreview)
+                                .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
+                                .foregroundStyle(redexAccent)
+                                .fixedSize(horizontal: true, vertical: false)
+
+                            Text("⟹")
+                                .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
+                                .foregroundStyle(palette.codeMuted)
+                                .accessibilityHidden(true)
+
+                            HStack(spacing: 4) {
+                                Text("?")
+                                    .font(EditorialFonts.scaledCode(13.5, weight: .bold, scale: fontScale))
+                                Text("待预测")
+                                    .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                            }
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 2.5)
+                            .background(palette.accentTint, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(palette.accent.opacity(0.32), lineWidth: 0.75)
+                            )
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("预测挑战：\(redexPreview) 将归约为什么？")
+                } else if let outgoing = step.outgoingDiff {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             Text(outgoing.fromRedex)
@@ -1138,15 +1828,15 @@ private struct ReductionHeroStage: View, Equatable {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // Quiet semantic rule kind indicator (restrained dot + label, zero heavy pill clutter)
+                // Quiet semantic rule kind indicator (or mystery indicator in Predict mode so the rule isn't spoiled early)
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(redexAccent)
+                        .fill(hideContractumSpoiler ? palette.accent : redexAccent)
                         .frame(width: 6.5, height: 6.5)
                         .accessibilityHidden(true)
-                    Text(style.semanticBadgeTitle)
+                    Text(hideContractumSpoiler ? "主动预测" : style.semanticBadgeTitle)
                         .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(redexAccent)
+                        .foregroundStyle(hideContractumSpoiler ? palette.accent : redexAccent)
                         .lineLimit(1)
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -1181,12 +1871,348 @@ private struct ReductionHeroStage: View, Equatable {
     }
 }
 
+// MARK: - Tier 1.5: Brilliant.org Active Prediction Deck ("Play First, Predict, Then Explain")
+
+private struct ReductionPredictionDeck: View, Equatable {
+    let variantId: String
+    let step: PreparedReductionStep
+    let totalPredictableSteps: Int
+    let wrongOptionIds: Set<String>
+    let shakeTriggerByOptionId: [String: Int]
+    let activeMisconceptionHint: String?
+    let isSolved: Bool
+    let isAlreadyMastered: Bool
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let reduceMotion: Bool
+    let legibilityWeight: LegibilityWeight?
+    let onPickOption: (PreparedPredictionOption) -> Void
+    let onAdvanceNext: () -> Void
+
+    private static let optionLabels = ["A", "B", "C"]
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.variantId == rhs.variantId
+            && lhs.step == rhs.step
+            && lhs.totalPredictableSteps == rhs.totalPredictableSteps
+            && lhs.wrongOptionIds == rhs.wrongOptionIds
+            && lhs.shakeTriggerByOptionId == rhs.shakeTriggerByOptionId
+            && lhs.activeMisconceptionHint == rhs.activeMisconceptionHint
+            && lhs.isSolved == rhs.isSolved
+            && lhs.isAlreadyMastered == rhs.isAlreadyMastered
+            && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
+            && lhs.reduceMotion == rhs.reduceMotion
+            && lhs.legibilityWeight == rhs.legibilityWeight
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Crisp Brilliant prompt header
+            HStack(alignment: .center, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: isSolved ? "checkmark.seal.fill" : "sparkles")
+                        .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(isSolved ? palette.jade : palette.accent)
+                        .accessibilityHidden(true)
+
+                    Text("下一步会规约为什么？")
+                        .font(EditorialFonts.scaled(
+                            16,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        ))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.88)
+                }
+
+                Spacer(minLength: 8)
+
+                if isAlreadyMastered || isSolved {
+                    EditorialBadge("已预测掌握", tone: .verified, systemImage: "checkmark.circle.fill")
+                } else {
+                    EditorialBadge("+15 XP", tone: .accent, systemImage: "sparkles")
+                }
+            }
+
+            // 3 Deterministic, Tactile Candidate Expression Cards (100% Touch-First — Zero Keycaps)
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(Array(step.predictionOptions.enumerated()), id: \.element.id) { idx, option in
+                    let isWrong = wrongOptionIds.contains(option.id)
+                    let isCorrectRevealed = isSolved && option.isCorrect
+                    let shakeTrigger = shakeTriggerByOptionId[option.id] ?? 0
+                    let badgeText = Self.optionLabels[safe: idx] ?? "\(idx + 1)"
+
+                    let fillSurface: Color = {
+                        if isCorrectRevealed { return palette.jadeTint }
+                        if isWrong { return palette.vermilionTint }
+                        return palette.folio
+                    }()
+
+                    let borderColor: Color = {
+                        if isCorrectRevealed { return palette.jade.opacity(0.70) }
+                        if isWrong { return palette.vermilion.opacity(0.60) }
+                        return palette.isHighContrast ? palette.structuralRule : palette.hairline
+                    }()
+
+                    let badgeBg: Color = {
+                        if isCorrectRevealed { return palette.jade }
+                        if isWrong { return palette.vermilion }
+                        return palette.linen
+                    }()
+
+                    let badgeFg: Color = (isCorrectRevealed || isWrong) ? palette.accentForeground : palette.secondaryInk
+
+                    Button {
+                        onPickOption(option)
+                    } label: {
+                        HStack(alignment: .center, spacing: 12) {
+                            Group {
+                                if isCorrectRevealed {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 12, weight: .bold))
+                                } else if isWrong {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 11.5, weight: .bold))
+                                } else {
+                                    Text(badgeText)
+                                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
+                                }
+                            }
+                            .foregroundStyle(badgeFg)
+                            .frame(width: max(26, round(26 * fontScale.scaleMultiplier)), height: max(26, round(26 * fontScale.scaleMultiplier)))
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(badgeBg)
+                            )
+                            .accessibilityHidden(true)
+
+                            Text(option.attributed(isDark: palette.isDark))
+                                .font(EditorialFonts.scaledCode(14.5, weight: isCorrectRevealed ? .semibold : .regular, scale: fontScale))
+                                .lineSpacing(4 * fontScale.codeScaleMultiplier)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                            if isCorrectRevealed {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(EditorialFonts.scaled(18, weight: .semibold, scale: fontScale))
+                                    .foregroundStyle(palette.jade)
+                                    .accessibilityHidden(true)
+                            } else if isWrong {
+                                Text("再想想")
+                                    .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(palette.vermilion)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .frame(minHeight: 52, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(fillSurface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(
+                                    borderColor,
+                                    lineWidth: (isCorrectRevealed || isWrong || palette.isHighContrast) ? 1.25 : 0.6
+                                )
+                        )
+                    }
+                    .buttonStyle(ReductionPredictionCardButtonStyle())
+                    .disabled(isSolved)
+                    .opacity(isSolved && !isCorrectRevealed ? 0.52 : 1.0)
+                    .editorialShake(trigger: shakeTrigger, amplitude: 7)
+                    .accessibilityLabel("候选项 \(badgeText)：\(option.expression)")
+                    .accessibilityValue(isCorrectRevealed ? "预测正确" : (isWrong ? "暂不匹配，可重新选择" : "轻点预测"))
+                }
+            }
+
+            // Socratic Constructive Hint (revealed smoothly on wrong guess — encouraging, non-punitive!)
+            EditorialFluidReveal(isExpanded: !wrongOptionIds.isEmpty && !isSolved) {
+                HStack(alignment: .top, spacing: 0) {
+                    Rectangle()
+                        .fill(palette.accent)
+                        .frame(width: 3)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "lightbulb.max.fill")
+                                .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                                .foregroundStyle(palette.accent)
+                                .accessibilityHidden(true)
+                            Text("苏格拉底提示")
+                                .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                                .foregroundStyle(palette.accent)
+                        }
+
+                        Text("提示：当前触发「\(step.rule)」— 思考按需惰性求值会先替换哪一部分")
+                            .font(EditorialFonts.scaled(14, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.ink)
+                            .lineSpacing(4 * fontScale.scaleMultiplier)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if let cue = activeMisconceptionHint, !cue.isEmpty {
+                            Text(cue)
+                                .font(EditorialFonts.scaledFootnote(fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineSpacing(4 * fontScale.scaleMultiplier)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(palette.accentTint)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+
+            // Celebratory Jade Bar on Correct Guess (with instant CTA + automatic smooth advance)
+            EditorialFluidReveal(isExpanded: isSolved) {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(EditorialFonts.scaled(18, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(palette.jade)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("预测准确 · 触发「\(step.rule)」")
+                            .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.jade)
+                            .lineLimit(2)
+
+                        Text("正在推进至第 \(step.index + 2) 步，或轻点右侧立即继续")
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        onAdvanceNext()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("下一步")
+                            Image(systemName: "arrow.right")
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                    .fixedSize()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(palette.jadeTint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(palette.jade.opacity(0.45), lineWidth: 1)
+                )
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius + 2, style: .continuous)
+                .fill(palette.folio.opacity(palette.isDark ? 0.65 : 0.82))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius + 2, style: .continuous)
+                .strokeBorder(
+                    isSolved ? palette.jade.opacity(0.45) : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                    lineWidth: isSolved || palette.isHighContrast ? 1.25 : 0.5
+                )
+        )
+    }
+}
+
+private struct ReductionPredictCompletionBanner: View {
+    let variant: PreparedReductionVariant
+    let totalVariants: Int
+    let currentVariantIndex: Int
+    let predictedIndices: Set<Int>
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let onReplay: () -> Void
+    let onNextVariant: (() -> Void)?
+
+    var body: some View {
+        let totalPredictable = max(variant.steps.count - 1, 1)
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(EditorialFonts.scaled(20, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.jade)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已推演至最终范式")
+                        .font(EditorialFonts.scaledCardTitle(fontScale))
+                        .foregroundStyle(palette.ink)
+                    Text("本变体已预测掌握 \(predictedIndices.count) / \(totalPredictable) 步")
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.secondaryInk)
+                }
+
+                Spacer(minLength: 8)
+            }
+
+            EditorialSegmentedProgressTrack(
+                total: totalPredictable,
+                completedIndices: predictedIndices,
+                activeIndex: nil,
+                compact: false
+            )
+
+            HStack(spacing: 10) {
+                Button {
+                    onReplay()
+                } label: {
+                    Label("再挑战一次", systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+
+                if let onNextVariant, totalVariants > 1 {
+                    Button {
+                        onNextVariant()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("切换对比变体 (\(currentVariantIndex + 1)/\(totalVariants))")
+                            Image(systemName: "arrow.right")
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.jadeTint, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.jade.opacity(0.45), lineWidth: 1)
+        )
+    }
+}
+
 // MARK: - Tier 2A: GPU-Scaled Progress Scrubber (Zero GeometryReader)
 
 private struct ReductionProgressScrubber: View, Equatable {
     let variantId: String
     let steps: [PreparedReductionStep]
     let currentIndex: Int
+    let predictedIndices: Set<Int>
+    let hideRuleSpoiler: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
@@ -1199,6 +2225,8 @@ private struct ReductionProgressScrubber: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.variantId == rhs.variantId
             && lhs.currentIndex == rhs.currentIndex
+            && lhs.predictedIndices == rhs.predictedIndices
+            && lhs.hideRuleSpoiler == rhs.hideRuleSpoiler
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.reduceMotion == rhs.reduceMotion
@@ -1217,9 +2245,20 @@ private struct ReductionProgressScrubber: View, Equatable {
                 ForEach(steps) { step in
                     let isCurrent = step.index == currentIndex
                     let isCompleted = step.index < currentIndex
-                    let barColor: Color = isCurrent
-                        ? (step.isFinalStep ? palette.verified : palette.accent)
-                        : (isCompleted ? palette.accent.opacity(0.46) : palette.linen)
+                    let isPredicted = predictedIndices.contains(step.index)
+                    let barColor: Color = {
+                        if isCurrent {
+                            if step.isFinalStep || isPredicted { return palette.jade }
+                            return palette.accent
+                        }
+                        if isPredicted {
+                            return palette.jade.opacity(palette.isDark ? 0.72 : 0.62)
+                        }
+                        if isCompleted {
+                            return palette.accent.opacity(0.46)
+                        }
+                        return palette.linen
+                    }()
 
                     Capsule()
                         .fill(barColor)
@@ -1232,10 +2271,15 @@ private struct ReductionProgressScrubber: View, Equatable {
                             onJump(step.index)
                         }
                         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : [.isButton])
-                        .accessibilityLabel("跳转至第 \(step.index + 1) 步：\(step.rule)")
+                        .accessibilityLabel(
+                            hideRuleSpoiler && step.index >= currentIndex
+                                ? "跳转至第 \(step.index + 1) 步"
+                                : "跳转至第 \(step.index + 1) 步：\(step.rule)"
+                        )
                 }
             }
             .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: currentIndex)
+            .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: predictedIndices)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 max(proxy.size.width, 1)
             } action: { width in
@@ -1286,6 +2330,11 @@ private struct ReductionProgressScrubber: View, Equatable {
                         .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.jade)
                         .lineLimit(1)
+                } else if hideRuleSpoiler {
+                    Text("已预测掌握 \(predictedIndices.count) / \(max(count - 1, 1)) 步")
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(predictedIndices.isEmpty ? palette.mutedInk : palette.jade)
+                        .lineLimit(1)
                 } else if let currentStep = steps[safe: currentIndex] {
                     Text(currentStep.rule)
                         .font(EditorialFonts.scaledFootnote(fontScale))
@@ -1303,6 +2352,7 @@ private struct ReductionTransportBar: View, Equatable {
     let isAtFirstStep: Bool
     let isAtLastStep: Bool
     let isAutoPlaying: Bool
+    let isPredictMode: Bool
     let playbackSpeed: PlaybackSpeed
     let compact: Bool
     let showButtonTitles: Bool
@@ -1318,6 +2368,7 @@ private struct ReductionTransportBar: View, Equatable {
         lhs.isAtFirstStep == rhs.isAtFirstStep
             && lhs.isAtLastStep == rhs.isAtLastStep
             && lhs.isAutoPlaying == rhs.isAutoPlaying
+            && lhs.isPredictMode == rhs.isPredictMode
             && lhs.playbackSpeed == rhs.playbackSpeed
             && lhs.compact == rhs.compact
             && lhs.showButtonTitles == rhs.showButtonTitles
@@ -1358,26 +2409,28 @@ private struct ReductionTransportBar: View, Equatable {
             .opacity(isAtFirstStep ? 0.42 : 1.0)
             .accessibilityLabel("上一步")
 
-            // Prominent Play / Pause
-            Button(action: onTogglePlay) {
-                HStack(spacing: 6) {
-                    Image(systemName: isAutoPlaying ? "pause.fill" : "play.fill")
-                        .font(.caption.weight(.semibold))
-                        .accessibilityHidden(true)
-                    Text(isAutoPlaying ? "暂停" : "自动演进")
-                        .lineLimit(1)
+            if !isPredictMode {
+                // Prominent Play / Pause (Observe mode only — never spoils predictions!)
+                Button(action: onTogglePlay) {
+                    HStack(spacing: 6) {
+                        Image(systemName: isAutoPlaying ? "pause.fill" : "play.fill")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(isAutoPlaying ? "暂停" : "自动演进")
+                            .lineLimit(1)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .fixedSize(horizontal: true, vertical: false)
+                .buttonStyle(EditorialPrimaryButtonStyle(compact: compact))
+                .fixedSize()
+                .accessibilityLabel(isAutoPlaying ? "暂停自动演进" : "开始自动演进")
             }
-            .buttonStyle(EditorialPrimaryButtonStyle(compact: compact))
-            .fixedSize()
-            .accessibilityLabel(isAutoPlaying ? "暂停自动演进" : "开始自动演进")
 
-            // Next
+            // Next / Skip
             Button(action: onNext) {
                 HStack(spacing: 5) {
                     if showButtonTitles {
-                        Text("下一步")
+                        Text(isPredictMode ? "跳过本步" : "下一步")
                             .lineLimit(1)
                     }
                     Image(systemName: "chevron.right")
@@ -1390,48 +2443,50 @@ private struct ReductionTransportBar: View, Equatable {
             .fixedSize()
             .disabled(isAtLastStep)
             .opacity(isAtLastStep ? 0.42 : 1.0)
-            .accessibilityLabel("下一步")
+            .accessibilityLabel(isPredictMode ? "跳过本步直接查看下一步" : "下一步")
 
             Spacer(minLength: 8)
 
-            // Compact native Speed Menu (>= 44pt touch target, aligned with transport controls)
-            Menu {
-                ForEach(PlaybackSpeed.allCases) { speed in
-                    Button {
-                        onSelectSpeed(speed)
-                    } label: {
-                        if playbackSpeed == speed {
-                            Label(speed.menuTitle, systemImage: "checkmark")
-                        } else {
-                            Text(speed.menuTitle)
+            if !isPredictMode {
+                // Compact native Speed Menu (>= 44pt touch target, aligned with transport controls)
+                Menu {
+                    ForEach(PlaybackSpeed.allCases) { speed in
+                        Button {
+                            onSelectSpeed(speed)
+                        } label: {
+                            if playbackSpeed == speed {
+                                Label(speed.menuTitle, systemImage: "checkmark")
+                            } else {
+                                Text(speed.menuTitle)
+                            }
                         }
                     }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "gauge.with.needle")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(playbackSpeed.label)
+                            .font(EditorialFonts.monoNumeral)
+                            .fontWeight(.semibold)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(palette.secondaryInk)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
+                    .background(palette.folio, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+                    )
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "gauge.with.needle")
-                        .font(.caption.weight(.semibold))
-                        .accessibilityHidden(true)
-                    Text(playbackSpeed.label)
-                        .font(EditorialFonts.monoNumeral)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                }
-                .foregroundStyle(palette.secondaryInk)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
-                .background(palette.folio, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
-                )
-                .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-                .fixedSize(horizontal: true, vertical: false)
-                .contentShape(Rectangle())
+                .hoverEffect(.highlight)
+                .accessibilityLabel("演进倍速：\(playbackSpeed.label)")
             }
-            .hoverEffect(.highlight)
-            .accessibilityLabel("演进倍速：\(playbackSpeed.label)")
         }
     }
 }
@@ -1442,6 +2497,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
     let step: PreparedReductionStep
     let variantSummary: String
     let compact: Bool
+    let hideSpoiler: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
@@ -1450,6 +2506,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
         lhs.step == rhs.step
             && lhs.variantSummary == rhs.variantSummary
             && lhs.compact == rhs.compact
+            && lhs.hideSpoiler == rhs.hideSpoiler
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.legibilityWeight == rhs.legibilityWeight
@@ -1459,91 +2516,126 @@ private struct ReductionStepInsightPanel: View, Equatable {
         let style = step.presentation
 
         VStack(alignment: .leading, spacing: 14) {
-            // Current step insight plate (calm tonal surface — no heavy box border)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 8) {
-                    Circle()
-                        .fill(style.accentColor(in: palette))
-                        .frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
+            if hideSpoiler {
+                // Spoiler-free active learning state ("Play First, Predict, Then Explain")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "eye.slash")
+                            .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
+                        Text("先预测，后揭晓解析")
+                            .font(EditorialFonts.scaled(
+                                15.5,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            ))
+                            .foregroundStyle(palette.ink)
+                    }
 
-                    EditorialInlineText(
-                        step.rule,
-                        font: EditorialFonts.scaled(
-                            16.5,
-                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                            scale: fontScale
-                        ),
-                        color: palette.ink,
-                        codePointSize: 14,
-                        lineSpacing: 2,
-                        lineLimit: 2,
-                        showCodeBackground: false
-                    )
-
-                    Spacer(minLength: 0)
+                    Text("在上方选出你认为的下一步规约结果后，这里会自动展开当前步的精确规则与堆状态（Thunk / WHNF / 共享）说明。")
+                        .font(EditorialFonts.scaledCaption(fontScale))
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineSpacing(5 * fontScale.scaleMultiplier)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-
-                EditorialInlineText(
-                    step.explanation,
-                    font: EditorialFonts.bodyProse,
-                    color: palette.secondaryInk,
-                    codePointSize: 14.5,
-                    lineSpacing: 6
+                .padding(compact ? 14 : 18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                        .fill(palette.folio)
                 )
-                .fixedSize(horizontal: false, vertical: true)
-
-                if let heapNote = step.trimmedHeapNote {
-                    let accent = style.accentColor(in: palette)
-                    let tint = style.tintColor(in: palette)
-
-                    HStack(alignment: .top, spacing: 0) {
-                        Rectangle()
-                            .fill(accent)
-                            .frame(width: 3)
+                .overlay(
+                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+                )
+            } else {
+                // Current step insight plate (calm tonal surface — no heavy box border)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Circle()
+                            .fill(style.accentColor(in: palette))
+                            .frame(width: 7, height: 7)
                             .accessibilityHidden(true)
 
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 5) {
-                                Image(systemName: "memorychip")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(accent)
-                                    .accessibilityHidden(true)
-                                Text("堆与求值状态")
-                                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
-                                    .foregroundStyle(accent)
-                            }
+                        EditorialInlineText(
+                            step.rule,
+                            font: EditorialFonts.scaled(
+                                16.5,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            ),
+                            color: palette.ink,
+                            codePointSize: 14,
+                            lineSpacing: 2,
+                            lineLimit: 2,
+                            showCodeBackground: false
+                        )
 
-                            EditorialInlineText(
-                                heapNote,
-                                font: EditorialFonts.scaledCode(13, scale: fontScale),
-                                color: palette.ink,
-                                codePointSize: 13,
-                                lineSpacing: 3.5,
-                                showCodeBackground: false
-                            )
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        Spacer(minLength: 0)
                     }
-                    .background(tint)
-                    .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("堆与求值状态：\(heapNote)")
+
+                    EditorialInlineText(
+                        step.explanation,
+                        font: EditorialFonts.bodyProse,
+                        color: palette.secondaryInk,
+                        codePointSize: 14.5,
+                        lineSpacing: 6
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    if let heapNote = step.trimmedHeapNote {
+                        let accent = style.accentColor(in: palette)
+                        let tint = style.tintColor(in: palette)
+
+                        HStack(alignment: .top, spacing: 0) {
+                            Rectangle()
+                                .fill(accent)
+                                .frame(width: 3)
+                                .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "memorychip")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(accent)
+                                        .accessibilityHidden(true)
+                                    Text("堆与求值状态")
+                                        .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                                        .foregroundStyle(accent)
+                                }
+
+                                EditorialInlineText(
+                                    heapNote,
+                                    font: EditorialFonts.scaledCode(13, scale: fontScale),
+                                    color: palette.ink,
+                                    codePointSize: 13,
+                                    lineSpacing: 3.5,
+                                    showCodeBackground: false
+                                )
+                                .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .background(tint)
+                        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("堆与求值状态：\(heapNote)")
+                    }
                 }
+                .padding(compact ? 14 : 18)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                        .fill(palette.folio)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+                )
             }
-            .padding(compact ? 14 : 18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .fill(palette.folio)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
-            )
 
             // Calm variant focus summary below (studio mode only)
             if !compact && !variantSummary.isEmpty {
@@ -1572,6 +2664,9 @@ private struct ReductionStepInsightPanel: View, Equatable {
 private struct ReductionProofLedger: View, Equatable {
     let steps: [PreparedReductionStep]
     let currentIndex: Int
+    let isPredictMode: Bool
+    let revealedMaxIndex: Int
+    let predictedIndices: Set<Int>
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
@@ -1579,6 +2674,9 @@ private struct ReductionProofLedger: View, Equatable {
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.currentIndex == rhs.currentIndex
+            && lhs.isPredictMode == rhs.isPredictMode
+            && lhs.revealedMaxIndex == rhs.revealedMaxIndex
+            && lhs.predictedIndices == rhs.predictedIndices
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.legibilityWeight == rhs.legibilityWeight
@@ -1598,7 +2696,7 @@ private struct ReductionProofLedger: View, Equatable {
 
                 Spacer(minLength: 8)
 
-                Text("共 \(steps.count) 步 · 轻点直达")
+                Text(isPredictMode ? "共 \(steps.count) 步 · 预测后逐步解锁" : "共 \(steps.count) 步 · 轻点直达")
                     .font(EditorialFonts.scaledFootnote(fontScale))
                     .foregroundStyle(palette.mutedInk)
             }
@@ -1606,10 +2704,15 @@ private struct ReductionProofLedger: View, Equatable {
 
             LazyVStack(alignment: .leading, spacing: 4) {
                 ForEach(steps) { step in
+                    let isMasked = isPredictMode && step.index > revealedMaxIndex && !predictedIndices.contains(step.index)
+                    let isPredicted = predictedIndices.contains(step.index)
+
                     ReductionLedgerRow(
                         step: step,
                         isCurrent: step.index == currentIndex,
                         isVisited: step.index < currentIndex,
+                        isMasked: isMasked,
+                        isPredicted: isPredicted,
                         palette: palette,
                         fontScale: fontScale,
                         onSelect: { onSelectStep(step.index) }
@@ -1635,6 +2738,8 @@ private struct ReductionLedgerRow: View, Equatable {
     let step: PreparedReductionStep
     let isCurrent: Bool
     let isVisited: Bool
+    let isMasked: Bool
+    let isPredicted: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let onSelect: () -> Void
@@ -1643,13 +2748,15 @@ private struct ReductionLedgerRow: View, Equatable {
         lhs.step == rhs.step
             && lhs.isCurrent == rhs.isCurrent
             && lhs.isVisited == rhs.isVisited
+            && lhs.isMasked == rhs.isMasked
+            && lhs.isPredicted == rhs.isPredicted
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
     }
 
     var body: some View {
         let style = step.presentation
-        let indicatorColor = step.isFinalStep ? palette.verified : palette.accent
+        let indicatorColor = (step.isFinalStep || isPredicted) ? palette.verified : palette.accent
 
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 10) {
@@ -1666,25 +2773,54 @@ private struct ReductionLedgerRow: View, Equatable {
                     .frame(width: max(22, fontScale.scaledCodePoints(22)), alignment: .leading)
                     .padding(.top, 1)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    composedExpressionText
-                        .font(EditorialFonts.scaledCode(13, scale: fontScale))
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                if isMasked {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock.fill")
+                            .font(.caption2)
+                            .foregroundStyle(palette.mutedInk)
+                            .accessibilityHidden(true)
+                        Text("完成前置预测后解锁此步")
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.mutedInk)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 2)
+                } else {
+                    VStack(alignment: .leading, spacing: 3) {
+                        composedExpressionText
+                            .font(EditorialFonts.scaledCode(13, scale: fontScale))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                    Text("\(style.semanticBadgeTitle) · \(step.rule)")
-                        .font(EditorialFonts.scaled(11.5, scale: fontScale))
-                        .foregroundStyle(isCurrent ? palette.secondaryInk : palette.mutedInk)
-                        .lineLimit(1)
+                        Text("\(style.semanticBadgeTitle) · \(step.rule)")
+                            .font(EditorialFonts.scaled(11.5, scale: fontScale))
+                            .foregroundStyle(isCurrent ? palette.secondaryInk : palette.mutedInk)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if isPredicted {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.jade)
+                            .padding(.top, 2)
+                            .accessibilityLabel("已预测掌握")
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
         }
         .buttonStyle(ReductionLedgerRowButtonStyle(isCurrent: isCurrent))
-        .accessibilityLabel("第 \(step.index + 1) 步，\(step.rule)，表达式 \(step.fullExpression)")
+        .disabled(isMasked)
+        .opacity(isMasked ? 0.65 : 1.0)
+        .accessibilityLabel(
+            isMasked
+                ? "第 \(step.index + 1) 步，尚未解锁"
+                : "第 \(step.index + 1) 步，\(step.rule)，表达式 \(step.fullExpression)"
+        )
         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : [.isButton])
     }
 
@@ -1809,6 +2945,19 @@ private struct ReductionQuietPillButtonStyle: ButtonStyle {
             .contentShape(Rectangle())
             .hoverEffect(.highlight)
             .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+    }
+}
+
+private struct ReductionPredictionCardButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
+            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .hoverEffect(.highlight)
+            .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 

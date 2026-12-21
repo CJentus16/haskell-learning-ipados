@@ -20,6 +20,7 @@ private final class TypeclassStudioCoordinator {
     var selectedCandidateByHole: [String: String] = [:]
     var revealedStepsCountByHole: [String: Int] = [:]
     var showGhcHintByHole: [String: Bool] = [:]
+    var wrongShakeTriggerByKey: [String: Int] = [:]
 
     private init() {}
 
@@ -175,6 +176,7 @@ public struct TypeclassSidebarView: View {
             get: { store.typeclassSubmode },
             set: { newMode in
                 guard store.typeclassSubmode != newMode else { return }
+                StudioHaptics.selection()
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
@@ -395,6 +397,7 @@ public struct TypeclassSidebarView: View {
                             isSelected: isSelected,
                             isMonospacedTitle: true,
                             action: {
+                                StudioHaptics.selection()
                                 withAnimation(EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion)) {
                                     store.selectedTypeclassId = node.id
                                 }
@@ -451,6 +454,7 @@ public struct TypeclassSidebarView: View {
                         subtitle: "`_ :: \(entry.hole.inferredHoleType)`",
                         isSelected: isSelected,
                         action: {
+                            StudioHaptics.selection()
                             store.selectedTypedHoleId = entry.hole.id
                         },
                         leading: {
@@ -615,10 +619,14 @@ public struct TypeclassDetailView: View {
             if shouldMountHoles {
                 TypedHolesWorkbenchView(
                     hole: activeHole,
+                    allHoles: dataset.typedHoles,
                     preparedHole: activePreparedHole,
                     isActive: isHolesActive && isWorkspaceActive,
                     onSelectCandidate: { candidate, hole in
                         testCandidate(candidate, for: hole)
+                    },
+                    onAdvanceToNextHole: {
+                        advanceToNextTypedHole()
                     }
                 )
                 .opacity(isHolesActive ? 1 : 0)
@@ -1003,6 +1011,7 @@ public struct TypeclassDetailView: View {
         let controlsRow = HStack(spacing: 1) {
             // Conceptual edges toggle (>= 44x44pt hit target)
             Button {
+                StudioHaptics.selection()
                 withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
                     showConceptualEdges.toggle()
                 }
@@ -1045,6 +1054,7 @@ public struct TypeclassDetailView: View {
 
             // Zoom out (>= 44x44pt hit target)
             Button {
+                StudioHaptics.selection()
                 cameraRequest = .zoomBy(-0.2)
             } label: {
                 Image(systemName: "minus")
@@ -1062,6 +1072,7 @@ public struct TypeclassDetailView: View {
 
             // Zoom in (>= 44x44pt hit target)
             Button {
+                StudioHaptics.selection()
                 cameraRequest = .zoomBy(0.2)
             } label: {
                 Image(systemName: "plus")
@@ -1079,6 +1090,7 @@ public struct TypeclassDetailView: View {
             // Focus selected node (>= 44x44pt hit target)
             if let node = selectedNode, activeLayout.nodesById[node.id] != nil {
                 Button {
+                    StudioHaptics.selection()
                     cameraRequest = .focusNode(node.id)
                 } label: {
                     HStack(spacing: 4) {
@@ -1105,6 +1117,7 @@ public struct TypeclassDetailView: View {
 
             // Fit panorama (>= 44x44pt hit target)
             Button {
+                StudioHaptics.selection()
                 cameraRequest = .fitToScreen
             } label: {
                 HStack(spacing: 4) {
@@ -1196,6 +1209,7 @@ public struct TypeclassDetailView: View {
     }
 
     private func openDetailSheet() {
+        StudioHaptics.tap()
         sheetDetent = Self.sheetMediumDetent
         if reduceMotion {
             presentedSheet = .specimen
@@ -1229,6 +1243,9 @@ public struct TypeclassDetailView: View {
 
     private func selectNode(_ id: String, focusOnCanvas: Bool) {
         guard let node = repository.typeclassNode(id: id) else { return }
+        if store.selectedTypeclassId != id {
+            StudioHaptics.selection()
+        }
         let needsFilterReset = studio.selectedClusterFilter != "ALL" && node.cluster != studio.selectedClusterFilter
         if needsFilterReset {
             if focusOnCanvas {
@@ -1251,10 +1268,49 @@ public struct TypeclassDetailView: View {
             studio.selectedCandidateByHole[hole.id] = candidate.id
         }
         if candidate.isValid {
-            let newlySolved = studio.solvedHoleIds.insert(hole.id).inserted
-            if newlySolved {
-                store.triggerCelebration("Typed Hole 验证通过：\(candidate.code) :: \(hole.inferredHoleType)")
+            StudioHaptics.success()
+            _ = studio.solvedHoleIds.insert(hole.id)
+            let awarded = store.awardXP(
+                25,
+                reason: "Typed Hole 类型统一通过",
+                awardKey: "typed-hole::\(hole.id)",
+                showHudToast: true
+            )
+            if !awarded {
+                store.showHud(
+                    icon: "checkmark.seal.fill",
+                    message: "类型统一通过 · \(candidate.code)",
+                    tone: .jade
+                )
             }
+        } else {
+            StudioHaptics.softError()
+            studio.wrongShakeTriggerByKey["\(hole.id)::\(candidate.id)", default: 0] &+= 1
+        }
+    }
+
+    private func advanceToNextTypedHole() {
+        let holes = dataset.typedHoles
+        guard !holes.isEmpty else { return }
+        StudioHaptics.impact()
+
+        let currentIndex = activeHole.flatMap { current in
+            holes.firstIndex(where: { $0.id == current.id })
+        } ?? 0
+
+        // Prefer the next unsolved hole after current index; fall back cleanly to sequential wrap-around
+        let total = holes.count
+        var nextHole: TypedHoleChallenge?
+        for offset in 1...total {
+            let candidate = holes[(currentIndex + offset) % total]
+            if !studio.solvedHoleIds.contains(candidate.id) {
+                nextHole = candidate
+                break
+            }
+        }
+        let target = nextHole ?? holes[(currentIndex + 1) % total]
+        withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+            store.selectedTypedHoleId = target.id
         }
     }
 }
@@ -1284,9 +1340,24 @@ private struct TypedHolesWorkbenchView: View {
     @State private var isWideCanvas: Bool = false
 
     let hole: TypedHoleChallenge?
+    let allHoles: [TypedHoleChallenge]
     let preparedHole: PreparedTypedHole?
     let isActive: Bool
     let onSelectCandidate: (TypedHoleCandidate, TypedHoleChallenge) -> Void
+    let onAdvanceToNextHole: () -> Void
+
+    private var currentHoleIndex: Int? {
+        guard let hole else { return nil }
+        return allHoles.firstIndex(where: { $0.id == hole.id })
+    }
+
+    private var solvedHoleIndices: Set<Int> {
+        var result: Set<Int> = []
+        for (idx, item) in allHoles.enumerated() where studio.solvedHoleIds.contains(item.id) {
+            result.insert(idx)
+        }
+        return result
+    }
 
     var body: some View {
         if let hole {
@@ -1302,7 +1373,10 @@ private struct TypedHolesWorkbenchView: View {
                 StudioCanvasBackdrop()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if !allHoles.isEmpty {
+                            typedHoleMasteryTrackBar(hole: hole)
+                        }
                         typedHoleHeader(prepared: prepared)
                         typedHoleExpressionPlate(
                             prepared: prepared,
@@ -1318,7 +1392,10 @@ private struct TypedHolesWorkbenchView: View {
                                     )
                                     EditorialFluidReveal(isExpanded: selectedPreparedCandidate != nil) {
                                         if let candidate = selectedPreparedCandidate {
-                                            candidateVerificationPanel(preparedCandidate: candidate)
+                                            candidateVerificationPanel(
+                                                preparedCandidate: candidate,
+                                                hole: hole
+                                            )
                                         }
                                     }
                                 }
@@ -1337,7 +1414,10 @@ private struct TypedHolesWorkbenchView: View {
                             )
                             EditorialFluidReveal(isExpanded: selectedPreparedCandidate != nil) {
                                 if let candidate = selectedPreparedCandidate {
-                                    candidateVerificationPanel(preparedCandidate: candidate)
+                                    candidateVerificationPanel(
+                                        preparedCandidate: candidate,
+                                        hole: hole
+                                    )
                                 }
                             }
                             ghcHintDisclosurePanel(prepared: prepared)
@@ -1346,7 +1426,7 @@ private struct TypedHolesWorkbenchView: View {
                     }
                     .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
                     .padding(.horizontal, isWideCanvas ? 32 : 18)
-                    .padding(.vertical, 26)
+                    .padding(.vertical, 24)
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
@@ -1364,6 +1444,64 @@ private struct TypedHolesWorkbenchView: View {
                 description: Text("请从左侧目录选择一道类型推导题。")
             )
         }
+    }
+
+    private func typedHoleMasteryTrackBar(hole: TypedHoleChallenge) -> some View {
+        let solvedSet = solvedHoleIndices
+        let total = allHoles.count
+        let activeIdx = currentHoleIndex
+        let isCurrentSolved = studio.solvedHoleIds.contains(hole.id)
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("推导掌握进度")
+                        .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(palette.secondaryInk)
+
+                    if let activeIdx {
+                        Text("· 第 \(String(format: "%02d", activeIdx + 1)) / \(String(format: "%02d", total)) 题")
+                            .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(palette.mutedInk)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                if isCurrentSolved {
+                    EditorialBadge(
+                        "已统一 \(solvedSet.count)/\(total)",
+                        tone: .verified,
+                        systemImage: "checkmark.seal.fill"
+                    )
+                } else {
+                    HStack(spacing: 6) {
+                        Text("\(solvedSet.count)/\(total)")
+                            .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(palette.mutedInk)
+                        EditorialBadge("+25 XP", tone: .accent, systemImage: "sparkles")
+                    }
+                }
+            }
+
+            EditorialSegmentedProgressTrack(
+                total: total,
+                completedIndices: solvedSet,
+                activeIndex: activeIdx,
+                compact: false
+            )
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+        )
     }
 
     private func typedHoleHeader(prepared: PreparedTypedHole) -> some View {
@@ -1529,6 +1667,8 @@ private struct TypedHolesWorkbenchView: View {
                     }()
                     let statusColor: Color = candidate.isValid ? palette.jade : palette.vermilion
 
+                    let shakeTrigger = studio.wrongShakeTriggerByKey["\(hole.id)::\(candidate.id)"] ?? 0
+
                     Button {
                         onSelectCandidate(candidate, hole)
                     } label: {
@@ -1556,7 +1696,7 @@ private struct TypedHolesWorkbenchView: View {
 
                             if isChosen {
                                 EditorialBadge(
-                                    candidate.isValid ? "类型匹配" : "类型冲突",
+                                    candidate.isValid ? "类型匹配" : "再试试",
                                     tone: candidate.isValid ? .verified : .fault
                                 )
                             } else {
@@ -1584,6 +1724,7 @@ private struct TypedHolesWorkbenchView: View {
                         )
                     }
                     .buttonStyle(ConstellationTactileButtonStyle(pressedOpacity: 0.80))
+                    .editorialShake(trigger: shakeTrigger, amplitude: 7)
                     .hoverEffect(.highlight)
                     .accessibilityLabel("候选表达式 \(candidate.code)，类型 \(candidate.typeSignature)")
                     .accessibilityValue(isChosen ? (candidate.isValid ? "已验证通过" : "类型不匹配") : "未检验")
@@ -1594,11 +1735,13 @@ private struct TypedHolesWorkbenchView: View {
     }
 
     private func candidateVerificationPanel(
-        preparedCandidate: PreparedTypedHoleCandidate
+        preparedCandidate: PreparedTypedHoleCandidate,
+        hole: TypedHoleChallenge
     ) -> some View {
         let candidate = preparedCandidate.candidate
         let accent = candidate.isValid ? palette.jade : palette.vermilion
         let tint = candidate.isValid ? palette.jadeTint : palette.vermilionTint
+        let allSolved = !allHoles.isEmpty && studio.solvedHoleIds.count >= allHoles.count
 
         return HStack(alignment: .top, spacing: 0) {
             Rectangle()
@@ -1608,16 +1751,50 @@ private struct TypedHolesWorkbenchView: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
-                    Image(systemName: candidate.isValid ? "checkmark.seal.fill" : "exclamationmark.octagon.fill")
+                    Image(systemName: candidate.isValid ? "checkmark.seal.fill" : "lightbulb.max.fill")
                         .font(EditorialFonts.scaled(16.5, weight: .semibold, scale: fontScale))
                         .foregroundStyle(accent)
                         .accessibilityHidden(true)
 
-                    Text(candidate.isValid ? "Hindley-Milner 类型统一成功" : "GHC 类型检查拒绝此候选项")
+                    Text(candidate.isValid ? "Hindley-Milner 类型统一成功" : "类型尚未统一 · 对照线索再试一次")
                         .font(EditorialFonts.scaledCardTitle(fontScale))
                         .foregroundStyle(accent)
 
                     Spacer(minLength: 8)
+
+                    if candidate.isValid {
+                        EditorialBadge("+25 XP", tone: .verified, systemImage: "sparkles")
+                    }
+                }
+
+                // Calm Brilliant Socratic Guiding Cue shown BEFORE GHC 9.10 error on wrong candidate
+                if !candidate.isValid {
+                    HStack(alignment: .top, spacing: 0) {
+                        Rectangle()
+                            .fill(palette.accent)
+                            .frame(width: 2.5)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("苏格拉底引导")
+                                .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                                .foregroundStyle(palette.accent)
+
+                            EditorialInlineText(
+                                "先比对空洞所需的目标签名 `_ :: \(hole.inferredHoleType)`，再观察 `\(candidate.code)` 的参数个数与容器构造子是否匹配。",
+                                font: EditorialFonts.scaledCaption(fontScale),
+                                color: palette.ink,
+                                codePointSize: 12.5,
+                                lineSpacing: 4 * fontScale.scaleMultiplier
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .background(palette.folio.opacity(palette.isDark ? 0.72 : 0.90))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
                 if candidate.isValid, let evalResult = candidate.evalResult, !evalResult.isEmpty {
@@ -1654,6 +1831,24 @@ private struct TypedHolesWorkbenchView: View {
                     .foregroundStyle(palette.ink)
                     .lineSpacing(5 * fontScale.scaleMultiplier)
                     .fixedSize(horizontal: false, vertical: true)
+
+                if candidate.isValid && allHoles.count > 1 {
+                    HStack(spacing: 10) {
+                        Button {
+                            onAdvanceToNextHole()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(allSolved ? "全部 \(allHoles.count) 题已统一 · 重温下一题" : "下一道空洞")
+                                Image(systemName: "arrow.right")
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 2)
+                }
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)

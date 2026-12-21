@@ -30,7 +30,11 @@ public struct HackageSidebarView: View {
     private var scopeBinding: Binding<HackageBrowseScope> {
         Binding(
             get: { store.hackageScope },
-            set: { store.hackageScope = $0 }
+            set: { newValue in
+                guard store.hackageScope != newValue else { return }
+                StudioHaptics.selection()
+                store.hackageScope = newValue
+            }
         )
     }
 
@@ -162,6 +166,7 @@ public struct HackageSidebarView: View {
             Menu {
                 ForEach(["ALL", "function", "typeclass", "data"], id: \.self) { kind in
                     Button {
+                        StudioHaptics.selection()
                         selectedIndexKind = kind
                     } label: {
                         if selectedIndexKind == kind {
@@ -247,6 +252,7 @@ public struct HackageSidebarView: View {
                             isSelected: isSelected,
                             isMonospacedTitle: true,
                             action: {
+                                StudioHaptics.selection()
                                 store.selectedCuratedSignatureId = sig.id
                             },
                             trailing: {
@@ -297,6 +303,7 @@ public struct HackageSidebarView: View {
                             isSelected: isSelected,
                             isMonospacedTitle: true,
                             action: {
+                                StudioHaptics.selection()
                                 store.selectedIndexSignature = item
                             },
                             trailing: {
@@ -344,6 +351,7 @@ public struct HackageSidebarView: View {
                             isSelected: isSelected,
                             isMonospacedTitle: true,
                             action: {
+                                StudioHaptics.selection()
                                 store.selectedIndexPackage = pkg
                             },
                             trailing: {
@@ -577,8 +585,14 @@ public struct HackageDetailView: View {
                     CuratedSignatureDocView(
                         signature: sig,
                         onExploreFullIndex: {
+                            StudioHaptics.tap()
                             store.hackageSearchQuery = sig.name
                             store.hackageScope = .indexSignatures
+                            store.showHud(
+                                icon: "magnifyingglass",
+                                message: "在全量索引中检索 \(sig.name)",
+                                tone: .accent
+                            )
                         }
                     )
                     .id(sig.id)
@@ -591,8 +605,14 @@ public struct HackageDetailView: View {
                     IndexSignatureDocView(
                         item: item,
                         onFilterPackage: { pkgName in
+                            StudioHaptics.tap()
                             store.hackageScope = .indexSignatures
                             store.hackageSearchQuery = "pkg:\(pkgName)"
+                            store.showHud(
+                                icon: "line.3.horizontal.decrease.circle",
+                                message: "已筛选 \(pkgName) 包内签名",
+                                tone: .accent
+                            )
                         }
                     )
                     .id(item.id)
@@ -607,8 +627,14 @@ public struct HackageDetailView: View {
                     IndexPackageDocView(
                         package: pkg,
                         onBrowsePackageSignatures: { pkgName in
+                            StudioHaptics.tap()
                             store.hackageScope = .indexSignatures
                             store.hackageSearchQuery = "pkg:\(pkgName)"
+                            store.showHud(
+                                icon: "function",
+                                message: "已切换至 \(pkgName) 签名列表",
+                                tone: .accent
+                            )
                         }
                     )
                     .id(pkg.id)
@@ -627,6 +653,7 @@ public struct HackageDetailView: View {
             if let url = toolbarWebURL {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
+                        StudioHaptics.tap()
                         openURL(url)
                     } label: {
                         Label("Hackage 文档", systemImage: "safari")

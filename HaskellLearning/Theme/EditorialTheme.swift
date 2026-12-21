@@ -578,6 +578,12 @@ public enum EditorialMotion {
     /// Subtle fast ease for press feedback and micro-toggles.
     public static let quick: Animation = .easeOut(duration: 0.15)
 
+    /// Weighted tactile spring tuned for Raycast-style bottom HUD toasts.
+    public static let hud: Animation = .spring(response: 0.26, dampingFraction: 0.88)
+
+    /// Gentle horizontal spring curve paired with `EditorialShakeEffect`.
+    public static let gentleShake: Animation = .spring(response: 0.34, dampingFraction: 0.42)
+
     /// Returns `animation` unless Reduce Motion is enabled.
     public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : animation

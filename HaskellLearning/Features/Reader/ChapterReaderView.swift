@@ -6,6 +6,123 @@ import SwiftUI
 @Observable
 private final class ReaderScrollState {
     var progress: Double = 0
+    var activeSectionIndex: Int = 0
+
+    @ObservationIgnored private var lastProgress: Double = 0
+    @ObservationIgnored private var visibleSectionIndices: Set<Int> = []
+
+    func reset() {
+        if progress != 0 { progress = 0 }
+        if activeSectionIndex != 0 { activeSectionIndex = 0 }
+        lastProgress = 0
+        visibleSectionIndices.removeAll()
+    }
+
+    func updateProgress(_ next: Double, totalSections: Int, sectionFractions: [Double]) {
+        let clamped = min(max(next, 0.0), 1.0)
+        let scrollingDown = clamped >= lastProgress
+        lastProgress = clamped
+        if abs(clamped - progress) >= 0.005 {
+            progress = clamped
+        }
+
+        guard totalSections > 0 else { return }
+        let maxIdx = totalSections - 1
+
+        if clamped <= 0.015 {
+            if activeSectionIndex != 0 { activeSectionIndex = 0 }
+            return
+        }
+        if clamped >= 0.965 {
+            if activeSectionIndex != maxIdx { activeSectionIndex = maxIdx }
+            return
+        }
+
+        if !visibleSectionIndices.isEmpty {
+            let resolved = scrollingDown
+                ? (visibleSectionIndices.max() ?? activeSectionIndex)
+                : (visibleSectionIndices.min() ?? activeSectionIndex)
+            let clampedIdx = min(max(resolved, 0), maxIdx)
+            if activeSectionIndex != clampedIdx {
+                activeSectionIndex = clampedIdx
+            }
+        } else if !sectionFractions.isEmpty {
+            var candidate = 0
+            for (idx, frac) in sectionFractions.enumerated() where clamped + 0.03 >= frac {
+                candidate = idx
+            }
+            let clampedIdx = min(max(candidate, 0), maxIdx)
+            if activeSectionIndex != clampedIdx {
+                activeSectionIndex = clampedIdx
+            }
+        }
+    }
+
+    func sectionDidAppear(_ index: Int, totalSections: Int) {
+        guard totalSections > 0 else { return }
+        visibleSectionIndices.insert(index)
+        let maxIdx = totalSections - 1
+        if progress <= 0.02 {
+            if activeSectionIndex != 0 { activeSectionIndex = 0 }
+        } else {
+            let resolved = min(max(visibleSectionIndices.min() ?? index, 0), maxIdx)
+            if activeSectionIndex != resolved {
+                activeSectionIndex = resolved
+            }
+        }
+    }
+
+    func sectionDidDisappear(_ index: Int, totalSections: Int) {
+        guard totalSections > 0 else { return }
+        visibleSectionIndices.remove(index)
+        let maxIdx = totalSections - 1
+        if visibleSectionIndices.isEmpty {
+            let fallback = progress > 0.02 ? min(max(index, 0), maxIdx) : 0
+            if activeSectionIndex != fallback {
+                activeSectionIndex = fallback
+            }
+        } else {
+            let resolved = min(max(visibleSectionIndices.min() ?? index, 0), maxIdx)
+            if activeSectionIndex != resolved {
+                activeSectionIndex = resolved
+            }
+        }
+    }
+
+    func jumpToSection(index: Int, totalSections: Int) {
+        guard totalSections > 0 else { return }
+        let clampedIdx = min(max(index, 0), totalSections - 1)
+        if activeSectionIndex != clampedIdx {
+            activeSectionIndex = clampedIdx
+        }
+    }
+}
+
+// MARK: - Apple Books Archival Amber-Gold Highlight Palette (WCAG AA Verified)
+
+private struct ArchivalHighlightStyle: Sendable {
+    let wash: Color
+    let rail: Color
+    let border: Color
+    let icon: Color
+
+    static func resolve(for palette: EditorialPalette) -> ArchivalHighlightStyle {
+        if palette.isDark {
+            return ArchivalHighlightStyle(
+                wash: Color(hex: 0xE8B44C, alpha: palette.isHighContrast ? 0.24 : 0.16),
+                rail: Color(hex: 0xF0C05A),
+                border: Color(hex: 0xF0C05A, alpha: palette.isHighContrast ? 0.54 : 0.30),
+                icon: Color(hex: 0xF3C86A)
+            )
+        } else {
+            return ArchivalHighlightStyle(
+                wash: Color(hex: 0xD99B26, alpha: palette.isHighContrast ? 0.22 : 0.145),
+                rail: Color(hex: 0xA86E08),
+                border: Color(hex: 0xB87A0F, alpha: palette.isHighContrast ? 0.55 : 0.32),
+                icon: Color(hex: 0x9C6406)
+            )
+        }
+    }
 }
 
 // MARK: - Off-Main-Thread Pre-Rendered Chapter Model & LRU Cache
@@ -33,6 +150,7 @@ private struct PreparedOpener: Equatable, Sendable {
     let chapterId: Int
     let formattedNumber: String
     let chapterNumberLabel: String
+    let rawTitle: String
     let stageLabel: String
     let difficulty: String
     let readingMinutesLabel: String
@@ -40,7 +158,17 @@ private struct PreparedOpener: Equatable, Sendable {
     let subtitle: AttributedString?
     let epigraphQuote: AttributedString?
     let epigraphSource: String?
+    let epigraphHighlightKey: String
     let learningGoals: [PreparedLearningGoal]
+}
+
+private struct PreparedSectionMeta: Identifiable, Equatable, Sendable {
+    let id: String
+    let index: Int
+    let indexLabel: String
+    let rawHeading: String
+    let heading: AttributedString
+    let blockFraction: Double
 }
 
 private struct PreparedSectionHeading: Equatable, Sendable {
@@ -51,8 +179,17 @@ private struct PreparedSectionHeading: Equatable, Sendable {
     let heading: AttributedString
 }
 
+private struct PreparedKeyPointItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let indexLabel: String
+    let text: AttributedString
+    let rawText: String
+}
+
 private struct PreparedKeyPoints: Equatable, Sendable {
-    let points: [AttributedString]
+    let chapterId: Int
+    let sectionId: String
+    let items: [PreparedKeyPointItem]
 }
 
 private struct PreparedContrast: Equatable, Sendable {
@@ -159,8 +296,14 @@ private struct PreparedQuizOption: Identifiable, Equatable, Sendable {
 }
 
 private struct PreparedQuiz: Equatable, Sendable {
+    let chapterId: Int
     let quizId: String
+    let quizIndex: Int
+    let chapterQuizIds: [String]
     let numberLabel: String
+    let isInlinePulse: Bool
+    let nextScrollAnchorId: String?
+    let nextScrollLabel: String?
     let question: AttributedString
     let options: [PreparedQuizOption]
     let correctIndex: Int
@@ -171,7 +314,9 @@ private struct PreparedQuiz: Equatable, Sendable {
 
 private struct PreparedQuizHeader: Equatable, Sendable {
     let chapterId: Int
+    let chapterQuizIds: [String]
     let quizAnswerMap: [String: Int]
+    let hasInlinePreCheckpoint: Bool
 }
 
 private struct PreparedExercise: Equatable, Sendable {
@@ -259,7 +404,13 @@ private struct PreparedChapterContent: Equatable, Sendable {
     let key: PreparedChapterCacheKey
     let chapterId: Int
     let formattedNumber: String
+    let rawTitle: String
     let title: AttributedString
+    let readingMinutes: Int
+    let sectionsMeta: [PreparedSectionMeta]
+    let sectionFractions: [Double]
+    let checkpointAnchorId: String?
+    let totalCheckpoints: Int
     let hasAppendix: Bool
     let blocks: [PreparedReaderBlock]
 }
@@ -423,6 +574,7 @@ private enum PreparedChapterBuilder {
                         chapterId: chapter.id,
                         formattedNumber: chapter.formattedNumber,
                         chapterNumberLabel: "第 \(chapter.formattedNumber) 章",
+                        rawTitle: chapter.title,
                         stageLabel: chapter.stageLabel.trimmingCharacters(in: .whitespacesAndNewlines),
                         difficulty: chapter.difficulty.trimmingCharacters(in: .whitespacesAndNewlines),
                         readingMinutesLabel: "\(chapter.readingMinutes) 分钟",
@@ -430,6 +582,7 @@ private enum PreparedChapterBuilder {
                         subtitle: openerSubtitle,
                         epigraphQuote: epigraphQuote,
                         epigraphSource: epigraphSource,
+                        epigraphHighlightKey: "ch\(chapter.id)::epigraph",
                         learningGoals: goals
                     )
                 )
@@ -454,10 +607,57 @@ private enum PreparedChapterBuilder {
             )
         }
 
+        // Precompute quiz helper so Quiz 0 can be interwoven right after Section 2 (Brilliant active pulse)
+        // while remaining quizzes form the chapter mastery finale — strictly ZERO quiz duplication!
+        let allChapterQuizIds = chapter.quizzes.map(\.id)
+        let inlineFirstQuiz: QuizQuestion? = (chapter.sections.count >= 2 && !chapter.quizzes.isEmpty)
+            ? chapter.quizzes[0]
+            : nil
+        let checkpointAnchorId: String? = chapter.quizzes.isEmpty ? nil : "chapter-\(chapter.id)-checkpoint"
+
+        func buildPreparedQuiz(
+            _ quiz: QuizQuestion,
+            quizIndex: Int,
+            isInlinePulse: Bool,
+            nextScrollAnchorId: String?,
+            nextScrollLabel: String?
+        ) -> PreparedQuiz {
+            let options = quiz.options.enumerated().map { optIdx, optText in
+                let letter = optIdx < quizLetters.count ? quizLetters[optIdx] : "\(optIdx + 1)"
+                return PreparedQuizOption(
+                    id: optIdx,
+                    letter: letter,
+                    text: inline(optText, codeSize: max(13, bodyCodeSize)),
+                    rawText: optText
+                )
+            }
+            let trimmedCheck = quiz.codeCheck?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return PreparedQuiz(
+                chapterId: chapter.id,
+                quizId: quiz.id,
+                quizIndex: quizIndex,
+                chapterQuizIds: allChapterQuizIds,
+                numberLabel: String(format: "%02d", quizIndex + 1),
+                isInlinePulse: isInlinePulse,
+                nextScrollAnchorId: nextScrollAnchorId,
+                nextScrollLabel: nextScrollLabel,
+                question: inline(quiz.question, codeSize: max(13.5, bodyCodeSize)),
+                options: options,
+                correctIndex: quiz.correctIndex,
+                hint: inline(quiz.hint, codeSize: hintCodeSize),
+                explanation: inline(quiz.explanation, codeSize: smallCodeSize),
+                highlightedCodeCheck: (trimmedCheck?.isEmpty == false) ? highlight(quiz.codeCheck!) : nil
+            )
+        }
+
         // 2. Main Sections — 100% flattened 1-to-1 blocks for locked 120fps LazyVStack virtualization
         let totalSections = chapter.sections.count
+        var sectionBlockPositions: [(section: ChapterSection, index: Int, blockIndex: Int)] = []
+        sectionBlockPositions.reserveCapacity(totalSections)
+
         for (sectionIdx, section) in chapter.sections.enumerated() {
             let secPrefix = "ch\(chapter.id)-sec-\(section.id)"
+            sectionBlockPositions.append((section: section, index: sectionIdx, blockIndex: blocks.count))
 
             blocks.append(
                 PreparedReaderBlock(
@@ -498,12 +698,25 @@ private enum PreparedChapterBuilder {
             }
 
             if let keyPoints = section.keyPoints, !keyPoints.isEmpty {
-                let renderedPoints = keyPoints.map { inline($0, codeSize: smallCodeSize) }
+                let items = keyPoints.enumerated().map { idx, text in
+                    PreparedKeyPointItem(
+                        id: "ch\(chapter.id)::\(section.id)::kp::\(idx)",
+                        indexLabel: String(format: "%02d", idx + 1),
+                        text: inline(text, codeSize: smallCodeSize),
+                        rawText: text
+                    )
+                }
                 blocks.append(
                     PreparedReaderBlock(
                         id: "\(secPrefix)-keypoints",
                         topSpacing: 28,
-                        kind: .keyPoints(PreparedKeyPoints(points: renderedPoints))
+                        kind: .keyPoints(
+                            PreparedKeyPoints(
+                                chapterId: chapter.id,
+                                sectionId: section.id,
+                                items: items
+                            )
+                        )
                     )
                 )
             }
@@ -626,6 +839,29 @@ private enum PreparedChapterBuilder {
                                 rawTitle: scenario.title,
                                 tagline: scenario.tagline.isEmpty ? nil : inline(scenario.tagline, codeSize: smallCodeSize),
                                 highlightedExpression: (expr?.isEmpty == false) ? highlight(primary!.expression) : nil
+                            )
+                        )
+                    )
+                )
+            }
+
+            // Brilliant.org Mid-Chapter Active Checkpoint Pulse right after Section 2 (index 1)
+            if sectionIdx == 1, let firstQuiz = inlineFirstQuiz {
+                let nextSectionAnchor = chapter.sections.count > 2 ? chapter.sections[2].id : nil
+                let nextSectionLabel = chapter.sections.count > 2 ? "继续下一节" : nil
+                blocks.append(
+                    PreparedReaderBlock(
+                        id: "ch\(chapter.id)-quiz-\(firstQuiz.id)",
+                        isBreakout: true,
+                        topSpacing: 38,
+                        scrollAnchorId: "chapter-\(chapter.id)-checkpoint",
+                        kind: .quiz(
+                            buildPreparedQuiz(
+                                firstQuiz,
+                                quizIndex: 0,
+                                isInlinePulse: true,
+                                nextScrollAnchorId: nextSectionAnchor,
+                                nextScrollLabel: nextSectionLabel
                             )
                         )
                     )
@@ -799,8 +1035,12 @@ private enum PreparedChapterBuilder {
             )
         }
 
-        // 6. Interactive Quizzes (flattened 1 block per quiz!)
-        if !chapter.quizzes.isEmpty {
+        // 6. Chapter Mastery Finale Checkpoints (remaining quizzes after mid-chapter inline pulse — ZERO duplication)
+        let finaleQuizzes: [(Int, QuizQuestion)] = inlineFirstQuiz != nil
+            ? Array(chapter.quizzes.enumerated().dropFirst())
+            : Array(chapter.quizzes.enumerated())
+
+        if !finaleQuizzes.isEmpty {
             let answerMap = Dictionary(uniqueKeysWithValues: chapter.quizzes.map { ($0.id, $0.correctIndex) })
             blocks.append(
                 PreparedReaderBlock(
@@ -808,36 +1048,45 @@ private enum PreparedChapterBuilder {
                     isBreakout: true,
                     topSpacing: 56,
                     scrollAnchorId: "chapter-\(chapter.id)-quizzes",
-                    kind: .quizzesHeader(PreparedQuizHeader(chapterId: chapter.id, quizAnswerMap: answerMap))
+                    kind: .quizzesHeader(
+                        PreparedQuizHeader(
+                            chapterId: chapter.id,
+                            chapterQuizIds: allChapterQuizIds,
+                            quizAnswerMap: answerMap,
+                            hasInlinePreCheckpoint: inlineFirstQuiz != nil
+                        )
+                    )
                 )
             )
 
-            for (idx, quiz) in chapter.quizzes.enumerated() {
-                let options = quiz.options.enumerated().map { optIdx, optText in
-                    let letter = optIdx < quizLetters.count ? quizLetters[optIdx] : "\(optIdx + 1)"
-                    return PreparedQuizOption(
-                        id: optIdx,
-                        letter: letter,
-                        text: inline(optText, codeSize: max(13, bodyCodeSize)),
-                        rawText: optText
-                    )
+            for (localPos, pair) in finaleQuizzes.enumerated() {
+                let (quizIdx, quiz) = pair
+                let nextAnchor: String?
+                let nextLabel: String?
+                if localPos + 1 < finaleQuizzes.count {
+                    nextAnchor = "ch\(chapter.id)-quiz-\(finaleQuizzes[localPos + 1].1.id)"
+                    nextLabel = "继续下一检查点"
+                } else if !chapter.exercises.isEmpty {
+                    nextAnchor = "chapter-\(chapter.id)-exercises"
+                    nextLabel = "前往实战练习"
+                } else {
+                    nextAnchor = "chapter-\(chapter.id)-notes"
+                    nextLabel = "前往批注与草稿纸"
                 }
-                let trimmedCheck = quiz.codeCheck?.trimmingCharacters(in: .whitespacesAndNewlines)
+
                 blocks.append(
                     PreparedReaderBlock(
                         id: "ch\(chapter.id)-quiz-\(quiz.id)",
                         isBreakout: true,
-                        topSpacing: idx == 0 ? 22 : 24,
+                        topSpacing: localPos == 0 ? 22 : 24,
+                        scrollAnchorId: (inlineFirstQuiz == nil && localPos == 0) ? "chapter-\(chapter.id)-checkpoint" : nil,
                         kind: .quiz(
-                            PreparedQuiz(
-                                quizId: quiz.id,
-                                numberLabel: String(format: "%02d", idx + 1),
-                                question: inline(quiz.question, codeSize: max(13.5, bodyCodeSize)),
-                                options: options,
-                                correctIndex: quiz.correctIndex,
-                                hint: inline("提示：\(quiz.hint)", codeSize: hintCodeSize),
-                                explanation: inline(quiz.explanation, codeSize: smallCodeSize),
-                                highlightedCodeCheck: (trimmedCheck?.isEmpty == false) ? highlight(quiz.codeCheck!) : nil
+                            buildPreparedQuiz(
+                                quiz,
+                                quizIndex: quizIdx,
+                                isInlinePulse: false,
+                                nextScrollAnchorId: nextAnchor,
+                                nextScrollLabel: nextLabel
                             )
                         )
                     )
@@ -936,6 +1185,20 @@ private enum PreparedChapterBuilder {
             )
         )
 
+        let totalBlockDivisor = Double(max(blocks.count - 1, 1))
+        let sectionsMeta: [PreparedSectionMeta] = sectionBlockPositions.map { entry in
+            let fraction = min(max(Double(entry.blockIndex) / totalBlockDivisor, 0.0), 0.95)
+            return PreparedSectionMeta(
+                id: entry.section.id,
+                index: entry.index,
+                indexLabel: String(format: "%02d", entry.index + 1),
+                rawHeading: entry.section.heading,
+                heading: inline(entry.section.heading, codeSize: smallCodeSize, showBackground: false),
+                blockFraction: fraction
+            )
+        }
+        let sectionFractions = sectionsMeta.map(\.blockFraction)
+
         let cacheKey = PreparedChapterCacheKey(
             chapterId: chapter.id,
             paletteKey: palette.cacheKey,
@@ -946,7 +1209,13 @@ private enum PreparedChapterBuilder {
             key: cacheKey,
             chapterId: chapter.id,
             formattedNumber: chapter.formattedNumber,
+            rawTitle: chapter.title,
             title: openerTitle,
+            readingMinutes: max(chapter.readingMinutes, 1),
+            sectionsMeta: sectionsMeta,
+            sectionFractions: sectionFractions,
+            checkpointAnchorId: checkpointAnchorId,
+            totalCheckpoints: chapter.quizzes.count,
             hasAppendix: hasAppendix,
             blocks: blocks
         )
@@ -1018,7 +1287,13 @@ public struct ChapterReaderView: View {
     }
 
     private var proseMaxWidth: CGFloat {
-        EditorialMetrics.adaptiveReadingWidth(for: quantizedViewportWidth)
+        if store.isFocusReadingMode && isRegularWidth {
+            return min(
+                EditorialMetrics.proseSpaciousWidth,
+                max(EditorialMetrics.proseFocusedWidth, quantizedViewportWidth - 180)
+            )
+        }
+        return EditorialMetrics.adaptiveReadingWidth(for: quantizedViewportWidth)
     }
 
     private var breakoutMaxWidth: CGFloat {
@@ -1038,12 +1313,16 @@ public struct ChapterReaderView: View {
                     breakoutMaxWidth: breakoutMaxWidth,
                     isRegularWidth: isRegularWidth,
                     isWideDetail: isWideDetail,
+                    isFocusReadingMode: store.isFocusReadingMode,
                     canShowMediaDiptych: canShowMediaDiptych,
                     hasSavedScratchpad: hasSavedScratchpad,
                     scrollState: scrollState,
                     scrollTargetSectionId: $scrollTargetSectionId,
                     onOpenScratchpad: { openScratchpad(for: effectiveChapterId) },
-                    onNavigateChapter: navigateToChapter
+                    onNavigateChapter: navigateToChapter,
+                    onScrollToAnchor: { anchorId in
+                        triggerScrollToAnchor(anchorId)
+                    }
                 )
             } else if !repository.isCoreLoaded || activeChapter != nil {
                 VStack(spacing: 14) {
@@ -1070,8 +1349,29 @@ public struct ChapterReaderView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            // Dedicated leaf progress hairline — the ONLY view invalidated while scrolling
+            // Dedicated leaf progress hairline — observes ONLY `scrollState.progress`
             ReaderProgressHairlineView(scrollState: scrollState)
+
+            // Whisper-quiet Apple Books Floating Bottom Reading Folio Pill — observes ONLY isolated `ReaderScrollState`
+            if let prepared = resolvedPreparedContent, !prepared.sectionsMeta.isEmpty {
+                VStack {
+                    Spacer(minLength: 0)
+                    AppleBooksReadingFolioPill(
+                        prepared: prepared,
+                        scrollState: scrollState,
+                        fontScale: studioFontScale,
+                        onJumpToAnchor: { anchorId, sectionIdx in
+                            if let sectionIdx {
+                                scrollState.jumpToSection(index: sectionIdx, totalSections: prepared.sectionsMeta.count)
+                            }
+                            triggerScrollToAnchor(anchorId)
+                        }
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             (proxy.size.width / 20.0).rounded() * 20.0
@@ -1094,7 +1394,7 @@ public struct ChapterReaderView: View {
             refreshScratchpadStatus()
         }
         .onChange(of: effectiveChapterId) { _, _ in
-            scrollState.progress = 0
+            scrollState.reset()
             refreshScratchpadStatus()
         }
         .onChange(of: store.showScratchpad) { _, isPresented in
@@ -1192,7 +1492,7 @@ public struct ChapterReaderView: View {
         }
     }
 
-    // MARK: - Calm 3-Button Reader Toolbar (Unified 2-Theme Appearance · Apple Pencil · More)
+    // MARK: - Calm Touch-First Apple Books Reader Toolbar (Appearance · Focus Reading · Pencil · More)
 
     @ToolbarContentBuilder
     private var readerToolbarContent: some ToolbarContent {
@@ -1201,8 +1501,14 @@ public struct ChapterReaderView: View {
                 // 1. Unified 2-theme appearance control (柔白 / 墨夜 + A- / 标准 / A+)
                 StudioAppearanceButton()
 
-                // 2. Apple Pencil Scratchpad
+                // 2. Immersive Apple Books Focus Reading toggle (regular width)
+                if isRegularWidth && chapterIdOverride == nil {
+                    ReaderFocusToggleButton()
+                }
+
+                // 3. Apple Pencil Scratchpad
                 Button {
+                    StudioHaptics.tap()
                     openScratchpad(for: chapter.id)
                 } label: {
                     Image(systemName: hasSavedScratchpad ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
@@ -1212,8 +1518,11 @@ public struct ChapterReaderView: View {
                 .accessibilityLabel(hasSavedScratchpad ? "打开本章 Apple Pencil 草稿纸（已有笔记）" : "打开本章 Apple Pencil 草稿纸")
                 .help("Apple Pencil 草稿纸")
 
-                // 3. More Chapter Actions Menu
-                ReaderMoreActionsMenu(chapter: chapter) {
+                // 4. More Chapter Actions Menu (NO top-right Outline/TOC button)
+                ReaderMoreActionsMenu(
+                    chapter: chapter,
+                    canToggleFocus: isRegularWidth && chapterIdOverride == nil
+                ) {
                     openWindow(id: "chapter-window", value: chapter.id)
                 }
             }
@@ -1221,6 +1530,17 @@ public struct ChapterReaderView: View {
     }
 
     // MARK: - Helpers
+
+    private func triggerScrollToAnchor(_ anchorId: String) {
+        if scrollTargetSectionId == anchorId {
+            scrollTargetSectionId = nil
+            Task { @MainActor in
+                scrollTargetSectionId = anchorId
+            }
+        } else {
+            scrollTargetSectionId = anchorId
+        }
+    }
 
     private func openScratchpad(for chapterId: Int) {
         if chapterIdOverride != nil {
@@ -1247,22 +1567,61 @@ public struct ChapterReaderView: View {
     }
 }
 
-// MARK: - Isolated Toolbar More Menu (Keeps Bookmark/Completion Reads Out of Reader Body)
+// MARK: - Isolated Focus Reading & More Menu Controls
+
+private struct ReaderFocusToggleButton: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    var body: some View {
+        let isFocused = store.isFocusReadingMode
+        Button {
+            StudioHaptics.impact()
+            store.toggleFocusReadingMode()
+        } label: {
+            Image(systemName: isFocused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .foregroundStyle(isFocused ? palette.accent : palette.ink)
+        }
+        .hoverEffect(.highlight)
+        .accessibilityLabel(isFocused ? "退出专注阅读模式" : "进入专注阅读模式")
+        .help(isFocused ? "退出专注阅读模式" : "专注阅读模式")
+    }
+}
 
 private struct ReaderMoreActionsMenu: View {
     let chapter: Chapter
+    let canToggleFocus: Bool
     let onOpenNewWindow: () -> Void
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
 
     var body: some View {
-        let isBookmarked = store.bookmarkedChapterIds.contains(chapter.id)
-        let isCompleted = store.completedChapterIds.contains(chapter.id)
+        let isBookmarked = store.isBookmarked(chapter.id)
+        let isCompleted = store.isChapterCompleted(chapter.id)
+        let isFocused = store.isFocusReadingMode
 
         Menu {
+            if canToggleFocus {
+                Button {
+                    StudioHaptics.impact()
+                    store.toggleFocusReadingMode()
+                } label: {
+                    Label(
+                        isFocused ? "退出专注阅读模式" : "专注阅读模式",
+                        systemImage: isFocused ? "sidebar.left" : "book.pages"
+                    )
+                }
+            }
+
             Button {
-                store.toggleChapterBookmarked(chapter.id)
+                StudioHaptics.tap()
+                let nowBookmarked = store.toggleChapterBookmarked(chapter.id)
+                store.showHud(
+                    icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
+                    message: nowBookmarked ? "已收藏第 \(chapter.formattedNumber) 章" : "已取消收藏第 \(chapter.formattedNumber) 章",
+                    tone: nowBookmarked ? .vermilion : .neutral
+                )
             } label: {
                 Label(
                     isBookmarked ? "取消收藏本章" : "收藏本章",
@@ -1271,6 +1630,7 @@ private struct ReaderMoreActionsMenu: View {
             }
 
             Button {
+                StudioHaptics.tap()
                 store.toggleChapterCompleted(chapter.id, chapterTitle: chapter.title)
             } label: {
                 Label(
@@ -1281,7 +1641,10 @@ private struct ReaderMoreActionsMenu: View {
 
             Divider()
 
-            Button(action: onOpenNewWindow) {
+            Button {
+                StudioHaptics.tap()
+                onOpenNewWindow()
+            } label: {
                 Label("在新窗口中精读", systemImage: "macwindow.badge.plus")
             }
         } label: {
@@ -1289,7 +1652,7 @@ private struct ReaderMoreActionsMenu: View {
                 .foregroundStyle(palette.ink)
         }
         .hoverEffect(.highlight)
-        .accessibilityLabel("更多章节操作：收藏、标记已读与新窗口")
+        .accessibilityLabel("更多章节操作：专注阅读、收藏、标记已读与新窗口")
         .help("更多章节操作")
     }
 }
@@ -1303,21 +1666,30 @@ private struct ReaderScrollCanvasView: View {
     let breakoutMaxWidth: CGFloat
     let isRegularWidth: Bool
     let isWideDetail: Bool
+    let isFocusReadingMode: Bool
     let canShowMediaDiptych: Bool
     let hasSavedScratchpad: Bool
     let scrollState: ReaderScrollState
     @Binding var scrollTargetSectionId: String?
     let onOpenScratchpad: () -> Void
     let onNavigateChapter: (Int) -> Void
+    let onScrollToAnchor: (String) -> Void
 
+    @Environment(AppStateStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var proseHorizontalPadding: CGFloat {
-        isRegularWidth ? 44 : 20
+        if isFocusReadingMode && isRegularWidth {
+            return 56
+        }
+        return isRegularWidth ? 44 : 20
     }
 
     private var breakoutHorizontalPadding: CGFloat {
-        isRegularWidth ? 32 : 16
+        if isFocusReadingMode && isRegularWidth {
+            return 44
+        }
+        return isRegularWidth ? 32 : 16
     }
 
     var body: some View {
@@ -1333,7 +1705,8 @@ private struct ReaderScrollCanvasView: View {
                             hasSavedScratchpad: hasSavedScratchpad,
                             scrollState: scrollState,
                             onOpenScratchpad: onOpenScratchpad,
-                            onNavigateChapter: onNavigateChapter
+                            onNavigateChapter: onNavigateChapter,
+                            onScrollToAnchor: onScrollToAnchor
                         )
                         .frame(
                             maxWidth: block.isBreakout ? breakoutMaxWidth : proseMaxWidth,
@@ -1345,11 +1718,21 @@ private struct ReaderScrollCanvasView: View {
                         .id(block.scrollAnchorId ?? block.id)
                     }
                 }
-                .padding(.top, isRegularWidth ? 32 : 18)
-                .padding(.bottom, 84)
+                .padding(.top, isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18))
+                .padding(.bottom, 120)
                 .frame(maxWidth: .infinity)
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
+                    value: isFocusReadingMode
+                )
             }
-            .modifier(ReaderScrollProgressModifier(scrollState: scrollState))
+            .modifier(
+                ReaderScrollProgressModifier(
+                    scrollState: scrollState,
+                    totalSections: prepared.sectionsMeta.count,
+                    sectionFractions: prepared.sectionFractions
+                )
+            )
             .modifier(ReaderSoftScrollEdgeModifier())
             .onChange(of: scrollTargetSectionId) { _, targetId in
                 guard let targetId, !targetId.isEmpty else { return }
@@ -1357,6 +1740,33 @@ private struct ReaderScrollCanvasView: View {
             }
             .onChange(of: prepared.chapterId) { _, newChapterId in
                 scrollToTarget("chapter-top-\(newChapterId)", using: proxy)
+            }
+            .task(id: prepared.chapterId) {
+                await consumeDebugScrollToCheckpointIfNeeded(using: proxy)
+            }
+            .onChange(of: store.debugScrollToCheckpoint) { _, shouldScroll in
+                if shouldScroll {
+                    Task { @MainActor in
+                        await consumeDebugScrollToCheckpointIfNeeded(using: proxy)
+                    }
+                }
+            }
+        }
+    }
+
+    private func consumeDebugScrollToCheckpointIfNeeded(using proxy: ScrollViewProxy) async {
+        guard store.debugScrollToCheckpoint, let anchor = prepared.checkpointAnchorId else { return }
+        store.debugScrollToCheckpoint = false
+        try? await Task.sleep(nanoseconds: 220_000_000)
+        guard !Task.isCancelled else { return }
+        proxy.scrollTo(anchor, anchor: .top)
+        try? await Task.sleep(nanoseconds: 140_000_000)
+        guard !Task.isCancelled else { return }
+        if reduceMotion {
+            proxy.scrollTo(anchor, anchor: .top)
+        } else {
+            withAnimation(EditorialMotion.smooth) {
+                proxy.scrollTo(anchor, anchor: .top)
             }
         }
     }
@@ -1383,6 +1793,7 @@ private struct ReaderFlatBlockRow: View {
     let scrollState: ReaderScrollState
     let onOpenScratchpad: () -> Void
     let onNavigateChapter: (Int) -> Void
+    let onScrollToAnchor: (String) -> Void
 
     @Environment(\.editorialPalette) private var palette
 
@@ -1410,12 +1821,16 @@ private struct ReaderFlatBlockRow: View {
             )
             .equatable()
             .onAppear {
+                scrollState.sectionDidAppear(heading.index, totalSections: heading.totalSections)
                 if #unavailable(iOS 18.0) {
                     let estimated = Double(heading.index + 1) / Double(max(heading.totalSections, 1))
                     if estimated > scrollState.progress {
                         scrollState.progress = min(1.0, estimated)
                     }
                 }
+            }
+            .onDisappear {
+                scrollState.sectionDidDisappear(heading.index, totalSections: heading.totalSections)
             }
 
         case .leadParagraph(let text):
@@ -1427,8 +1842,7 @@ private struct ReaderFlatBlockRow: View {
                 .equatable()
 
         case .keyPoints(let points):
-            MonographKeyPointsLeaf(points: points, fontScale: fontScale, palette: palette)
-                .equatable()
+            MonographKeyPointsView(points: points, fontScale: fontScale)
 
         case .imperativeContrast(let contrast):
             MonographContrastLeaf(
@@ -1495,7 +1909,11 @@ private struct ReaderFlatBlockRow: View {
             MonographQuizzesHeaderView(header: header)
 
         case .quiz(let quiz):
-            MonographQuizBlockView(quiz: quiz, fontScale: fontScale)
+            MonographQuizBlockView(
+                quiz: quiz,
+                fontScale: fontScale,
+                onScrollToAnchor: onScrollToAnchor
+            )
 
         case .exercise(let exercise):
             MonographExerciseBlockView(exercise: exercise, fontScale: fontScale)
@@ -1518,7 +1936,7 @@ private struct ReaderFlatBlockRow: View {
     }
 }
 
-// MARK: - Top 2pt Reading Progress Hairline (Sole Observer of `scrollState.progress`)
+// MARK: - Top 2pt Reading Progress Hairline (Sole Top Observer of `scrollState.progress`)
 
 private struct ReaderProgressHairlineView: View {
     let scrollState: ReaderScrollState
@@ -1545,10 +1963,391 @@ private struct ReaderProgressHairlineView: View {
     }
 }
 
+// MARK: - Apple Books Floating Bottom Reading Folio Pill (Isolated `ReaderScrollState` Observer)
+
+private struct AppleBooksReadingFolioPill: View {
+    let prepared: PreparedChapterContent
+    let scrollState: ReaderScrollState
+    let fontScale: ReaderFontScale
+    let onJumpToAnchor: (String, Int?) -> Void
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    @State private var isScrubberPresented: Bool = false
+
+    private var totalSections: Int {
+        max(prepared.sectionsMeta.count, 1)
+    }
+
+    var body: some View {
+        let clampedProgress = min(max(scrollState.progress, 0.0), 1.0)
+        let currentSectionNumber = min(max(scrollState.activeSectionIndex + 1, 1), totalSections)
+        let remainingMinutes = max(1, Int(ceil(Double(prepared.readingMinutes) * max(0.05, 1.0 - clampedProgress))))
+
+        let pillSurface = HStack(spacing: 10) {
+            // Whisper-quiet inline reading progress rail
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(palette.linen)
+                Capsule(style: .continuous)
+                    .fill(palette.accent)
+                    .scaleEffect(x: max(0.08, clampedProgress), y: 1, anchor: .leading)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
+                        value: clampedProgress
+                    )
+            }
+            .frame(width: 24, height: 3.5)
+            .accessibilityHidden(true)
+
+            HStack(spacing: 6) {
+                Text("第 \(currentSectionNumber) / \(totalSections) 节")
+                    .font(
+                        EditorialFonts.scaledCode(
+                            12,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        ).monospacedDigit()
+                    )
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+
+                Text("·")
+                    .font(EditorialFonts.scaledCode(11.5, scale: fontScale))
+                    .foregroundStyle(palette.mutedInk)
+                    .accessibilityHidden(true)
+
+                Text("剩余约 \(remainingMinutes) 分钟")
+                    .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineLimit(1)
+            }
+
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(palette.mutedInk)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 15)
+        .frame(height: 38)
+
+        Button {
+            StudioHaptics.selection()
+            isScrubberPresented.toggle()
+        } label: {
+            Group {
+                if #available(iOS 26.0, *) {
+                    pillSurface
+                        .background(
+                            palette.elevatedSurface.opacity(palette.isDark ? 0.56 : 0.68),
+                            in: Capsule()
+                        )
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                } else {
+                    pillSurface
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                }
+            }
+            .shadow(
+                color: Color.black.opacity(palette.isDark ? 0.36 : 0.10),
+                radius: 12,
+                x: 0,
+                y: 5
+            )
+            .frame(minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel("阅读进度：第 \(currentSectionNumber) 节，共 \(totalSections) 节，剩余约 \(remainingMinutes) 分钟")
+        .accessibilityHint("轻点打开 Apple Books 章节进度条与快捷工具")
+        .popover(isPresented: $isScrubberPresented, arrowEdge: .bottom) {
+            AppleBooksSectionScrubberPopover(
+                prepared: prepared,
+                activeSectionIndex: scrollState.activeSectionIndex,
+                progress: clampedProgress,
+                fontScale: fontScale,
+                onJumpToAnchor: { anchorId, sectionIdx in
+                    isScrubberPresented = false
+                    onJumpToAnchor(anchorId, sectionIdx)
+                }
+            )
+            .environment(store)
+            .environment(\.editorialPalette, palette)
+            .environment(\.studioFontScale, fontScale)
+            .preferredColorScheme(store.readerAppearance.preferredColorScheme)
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+// MARK: - Apple Books Section Scrubber Popover
+
+private struct AppleBooksSectionScrubberPopover: View {
+    let prepared: PreparedChapterContent
+    let activeSectionIndex: Int
+    let progress: Double
+    let fontScale: ReaderFontScale
+    let onJumpToAnchor: (String, Int?) -> Void
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    private var chapterHighlightsCount: Int {
+        let prefix = "ch\(prepared.chapterId)::"
+        return store.savedHighlightKeys.reduce(0) { $0 + ($1.hasPrefix(prefix) ? 1 : 0) }
+    }
+
+    var body: some View {
+        let archival = ArchivalHighlightStyle.resolve(for: palette)
+        let percent = Int((min(max(progress, 0.0), 1.0) * 100).rounded())
+        let isBookmarked = store.isBookmarked(prepared.chapterId)
+        let isFocused = store.isFocusReadingMode
+
+        VStack(alignment: .leading, spacing: 14) {
+            // 1. Header Folio Summary + Archival Highlights Count
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("第 \(prepared.formattedNumber) 章 · 阅读定位")
+                        .font(
+                            EditorialFonts.scaled(
+                                13,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
+                        )
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+
+                    Text("进度 \(percent)% · 共 \(prepared.sectionsMeta.count) 节")
+                        .font(EditorialFonts.scaledCode(11, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 4) {
+                    Image(systemName: "highlighter")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.mutedInk)
+                        .accessibilityHidden(true)
+
+                    Text("\(chapterHighlightsCount) 处书摘")
+                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.secondaryInk)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(
+                    Capsule()
+                        .fill(chapterHighlightsCount > 0 ? archival.wash : palette.linen)
+                )
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("本章已保存 \(chapterHighlightsCount) 处要点高亮")
+            }
+
+            // 2. Interactive Apple Books Section Dots Scrubber Track
+            HStack(spacing: 6) {
+                ForEach(prepared.sectionsMeta) { section in
+                    let isCurrent = section.index == activeSectionIndex
+                    let isPassed = section.index < activeSectionIndex
+
+                    Button {
+                        StudioHaptics.selection()
+                        onJumpToAnchor(section.id, section.index)
+                    } label: {
+                        Capsule(style: .continuous)
+                            .fill(
+                                isCurrent
+                                    ? palette.accent
+                                    : (isPassed ? palette.accent.opacity(0.42) : palette.linen)
+                            )
+                            .frame(maxWidth: .infinity)
+                            .frame(height: isCurrent ? 8 : 6)
+                            .frame(minHeight: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("跳转第 \(section.index + 1) 节：\(section.rawHeading)")
+                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 2)
+
+            HairlineDivider()
+
+            // 3. Compact Touch Section Jump List (+ Active Checkpoint Quick Jump)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(prepared.sectionsMeta) { section in
+                        let isCurrent = section.index == activeSectionIndex
+
+                        Button {
+                            StudioHaptics.selection()
+                            onJumpToAnchor(section.id, section.index)
+                        } label: {
+                            HStack(spacing: 10) {
+                                Text(section.indexLabel)
+                                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(isCurrent ? palette.accent : palette.mutedInk)
+                                    .frame(minWidth: 20, alignment: .leading)
+
+                                Text(section.heading)
+                                    .font(
+                                        EditorialFonts.scaled(
+                                            13.5,
+                                            weight: isCurrent ? .semibold : .regular,
+                                            scale: fontScale
+                                        )
+                                    )
+                                    .foregroundStyle(isCurrent ? palette.accent : palette.ink)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 6)
+
+                                if isCurrent {
+                                    Image(systemName: "bookmark.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.accent)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isCurrent ? palette.accentTint : Color.clear)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("第 \(section.index + 1) 节：\(section.rawHeading)")
+                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    }
+
+                    if let checkpointAnchor = prepared.checkpointAnchorId {
+                        Button {
+                            StudioHaptics.selection()
+                            onJumpToAnchor(checkpointAnchor, min(1, max(0, prepared.sectionsMeta.count - 1)))
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "bolt.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.jade)
+                                    .frame(minWidth: 20, alignment: .leading)
+
+                                Text("节中主动检查点")
+                                    .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(palette.ink)
+                                    .lineLimit(1)
+
+                                Spacer(minLength: 6)
+
+                                Text("+20 XP")
+                                    .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale))
+                                    .foregroundStyle(palette.jade)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(palette.jadeTint, in: Capsule())
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .hoverEffect(.highlight)
+                    }
+                }
+            }
+            .frame(maxHeight: 236)
+
+            HairlineDivider()
+
+            // 4. Quick Touch Controls (Focus Mode + Bookmark)
+            HStack(spacing: 10) {
+                if horizontalSizeClass == .regular {
+                    Button {
+                        StudioHaptics.impact()
+                        store.toggleFocusReadingMode()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: isFocused ? "sidebar.left" : "book.pages")
+                                .font(.caption.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text(isFocused ? "退出专注" : "专注阅读")
+                                .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isFocused ? palette.accentForeground : palette.ink)
+                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isFocused ? palette.accent : palette.linen)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                }
+
+                Button {
+                    StudioHaptics.tap()
+                    let nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
+                    store.showHud(
+                        icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
+                        message: nowBookmarked ? "已收藏第 \(prepared.formattedNumber) 章" : "已取消收藏第 \(prepared.formattedNumber) 章",
+                        tone: nowBookmarked ? .vermilion : .neutral
+                    )
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(isBookmarked ? "已收藏" : "收藏本章")
+                            .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isBookmarked ? palette.vermilion : palette.ink)
+                    .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isBookmarked ? palette.vermilionTint : palette.linen)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+            }
+        }
+        .padding(16)
+        .frame(width: 326)
+        .background(palette.elevatedSurface)
+    }
+}
+
 // MARK: - Isolated Scroll Progress Modifier (NEVER Mutates Parent @State)
 
 private struct ReaderScrollProgressModifier: ViewModifier {
     let scrollState: ReaderScrollState
+    let totalSections: Int
+    let sectionFractions: [Double]
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
@@ -1559,9 +2358,11 @@ private struct ReaderScrollProgressModifier: ViewModifier {
                 return Int((clamped * 200).rounded())
             } action: { _, bucket in
                 let next = Double(bucket) / 200.0
-                if abs(next - scrollState.progress) >= 0.005 {
-                    scrollState.progress = next
-                }
+                scrollState.updateProgress(
+                    next,
+                    totalSections: totalSections,
+                    sectionFractions: sectionFractions
+                )
             }
         } else {
             content
@@ -1590,137 +2391,95 @@ private struct MonographOpenerView: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            // 1. Architectural Colophon Folio Bar
-            VStack(alignment: .leading, spacing: 12) {
-                HairlineDivider(structural: true)
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 28) {
+                // 1. Architectural Colophon Folio Bar (permanent trailing lane for Apple Books Bookmark Ribbon)
+                VStack(alignment: .leading, spacing: 12) {
+                    HairlineDivider(structural: true)
 
-                colophonBar
-            }
-
-            // 2. Sculptural Swiss-Japanese 2-Column / Stacked Title Composition (ZERO Overlap Guaranteed)
-            if isWideDetail {
-                HStack(alignment: .top, spacing: 24) {
-                    // Dedicated Left Editorial Margin Lane
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(opener.formattedNumber)
-                            .font(.system(size: round(58 * fontScale.scaleFactor), weight: .light, design: .serif).monospacedDigit())
-                            .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.88 : 0.84))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-
-                        Rectangle()
-                            .fill(palette.accent)
-                            .frame(width: 24, height: 2)
-                    }
-                    .frame(width: 82, alignment: .leading)
-                    .padding(.top, 2)
-                    .accessibilityHidden(true)
-
-                    // Crisp 0.5pt architectural margin hairline
-                    Rectangle()
-                        .fill(palette.hairline)
-                        .frame(width: palette.isHighContrast ? 1.0 : 0.5)
-                        .padding(.vertical, 4)
-                        .accessibilityHidden(true)
-
-                    // High-contrast Expressive Serif Display Title + Calm Subtitle Deck
-                    titleDeckColumn
+                    colophonBar
+                        .padding(.trailing, 46)
                 }
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    // Dedicated Top Margin Lane on narrow / compact layouts
-                    HStack(alignment: .center, spacing: 12) {
-                        Text(opener.formattedNumber)
-                            .font(.system(size: round(42 * fontScale.scaleFactor), weight: .light, design: .serif).monospacedDigit())
-                            .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.88 : 0.84))
-                            .lineLimit(1)
 
-                        Rectangle()
-                            .fill(palette.accent)
-                            .frame(width: 22, height: 2)
-
-                        Spacer(minLength: 0)
-                    }
-                    .accessibilityHidden(true)
-
-                    titleDeckColumn
-                }
-            }
-
-            // 3. Tactile Architectural Epigraph Block (Aligned to the Swiss Margin Grid)
-            if let quote = opener.epigraphQuote {
+                // 2. Sculptural Swiss-Japanese 2-Column / Stacked Title Composition (ZERO Overlap Guaranteed)
                 if isWideDetail {
                     HStack(alignment: .top, spacing: 24) {
-                        // Sculptural quotation glyph tucked quietly inside the 82pt editorial margin lane
-                        Text("“")
-                            .font(.system(size: round(32 * fontScale.scaleFactor), weight: .light, design: .serif))
-                            .foregroundStyle(palette.accent.opacity(0.62))
-                            .offset(y: -6)
-                            .frame(width: 82, alignment: .trailing)
-                            .accessibilityHidden(true)
+                        // Dedicated Left Editorial Margin Lane
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(opener.formattedNumber)
+                                .font(.system(size: round(58 * fontScale.scaleFactor), weight: .light, design: .serif).monospacedDigit())
+                                .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.88 : 0.84))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
 
-                        // 1.5pt vertical accent rail continuing the exact x=106pt architectural spine
-                        Rectangle()
-                            .fill(palette.accent.opacity(palette.isHighContrast ? 0.90 : 0.55))
-                            .frame(width: 1.5)
-                            .accessibilityHidden(true)
-
-                        // Quote + attribution flush-aligned with Title & Subtitle at x=131.5pt
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(quote)
-                                .font(.system(size: round(16.5 * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
-                                .foregroundStyle(palette.ink.opacity(0.90))
-                                .lineSpacing(8)
-                                .fixedSize(horizontal: false, vertical: true)
-
-                            if let source = opener.epigraphSource {
-                                Text("— \(source)")
-                                    .font(EditorialFonts.scaledFootnote(fontScale).italic())
-                                    .foregroundStyle(palette.mutedInk)
-                            }
+                            Rectangle()
+                                .fill(palette.accent)
+                                .frame(width: 24, height: 2)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(width: 82, alignment: .leading)
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+
+                        // Crisp 0.5pt architectural margin hairline
+                        Rectangle()
+                            .fill(palette.hairline)
+                            .frame(width: palette.isHighContrast ? 1.0 : 0.5)
+                            .padding(.vertical, 4)
+                            .accessibilityHidden(true)
+
+                        // High-contrast Expressive Serif Display Title + Calm Subtitle Deck
+                        titleDeckColumn
                     }
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 2)
                 } else {
-                    HStack(alignment: .top, spacing: 14) {
-                        Rectangle()
-                            .fill(palette.accent.opacity(palette.isHighContrast ? 0.90 : 0.55))
-                            .frame(width: 1.5)
-                            .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 14) {
+                        // Dedicated Top Margin Lane on narrow / compact layouts
+                        HStack(alignment: .center, spacing: 12) {
+                            Text(opener.formattedNumber)
+                                .font(.system(size: round(42 * fontScale.scaleFactor), weight: .light, design: .serif).monospacedDigit())
+                                .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.88 : 0.84))
+                                .lineLimit(1)
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(quote)
-                                .font(.system(size: round(16 * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
-                                .foregroundStyle(palette.ink.opacity(0.90))
-                                .lineSpacing(7.5)
-                                .fixedSize(horizontal: false, vertical: true)
+                            Rectangle()
+                                .fill(palette.accent)
+                                .frame(width: 22, height: 2)
 
-                            if let source = opener.epigraphSource {
-                                Text("— \(source)")
-                                    .font(EditorialFonts.scaledFootnote(fontScale).italic())
-                                    .foregroundStyle(palette.mutedInk)
-                            }
+                            Spacer(minLength: 0)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityHidden(true)
+
+                        titleDeckColumn
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 2)
+                }
+
+                // 3. Tactile Architectural Epigraph Block (Apple Books Archival Amber-Gold Highlightable)
+                if let quote = opener.epigraphQuote {
+                    MonographEpigraphBlockView(
+                        quote: quote,
+                        source: opener.epigraphSource,
+                        highlightKey: opener.epigraphHighlightKey,
+                        fontScale: fontScale,
+                        isWideDetail: isWideDetail
+                    )
+                }
+
+                // 4. Clean Hairline-Bounded Preface Objectives (Silky EditorialFluidDisclosure, collapsed by default)
+                if !opener.learningGoals.isEmpty {
+                    MonographObjectivesIndexView(
+                        goals: opener.learningGoals,
+                        fontScale: fontScale
+                    )
+                } else {
+                    HairlineDivider(structural: true)
                 }
             }
 
-            // 4. Clean Hairline-Bounded Preface Objectives (Silky EditorialFluidDisclosure, collapsed by default)
-            if !opener.learningGoals.isEmpty {
-                MonographObjectivesIndexView(
-                    goals: opener.learningGoals,
-                    fontScale: fontScale
-                )
-            } else {
-                HairlineDivider(structural: true)
-            }
+            // Sculpted Tactile Animated Apple Books Bookmark Ribbon (Isolated Observer)
+            AppleBooksBookmarkRibbonButton(
+                chapterId: opener.chapterId,
+                formattedNumber: opener.formattedNumber
+            )
+            .padding(.top, 0.5)
         }
     }
 
@@ -1806,6 +2565,196 @@ private struct MonographOpenerView: View {
                     .lineLimit(1)
             }
             MonographChapterCompletionBadge(chapterId: opener.chapterId, fontScale: fontScale)
+        }
+    }
+}
+
+/// Sculpted Apple Books Bookmark Ribbon shape with a crisp classic swallowtail notch.
+private struct BookmarkRibbonShape: InsettableShape {
+    var insetAmount: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let insetRect = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        var path = Path()
+        let notchDepth = min(8.5, max(0, insetRect.height * 0.24))
+        path.move(to: CGPoint(x: insetRect.minX, y: insetRect.minY))
+        path.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.minY))
+        path.addLine(to: CGPoint(x: insetRect.maxX, y: insetRect.maxY))
+        path.addLine(to: CGPoint(x: insetRect.midX, y: insetRect.maxY - notchDepth))
+        path.addLine(to: CGPoint(x: insetRect.minX, y: insetRect.maxY))
+        path.closeSubpath()
+        return path
+    }
+
+    func inset(by amount: CGFloat) -> BookmarkRibbonShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+}
+
+/// Tactile animated Apple Books Bookmark Ribbon pinned to the top-trailing folio rule.
+private struct AppleBooksBookmarkRibbonButton: View {
+    let chapterId: Int
+    let formattedNumber: String
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isBookmarked = store.isBookmarked(chapterId)
+
+        Button {
+            StudioHaptics.tap()
+            let nowBookmarked = store.toggleChapterBookmarked(chapterId)
+            store.showHud(
+                icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
+                message: nowBookmarked ? "已收藏第 \(formattedNumber) 章" : "已取消收藏第 \(formattedNumber) 章",
+                tone: nowBookmarked ? .vermilion : .neutral
+            )
+        } label: {
+            ZStack(alignment: .top) {
+                BookmarkRibbonShape()
+                    .fill(isBookmarked ? palette.vermilion : palette.linen.opacity(palette.isDark ? 0.72 : 0.85))
+                    .overlay(
+                        BookmarkRibbonShape()
+                            .strokeBorder(
+                                isBookmarked ? Color.white.opacity(palette.isDark ? 0.22 : 0.28) : palette.hairline,
+                                lineWidth: isBookmarked ? 0.5 : 0.75
+                            )
+                    )
+                    .frame(width: isBookmarked ? 24 : 22, height: isBookmarked ? 44 : 26)
+                    .shadow(
+                        color: isBookmarked ? palette.vermilion.opacity(palette.isDark ? 0.34 : 0.24) : Color.clear,
+                        radius: isBookmarked ? 6 : 0,
+                        x: 0,
+                        y: isBookmarked ? 3 : 0
+                    )
+
+                if !isBookmarked {
+                    Image(systemName: "bookmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(palette.mutedInk.opacity(0.85))
+                        .padding(.top, 5)
+                        .accessibilityHidden(true)
+                }
+            }
+            .animation(
+                EditorialMotion.resolve(.spring(response: 0.42, dampingFraction: 0.74), reduceMotion: reduceMotion),
+                value: isBookmarked
+            )
+            .frame(width: EditorialMetrics.minTapTarget, height: 50, alignment: .topTrailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel(isBookmarked ? "取消第 \(chapterId) 章书签" : "为第 \(chapterId) 章夹入书签")
+        .accessibilityAddTraits(isBookmarked ? .isSelected : [])
+    }
+}
+
+/// Isolated Apple Books archival-highlightable epigraph block aligned to the Swiss margin spine.
+private struct MonographEpigraphBlockView: View {
+    let quote: AttributedString
+    let source: String?
+    let highlightKey: String
+    let fontScale: ReaderFontScale
+    let isWideDetail: Bool
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isHighlighted = store.isHighlighted(highlightKey)
+        let archival = ArchivalHighlightStyle.resolve(for: palette)
+        let railColor = isHighlighted
+            ? archival.rail
+            : palette.accent.opacity(palette.isHighContrast ? 0.90 : 0.55)
+
+        let quoteContent = HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(quote)
+                    .font(.system(size: round((isWideDetail ? 16.5 : 16) * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
+                    .foregroundStyle(palette.ink.opacity(isHighlighted ? 0.98 : 0.90))
+                    .lineSpacing(isWideDetail ? 8 : 7.5)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if let source {
+                    Text("— \(source)")
+                        .font(EditorialFonts.scaledFootnote(fontScale).italic())
+                        .foregroundStyle(isHighlighted ? palette.secondaryInk : palette.mutedInk)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                StudioHaptics.tap()
+                store.toggleHighlight(highlightKey)
+            } label: {
+                Image(systemName: isHighlighted ? "highlighter" : "highlighter")
+                    .font(.system(size: 13, weight: isHighlighted ? .semibold : .regular))
+                    .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk.opacity(0.68))
+                    .frame(width: 32, height: 32)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isHighlighted ? archival.wash : Color.clear)
+                    )
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityLabel(isHighlighted ? "取消高亮本章题记" : "高亮收藏本章题记")
+            .accessibilityAddTraits(isHighlighted ? .isSelected : [])
+        }
+        .padding(.horizontal, isHighlighted ? 14 : 0)
+        .padding(.vertical, isHighlighted ? 10 : 0)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isHighlighted ? archival.wash : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(isHighlighted ? archival.border : Color.clear, lineWidth: 0.75)
+        )
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
+            value: isHighlighted
+        )
+
+        Group {
+            if isWideDetail {
+                HStack(alignment: .top, spacing: 24) {
+                    Text("“")
+                        .font(.system(size: round(32 * fontScale.scaleFactor), weight: .light, design: .serif))
+                        .foregroundStyle(isHighlighted ? archival.rail : palette.accent.opacity(0.62))
+                        .offset(y: -6)
+                        .frame(width: 82, alignment: .trailing)
+                        .accessibilityHidden(true)
+
+                    Rectangle()
+                        .fill(railColor)
+                        .frame(width: isHighlighted ? 2.5 : 1.5)
+                        .accessibilityHidden(true)
+
+                    quoteContent
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 2)
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    Rectangle()
+                        .fill(railColor)
+                        .frame(width: isHighlighted ? 2.5 : 1.5)
+                        .accessibilityHidden(true)
+
+                    quoteContent
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 2)
+            }
         }
     }
 }
@@ -2076,15 +3025,25 @@ private struct MonographBodyParagraphLeaf: View, Equatable {
     }
 }
 
-private struct MonographKeyPointsLeaf: View, Equatable {
+/// Apple Books archival-highlightable Key Points card (warm amber-gold per-item highlight isolation).
+private struct MonographKeyPointsView: View {
     let points: PreparedKeyPoints
     let fontScale: ReaderFontScale
-    let palette: EditorialPalette
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    private var highlightedCount: Int {
+        points.items.reduce(0) { $0 + (store.isHighlighted($1.id) ? 1 : 0) }
+    }
 
     var body: some View {
+        let archival = ArchivalHighlightStyle.resolve(for: palette)
+        let activeHighlights = highlightedCount
+
         HStack(alignment: .top, spacing: 0) {
             Rectangle()
-                .fill(palette.accent)
+                .fill(activeHighlights > 0 ? archival.rail : palette.accent)
                 .frame(width: 2.5)
                 .accessibilityHidden(true)
 
@@ -2098,28 +3057,32 @@ private struct MonographKeyPointsLeaf: View, Equatable {
                     Text("核心要点")
                         .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                         .foregroundStyle(palette.accent)
+
+                    Spacer(minLength: 8)
+
+                    if activeHighlights > 0 {
+                        HStack(spacing: 4) {
+                            Image(systemName: "highlighter")
+                                .font(.system(size: 10, weight: .semibold))
+                                .accessibilityHidden(true)
+                            Text("已高亮 \(activeHighlights) 条")
+                                .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                        }
+                        .foregroundStyle(archival.icon)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(archival.wash, in: Capsule())
+                    }
                 }
 
-                VStack(alignment: .leading, spacing: 11) {
-                    ForEach(Array(points.points.enumerated()), id: \.offset) { idx, point in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(String(format: "%02d", idx + 1))
-                                .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale).monospacedDigit())
-                                .foregroundStyle(palette.accent.opacity(0.85))
-                                .frame(minWidth: 18, alignment: .leading)
-                                .accessibilityHidden(true)
-
-                            Text(point)
-                                .font(EditorialFonts.scaled(16, scale: fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .lineSpacing(7 * fontScale.scaleMultiplier)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(points.items) { item in
+                        MonographKeyPointRow(item: item, fontScale: fontScale)
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 18)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(palette.folio)
@@ -2127,6 +3090,79 @@ private struct MonographKeyPointsLeaf: View, Equatable {
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+        )
+    }
+}
+
+private struct MonographKeyPointRow: View {
+    let item: PreparedKeyPointItem
+    let fontScale: ReaderFontScale
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isHighlighted = store.isHighlighted(item.id)
+        let archival = ArchivalHighlightStyle.resolve(for: palette)
+
+        HStack(alignment: .top, spacing: 10) {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(archival.rail)
+                    .frame(width: 2.5)
+                    .padding(.vertical, 2)
+                    .accessibilityHidden(true)
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 11) {
+                Text(item.indexLabel)
+                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(isHighlighted ? archival.icon : palette.accent.opacity(0.85))
+                    .frame(minWidth: 18, alignment: .leading)
+                    .accessibilityHidden(true)
+
+                Text(item.text)
+                    .font(EditorialFonts.scaled(16, scale: fontScale))
+                    .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
+                    .lineSpacing(7 * fontScale.scaleMultiplier)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Button {
+                StudioHaptics.tap()
+                store.toggleHighlight(item.id)
+            } label: {
+                Image(systemName: "highlighter")
+                    .font(.system(size: 12.5, weight: isHighlighted ? .semibold : .regular))
+                    .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk.opacity(0.58))
+                    .frame(width: 30, height: 30)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isHighlighted ? archival.wash : Color.clear)
+                    )
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityLabel(isHighlighted ? "取消高亮要点 \(item.indexLabel)" : "高亮要点 \(item.indexLabel)")
+            .accessibilityAddTraits(isHighlighted ? .isSelected : [])
+        }
+        .padding(.horizontal, isHighlighted ? 10 : 4)
+        .padding(.vertical, isHighlighted ? 8 : 3)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isHighlighted ? archival.wash : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isHighlighted ? archival.border : Color.clear, lineWidth: 0.6)
+        )
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
+            value: isHighlighted
         )
     }
 }
@@ -2977,6 +4013,7 @@ private struct MonographTakeawaysView: View {
                     let isChecked = checkedIds.contains(item.id)
 
                     Button {
+                        StudioHaptics.tap()
                         if reduceMotion {
                             toggle(item.id, currentlyChecked: isChecked)
                         } else {
@@ -3026,7 +4063,7 @@ private struct MonographTakeawaysView: View {
     }
 }
 
-// MARK: - 5. Isolated Quizzes Header & Flat Interactive Quiz Block (Zero Copy Buttons)
+// MARK: - 5. Brilliant.org Interwoven Active Checkpoints (Play First, Fail Safely, Then Explain)
 
 private struct MonographQuizzesHeaderView: View {
     let header: PreparedQuizHeader
@@ -3035,13 +4072,22 @@ private struct MonographQuizzesHeaderView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
 
-    var body: some View {
-        let total = header.quizAnswerMap.count
-        let correctCount = header.quizAnswerMap.reduce(0) { partial, pair in
-            partial + (store.quizAnswers[pair.key] == pair.value ? 1 : 0)
+    private var solvedIndices: Set<Int> {
+        var result: Set<Int> = []
+        for (idx, quizId) in header.chapterQuizIds.enumerated() {
+            let expected = header.quizAnswerMap[quizId]
+            if store.isCheckpointSolved(quizId) || (expected != nil && store.quizAnswers[quizId] == expected) {
+                result.insert(idx)
+            }
         }
+        return result
+    }
 
-        VStack(alignment: .leading, spacing: 10) {
+    var body: some View {
+        let total = max(header.chapterQuizIds.count, header.quizAnswerMap.count)
+        let solved = solvedIndices
+
+        VStack(alignment: .leading, spacing: 12) {
             HairlineDivider(structural: true)
 
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -3053,15 +4099,24 @@ private struct MonographQuizzesHeaderView: View {
                     .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     .accessibilityHidden(true)
 
-                Text("随堂概念检验")
+                Text(header.hasInlinePreCheckpoint ? "终章精通检验" : "随堂概念检验")
                     .font(EditorialFonts.scaledHeading(fontScale))
                     .foregroundStyle(palette.ink)
 
                 Spacer(minLength: 8)
 
-                Text("已答对 \(correctCount) / \(total)")
+                Text("已掌握 \(solved.count) / \(total)")
                     .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(correctCount == total ? palette.jade : palette.accent)
+                    .foregroundStyle(solved.count == total ? palette.jade : palette.accent)
+            }
+
+            if total > 0 {
+                EditorialSegmentedProgressTrack(
+                    total: total,
+                    completedIndices: solved,
+                    activeIndex: nil,
+                    compact: true
+                )
             }
         }
     }
@@ -3070,276 +4125,457 @@ private struct MonographQuizzesHeaderView: View {
 private struct MonographQuizBlockView: View {
     let quiz: PreparedQuiz
     let fontScale: ReaderFontScale
+    let onScrollToAnchor: (String) -> Void
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
 
+    @State private var wrongAttemptOptionIds: Set<Int> = []
+    @State private var wrongShakeTriggers: [Int: Int] = [:]
+    @State private var lastAttemptWasWrong: Bool = false
     @State private var showHint: Bool = false
     @State private var showCodeCheck: Bool = false
 
+    private var isSolved: Bool {
+        store.isCheckpointSolved(quiz.quizId) || store.quizAnswers[quiz.quizId] == quiz.correctIndex
+    }
+
+    private var solvedIndicesInChapter: Set<Int> {
+        var result: Set<Int> = []
+        for (idx, qid) in quiz.chapterQuizIds.enumerated() {
+            if store.isCheckpointSolved(qid) || (qid == quiz.quizId && isSolved) {
+                result.insert(idx)
+            }
+        }
+        return result
+    }
+
     var body: some View {
-        let selectedIndex = store.quizAnswers[quiz.quizId]
-        let isAnswered = selectedIndex != nil
-        let isCorrect = selectedIndex == quiz.correctIndex
+        let solved = isSolved
+        let solvedIndices = solvedIndicesInChapter
+        let archival = ArchivalHighlightStyle.resolve(for: palette)
+        let totalCheckpoints = max(quiz.chapterQuizIds.count, 1)
 
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(quiz.numberLabel)
-                        .font(EditorialFonts.scaledCode(12.5, weight: .bold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isAnswered ? (isCorrect ? palette.jade : palette.vermilion) : palette.accent)
-                        .frame(minWidth: 24, alignment: .leading)
+        HStack(alignment: .top, spacing: 0) {
+            // Left structural accent rail transitions smoothly to botanical jade on mastery
+            Rectangle()
+                .fill(solved ? palette.jade : (quiz.isInlinePulse ? palette.accent : palette.accent.opacity(0.65)))
+                .frame(width: 3)
+                .accessibilityHidden(true)
 
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 15) {
+                    // 1. Brilliant Checkpoint Header + Segmented Progress Dots
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .center, spacing: 8) {
+                            if quiz.isInlinePulse {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .accessibilityHidden(true)
+                                    Text("节中主动检查点")
+                                        .font(
+                                            EditorialFonts.scaled(
+                                                11.5,
+                                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                                scale: fontScale
+                                            )
+                                        )
+                                }
+                                .foregroundStyle(solved ? palette.jade : palette.accent)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule()
+                                        .fill(solved ? palette.jadeTint : palette.accentTint)
+                                )
+                            } else {
+                                Text("检查点 \(quiz.numberLabel)")
+                                    .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(solved ? palette.jade : palette.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        Capsule()
+                                            .fill(solved ? palette.jadeTint : palette.accentTint)
+                                    )
+                            }
+
+                            Text("\(quiz.quizIndex + 1) / \(totalCheckpoints)")
+                                .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale).monospacedDigit())
+                                .foregroundStyle(palette.mutedInk)
+
+                            Spacer(minLength: 8)
+
+                            if solved {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .font(.caption2)
+                                        .accessibilityHidden(true)
+                                    Text("已掌握 · +20 XP")
+                                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                                }
+                                .foregroundStyle(palette.jade)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(palette.jadeTint, in: Capsule())
+                                .transition(.opacity)
+                            } else if lastAttemptWasWrong {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "lightbulb.fill")
+                                        .font(.caption2)
+                                        .accessibilityHidden(true)
+                                    Text("换个角度再试")
+                                        .font(EditorialFonts.scaled(11, weight: .semibold, scale: fontScale))
+                                }
+                                .foregroundStyle(archival.icon)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(archival.wash, in: Capsule())
+                                .transition(.opacity)
+                            } else {
+                                Text("+20 XP")
+                                    .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(palette.accentTint, in: Capsule())
+                            }
+                        }
+
+                        EditorialSegmentedProgressTrack(
+                            total: totalCheckpoints,
+                            completedIndices: solvedIndices,
+                            activeIndex: quiz.quizIndex,
+                            compact: true
+                        )
+                    }
+
+                    // 2. Question Statement
                     Text(quiz.question)
                         .font(EditorialFonts.scaledCardTitle(fontScale))
                         .foregroundStyle(palette.ink)
                         .lineSpacing(6 * fontScale.scaleMultiplier)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Spacer(minLength: 8)
+                    // 3. Tactile Choice Deck (Gentle Shake + Socratic Retry on Wrong Guess, Never Punitive)
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(quiz.options) { option in
+                            let isOptionCorrect = option.id == quiz.correctIndex
+                            let wasTriedWrong = !solved && wrongAttemptOptionIds.contains(option.id)
+                            let showAsMasteredCorrect = solved && isOptionCorrect
+                            let isDimmedAfterSolve = solved && !isOptionCorrect
 
-                    if isAnswered {
-                        HStack(spacing: 4) {
-                            Image(systemName: isCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .font(.caption2)
-                                .accessibilityHidden(true)
-                            Text(isCorrect ? "已答对" : "待订正")
-                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                            let strokeColor: Color = {
+                                if showAsMasteredCorrect { return palette.jade }
+                                if wasTriedWrong { return archival.border }
+                                return palette.hairline
+                            }()
+
+                            let fillColor: Color = {
+                                if showAsMasteredCorrect { return palette.jadeTint }
+                                if wasTriedWrong { return archival.wash.opacity(0.75) }
+                                return palette.canvas
+                            }()
+
+                            let badgeBg: Color = {
+                                if showAsMasteredCorrect { return palette.jade }
+                                if wasTriedWrong { return archival.wash }
+                                return palette.linen
+                            }()
+
+                            let badgeFg: Color = {
+                                if showAsMasteredCorrect { return palette.accentForeground }
+                                if wasTriedWrong { return archival.icon }
+                                return palette.accent
+                            }()
+
+                            Button {
+                                handleOptionTap(option)
+                            } label: {
+                                HStack(alignment: .center, spacing: 12) {
+                                    Text(option.letter)
+                                        .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                                        .foregroundStyle(badgeFg)
+                                        .frame(width: 26, height: 26)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(badgeBg)
+                                        )
+                                        .accessibilityHidden(true)
+
+                                    Text(option.text)
+                                        .font(EditorialFonts.scaledCaption(fontScale))
+                                        .foregroundStyle(
+                                            isDimmedAfterSolve
+                                                ? palette.secondaryInk
+                                                : (wasTriedWrong ? palette.secondaryInk : palette.ink)
+                                        )
+                                        .lineSpacing(4.5 * fontScale.scaleMultiplier)
+                                        .fixedSize(horizontal: false, vertical: true)
+
+                                    Spacer(minLength: 8)
+
+                                    if showAsMasteredCorrect {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.body)
+                                            .foregroundStyle(palette.jade)
+                                            .accessibilityHidden(true)
+                                    } else if wasTriedWrong {
+                                        Text("再想想")
+                                            .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
+                                            .foregroundStyle(archival.icon)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(fillColor)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(
+                                            strokeColor,
+                                            lineWidth: (showAsMasteredCorrect || wasTriedWrong) ? 1.4 : 0.75
+                                        )
+                                )
+                                .opacity(isDimmedAfterSolve ? 0.70 : 1.0)
+                                .animation(
+                                    EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
+                                    value: solved
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(EditorialTactileRowButtonStyle(cornerRadius: 10))
+                            .editorialShake(trigger: wrongShakeTriggers[option.id] ?? 0, amplitude: 6)
+                            .disabled(solved)
+                            .hoverEffect(.highlight)
+                            .accessibilityLabel(
+                                "选项 \(option.letter)：\(option.rawText)" +
+                                (showAsMasteredCorrect ? "，正确答案" : (wasTriedWrong ? "，已尝试，可查看引导再选" : ""))
+                            )
+                            .accessibilityAddTraits(showAsMasteredCorrect ? .isSelected : [])
                         }
-                        .foregroundStyle(isCorrect ? palette.jade : palette.vermilion)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(
-                            Capsule()
-                                .fill(isCorrect ? palette.jadeTint : palette.vermilionTint)
-                        )
-                        .transition(.opacity)
                     }
-                }
 
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(quiz.options) { option in
-                        let isChosen = selectedIndex == option.id
-                        let isOptionCorrect = option.id == quiz.correctIndex
-
-                        let strokeColor: Color = {
-                            if isAnswered {
-                                if isOptionCorrect { return palette.jade }
-                                if isChosen && !isOptionCorrect { return palette.vermilion }
-                            }
-                            return palette.hairline
-                        }()
-
-                        let fillColor: Color = {
-                            if isAnswered {
-                                if isOptionCorrect { return palette.jadeTint }
-                                if isChosen && !isOptionCorrect { return palette.vermilionTint }
-                            }
-                            return palette.canvas
-                        }()
-
-                        let badgeBg: Color = {
-                            if isAnswered && isOptionCorrect { return palette.jade }
-                            if isAnswered && isChosen && !isOptionCorrect { return palette.vermilion }
-                            return palette.linen
-                        }()
-
-                        let badgeFg: Color = {
-                            if isAnswered && (isOptionCorrect || isChosen) {
-                                return palette.accentForeground
-                            }
-                            return palette.accent
-                        }()
-
-                        Button {
-                            let newlyCorrect = (option.id == quiz.correctIndex) && (selectedIndex != quiz.correctIndex)
-                            toggleAnimated {
-                                store.recordQuizAnswer(option.id, for: quiz.quizId, isCorrect: newlyCorrect ? true : nil)
-                            }
-                        } label: {
-                            HStack(alignment: .center, spacing: 12) {
-                                Text(option.letter)
-                                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
-                                    .foregroundStyle(badgeFg)
-                                    .frame(width: 26, height: 26)
-                                    .background(badgeBg, in: Circle())
-                                    .accessibilityHidden(true)
-
-                                Text(option.text)
-                                    .font(EditorialFonts.scaledCaption(fontScale))
-                                    .foregroundStyle(palette.ink)
-                                    .lineSpacing(4.5 * fontScale.scaleMultiplier)
-                                    .fixedSize(horizontal: false, vertical: true)
-
-                                Spacer(minLength: 8)
-
-                                if isAnswered && isOptionCorrect {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.body)
-                                        .foregroundStyle(palette.jade)
+                    // 4. Calm Supporting Controls (Progressive Hint / Code Check / Retry)
+                    EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        if !solved {
+                            Button {
+                                StudioHaptics.tap()
+                                toggleAnimated { showHint.toggle() }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "lightbulb")
+                                        .font(.caption)
                                         .accessibilityHidden(true)
-                                } else if isAnswered && isChosen && !isOptionCorrect {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.body)
-                                        .foregroundStyle(palette.vermilion)
-                                        .accessibilityHidden(true)
+                                    Text(showHint ? "收起引导" : "思路引导")
+                                    EditorialDisclosureChevron(isExpanded: showHint, tint: palette.secondaryInk)
                                 }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(fillColor)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(
-                                        strokeColor,
-                                        lineWidth: (isChosen || (isAnswered && isOptionCorrect)) ? 1.5 : 0.75
-                                    )
-                            )
-                            .animation(
-                                EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
-                                value: selectedIndex
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .buttonStyle(EditorialGhostButtonStyle(tint: palette.secondaryInk))
                         }
-                        .buttonStyle(EditorialTactileRowButtonStyle(cornerRadius: 10))
-                        .hoverEffect(.highlight)
-                        .accessibilityLabel(
-                            "选项 \(option.letter)：\(option.rawText)" +
-                            (isAnswered && isOptionCorrect ? "，正确答案" : (isAnswered && isChosen ? "，已选错误答案" : ""))
-                        )
-                        .accessibilityAddTraits(isChosen ? .isSelected : [])
+
+                        if quiz.highlightedCodeCheck != nil {
+                            Button {
+                                StudioHaptics.tap()
+                                toggleAnimated { showCodeCheck.toggle() }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "function")
+                                        .font(.caption)
+                                        .accessibilityHidden(true)
+                                    Text(showCodeCheck ? "收起推演式" : "心算表达式")
+                                    EditorialDisclosureChevron(isExpanded: showCodeCheck, tint: palette.accent)
+                                }
+                            }
+                            .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+                        }
+
+                        if solved || !wrongAttemptOptionIds.isEmpty {
+                            Button {
+                                StudioHaptics.tap()
+                                toggleAnimated {
+                                    wrongAttemptOptionIds.removeAll()
+                                    lastAttemptWasWrong = false
+                                    showHint = false
+                                    store.quizAnswers.removeValue(forKey: quiz.quizId)
+                                    store.solvedCheckpointIds.remove(quiz.quizId)
+                                }
+                            } label: {
+                                Label("重新作答", systemImage: "arrow.counterclockwise")
+                            }
+                            .buttonStyle(EditorialGhostButtonStyle())
+                        }
                     }
                 }
 
-                EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                    Button {
-                        toggleAnimated { showHint.toggle() }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "lightbulb")
-                                .font(.caption)
-                                .accessibilityHidden(true)
-                            Text(showHint ? "隐藏提示" : "渐进提示")
-                            EditorialDisclosureChevron(isExpanded: showHint, tint: palette.secondaryInk)
-                        }
-                    }
-                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.secondaryInk))
+                // 5. Warm Non-Punitive Socratic Guiding Hint (Auto-Unfolds on Wrong Choice!)
+                EditorialFluidReveal(isExpanded: showHint && !solved) {
+                    HStack(alignment: .top, spacing: 11) {
+                        Rectangle()
+                            .fill(archival.rail)
+                            .frame(width: 2.5)
+                            .accessibilityHidden(true)
 
-                    if quiz.highlightedCodeCheck != nil {
-                        Button {
-                            toggleAnimated { showCodeCheck.toggle() }
-                        } label: {
+                        VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
-                                Image(systemName: "function")
+                                Image(systemName: "lightbulb.fill")
                                     .font(.caption)
+                                    .foregroundStyle(archival.icon)
                                     .accessibilityHidden(true)
-                                Text(showCodeCheck ? "收起推演式" : "心算表达式")
-                                EditorialDisclosureChevron(isExpanded: showCodeCheck, tint: palette.accent)
+                                Text(lastAttemptWasWrong ? "思考引导 · 再试一次" : "渐进思考提示")
+                                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                                    .foregroundStyle(archival.icon)
                             }
+
+                            Text(quiz.hint)
+                                .font(EditorialFonts.scaledFootnote(fontScale))
+                                .foregroundStyle(palette.ink.opacity(0.90))
+                                .lineSpacing(5.5 * fontScale.scaleMultiplier)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
                     }
-
-                    if isAnswered {
-                        Button {
-                            toggleAnimated {
-                                store.quizAnswers.removeValue(forKey: quiz.quizId)
-                            }
-                        } label: {
-                            Label("重做", systemImage: "arrow.counterclockwise")
-                        }
-                        .buttonStyle(EditorialGhostButtonStyle())
-                    }
-                }
-            }
-
-            // Silky masked fluid disclosures (zero phantom gap when collapsed!)
-            EditorialFluidReveal(isExpanded: showHint) {
-                HStack(alignment: .top, spacing: 10) {
-                    Rectangle()
-                        .fill(palette.vermilion)
-                        .frame(width: 2)
-                        .accessibilityHidden(true)
-
-                    Text(quiz.hint)
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineSpacing(5.5 * fontScale.scaleMultiplier)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 14)
-                .padding(.bottom, 2)
-            }
-
-            EditorialFluidReveal(isExpanded: showCodeCheck && quiz.highlightedCodeCheck != nil) {
-                if let highlightedCheck = quiz.highlightedCodeCheck {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(highlightedCheck)
-                            .font(EditorialFonts.readerCode(scale: fontScale))
-                            .foregroundStyle(palette.codeInk)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
+                    .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(archival.wash)
                     )
-                    .padding(.top, 12)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(archival.border, lineWidth: 0.6)
+                    )
+                    .padding(.top, 14)
                 }
-            }
 
-            EditorialFluidReveal(isExpanded: isAnswered) {
-                HStack(alignment: .top, spacing: 12) {
-                    Rectangle()
-                        .fill(isCorrect ? palette.jade : palette.vermilion)
-                        .frame(width: 2.5)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 5) {
-                            Image(systemName: isCorrect ? "checkmark.seal.fill" : "info.circle.fill")
-                                .font(.caption)
-                                .accessibilityHidden(true)
-                            Text(isCorrect ? "回答正确" : "对照解析")
-                                .font(EditorialFonts.scaled(14.5, weight: .semibold, scale: fontScale))
+                // 6. Optional Code Check Expression
+                EditorialFluidReveal(isExpanded: showCodeCheck && quiz.highlightedCodeCheck != nil) {
+                    if let highlightedCheck = quiz.highlightedCodeCheck {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Text(highlightedCheck)
+                                .font(EditorialFonts.readerCode(scale: fontScale))
+                                .foregroundStyle(palette.codeInk)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
-                        .foregroundStyle(isCorrect ? palette.jade : palette.vermilion)
-
-                        Text(quiz.explanation)
-                            .font(EditorialFonts.scaledCaption(fontScale))
-                            .foregroundStyle(palette.ink.opacity(0.92))
-                            .lineSpacing(6 * fontScale.scaleMultiplier)
-                            .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                        .padding(.top, 12)
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isCorrect ? palette.jadeTint : palette.vermilionTint)
-                )
-                .padding(.top, 14)
+
+                // 7. Celebratory Jade Conceptual Debrief + "继续下一节 ↓" Momentum Pulse
+                EditorialFluidReveal(isExpanded: solved) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(alignment: .top, spacing: 12) {
+                            Rectangle()
+                                .fill(palette.jade)
+                                .frame(width: 2.5)
+                                .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .font(.caption)
+                                        .accessibilityHidden(true)
+                                    Text("已掌握本检查点")
+                                        .font(EditorialFonts.scaled(14.5, weight: .semibold, scale: fontScale))
+
+                                    Spacer(minLength: 4)
+
+                                    Text("+20 XP")
+                                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(palette.jade.opacity(0.14), in: Capsule())
+                                }
+                                .foregroundStyle(palette.jade)
+
+                                Text(quiz.explanation)
+                                    .font(EditorialFonts.scaledCaption(fontScale))
+                                    .foregroundStyle(palette.ink.opacity(0.92))
+                                    .lineSpacing(6 * fontScale.scaleMultiplier)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(palette.jadeTint)
+                        )
+
+                        if let nextAnchor = quiz.nextScrollAnchorId {
+                            HStack {
+                                Spacer()
+                                Button {
+                                    StudioHaptics.tap()
+                                    onScrollToAnchor(nextAnchor)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text(quiz.nextScrollLabel ?? "继续下一节")
+                                        Image(systemName: "arrow.down")
+                                            .font(.caption.weight(.semibold))
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                                .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                                .accessibilityLabel(quiz.nextScrollLabel ?? "继续阅读下一节")
+                            }
+                        }
+                    }
+                    .padding(.top, 14)
+                }
             }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(20)
         .background(palette.folio)
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+                .strokeBorder(
+                    solved ? palette.jade.opacity(palette.isHighContrast ? 0.55 : 0.28) : palette.hairline,
+                    lineWidth: palette.isHighContrast ? 1.25 : 0.6
+                )
         )
+    }
+
+    private func handleOptionTap(_ option: PreparedQuizOption) {
+        guard !isSolved else { return }
+        if option.id == quiz.correctIndex {
+            StudioHaptics.success()
+            toggleAnimated {
+                lastAttemptWasWrong = false
+                showHint = false
+                store.recordQuizAnswer(option.id, for: quiz.quizId, isCorrect: nil)
+                store.markCheckpointSolved(quiz.quizId, xp: 20)
+            }
+        } else {
+            StudioHaptics.softError()
+            wrongAttemptOptionIds.insert(option.id)
+            wrongShakeTriggers[option.id, default: 0] += 1
+            toggleAnimated {
+                lastAttemptWasWrong = true
+                showHint = true
+            }
+        }
     }
 
     private func toggleAnimated(_ action: () -> Void) {
@@ -3634,6 +4870,7 @@ private struct MonographChapterFooterView: View {
             HStack {
                 Spacer()
                 Button {
+                    StudioHaptics.success()
                     store.toggleChapterCompleted(footer.chapterId, chapterTitle: footer.chapterTitle)
                 } label: {
                     Label(
@@ -3688,6 +4925,7 @@ private struct MonographChapterFooterView: View {
     private func spreadCell(target: PreparedChapterNavTarget?, isNext: Bool) -> some View {
         if let target {
             Button {
+                StudioHaptics.impact()
                 onNavigateChapter(target.id)
             } label: {
                 HStack(alignment: .center, spacing: 16) {

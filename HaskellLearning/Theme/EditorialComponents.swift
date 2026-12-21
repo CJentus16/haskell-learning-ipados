@@ -677,7 +677,15 @@ public struct StudioAppearancePopover: View {
             // 2. Compact 3-step typography size bar (A- / 标准 / A+) with >=44pt touch targets
             HStack(spacing: 0) {
                 Button {
-                    update { store.readerFontScale = store.readerFontScale.steppedDown() }
+                    let next = store.readerFontScale.steppedDown()
+                    guard next != store.readerFontScale else { return }
+                    StudioHaptics.selection()
+                    update { store.readerFontScale = next }
+                    store.showHud(
+                        icon: "textformat.size.smaller",
+                        message: "全局字号：\(next.displayName)",
+                        tone: .neutral
+                    )
                 } label: {
                     Text("A-")
                         .font(.system(size: 14.5, weight: .semibold, design: .serif))
@@ -721,7 +729,15 @@ public struct StudioAppearancePopover: View {
                     .accessibilityHidden(true)
 
                 Button {
-                    update { store.readerFontScale = store.readerFontScale.steppedUp() }
+                    let next = store.readerFontScale.steppedUp()
+                    guard next != store.readerFontScale else { return }
+                    StudioHaptics.selection()
+                    update { store.readerFontScale = next }
+                    store.showHud(
+                        icon: "textformat.size.larger",
+                        message: "全局字号：\(next.displayName)",
+                        tone: .neutral
+                    )
                 } label: {
                     Text("A+")
                         .font(.system(size: 17, weight: .semibold, design: .serif))
@@ -753,7 +769,14 @@ public struct StudioAppearancePopover: View {
         let spec = swatchVisuals(for: appearance)
 
         return Button {
+            guard store.readerAppearance != appearance else { return }
+            StudioHaptics.selection()
             update { store.readerAppearance = appearance }
+            store.showHud(
+                icon: appearance.iconName,
+                message: "已切换至\(appearance.displayName)",
+                tone: .accent
+            )
         } label: {
             VStack(spacing: 8) {
                 ZStack(alignment: .topTrailing) {
@@ -3012,6 +3035,289 @@ public struct CelebrationToastBanner: View {
         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("已完成：\(message)")
+    }
+}
+
+// MARK: - Raycast Floating Bottom HUD Toast (Non-Blocking Tactile Pill)
+
+public struct StudioHudToastView: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    public let toast: StudioHudToast
+
+    public init(toast: StudioHudToast) {
+        self.toast = toast
+    }
+
+    private var toneColor: Color {
+        switch toast.tone {
+        case .neutral: return palette.ink
+        case .accent: return palette.accent
+        case .jade: return palette.jade
+        case .vermilion: return palette.vermilion
+        }
+    }
+
+    private var iconWash: Color {
+        switch toast.tone {
+        case .neutral: return palette.linen
+        case .accent: return palette.accentTint
+        case .jade: return palette.jadeTint
+        case .vermilion: return palette.vermilionTint
+        }
+    }
+
+    private var badgeForeground: Color {
+        switch toast.tone {
+        case .jade: return palette.jade
+        case .vermilion: return palette.vermilion
+        case .accent: return palette.accent
+        case .neutral: return palette.secondaryInk
+        }
+    }
+
+    private var badgeBackground: Color {
+        switch toast.tone {
+        case .jade: return palette.jadeTint
+        case .vermilion: return palette.vermilionTint
+        case .accent: return palette.accentTint
+        case .neutral: return palette.linen
+        }
+    }
+
+    public var body: some View {
+        let pillContent = HStack(spacing: 9) {
+            ZStack {
+                Circle()
+                    .fill(iconWash)
+                    .frame(width: 24, height: 24)
+                Image(systemName: toast.icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(toneColor)
+            }
+            .accessibilityHidden(true)
+
+            Text(toast.message)
+                .font(EditorialFonts.captionProse)
+                .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold))
+                .foregroundStyle(palette.ink)
+                .lineLimit(1)
+
+            if let badge = toast.badge, !badge.isEmpty {
+                Text(badge)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced).monospacedDigit())
+                    .foregroundStyle(badgeForeground)
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3)
+                    .background(badgeBackground, in: Capsule())
+                    .lineLimit(1)
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, toast.badge == nil ? 16 : 11)
+        .padding(.vertical, 8)
+
+        Group {
+            if #available(iOS 26.0, *) {
+                pillContent
+                    .background(
+                        palette.elevatedSurface.opacity(palette.isDark ? 0.62 : 0.72),
+                        in: Capsule()
+                    )
+                    .glassEffect(.regular, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
+            } else {
+                pillContent
+                    .background(.regularMaterial, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
+            }
+        }
+        .shadow(
+            color: Color.black.opacity(palette.isDark ? 0.42 : 0.14),
+            radius: 16,
+            x: 0,
+            y: 8
+        )
+        .allowsHitTesting(false)
+        .transition(
+            reduceMotion
+                ? .opacity
+                : .move(edge: .bottom)
+                    .combined(with: .opacity)
+                    .combined(with: .scale(scale: 0.96))
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(toast.badge.map { "\(toast.message)，\($0)" } ?? toast.message)
+    }
+}
+
+// MARK: - Raycast-Inspired Native iPadOS Tactile Haptic Engine
+
+@MainActor
+public enum StudioHaptics {
+    private static let lightImpact = UIImpactFeedbackGenerator(style: .light)
+    private static let mediumImpact = UIImpactFeedbackGenerator(style: .medium)
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
+    /// Crisp light physical tap (bookmark ribbon, highlight, card flip, control toggle).
+    public static func tap() {
+        lightImpact.impactOccurred(intensity: 0.72)
+    }
+
+    /// Slightly fuller tactile confirmation (chapter jump, mode shift, drawer expansion).
+    public static func impact() {
+        mediumImpact.impactOccurred(intensity: 0.65)
+    }
+
+    /// Subtle detent tick (segmented toggle, filter chip, scrubber tick, step advance).
+    public static func selection() {
+        selectionGenerator.selectionChanged()
+    }
+
+    /// Celebratory tactile feedback (checkpoint solved, prediction correct, Typed Hole unified, card mastered).
+    public static func success() {
+        notificationGenerator.notificationOccurred(.success)
+    }
+
+    /// Gentle non-punitive tactile nudge paired with `EditorialShakeEffect` on an incorrect guess.
+    public static func softError() {
+        notificationGenerator.notificationOccurred(.warning)
+    }
+}
+
+// MARK: - Brilliant Gentle Horizontal Shake Effect (Respects Reduce Motion)
+
+public struct EditorialShakeEffect: GeometryEffect {
+    public var animatableData: CGFloat
+    public var amplitude: CGFloat
+    public var shakesPerUnit: CGFloat
+
+    public init(trigger: Int, amplitude: CGFloat = 7, shakesPerUnit: CGFloat = 3) {
+        self.animatableData = CGFloat(trigger)
+        self.amplitude = amplitude
+        self.shakesPerUnit = shakesPerUnit
+    }
+
+    public init(animatableData: CGFloat, amplitude: CGFloat = 7, shakesPerUnit: CGFloat = 3) {
+        self.animatableData = animatableData
+        self.amplitude = amplitude
+        self.shakesPerUnit = shakesPerUnit
+    }
+
+    public func effectValue(size: CGSize) -> ProjectionTransform {
+        let translation = amplitude * sin(animatableData * .pi * 2 * shakesPerUnit)
+        return ProjectionTransform(CGAffineTransform(translationX: translation, y: 0))
+    }
+}
+
+private struct EditorialShakeModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let trigger: Int
+    let amplitude: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(
+                EditorialShakeEffect(
+                    trigger: reduceMotion ? 0 : trigger,
+                    amplitude: amplitude
+                )
+            )
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.gentleShake, reduceMotion: reduceMotion),
+                value: trigger
+            )
+    }
+}
+
+public extension View {
+    /// Applies a gentle, non-punitive Brilliant-style horizontal spring shake when `trigger` increments.
+    /// Automatically disables motion when `@Environment(\.accessibilityReduceMotion)` is enabled.
+    func editorialShake(trigger: Int, amplitude: CGFloat = 7) -> some View {
+        modifier(EditorialShakeModifier(trigger: trigger, amplitude: amplitude))
+    }
+}
+
+// MARK: - Brilliant Segmented Progress Track
+
+public struct EditorialSegmentedProgressTrack: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public let total: Int
+    public let completedIndices: Set<Int>
+    public let activeIndex: Int?
+    public let compact: Bool
+
+    public init(
+        total: Int,
+        completedIndices: Set<Int>,
+        activeIndex: Int? = nil,
+        compact: Bool = false
+    ) {
+        self.total = max(total, 0)
+        self.completedIndices = completedIndices
+        self.activeIndex = activeIndex
+        self.compact = compact
+    }
+
+    public var body: some View {
+        if total > 0 {
+            let segmentSpacing: CGFloat = total > 10 ? 3 : (compact ? 4 : 5)
+            let segmentHeight: CGFloat = compact ? 5 : 6
+
+            HStack(spacing: segmentSpacing) {
+                ForEach(0..<total, id: \.self) { index in
+                    let isCompleted = completedIndices.contains(index)
+                    let isActive = activeIndex == index
+
+                    Capsule(style: .continuous)
+                        .fill(segmentFill(isCompleted: isCompleted, isActive: isActive))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: isActive ? segmentHeight + 1.5 : segmentHeight)
+                        .overlay {
+                            if isActive && !isCompleted {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(palette.accent.opacity(0.45), lineWidth: 0.75)
+                            } else if !isCompleted && !isActive && palette.isHighContrast {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(palette.structuralRule, lineWidth: 0.75)
+                            }
+                        }
+                }
+            }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                value: completedIndices
+            )
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                value: activeIndex
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("分段学习进度")
+            .accessibilityValue("已完成 \(completedIndices.count) / \(total)")
+        }
+    }
+
+    private func segmentFill(isCompleted: Bool, isActive: Bool) -> Color {
+        if isCompleted {
+            return palette.jade
+        }
+        if isActive {
+            return palette.accent
+        }
+        return palette.linen
     }
 }
 

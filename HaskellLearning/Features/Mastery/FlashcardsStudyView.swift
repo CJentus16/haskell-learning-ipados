@@ -133,7 +133,11 @@ public struct FlashcardsSidebarView: View {
     private var filterModeBinding: Binding<FlashcardFilterMode> {
         Binding(
             get: { store.flashcardFilterMode },
-            set: { store.flashcardFilterMode = $0 }
+            set: { newValue in
+                guard store.flashcardFilterMode != newValue else { return }
+                StudioHaptics.selection()
+                store.flashcardFilterMode = newValue
+            }
         )
     }
 
@@ -221,6 +225,7 @@ public struct FlashcardsSidebarView: View {
                                 subtitle: "\(card.category) · \(FlashcardDeckQuery.masteryLabel(for: level))",
                                 isSelected: isSelected,
                                 action: {
+                                    StudioHaptics.selection()
                                     store.selectedFlashcardId = card.id
                                 },
                                 trailing: {
@@ -353,8 +358,11 @@ public struct FlashcardsDetailView: View {
     @State private var activeDeck: [FlashcardItem] = []
     @State private var isFlipped: Bool = false
     @State private var reviewedIdsInSession: Set<String> = []
+    @State private var sessionMasteredStreak: Int = 0
     @State private var isSessionCompleted: Bool = false
     @State private var stageGeometry = StageGeometry(isWideCanvas: true, stageHeight: 0)
+    @State private var cardDragOffsetX: CGFloat = 0
+    @State private var isHorizontalSwiping: Bool = false
     #if DEBUG
     @State private var didApplyDebugLaunchState: Bool = false
     @State private var pendingDebugFlipCardId: String? = nil
@@ -371,12 +379,12 @@ public struct FlashcardsDetailView: View {
     /// so long backs (e.g. `fc-25` at `.large`) scroll cleanly INSIDE the card while strictly preserving
     /// 0px bottom-dock occlusion on every viewport size and orientation.
     private var resolvedMaxCardHeight: CGFloat {
-        let ceiling: CGFloat = isWideCanvas ? 640 : 620
-        let chromeReserve: CGFloat = fontScale == .large ? 220 : 204
+        let ceiling: CGFloat = isWideCanvas ? 628 : 608
+        let chromeReserve: CGFloat = fontScale == .large ? 242 : 222
         guard stageGeometry.stageHeight > 0 else {
-            return isWideCanvas ? 560 : 540
+            return isWideCanvas ? 548 : 528
         }
-        let availableBudget = max(stageGeometry.stageHeight - chromeReserve, 320)
+        let availableBudget = max(stageGeometry.stageHeight - chromeReserve, 310)
         return min(availableBudget, ceiling)
     }
 
@@ -535,42 +543,88 @@ public struct FlashcardsDetailView: View {
         .accessibilityLabel("总掌握进度 \(masteredTotalCount) / \(allCards.count)")
     }
 
-    // MARK: - Zone 1: Quiet Context Strip
+    // MARK: - Zone 1: Quiet Context Strip + Brilliant Session Mastery Track
 
     private func topContextStrip(for card: FlashcardItem) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(String(format: "%02d", currentIndex + 1))
-                    .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.accent)
-                    .contentTransition(.numericText())
+        let windowInfo = sessionProgressWindow
 
-                Text("/ \(String(format: "%02d", activeDeck.count))")
-                    .font(EditorialFonts.scaledCode(13, weight: .regular, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.mutedInk)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .center, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text(String(format: "%02d", currentIndex + 1))
+                        .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.accent)
+                        .contentTransition(.numericText())
 
-                Text("·")
-                    .foregroundStyle(palette.mutedInk)
-                    .accessibilityHidden(true)
+                    Text("/ \(String(format: "%02d", activeDeck.count))")
+                        .font(EditorialFonts.scaledCode(13, weight: .regular, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
 
-                Text(deckScopeLabel)
-                    .font(EditorialFonts.scaledFootnote(fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(1)
+                    Text("·")
+                        .foregroundStyle(palette.mutedInk)
+                        .accessibilityHidden(true)
+
+                    Text(deckScopeLabel)
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineLimit(1)
+
+                    if sessionMasteredStreak >= 2 {
+                        HStack(spacing: 3) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .accessibilityHidden(true)
+                            Text("\(sessionMasteredStreak) 连胜")
+                                .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                        }
+                        .foregroundStyle(palette.jade)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(palette.jadeTint, in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    StudioHaptics.tap()
+                    store.jumpToChapter(card.chapterId)
+                } label: {
+                    Label("第 \(String(format: "%02d", card.chapterId)) 章精读", systemImage: "book.closed")
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+                .accessibilityLabel("跳转到第 \(card.chapterId) 章精读")
             }
 
-            Spacer(minLength: 8)
-
-            Button {
-                store.jumpToChapter(card.chapterId)
-            } label: {
-                Label("第 \(String(format: "%02d", card.chapterId)) 章精读", systemImage: "book.closed")
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+            if windowInfo.total > 1 {
+                EditorialSegmentedProgressTrack(
+                    total: windowInfo.total,
+                    completedIndices: windowInfo.completedIndices,
+                    activeIndex: windowInfo.activeIndex,
+                    compact: true
+                )
             }
-            .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
-            .accessibilityLabel("跳转到第 \(card.chapterId) 章精读")
         }
+    }
+
+    private var sessionProgressWindow: (total: Int, completedIndices: Set<Int>, activeIndex: Int?) {
+        let count = activeDeck.count
+        guard count > 0 else { return (0, [], nil) }
+        let maxDots = 12
+        let windowSize = min(count, maxDots)
+        let start = max(0, min(currentIndex - (windowSize / 2), count - windowSize))
+        var completed: Set<Int> = []
+        for offset in 0..<windowSize {
+            let deckIdx = start + offset
+            let cardId = activeDeck[deckIdx].id
+            if (store.flashcardMastery[cardId] ?? 0) == 3 {
+                completed.insert(offset)
+            }
+        }
+        return (windowSize, completed, currentIndex - start)
     }
 
     private var deckScopeLabel: String {
@@ -652,7 +706,50 @@ public struct FlashcardsDetailView: View {
                 }
             }
             .id(card.id)
+            .offset(x: cardDragOffsetX)
+            .rotationEffect(.degrees(reduceMotion ? 0 : Double(cardDragOffsetX) / 52.0))
         }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 22, coordinateSpace: .local)
+                .onChanged { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    if !isHorizontalSwiping {
+                        guard abs(dx) > abs(dy) * 1.35 else { return }
+                        isHorizontalSwiping = true
+                    }
+                    let atStartEdge = currentIndex <= 0 && dx > 0
+                    let atEndEdge = currentIndex >= activeDeck.count - 1 && dx < 0
+                    let resistance: CGFloat = (atStartEdge || atEndEdge) ? 0.28 : 0.88
+                    cardDragOffsetX = max(-180, min(180, dx * resistance))
+                }
+                .onEnded { value in
+                    let wasHorizontal = isHorizontalSwiping
+                    isHorizontalSwiping = false
+                    guard wasHorizontal else {
+                        if cardDragOffsetX != 0 {
+                            withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+                                cardDragOffsetX = 0
+                            }
+                        }
+                        return
+                    }
+
+                    let dx = value.translation.width
+                    let predictedDx = value.predictedEndTranslation.width
+                    if (dx < -64 || predictedDx < -140) && currentIndex < activeDeck.count - 1 {
+                        cardDragOffsetX = 0
+                        moveCard(delta: 1)
+                    } else if (dx > 64 || predictedDx > 140) && currentIndex > 0 {
+                        cardDragOffsetX = 0
+                        moveCard(delta: -1)
+                    } else {
+                        withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+                            cardDragOffsetX = 0
+                        }
+                    }
+                }
+        )
         .frame(maxWidth: .infinity, maxHeight: maxCardHeight)
         .padding(.bottom, activeDeck.count > 1 ? 8 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -730,21 +827,21 @@ public struct FlashcardsDetailView: View {
             HairlineDivider()
                 .padding(.horizontal, padH)
 
-            // Pinned quiet card footer
+            // Pinned quiet card footer (100% touch-first iPadOS — zero desktop keyboard hints)
             HStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.accent)
                     .accessibilityHidden(true)
 
-                Text("轻点卡片或按 Space 查看解析")
+                Text("轻点卡片翻转查看解析")
                     .font(EditorialFonts.scaledFootnote(fontScale))
                     .foregroundStyle(palette.secondaryInk)
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
 
-                Text("正面 · 思考")
+                Text("正面 · 轻扫切卡")
                     .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.mutedInk)
                     .fixedSize(horizontal: true, vertical: false)
@@ -770,7 +867,7 @@ public struct FlashcardsDetailView: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("概念卡片正面：\(card.frontTitle)。\(card.frontPrompt)")
-        .accessibilityHint("轻点或按空格键翻转卡片查看答案与直觉解析")
+        .accessibilityHint("轻点翻转卡片查看答案与直觉解析，左右轻扫切换卡片")
     }
 
     // MARK: Card Back Face (Internal Vertical ScrollView — 100% Zero Occlusion on Longest Cards!)
@@ -873,6 +970,7 @@ public struct FlashcardsDetailView: View {
             // Pinned quiet card footer (>= 44pt tactile chapter link, aligned with front face frame)
             HStack(spacing: 8) {
                 Button {
+                    StudioHaptics.tap()
                     store.jumpToChapter(card.chapterId)
                 } label: {
                     Label("深入阅读第 \(String(format: "%02d", card.chapterId)) 章", systemImage: "arrow.up.right")
@@ -928,12 +1026,11 @@ public struct FlashcardsDetailView: View {
     private func bottomControlDock(for card: FlashcardItem) -> some View {
         VStack(spacing: 8) {
             if isFlipped {
-                // Clean 3-button spaced-repetition rating strip (`生疏` / `熟悉` / `已掌握`)
+                // Clean 3-button touch-first spaced-repetition rating strip (`生疏` / `熟悉` / `已掌握`)
                 HStack(spacing: 10) {
                     ratingPill(
                         title: "生疏",
-                        shortcutLabel: "1",
-                        key: "1",
+                        systemImage: "arrow.clockwise",
                         tint: palette.vermilion,
                         tintBg: palette.vermilionTint
                     ) {
@@ -942,8 +1039,7 @@ public struct FlashcardsDetailView: View {
 
                     ratingPill(
                         title: "熟悉",
-                        shortcutLabel: "2",
-                        key: "2",
+                        systemImage: "sparkles",
                         tint: palette.accent,
                         tintBg: palette.accentTint
                     ) {
@@ -952,8 +1048,7 @@ public struct FlashcardsDetailView: View {
 
                     ratingPill(
                         title: "已掌握",
-                        shortcutLabel: "3",
-                        key: "3",
+                        systemImage: "checkmark.circle.fill",
                         tint: palette.jade,
                         tintBg: palette.jadeTint
                     ) {
@@ -963,7 +1058,7 @@ public struct FlashcardsDetailView: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
-            // Always-visible navigation bar (`上一张` · `翻转查看答案` / `返回正面` · `下一张`)
+            // Always-visible touch navigation bar (`上一张` · `翻转查看答案` / `返回正面` · `下一张`)
             HStack(spacing: 12) {
                 Button {
                     moveCard(delta: -1)
@@ -975,8 +1070,7 @@ public struct FlashcardsDetailView: View {
                 .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                 .disabled(currentIndex <= 0)
                 .opacity(currentIndex <= 0 ? 0.42 : 1.0)
-                .keyboardShortcut(.leftArrow, modifiers: [])
-                .accessibilityLabel("上一张卡片，左方向键")
+                .accessibilityLabel("上一张卡片")
 
                 Spacer(minLength: 6)
 
@@ -988,8 +1082,7 @@ public struct FlashcardsDetailView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-                .keyboardShortcut(.space, modifiers: [])
-                .accessibilityLabel(isFlipped ? "返回卡片正面，空格键" : "翻转查看答案，空格键")
+                .accessibilityLabel(isFlipped ? "返回卡片正面" : "翻转查看答案")
 
                 Spacer(minLength: 6)
 
@@ -1007,8 +1100,7 @@ public struct FlashcardsDetailView: View {
                 .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                 .disabled(currentIndex >= activeDeck.count - 1)
                 .opacity(currentIndex >= activeDeck.count - 1 ? 0.42 : 1.0)
-                .keyboardShortcut(.rightArrow, modifiers: [])
-                .accessibilityLabel("下一张卡片，右方向键")
+                .accessibilityLabel("下一张卡片")
             }
         }
         .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: isFlipped)
@@ -1016,14 +1108,17 @@ public struct FlashcardsDetailView: View {
 
     private func ratingPill(
         title: String,
-        shortcutLabel: String,
-        key: KeyEquivalent,
+        systemImage: String,
         tint: Color,
         tintBg: Color,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: max(12, round(12 * fontScale.scaleMultiplier)), weight: .semibold))
+                    .accessibilityHidden(true)
+
                 Text(title)
                     .font(EditorialFonts.scaled(
                         14,
@@ -1031,21 +1126,13 @@ public struct FlashcardsDetailView: View {
                         scale: fontScale
                     ))
                     .lineLimit(1)
-
-                Text(shortcutLabel)
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(tint.opacity(0.16)))
-                    .accessibilityHidden(true)
             }
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity)
             .frame(minHeight: EditorialMetrics.minTapTarget)
         }
         .buttonStyle(FlashcardRatingButtonStyle(tint: tint, tintBg: tintBg))
-        .keyboardShortcut(key, modifiers: [])
-        .accessibilityLabel("\(title)，快捷键 \(shortcutLabel)")
+        .accessibilityLabel("标记为\(title)")
     }
 
     // MARK: - Calm Completion & Empty States
@@ -1168,6 +1255,7 @@ public struct FlashcardsDetailView: View {
     }
 
     private func flipCard() {
+        StudioHaptics.tap()
         if reduceMotion {
             isFlipped.toggle()
         } else {
@@ -1180,6 +1268,7 @@ public struct FlashcardsDetailView: View {
     private func moveCard(delta: Int) {
         let target = currentIndex + delta
         guard activeDeck.indices.contains(target) else { return }
+        StudioHaptics.selection()
         withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
             isFlipped = false
             isSessionCompleted = false
@@ -1193,6 +1282,33 @@ public struct FlashcardsDetailView: View {
 
         reviewedIdsInSession.insert(card.id)
         store.setFlashcardMastery(level, for: card.id)
+
+        switch level {
+        case 3:
+            StudioHaptics.success()
+            sessionMasteredStreak += 1
+            let awarded = store.awardXP(
+                10,
+                reason: "概念卡片已掌握",
+                awardKey: "flashcard-mastered::\(card.id)",
+                showHudToast: true
+            )
+            if !awarded {
+                store.showHud(
+                    icon: "checkmark.circle.fill",
+                    message: "已掌握 · \(card.frontTitle)",
+                    tone: .jade
+                )
+            }
+        case 2:
+            StudioHaptics.tap()
+            sessionMasteredStreak = 0
+            store.showHud(icon: "sparkles", message: "已标记熟悉", tone: .accent)
+        default:
+            StudioHaptics.selection()
+            sessionMasteredStreak = 0
+            store.showHud(icon: "arrow.clockwise", message: "已加入待巩固队列", tone: .neutral)
+        }
 
         withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
             isFlipped = false
@@ -1221,8 +1337,10 @@ public struct FlashcardsDetailView: View {
     }
 
     private func resetSession() {
+        StudioHaptics.tap()
         isFlipped = false
         reviewedIdsInSession.removeAll()
+        sessionMasteredStreak = 0
         isSessionCompleted = false
         rebuildActiveDeck(ensureSelection: false)
         store.selectedFlashcardId = activeDeck.first?.id

@@ -189,26 +189,27 @@ public struct PencilScratchpadView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
+                        StudioHaptics.tap()
                         canvasController.undo()
                     } label: {
                         Image(systemName: "arrow.uturn.backward")
                     }
                     .disabled(!canUndo)
-                    .keyboardShortcut("z", modifiers: .command)
                     .hoverEffect(.highlight)
                     .accessibilityLabel("撤销笔迹")
 
                     Button {
+                        StudioHaptics.tap()
                         canvasController.redo()
                     } label: {
                         Image(systemName: "arrow.uturn.forward")
                     }
                     .disabled(!canRedo)
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
                     .hoverEffect(.highlight)
                     .accessibilityLabel("重做笔迹")
 
                     Button {
+                        StudioHaptics.tap()
                         canvasController.togglePenEraser(defaultInkColor: UIColor(palette.ink))
                     } label: {
                         Image(systemName: isEraserActive ? "eraser.fill" : "pencil.tip")
@@ -275,6 +276,7 @@ public struct PencilScratchpadView: View {
                     .accessibilityLabel("清空本章草稿纸")
 
                     Button {
+                        StudioHaptics.tap()
                         canvasController.saveNow(for: chapterId)
                         dismiss()
                     } label: {
@@ -282,10 +284,12 @@ public struct PencilScratchpadView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.accent)
                     }
-                    .keyboardShortcut(.return, modifiers: .command)
                     .hoverEffect(.highlight)
                     .accessibilityLabel("保存并关闭草稿纸")
                 }
+            }
+            .onChange(of: paperStyle) { _, _ in
+                StudioHaptics.selection()
             }
             .confirmationDialog(
                 "清空第 \(String(format: "%02d", chapterId)) 章草稿纸？",
@@ -293,6 +297,7 @@ public struct PencilScratchpadView: View {
                 titleVisibility: .visible
             ) {
                 Button("清空全部笔迹", role: .destructive) {
+                    StudioHaptics.tap()
                     canvasController.clear(for: chapterId)
                     showToast("已清空本章草稿纸")
                 }

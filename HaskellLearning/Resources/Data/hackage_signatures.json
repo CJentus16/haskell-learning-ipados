@@ -104,8 +104,8 @@
     "category": "foldable",
     "summary": "无初始值的惰性左折叠，列表特化为 (a -> a -> a) -> [a] -> a。以最左侧元素作为初始累加器；作用于空结构时抛出运行时异常，且与 foldl 一样存在 Thunk 堆积风险。",
     "complexity": "O(n)（且为惰性）",
-    "example": "foldl1' min [3, 1, 9, 4]  -- 1",
-    "pitfall": "空容器崩溃且惰性易泄漏；生产请用 NonEmpty + foldl1' 或显式初始值。"
+    "example": "Data.List.foldl1' min [3, 1, 9, 4]  -- 1（或 foldl1 min [3, 1, 9, 4]）",
+    "pitfall": "空容器崩溃且惰性易泄漏；生产请用 Data.List.NonEmpty（搭配 Data.Foldable1.foldl1'）或显式初始值 + foldl'。"
   },
   {
     "id": "list-scanl",
@@ -561,7 +561,7 @@
     "summary": "有序不可变集合：member/insert/delete 均为 O(log n)，集合并/交/差集利用树结构合并可达 O(m log(n/m + 1))。避坑：永远不要用 Data.List.nub 去重（O(n²)），用 Set.fromList 或 ordNub（O(n log n)）！",
     "complexity": "member/insert/delete O(log n)；建集 O(n log n)",
     "example": "Set.toList (Set.fromList [3, 1, 2, 1])  -- [1, 2, 3]",
-    "pitfall": "永远用 Set 或 ordNub 替代 Prelude/Data.List 的 O(n²) nub 函数。"
+    "pitfall": "永远用 Set 或 ordNub 替代 Data.List 的 O(n²) nub 函数。"
   },
   {
     "id": "containers-seq",
@@ -716,7 +716,7 @@
     "category": "并发与流",
     "summary": "软件事务内存（Software Transactional Memory）：无死锁、可组合的乐观并发事务！多个 STM 操作用 do 自由组合后经 atomically 一次性原子提交；retry 自动挂起直到所读 TVar 变化，orElse 实现原子多路备用队列读取。STM 类型内禁止任意 IO，编译期保证重试安全。",
     "complexity": "乐观事务提交，无全局锁死锁风险",
-    "example": "atomically $ do bal <- readTVar acc; check (bal >= amt); writeTVar acc (bal - amt)",
+    "example": "atomically $ do bal <- readTVar acc; check (bal >= amt); writeTVar acc $! (bal - amt)",
     "pitfall": "严禁在 STM 事务中塞入长耗时纯计算或 unsafeIOToSTM，否则冲突重试会成倍放大开销且破坏原子性！"
   },
   {
@@ -788,14 +788,14 @@
     "category": "光学与效应",
     "summary": "不可变嵌套记录的组合式访问与更新抽象：Lens 聚焦积类型（Record 字段），Prism 聚焦和类型（ADT 构造子），Traversal 聚焦 0..N 个目标。optics 包提供更清晰的抽象类型与报错，lens 包则以 Van Laarhoven 编码与普通函数 (.) 直接组合。",
     "complexity": "O(1) 嵌套读写，经 GHC 内联后媲美手写记录更新",
-    "example": "company & ceo % salary %~ (+ 5000)",
+    "example": "company & ceo % salary %~ (+ 5000)  -- optics 用 (%) 组合，lens 用 (.) 组合",
     "pitfall": "不要为了炫技把简单单层记录访问也全写成晦涩符号；深层嵌套不可变更新与 JSON/AST 遍历才是 Optics 真正发光之处。"
   },
   {
     "id": "effectful-core",
     "name": "Effectful (Eff, :>, runEff)",
     "module": "Effectful (effectful)",
-    "signature": "type (:>) :: Effect -> [Effect] -> Constraint\nrunEff :: Eff '[IOE] a -> IO a\nrunReader :: r -> Eff (Reader r : es) a -> Eff es a\nrunError  :: Eff (Error e : es) a -> Eff es (Either e a)",
+    "signature": "type (:>) :: Effect -> [Effect] -> Constraint\nrunEff :: Eff '[IOE] a -> IO a\nrunReader :: r -> Eff (Reader r : es) a -> Eff es a\nrunError :: Eff (Error e : es) a -> Eff es (Either (CallStack, e) a)\nrunErrorNoCallStack :: Eff (Error e : es) a -> Eff es (Either e a)",
     "hackageUrl": "https://hackage.haskell.org/package/effectful/docs/Effectful.html",
     "category": "光学与效应",
     "summary": "新一代高性能可扩展效应系统：内部基于 ReaderT Env IO 表示，既拥有类似 mtl/代数效应的声明式约束（如 [Reader Config, Error AppErr, IOE] :>> es），又彻底消除了多层 Monad Transformer 堆叠带来的 O(n) lift 开销与性能衰减。",

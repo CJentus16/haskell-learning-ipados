@@ -187,6 +187,7 @@ public final class AppStateStore {
         static let solvedCheckpointIds = "haskell.solvedCheckpointIds"
         static let predictedReductionStepKeys = "haskell.predictedReductionStepKeys"
         static let savedHighlightKeys = "haskell.savedHighlightKeys"
+        static let flashcardStyle = "haskell.flashcardStyle"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -209,6 +210,7 @@ public final class AppStateStore {
     public var debugReductionPredictMode: Bool = false
     public var debugScrollToCheckpoint: Bool = false
     public var debugShowHudDemo: Bool = false
+    public var debugOpenCardDesigner: Bool = false
 
     // MARK: Reader State
     public var activeChapterId: Int = 1 {
@@ -262,6 +264,14 @@ public final class AppStateStore {
         didSet {
             if oldValue != readerFontScale {
                 defaults.set(readerFontScale.rawValue, forKey: StorageKey.readerFontScale)
+            }
+        }
+    }
+
+    public var flashcardStyle: FlashcardCardStyle = .default {
+        didSet {
+            if oldValue != flashcardStyle {
+                scheduleSaveJSON(flashcardStyle, forKey: StorageKey.flashcardStyle)
             }
         }
     }
@@ -428,6 +438,9 @@ public final class AppStateStore {
             let set = Set(highlights)
             self.savedHighlightKeys = set
             self.savedHighlightCount = set.count
+        }
+        if let savedCardStyle: FlashcardCardStyle = Self.loadJSON(FlashcardCardStyle.self, from: defaults, forKey: StorageKey.flashcardStyle) {
+            self.flashcardStyle = savedCardStyle
         }
     }
 
@@ -794,6 +807,51 @@ public final class AppStateStore {
         if clamped == 3 && masteredFlashcardCount > 0 && masteredFlashcardCount % 6 == 0 {
             triggerCelebration("已掌握 \(masteredFlashcardCount) 张核心概念卡片")
         }
+    }
+
+    /// Persists an updated custom flashcard style with tactile selection haptic and a subtle Raycast HUD toast.
+    public func updateFlashcardStyle(_ style: FlashcardCardStyle) {
+        let previous = flashcardStyle
+        guard style != previous else { return }
+        flashcardStyle = style
+        StudioHaptics.selection()
+
+        let toastIcon: String
+        let toastMessage: String
+        if style.preset != previous.preset {
+            toastIcon = style.preset.iconName
+            toastMessage = "卡片风格：\(style.preset.displayName)"
+        } else if style.typography != previous.typography {
+            toastIcon = "textformat"
+            toastMessage = "卡片字体：\(style.typography.displayName)"
+        } else if style.cornerStyle != previous.cornerStyle {
+            toastIcon = "square.on.square"
+            toastMessage = "卡片圆角：\(style.cornerStyle.displayName)"
+        } else if style.motif != previous.motif {
+            toastIcon = style.motif.iconName
+            toastMessage = "卡片纹饰：\(style.motif.displayName)"
+        } else if style.metalSheenEnabled != previous.metalSheenEnabled {
+            toastIcon = "sparkles"
+            toastMessage = style.metalSheenEnabled ? "已开启 Metal 折射光泽" : "已关闭 Metal 折射光泽"
+        } else {
+            toastIcon = "swatchpalette"
+            toastMessage = "已更新卡片样式"
+        }
+
+        showHud(icon: toastIcon, message: toastMessage, tone: .accent, durationSeconds: 1.35)
+    }
+
+    /// Resets custom flashcard style back to default `典籍素笺` cardstock with haptic & HUD confirmation.
+    public func resetFlashcardStyle() {
+        guard !flashcardStyle.isDefault else { return }
+        flashcardStyle = .default
+        StudioHaptics.selection()
+        showHud(
+            icon: "arrow.counterclockwise",
+            message: "已恢复默认卡片样式",
+            tone: .neutral,
+            durationSeconds: 1.4
+        )
     }
 
     public func recordQuizAnswer(_ optionIndex: Int, for questionId: String, isCorrect: Bool? = nil) {

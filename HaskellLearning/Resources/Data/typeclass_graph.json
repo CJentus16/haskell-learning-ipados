@@ -68,12 +68,12 @@
       "laws": [
         {
           "name": "自反性 (Reflexivity)",
-          "equation": "x == x == True",
+          "equation": "(x == x) == True",
           "explanation": "任何值必须与自身相等（IEEE 754 浮点数 NaN 属于著名硬件特例）。"
         },
         {
           "name": "对称性 (Symmetry)",
-          "equation": "x == y == y == x",
+          "equation": "(x == y) == (y == x)",
           "explanation": "等价判断与左右操作数顺序无关。"
         },
         {
@@ -83,7 +83,7 @@
         },
         {
           "name": "否定一致 (Negation)",
-          "equation": "x /= y == not (x == y)",
+          "equation": "(x /= y) == not (x == y)",
           "explanation": "不等号必须严格是等号的布尔取反，二者只需实现其一即可自动互推。"
         }
       ],
@@ -144,7 +144,7 @@
         },
         {
           "name": "完全性 (Totality)",
-          "equation": "x <= y || y <= x == True",
+          "equation": "(x <= y || y <= x) == True",
           "explanation": "任意两个值之间都必须能比出大小或相等（全序而非偏序）。"
         },
         {
@@ -295,7 +295,7 @@
       ],
       "subclasses": [],
       "intuition": "在 Semigroup 的结合运算上补齐“单位元 mempty”，使空集合折叠与增量累积拥有天然起点。",
-      "minimalDefinition": "{-# MINIMAL mempty #-}",
+      "minimalDefinition": "{-# MINIMAL mempty | mconcat #-}",
       "coreSignature": "class Semigroup a => Monoid a where\n  mempty  :: a\n  mappend :: a -> a -> a  -- 默认等于 (<>)\n  mconcat :: [a] -> a     -- 默认 foldr (<>) mempty",
       "laws": [
         {
@@ -691,7 +691,7 @@
           "explanation": "失败/空分支与任意后续计算绑定，必须保持失败且短路后续步骤。"
         },
         {
-          "name": "右吸收/左分配 (Left Distribution or Left Catch)",
+          "name": "左分配 / 左捕获 (Left Distribution or Left Catch)",
           "equation": "(a `mplus` b) >>= f == (a >>= f) `mplus` (b >>= f)   -- 如 []\nreturn a `mplus` b == return a                     -- 如 Maybe / STM",
           "explanation": "非确定性容器（如列表）满足左分配律；优先选择容器（如 Maybe、STM orElse）满足左捕获律。"
         }
@@ -1316,7 +1316,7 @@
         "Profunctor",
         "Monad"
       ],
-      "intuition": "把“输入到输出的计算管道”抽象为可分叉 (&&&)、可并行分轨 (***) 的静态数据流网络，能力介于 Applicative 与 Monad 之间。",
+      "intuition": "把“输入到输出的计算管道”抽象为可分叉 `(&&&)`、可并行分轨 `(***)` 的静态数据流网络，能力介于 Applicative 与 Monad 之间。",
       "minimalDefinition": "{-# MINIMAL arr, (first | (***)) #-}",
       "coreSignature": "class Category a => Arrow a where\n  arr    :: (b -> c) -> a b c\n  first  :: a b c -> a (b, d) (c, d)\n  second :: a b c -> a (d, b) (d, c)\n  (***)  :: a b c -> a b' c' -> a (b, b') (c, c')\n  (&&&)  :: a b c -> a b c'  -> a b (c, c')",
       "laws": [
@@ -1344,7 +1344,7 @@
       "instances": [
         {
           "typeName": "(->) (纯函数)",
-          "behavior": "极其常用的元组分叉工具：(f &&& g) x = (f x, g x)，(f *** g) (x, y) = (f x, g y)。",
+          "behavior": "极其常用的元组分叉工具：`(f &&& g) x = (f x, g x)`，`(f *** g) (x, y) = (f x, g y)`。",
           "example": "(show &&& (*2)) 7  -- (\"7\", 14)"
         },
         {
@@ -1650,9 +1650,9 @@
       "conceptTag": "Functor · fmap",
       "relatedTypeclass": "Functor",
       "exprBefore": "fmap ",
-      "exprAfter": " (Just 3) :: Maybe String",
+      "exprAfter": " (Just (3 :: Int)) :: Maybe String",
       "holeDisplay": "_",
-      "fullTemplate": "fmap _ (Just 3) :: Maybe String",
+      "fullTemplate": "fmap _ (Just (3 :: Int)) :: Maybe String",
       "inferredHoleType": "Int -> String",
       "ghcHoleDiagnostic": "• Found hole: _ :: Int -> String\n• In the first argument of ‘fmap’, namely ‘_’\n  In the expression: fmap _ (Just (3 :: Int)) :: Maybe String",
       "unificationSteps": [
@@ -1664,9 +1664,9 @@
         },
         {
           "step": 2,
-          "source": "Just 3",
+          "source": "Just (3 :: Int)",
           "constraint": "f ~ Maybe,  a ~ Int",
-          "detail": "第二参数是 Just 3（字面量默认按 Int 实例化），将容器构造子 f 锁死为 Maybe，输入类型 a 锁死为 Int。"
+          "detail": "第二参数是 `Just (3 :: Int)`，将容器构造子 `f` 锁死为 `Maybe`，输入类型 `a` 锁死为 `Int`。"
         },
         {
           "step": 3,
@@ -2388,11 +2388,11 @@
       "conceptTag": "Contravariant · contramap",
       "relatedTypeclass": "Contravariant",
       "exprBefore": "getPredicate (contramap ",
-      "exprAfter": " (Predicate (> 3))) \"Haskell\"",
+      "exprAfter": " (Predicate (> (3 :: Int)))) \"Haskell\"",
       "holeDisplay": "_",
-      "fullTemplate": "getPredicate (contramap _ (Predicate (> 3))) \"Haskell\"",
+      "fullTemplate": "getPredicate (contramap _ (Predicate (> (3 :: Int)))) \"Haskell\"",
       "inferredHoleType": "String -> Int",
-      "ghcHoleDiagnostic": "• Found hole: _ :: [Char] -> Int\n• In the first argument of ‘contramap’, namely ‘_’\n  In the first argument of ‘getPredicate’, namely ‘(contramap _ (Predicate (> 3)))’",
+      "ghcHoleDiagnostic": "• Found hole: _ :: [Char] -> Int\n• In the first argument of ‘contramap’, namely ‘_’\n  In the first argument of ‘getPredicate’, namely ‘(contramap _ (Predicate (> (3 :: Int))))’",
       "unificationSteps": [
         {
           "step": 1,
@@ -2402,7 +2402,7 @@
         },
         {
           "step": 2,
-          "source": "Predicate (> 3)",
+          "source": "Predicate (> (3 :: Int))",
           "constraint": "f ~ Predicate,  b ~ Int",
           "detail": "消费端谓词 (> 3) 接收数值 Int 并返回 Bool，锁死 b ~ Int。"
         },
@@ -2444,7 +2444,7 @@
       "conceptTag": "Bifunctor · bimap",
       "relatedTypeclass": "Bifunctor",
       "exprBefore": "bimap ",
-      "exprAfter": " (* 10) (Left 404 :: Either Int Int)",
+      "exprAfter": " (* 10) (Left 404 :: Either Int Int) :: Either String Int",
       "holeDisplay": "_",
       "fullTemplate": "bimap _ (* 10) (Left 404 :: Either Int Int) :: Either String Int",
       "inferredHoleType": "Int -> String",
@@ -2478,7 +2478,7 @@
       "candidates": [
         {
           "id": "err-msg",
-          "code": "(\"HTTP \" ++) . show",
+          "code": "((\"HTTP \" ++) . show)",
           "typeSignature": "Int -> String",
           "isValid": true,
           "evalResult": "Left \"HTTP 404\"",
@@ -2500,7 +2500,7 @@
       "conceptTag": "MonadReader · asks",
       "relatedTypeclass": "MonadReader",
       "exprBefore": "runReader (asks ",
-      "exprAfter": ") (\"prod\", 8080 :: Int)",
+      "exprAfter": ") (\"prod\", 8080 :: Int) :: Int",
       "holeDisplay": "_",
       "fullTemplate": "runReader (asks _) (\"prod\", 8080 :: Int) :: Int",
       "inferredHoleType": "(String, Int) -> Int",
@@ -2555,10 +2555,10 @@
       "title": "MonadPlus 守卫剪枝空洞",
       "conceptTag": "MonadPlus · guard",
       "relatedTypeclass": "MonadPlus",
-      "exprBefore": "[1..6] >>= \\x -> ",
-      "exprAfter": " >> pure (x * x)",
+      "exprBefore": "([1..6] >>= \\x -> ",
+      "exprAfter": " >> pure (x * x)) :: [Int]",
       "holeDisplay": "_",
-      "fullTemplate": "[1..6] >>= \\x -> _ >> pure (x * x) :: [Int]",
+      "fullTemplate": "([1..6] >>= \\x -> _ >> pure (x * x)) :: [Int]",
       "inferredHoleType": "[a]",
       "ghcHoleDiagnostic": "• Found hole: _ :: [a0]\n• In the first argument of ‘(>>)’, namely ‘_’",
       "unificationSteps": [

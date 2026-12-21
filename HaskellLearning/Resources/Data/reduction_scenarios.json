@@ -791,9 +791,9 @@
         "relatedChapterId": 5,
         "steps": [
           {
-            "before": "take 5 (",
+            "before": "let fibs = ",
             "redex": "0 : 1 : zipWith (+) fibs (tail fibs)",
-            "after": ")",
+            "after": " in take 5 fibs",
             "rule": "Thunk 延迟构建",
             "ruleKind": "thunk",
             "explanation": "在堆上分配自引用流 fibs：前两项 0 与 1 是已就绪的「守卫构造子」（Guarded Constructors），第 3 项起为引用自身的悬置 Thunk z₀。",
@@ -891,7 +891,7 @@
             "rule": "语法去糖 Desugar",
             "ruleKind": "desugar",
             "explanation": "顺序丢弃运算符 (>>) 定义为 m >> n = m >>= \\_ -> n。因为 push 3 只产生占位结果 ()，后续 pop 忽略该值，只关心被更新后的栈状态。",
-            "heapNote": "定义：push x = State (\\s -> ((), x:s))；pop = State (\\(x:xs) -> (x, xs))"
+            "heapNote": "定义：push x = state (\\s -> ((), x:s))；pop = state (\\(x:xs) -> (x, xs))"
           },
           {
             "before": "",
@@ -954,7 +954,7 @@
             "after": ") 5",
             "rule": "语法去糖 Desugar",
             "ruleKind": "desugar",
-            "explanation": "先将 (>>) 去糖为 modify (*2) >>= \\_ -> gets (+1)。注意 modify f = State (\\s -> ((), f s))，gets g = State (\\s -> (g s, s))。",
+            "explanation": "先将 (>>) 去糖为 modify (*2) >>= \\_ -> gets (+1)。注意 modify f = state (\\s -> ((), f s))，gets g = state (\\s -> (g s, s))。",
             "heapNote": "构造纯状态转换描述，初始状态 5 尚未注入"
           },
           {
@@ -981,7 +981,7 @@
             "after": "",
             "rule": "β-代换 Substitution",
             "ruleKind": "beta",
-            "explanation": "展开 gets (+1) = State (\\s -> (s + 1, s)) 并传入状态 10。gets 的语义关键是：只对返回值应用 (+1)，而状态槽位原样保留 10。",
+            "explanation": "展开 gets (+1) = state (\\s -> (s + 1, s)) 并传入状态 10。gets 的语义关键是：只对返回值应用 (+1)，而状态槽位原样保留 10。",
             "heapNote": "形成表达式：(10 + 1, 10)"
           },
           {
@@ -1020,13 +1020,13 @@
         "id": "either-short-circuit",
         "label": "Monad 短路 · Either 链遇错即停",
         "shortLabel": "Either Monad 短路",
-        "expression": "Left [\"邮箱无效\"] >>= \\e -> Left [\"密码过短\"] >>= \\p -> Right (e, p)",
+        "expression": "Left [\"邮箱无效\"] >>= (\\e -> Left [\"密码过短\"] >>= (\\p -> Right (e, p)))",
         "summary": "当用 Either Monad 串联多个字段校验时，第一项返回 Left 后 (>>=) 立刻短路，第二个校验动作根本没有机会运行，用户一次只能看到第一条错误。",
         "relatedChapterId": 11,
         "steps": [
           {
             "before": "",
-            "redex": "Left [\"邮箱无效\"] >>= (\\e -> ...)",
+            "redex": "Left [\"邮箱无效\"] >>= (\\e -> Left [\"密码过短\"] >>= (\\p -> Right (e, p)))",
             "after": "",
             "rule": "模式匹配 Either (>>=)",
             "ruleKind": "pattern",
@@ -1035,39 +1035,21 @@
           },
           {
             "before": "",
-            "redex": "Left err >>= _",
-            "after": "  ⇒  Left err",
+            "redex": "Left [\"邮箱无效\"] >>= _",
+            "after": "",
             "rule": "短路求值 Short-Circuit",
             "ruleKind": "shortcircuit",
-            "explanation": "因为右支回调 (\\e -> ...) 依赖左支解包出的值 e，在缺乏有效 e 的情况下无法调用后续函数，Either Monad 只能立即放弃右侧整棵子树。",
-            "heapNote": "右侧密码校验 Thunk 从未进入求值，直接被丢弃"
-          },
-          {
-            "before": "丢弃未求值分支：",
-            "redex": "Left [\"密码过短\"]",
-            "after": " 永远不会执行",
-            "rule": "Thunk 延迟",
-            "ruleKind": "thunk",
-            "explanation": "这是 Monad 顺序依赖的固有代价：由于 (>>=) 允许后一步根据前一步的值动态改变控制流，类型系统无法在不拿到 e 的前提下安全执行后续校验。",
-            "heapNote": "密码校验错误被静默掩盖，用户需二次提交才能发现"
-          },
-          {
-            "before": "直接返回首个错误：",
-            "redex": "Left [\"邮箱无效\"]",
-            "after": "",
-            "rule": "WHNF 强制求值",
-            "ruleKind": "whnf",
-            "explanation": "表达式已经到达外层构造子 Left 的弱头范式，无需触碰任何剩余绑定，直接向上层调用者传播错误。",
-            "heapNote": "短路路径：总归约步数 O(1)"
+            "explanation": "因为右支回调 (\\e -> ...) 依赖左支解包出的值 e，在缺乏有效 e 的情况下无法调用后续函数，Either Monad 立即匹配通配分支并放弃右侧整棵子树。",
+            "heapNote": "右侧密码校验 Thunk (Left [\"密码过短\"]) 从未进入求值，直接被丢弃"
           },
           {
             "before": "",
             "redex": "Left [\"邮箱无效\"]",
             "after": "",
             "rule": "归约完成 Normal Form",
-            "ruleKind": "share",
-            "explanation": "最终只捕获了 [\"邮箱无效\"]。如果业务需要“依赖前一步结果的顺序流程”（如查库后再发邮件），短路是优点；但对表单独立字段校验则是体验缺陷。",
-            "heapNote": "最终范式：Left [\"邮箱无效\"]（仅 1 条错误）"
+            "ruleKind": "normal",
+            "explanation": "最终只捕获了 [\"邮箱无效\"]，密码错误被静默掩盖。如果业务需要“依赖前一步结果的顺序流程”（如查库后再发邮件），短路是优点；但对表单独立字段校验则是体验缺陷。",
+            "heapNote": "最终范式：Left [\"邮箱无效\"]（仅 1 条错误，短路总步数 O(1)）"
           }
         ]
       },
@@ -1116,12 +1098,12 @@
             "heapNote": "合并运算：[\"邮箱无效\"] ++ [\"密码过短\"]"
           },
           {
-            "before": "Failure ",
-            "redex": "[\"邮箱无效\", \"密码过短\"]",
-            "after": "",
-            "rule": "WHNF 强制求值",
+            "before": "Failure (",
+            "redex": "[\"邮箱无效\"] ++ [\"密码过短\"]",
+            "after": ")",
+            "rule": "列表拼接 (++) 归约",
             "ruleKind": "whnf",
-            "explanation": "列表拼接完成，构造出聚合后的 Failure 节点。注意正因为 Validation 故意拒绝实现 Monad，它才合法地打破了短路限制。",
+            "explanation": "展开列表的 Semigroup 定义 (<>) = (++) 并执行拼接，构造出包含全部错误的列表。正因为 Validation 故意不实现 Monad，它才合法地打破了短路限制。",
             "heapNote": "聚合错误数：2 条 · 零信息丢失"
           },
           {
@@ -1202,7 +1184,7 @@
           },
           {
             "before": "(1, 2) : (",
-            "redex": "guard (2 < 1) >> [(2, 1)] ++ guard (2 < 2) >> [(2, 2)]",
+            "redex": "(guard (2 < 1) >> [(2, 1)]) ++ (guard (2 < 2) >> [(2, 2)])",
             "after": ")",
             "rule": "x = 2 全部剪枝",
             "ruleKind": "shortcircuit",
@@ -1298,9 +1280,9 @@
           {
             "before": "",
             "redex": "fix f",
-            "after": " 3   -- 其中 f = \\rec n -> if n==0 then 1 else n * rec (n-1)",
+            "after": " 3 -- 其中 f = \\rec n -> if n == 0 then 1 else n * rec (n - 1)",
             "rule": "不动点展开 fix f = let x = f x in x",
-            "ruleKind": "share",
+            "ruleKind": "fix",
             "explanation": "标准库定义 fix f = let x = f x in x 在堆上构造一个自指共享节点 x，避免每层重复分配 fix f。",
             "heapNote": "共享节点：x ↦ THUNK(f x)"
           },
@@ -1500,7 +1482,7 @@
         "relatedChapterId": 16,
         "steps": [
           {
-            "before": "",
+            "before": "let p = (1 + 2, 3 + 4) in ",
             "redex": "p `deepseq` fst p",
             "after": "",
             "rule": "展开 deepseq = rnf p `seq` ...",
@@ -1678,7 +1660,7 @@
     "enTitle": "Applicative Lifting · (<$>) & (<*>)",
     "tagline": "把普通多元纯函数柯里化后装进容器，再通过 (<*>) 逐参喂入容器里的参数——静态效应组合的标准范式。",
     "relatedChapterId": 11,
-    "relatedChapterLabel": "第 11 章 · Functors、Applicative 与 Monoids",
+    "relatedChapterLabel": "第 11 章 · Functors、Applicative Functors 与 Monoids",
     "variants": [
       {
         "id": "maybe-ap-chain",
@@ -1699,12 +1681,12 @@
           },
           {
             "before": "",
-            "redex": "Just (10 +)",
+            "redex": "fmap (+) (Just 10)",
             "after": " <*> Just 32",
-            "rule": "Functor 映射产生容器内函数",
+            "rule": "展开 (<$>) 为 fmap",
             "ruleKind": "beta",
-            "explanation": "fmap (+) (Just 10) 返回 Just (10 +)：函数已经被部分应用了第一参数 10，并装在 Maybe 上下文中。",
-            "heapNote": "容器内部载荷为闭包 (10 +) :: Int -> Int"
+            "explanation": "(<$>) 即 fmap：将 (+) 映射到 Just 10 内部，产生包裹部分应用函数的 Just (10 +)。",
+            "heapNote": "即将产出容器内闭包：Just (10 +) :: Maybe (Int -> Int)"
           },
           {
             "before": "",
@@ -1832,8 +1814,8 @@
             "before": "",
             "redex": "[1, 2, 3, 4]",
             "after": "",
-            "rule": "范式（二次代价）",
-            "ruleKind": "thunk",
+            "rule": "范式（二次代价 O(n²)）",
+            "ruleKind": "normal",
             "explanation": "在 Writer [Log] 或递归日志收集里，这种左结合 (++) 会迅速拖垮吞吐量。下面切换到 DList 变体看如何根治！",
             "heapNote": "总步数 6 = 3×4/2"
           }

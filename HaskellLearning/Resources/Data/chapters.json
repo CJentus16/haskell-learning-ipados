@@ -471,7 +471,7 @@
         "heading": "五、List Comprehension 列表推导：数学集合论的直译",
         "lead": "如果你学过中学数学的集合描述法 {2x | x ∈ N, x ≤ 10}，那你其实已经会写 Haskell 列表推导了。",
         "content": [
-          "数学家描述“前 10 个自然数的两倍”时，会写 $\\{2 \\cdot x \\mid x \\in \\mathbb{N},\\; x \\le 10\\}$。Haskell 几乎原封不动地把这套记法搬进了代码：`[x * 2 | x <- [1..10]]`。竖线 `|` 右侧的 `x <- [1..10]` 称为生成器（Generator），依次把列表中的元素绑定给 `x`；竖线左侧的 `x * 2` 则是输出变换表达式。",
+          "数学家描述“前 10 个自然数的两倍”时，会写 `{ 2 · x | x ∈ ℕ⁺, 1 ≤ x ≤ 10 }`。Haskell 几乎原封不动地把这套记法搬进了代码：`[x * 2 | x <- [1..10]]`。竖线 `|` 右侧的 `x <- [1..10]` 称为生成器（Generator），依次把列表中的元素绑定给 `x`；竖线左侧的 `x * 2` 则是输出变换表达式。",
           "我们可以在逗号后面加上任意多个**谓词（Predicate / 过滤条件）**。例如只保留翻倍后不小于 12 的结果：`[x * 2 | x <- [1..10], x * 2 >= 12]`；或者找出 50 到 100 之间所有除以 7 余 3 的数：`[x | x <- [50..100], mod x 7 == 3]`。再看经典的 `boomBangs`：它接收一个列表，只挑出奇数，把小于 10 的替换成 `\"BOOM!\"`，大于等于 10 的替换成 `\"BANG!\"`，一行推导式即可同时完成过滤与分支映射。",
           "列表推导还支持**多个生成器**，其效果是对多个列表做笛卡尔积组合：写 `[x * y | x <- [2,5,10], y <- [8,10,11]]`，右侧的 `y` 变化得更快，会为每个 `x` 遍历全部 `y`，一共生成 3 × 3 = 9 种乘积组合；你同样可以在末尾附加上如 `x * y > 50` 这样的联合过滤条件。",
           "结合多生成器与谓词，来看一个经典组合筛选问题——**寻找周长为 24 且各边长不超过 10 的整数直角三角形**。我们用 `c` 表示斜边、限制 `b <- [1..c]` 和 `a <- [1..b]` 来避免重复排列，再添上勾股定理 `a^2 + b^2 == c^2` 与周长约束 `a + b + c == 24`，无需嵌套循环与 `break`，问题陈述本身就是可执行的答案。"
@@ -655,7 +655,7 @@
         "content": [
           "在 GHCi 中输入 `:t 'a'`，会看到 `'a' :: Char`。符号 `::` 读作“具有类型（has type of）”。有一条贯穿全书的命名约定：**所有具体类型的名称都必须以大写字母开头**（如 `Int`、`Bool`、`Char`），而函数名、参数名与稍后会学到的类型变量都以小写字母开头。",
           "函数同样是拥有类型的一等公民。虽然 GHC 能够自动推导类型，但按照工程实践，我们通常为顶层函数手写显式类型签名。例如 `removeNonUppercase :: [Char] -> [Char]`（也可等价写作 `String -> String`）表示接受一个字符串并返回一个字符串。而多参数函数如 `addThree :: Int -> Int -> Int -> Int` 初看似乎有点奇怪——为什么参数之间和返回值之间全都是箭头 `->`？这与第 6 章的“柯里化”直接相关，现阶段记住一条实用口诀即可：**在一串由 `->` 连接的类型签名中，最后一个类型永远是返回值，前面所有类型都是依次传入的参数。**",
-          "日常最常打交道的六大基础类型各有其明确职责：\n- **`Int`**：有界定长整数（在现代 64 位 GHC 上范围约为 $-2^{63}$ 到 $2^{63}-1$），贴合 CPU 寄存器，运算快但存在静默回绕溢出边界；\n- **`Integer`**：任意精度大整数，不受 64 位限制（计算 50 的阶乘也能精确表示），代价是略低于 `Int` 的运行速度；\n- **`Float`** 与 **`Double`**：分别是单精度与双精度浮点数，绝大多数科学计算与业务代码应优先使用精度更高的 `Double`；\n- **`Bool`**：仅包含 `True` 与 `False` 两个值；\n- **`Char`**：单个 Unicode 字符（用单引号包裹，如 `'λ'`），而 **`String`** 仅仅是 `[Char]` 的类型别名（双引号包裹）。",
+          "日常最常打交道的六大基础类型各有其明确职责：\n- **`Int`**：有界定长整数（在现代 64 位 GHC 上范围约为 -2⁶³ 到 2⁶³ - 1），贴合 CPU 寄存器，运算快但存在静默回绕溢出边界；\n- **`Integer`**：任意精度大整数，不受 64 位限制（计算 50 的阶乘也能精确表示），代价是略低于 `Int` 的运行速度；\n- **`Float`** 与 **`Double`**：分别是单精度与双精度浮点数，绝大多数科学计算与业务代码应优先使用精度更高的 `Double`；\n- **`Bool`**：仅包含 `True` 与 `False` 两个值；\n- **`Char`**：单个 Unicode 字符（用单引号包裹，如 `'λ'`），而 **`String`** 仅仅是 `[Char]` 的类型别名（双引号包裹）。",
           "元组本身也是类型，只不过不同类型的元素组合出无限多种元组类型，例如 `(True, 'a') :: (Bool, Char)`。空元组 `()` 既是类型名也是该类型唯一的值，常被称作 Unit。"
         ],
         "derivation": {
@@ -690,8 +690,8 @@
           "id": "ch03-integer-factorial",
           "title": "Int vs Integer：轻松计算 30 的阶乘",
           "description": "利用 Prelude 的 product 与任意精度大整数思想（此处演示阶乘与基础类型表达式）。",
-          "code": "let addThree x y z = x + y + z\n    fact n = product [1..n]\nin (addThree 10 20 30, fact 12, \"Hello\" == ['H','e','l','l','o'])",
-          "expectedOutput": "(60,479001600,True)"
+          "code": "let addThree x y z = x + y + z\n    fact :: Integer -> Integer\n    fact n = product [1..n]\nin (addThree 10 20 30, fact 30, \"Hello\" == ['H','e','l','l','o'])",
+          "expectedOutput": "(60,265252859812191058636308480000000,True)"
         }
       },
       {
@@ -918,7 +918,7 @@
         "solution": "\"Result: \" ++ show (compare \"Haskell\" \"GHC\")"
       },
       {
-        "prompt": "利用 `succ` 与 `pred` 验证字符枚举：求 `'m'` 的后继字符与前驱字符组成的二元组。",
+        "prompt": "利用 `succ` 与 `pred` 验证字符枚举：求 `'m'` 的前驱字符与后继字符组成的二元组。",
         "hint": "直接构造 `(pred 'm', succ 'm')`。",
         "solution": "(pred 'm', succ 'm')"
       }
@@ -1024,7 +1024,7 @@
         "lead": "别在四条守卫里把 `weight / height ^ 2` 抄写四遍——用 `where` 把它提炼成一个清晰的名字。",
         "content": [
           "在上一节的 BMI 例子中，如果函数接收的是身高 `height` 和体重 `weight`，在每条守卫条件里都重复写 `weight / height ^ 2 <= 18.5`、`weight / height ^ 2 <= 25.0` 既啰嗦又容易改漏。",
-          "把 **`where`** 放在所有守卫分支的末尾，就可以定义一组局部变量甚至辅助函数，它们在整个函数体的**所有守卫分支**中全部可见：\n```haskell\nbmiTell weight height\n  | bmi <= skinny = \"You're underweight!\"\n  | bmi <= normal = \"Looking good!\"\n  | bmi <= fat    = \"Getting overweight!\"\n  | otherwise     = \"Take care!\"\n  where bmi = weight / height ^ 2\n        (skinny, normal, fat) = (18.5, 25.0, 30.0)\n```",
+          "把 **`where`** 放在所有守卫分支的末尾，就可以定义一组局部变量甚至辅助函数，它们在整个函数体的**所有守卫分支**中全部可见——例如把 `bmi = weight / height ^ 2` 与 `(skinny, normal, fat) = (18.5, 25.0, 30.0)` 统一收在末尾的 `where` 子句里（完整代码见下方示例），所有 `| bmi <= ...` 分支都可以直接共享这些命名值。",
           "上面 `where` 块里的 `(skinny, normal, fat) = (18.5, 25.0, 30.0)` 展示了**`where` 同样支持模式匹配**，一次性给三个阈值赋予了自解释的名称，消除裸数字。**为什么这样写更好？** 一方面，公共表达式 `bmi` 只算一次并跨全部守卫共享，修改公式只需改一处；另一方面，`where` 遵循“先给出主干判断逻辑，再在下方补充公式与常量细节”的自顶向下阅读顺序，读函数时不必先穿过一堆中间变量才能看到主干。记住缩进规则：同一 `where` 块中的多条绑定必须左端对齐在同一列。",
           "除了常量和中间值，`where` 块里还可以定义局部**辅助函数**，例如 `calcBmis xs = [bmi w h | (w, h) <- xs] where bmi weight height = weight / height ^ 2`。请注意 `where` 的作用域边界：**`where` 绑定仅在当前这条模式匹配等式内部有效，不能跨不同的模式等式共享**。若多个模式分支都需要同一个辅助函数，应将其提升为顶层定义。"
         ],
@@ -1055,7 +1055,7 @@
         "content": [
           "初学时常有人问：`let ... in` 和 `where` 都能定义局部变量，到底该怎么选？答案在于**语法身份与作用域边界**的不同：**`where` 是依附于函数定义的语法构造，不能独立求值；而 `let <bindings> in <expression>` 本身就是一个合法的表达式。**",
           "这意味着，只要语法上允许放一个表达式（比如 `if` 的分支里、元组的某个分量里、算术加法的一侧），就能把 `let ... in` 直接嵌进去。例如 `4 * (let a = 9 in a + 1) + 2` 会先算出括号内的 `10`，再得出 `42`；你甚至能在列表或元组里写 `[let square x = x * x in (square 5, square 3, square 2)]` 定义只活在这一行里的局部函数。",
-          "看圆柱体表面积示例：\n```haskell\ncylinder r h =\n  let sideArea = 2 * pi * r * h\n      topArea  = pi * r ^ 2\n  in  sideArea + 2 * topArea\n```\n**为什么在这里要区分 `let` 与 `where`？** 这不是单纯的代码风格偏好，而是作用域设计：当你希望变量只存在于某个局部子表达式内、不泄漏到外层其他分支时，用 `let ... in`（自底向上：先备好零件再拼装）；当多个守卫需要共享同一批中间值、或者想让高层公式先于细节出现时，用 `where`（因为 `let` 无法跨越多个守卫分支共享）。",
+          "以下方圆柱体表面积函数 `cylinder r h` 为例：在 `let` 中先定义 `sideArea = 2 * pi * r * h` 与 `topArea = pi * r ^ 2`，再在 `in` 后组合为 `sideArea + 2 * topArea`。**为什么在这里要区分 `let` 与 `where`？** 这不是单纯的代码风格偏好，而是作用域设计：当你希望变量只存在于某个局部子表达式内、不泄漏到外层其他分支时，用 `let ... in`（自底向上：先备好零件再拼装）；当多个守卫需要共享同一批中间值、或者想让高层公式先于细节出现时，用 `where`（因为 `let` 无法跨越多个守卫分支共享）。",
           "另一个常见用法是**在列表推导中使用 `let`**。在列表推导的 `|` 右侧写 `let bmi = w / h ^ 2`（此时**不需要**写 `in`，因为绑定自动对推导式输出部分及后续谓词可见），既能过滤又能复用中间值：`[bmi | (w, h) <- xs, let bmi = w / h ^ 2, bmi >= 25.0]`，避免重复计算 `w / h ^ 2` 也省去了额外辅助函数。"
         ],
         "derivation": {
@@ -1095,7 +1095,7 @@
         "lead": "函数参数的多等式模式匹配和 `case ... of` 并非两套独立机制——前者正是后者的语法糖。",
         "content": [
           "许多语言都有 `switch / case`，但 Haskell 的 `case ... of` 远比基于整数跳转的 `switch` 通用：它能对**任意数据结构做完整的模式匹配并绑定内部变量**，而且和 `let ... in`、`if ... then ... else` 一样，**`case ... of` 本身是一个有返回值的表达式**。",
-          "其基本语法为：\n```haskell\ncase expression of\n  pattern1 -> result1\n  pattern2 -> result2\n  ...\n```\n回顾本章第一节写的 `head'`，用 `case` 改写就是：\n`head' xs = case xs of { [] -> error \"Empty!\"; (x:_) -> x }`。事实上，GHC 在编译早期的脱糖阶段，正是把所有多等式函数参数模式匹配统一翻译成底层的 `case ... of` 表达式。",
+          "其基本语法为 `case expression of { pattern1 -> result1; pattern2 -> result2; ... }`（在多行缩进布局中省略花括号与分号）。回顾本章第一节写的 `head'`，用 `case` 改写就是：`head' xs = case xs of { [] -> error \"Empty!\"; (x:_) -> x }`。事实上，GHC 在编译早期的脱糖阶段，正是把所有多等式函数参数模式匹配统一翻译成底层的 `case ... of` 表达式。",
           "既然多等式已经很简洁，什么时候更适合显式使用 `case ... of`？**为什么这样写更好？** 当公共外层逻辑（例如统一的字符串前缀 `\"The list is \"`）只需包裹一小段局部分支，或者你需要对某个中间表达式的求值结果直接解构时，内联 `case ... of` 可以把不变的外壳与变化的分支放在同一处，不必为了一个一次性分支另起辅助函数，避免命名污染与阅读跳转。"
         ],
         "keyPoints": [
@@ -1231,7 +1231,7 @@
           "在命令式语言中，重复做一件事通常意味着设置计数器 `i = 0`、在 `while` 或 `for` 循环中不断修改变量状态。但在纯函数式世界里，没有可以反复覆写的循环计数器——那么我们该如何处理任意长度的列表或树？答案是**递归（Recursion）**：用函数自身来定义函数。",
           "递归的思路与中学学过的**数学归纳法**相同。构思任何递归函数只需要清晰回答两个问题：\n1. **边界条件（Edge Condition / Base Case）是什么？** 也就是最简单、可以直接报出答案、不再继续递归的最小输入。例如空列表 `[]`、单元素列表 `[x]`、计数 `0` 或负数。\n2. **归纳步（Recursive Step）怎么缩小规模？** 假设函数已经能正确处理“规模更小的子问题”（比如列表的尾部 `xs` 或 `n - 1`），那该如何把当前这一步的元素 `x` 和子问题的答案拼起来，得到完整答案？",
           "**为什么把边界条件写在最前面、并保证结构严格缩减更好？** 一方面，模式匹配自上而下执行，把最具体的停机情况放在顶部能防止被通配递归分支抢先吃掉；另一方面，只要每一层递归都沿着严格变小的子结构前进（列表 `(x:xs)` 缩为 `xs`，正整数 `n` 缩为 `n - 1` 并用 `n <= 0` 兜底），你就无需在脑海里追踪十层调用栈——数学归纳法直接保证了任意有限输入都会终止并给出正确结果。",
-          "以斐波那契数列为例：第 0 项是 0，第 1 项是 1（边界条件）；第 $n$ 项等于第 $n-1$ 项与第 $n-2$ 项之和（归纳步）。再比如列表求和 `sum'`：空列表之和是 `0`，非空列表 `(x:xs)` 之和等于 `x + sum' xs`。等你写熟了手写递归，第 6 章会进一步把这些反复出现的列表遍历骨架抽象为 `map`、`filter` 和 `fold`。"
+          "以斐波那契数列为例：第 0 项是 0，第 1 项是 1（边界条件）；第 `n` 项等于第 `n - 1` 项与第 `n - 2` 项之和（归纳步）。再比如列表求和 `sum'`：空列表之和是 `0`，非空列表 `(x:xs)` 之和等于 `x + sum' xs`。等你写熟了手写递归，第 6 章会进一步把这些反复出现的列表遍历骨架抽象为 `map`、`filter` 和 `fold`。"
         ],
         "imperativeContrast": {
           "title": "求列表元素之和：可变累加循环 vs 数学归纳定义",
@@ -1267,7 +1267,7 @@
           "先看 **`maximum' :: Ord a => [a] -> a`**。如何递归定义“非空列表的最大值”？先定边界：空列表没有最大值（显式抛错或改用 `Maybe`），**单元素列表 `[x]` 的最大值就是 `x` 本身**。对于更长的列表 `(x:xs)`，先递归求出尾部最大值 `maximum' xs`，再用内置的 `max` 函数与首元素比较：`maximum' (x:xs) = max x (maximum' xs)`。**为什么这样写比用 `where maxTail = maximum' xs` 加 `if/guards` 更好？** 它把“两值取大”的职责直接交给 `max`，递归等式只负责沿着列表结构拆解，代码更短且减少了写反比较方向的机会。",
           "接着看 **`replicate' :: Int -> a -> [a]`**（生成一个包含 `n` 个 `x` 的列表）。这里需要按数值范围判断，因此用守卫比纯模式匹配更安全：当 `n <= 0` 时直接返回 `[]`；否则返回 `x : replicate' (n - 1) x`——把一个 `x` 放在“剩余 `n - 1` 个 `x`”的最前面。",
           "第三个经典案例 **`take' :: Int -> [a] -> [a]`** 有**两个**独立的边界条件：第一，无论列表还有多少元素，只要 `n <= 0` 就停手返回 `[]`（注意这条守卫故意不写 `otherwise`，让 `n > 0` 的情况自然“跌落”到下一条模式匹配）；第二，无论 `n` 多大，只要列表已空 `take' _ [] = []`，也返回 `[]`；最后，当 `n > 0` 且列表非空 `(x:xs)` 时，取出 `x` 并递归 `x : take' (n - 1) xs`。**为什么这样拆分两条边界更好？** 计数归零与列表耗尽是两个正交的停机条件，分列成两条短等式，比把它们嵌套进一层 `if-else` 更易核对是否遗漏。",
-          "第四个函数 **`reverse' :: [a] -> [a]`** 的直觉同样直白：空列表反转还是 `[]`；`(x:xs)` 反转就是先把尾部 `xs` 反转好，再把 `x` 粘到末尾：`reverse' (x:xs) = reverse' xs ++ [x]`。（小预告：这种朴素写法虽然清晰易懂，但因为反复在右侧追加导致每次 `(++)` 遍历已反转部分，总耗时为 $O(n^2)$，第 6 章我们会用累加器与 `foldl` 把它优化成 $O(n)$。）"
+          "第四个函数 **`reverse' :: [a] -> [a]`** 的直觉同样直白：空列表反转还是 `[]`；`(x:xs)` 反转就是先把尾部 `xs` 反转好，再把 `x` 粘到末尾：`reverse' (x:xs) = reverse' xs ++ [x]`。（小预告：这种朴素写法虽然清晰易懂，但因为反复在右侧追加导致每次 `(++)` 遍历已反转部分，总耗时为 O(n²)，第 6 章我们会用累加器与 `foldl` 把它优化成 O(n)。）"
         ],
         "derivation": {
           "title": "逐步展开：`maximum' [2, 5, 1]` 的递归归约链",
@@ -1341,8 +1341,8 @@
         "content": [
           "在命令式教科书里，快速排序通常需要几十行数组下标、双指针与原地交换代码；如果先放下内存布局，纯粹从“一个排好序的列表究竟是什么”出发来陈述它的分治不变量，只需要两条规则：",
           "1. **边界条件**：空列表 `[]` 已经是排好序的，直接返回 `[]`；\n2. **分治归纳步**：对于非空列表 `(x:xs)`，选首元素 `x` 作为基准值（Pivot）。那么整个排好序的列表，必然等于：\n   - **所有小于等于 `x` 的元素排好序的结果**（`smallerSorted`）\n   - 拼上基准元素 `[x]`\n   - 再拼上 **所有严格大于 `x` 的元素排好序的结果**（`biggerSorted`）。",
-          "结合第 2 章的列表推导和第 4 章的局部绑定，整个定义直接写成可执行代码：\n```haskell\nquicksort :: Ord a => [a] -> [a]\nquicksort [] = []\nquicksort (x:xs) =\n  let smallerSorted = quicksort [a | a <- xs, a <= x]\n      biggerSorted  = quicksort [a | a <- xs, a > x]\n  in  smallerSorted ++ [x] ++ biggerSorted\n```\n留意它的多态类型 `Ord a => [a] -> [a]`：无需修改实现，它既能排序整数列表，也能直接把字符串里的字符按字典序排列。",
-          "**为什么这段代码值得学习，又有哪些工程权衡？** 作为**递归规格（Recursive Specification）**，它直接把排序不变量写成了代码，消除了下标越界、指针错位与边界 off-by-one 错误；同时在惰性求值下，仅取最小元素 `head (quicksort xs)` 只需展开左侧分支，平均仅耗时 $O(n)$。但相比经典原地数组 QuickSort，它也有明确的性能代价：每层划分对 `xs` 遍历了两次、反复构造新链表而非原地交换、且固定选首元素作基准在已排序列表上会退化为 $O(n^2)$。因此真实工程中，标准库 `Data.List.sort` 采用的是稳定的自底向上归并排序，而对内存吞吐敏感的场景则会借助 `Data.Vector.Algorithms` 的可变数组实现。分清“算法规格表达”与“底层内存实现”的边界，是工程落地的关键。"
+          "结合第 2 章的列表推导和第 4 章的局部绑定，整个定义只需四行即可写成可执行代码（完整实现见下方代码板）：空列表 `quicksort [] = []`，非空列表 `quicksort (x:xs)` 用 `let` 分别对 `[a | a <- xs, a <= x]` 和 `[a | a <- xs, a > x]` 递归排序再以 `smallerSorted ++ [x] ++ biggerSorted` 拼接。留意它的多态类型 `Ord a => [a] -> [a]`：无需修改实现，它既能排序整数列表，也能直接把字符串里的字符按字典序排列。",
+          "**为什么这段代码值得学习，又有哪些工程权衡？** 作为**递归规格（Recursive Specification）**，它直接把排序不变量写成了代码，消除了下标越界、指针错位与边界 off-by-one 错误；同时在惰性求值下，仅取最小元素 `head (quicksort xs)` 只需展开左侧分支，平均仅耗时 O(n)。但相比经典原地数组 QuickSort，它也有明确的性能代价：每层划分对 `xs` 遍历了两次、反复构造新链表而非原地交换、且固定选首元素作基准在已排序列表上会退化为 O(n²)。因此真实工程中，标准库 `Data.List.sort` 采用的是稳定的自底向上归并排序，而对内存吞吐敏感的场景则会借助 `Data.Vector.Algorithms` 的可变数组实现。分清“算法规格表达”与“底层内存实现”的边界，是工程落地的关键。"
         ],
         "derivation": {
           "title": "手推 QuickSort：`quicksort [5, 1, 9, 4, 6, 7, 3]` 的分治归约树",
@@ -1408,7 +1408,7 @@
       "你能按“边界条件前置 + 结构严格缩减”的原则设计列表与数值递归，并用 `n <= 0` 防御负数输入。",
       "你能处理多边界递归（如 `take'` 与 `zip'`），并解释无边界的余递归 `repeat'` 在惰性求值下为何能安全配合有限消费者终止。",
       "你能手推声明式 QuickSort 的归约树，说明为何必须用 `<= x` 保留重复项，以及它与原地数组排序之间的可读性与性能权衡。",
-      "你能识别朴素 `reverse'` 因反复调用 `(++)` 导致的 $O(n^2)$ 复杂度问题，为后续引入累加器与折叠做好准备。"
+      "你能识别朴素 `reverse'` 因反复调用 `(++)` 导致的 O(n²) 复杂度问题，为后续引入累加器与折叠做好准备。"
     ],
     "nextChapterPreview": "亲手写过一遍常见列表递归后，下一章将把这些重复出现的遍历骨架提炼为高阶函数——深入柯里化、`map`/`filter`、`fold` 归约家族与函数组合管道。",
     "quizzes": [
@@ -2243,7 +2243,7 @@
           "code": "data Point = Point Float Float\ndata Shape = Circle Point Float | Rectangle Point Point\nsurface (Circle _ r) = pi * r ^ 2\nsurface (Rectangle (Point x1 y1) (Point x2 y2)) = abs (x2 - x1) * abs (y2 - y1)\n(surface (Circle (Point 0 0) 10), surface (Rectangle (Point 0 0) (Point 10 15)), map (surface . Circle (Point 0 0)) [1, 2, 3])",
           "displayCode": "data Point = Point Float Float\ndata Shape = Circle Point Float | Rectangle Point Point\n\nsurface (Circle _ r) = pi * r ^ 2\nsurface (Rectangle (Point x1 y1) (Point x2 y2)) =\n  abs (x2 - x1) * abs (y2 - y1)\n\n( surface (Circle (Point 0 0) 10)\n, surface (Rectangle (Point 0 0) (Point 10 15))\n, map (surface . Circle (Point 0 0)) [1, 2, 3]\n)",
           "typeQuery": "pi",
-          "expectedOutput": "(314.1592653589793,150,[3.141592653589793,12.566370614359172,28.274333882308138])"
+          "expectedOutput": "(314.15927,150.0,[3.1415927,12.566371,28.274334])"
         }
       },
       {
@@ -2300,8 +2300,8 @@
           "id": "ch8-vector-adt",
           "title": "参数化三维向量 Vector a 的加法、数乘与点积",
           "description": "LYAH 第八章经典 Vector a 案例：类型定义保持多态无约束，运算通过模式匹配直接实现。",
-          "code": "data Vector a = Vector a a a\nvplus (Vector i j k) (Vector l m n) = Vector (i+l) (j+m) (k+n)\nvectMult (Vector i j k) m = Vector (i*m) (j*m) (k*m)\nscalarMult (Vector i j k) (Vector l m n) = i*l + j*m + k*n\n(vplus (Vector 3 5 8) (Vector 9 2 8), vectMult (Vector 3 9 7) 10, scalarMult (Vector 4 9 5) (Vector 9 2 4))",
-          "displayCode": "data Vector a = Vector a a a\n\nvplus (Vector i j k) (Vector l m n) = Vector (i+l) (j+m) (k+n)\nvectMult (Vector i j k) m           = Vector (i*m) (j*m) (k*m)\nscalarMult (Vector i j k) (Vector l m n) = i*l + j*m + k*n\n\n( vplus (Vector 3 5 8) (Vector 9 2 8)\n, vectMult (Vector 3 9 7) 10\n, scalarMult (Vector 4 9 5) (Vector 9 2 4)\n)",
+          "code": "data Vector a = Vector a a a deriving (Show)\nvplus (Vector i j k) (Vector l m n) = Vector (i+l) (j+m) (k+n)\nvectMult (Vector i j k) m = Vector (i*m) (j*m) (k*m)\nscalarMult (Vector i j k) (Vector l m n) = i*l + j*m + k*n\n(vplus (Vector 3 5 8) (Vector 9 2 8), vectMult (Vector 3 9 7) 10, scalarMult (Vector 4 9 5) (Vector 9 2 4))",
+          "displayCode": "data Vector a = Vector a a a deriving (Show)\n\nvplus (Vector i j k) (Vector l m n) = Vector (i+l) (j+m) (k+n)\nvectMult (Vector i j k) m           = Vector (i*m) (j*m) (k*m)\nscalarMult (Vector i j k) (Vector l m n) = i*l + j*m + k*n\n\n( vplus (Vector 3 5 8) (Vector 9 2 8)\n, vectMult (Vector 3 9 7) 10\n, scalarMult (Vector 4 9 5) (Vector 9 2 4)\n)",
           "typeQuery": "Just",
           "expectedOutput": "(Vector 12 7 16,Vector 30 90 70,74)"
         }
@@ -2699,7 +2699,7 @@
           "code": "let nextRand seed = let s' = (1103515245 * seed + 12345) `mod` 2147483648 in (s' `mod` 6 + 1, s'); (d1, g1) = nextRand 42; (d2, g2) = nextRand g1; (d3, _) = nextRand g2; tasks = [\"Learn Monad\", \"Write BST\", \"Ship App\"]; numbered = zipWith (\\n t -> show n ++ \" - \" ++ t) [0..] tasks in ((d1, d2, d3), numbered)",
           "displayCode": "let nextRand seed =\n      let s' = (1103515245 * seed + 12345) `mod` 2147483648\n      in (s' `mod` 6 + 1, s')\n    (d1, g1) = nextRand 42\n    (d2, g2) = nextRand g1\n    (d3, _)  = nextRand g2\n    tasks    = [\"Learn Monad\", \"Write BST\", \"Ship App\"]\n    numbered = zipWith (\\n t -> show n ++ \" - \" ++ t) [0..] tasks\nin ((d1, d2, d3), numbered)",
           "typeQuery": "zipWith",
-          "expectedOutput": "((4,5,1),[\"0 - Learn Monad\",\"1 - Write BST\",\"2 - Ship App\"])"
+          "expectedOutput": "((4,3,6),[\"0 - Learn Monad\",\"1 - Write BST\",\"2 - Ship App\"])"
         }
       },
       {
@@ -2708,12 +2708,12 @@
         "lead": "为什么处理大文件时不能直接用 String，以及何时该用 Either、何时才该抛出异常？",
         "content": [
           "我们在第二章学过 String 其实是 [Char]——一条由单个字符节点串成的惰性单链表。对于小段文本或教学代码，它直观且能复用全部 Data.List 函数；但如果要读取几百兆的日志文件或二进制图片，每个字符在 64 位机器上连同链表指针与 Thunk 会消耗高达数十字节的内存，带来巨大的 GC 压力。",
-          "为此，Haskell 生态提供了打包紧凑字节数组的 Data.ByteString（以及面向 Unicode 文本的 Data.Text）。ByteString 分为两种风味：严格字节串（Data.ByteString）把整个数据存放在一块连续内存中，读取极快但必须整块装入内存；惰性字节串（Data.ByteString.Lazy）则把数据组织成由 64KB 严格块（Chunk）组成的链表——既像普通链表一样支持流式处理几个 GB 的超大文件而只占常数内存，又拥有接近 C 语言连续数组的 CPU 缓存局部性。",
+          "为此，Haskell 生态提供了打包紧凑字节数组的 Data.ByteString（以及面向 Unicode 文本的 Data.Text）。ByteString 分为两种风味：严格字节串（Data.ByteString）把整个数据存放在一块连续内存中，读取极快但必须整块装入内存；惰性字节串（Data.ByteString.Lazy）则把数据组织成由 32KB 严格块（Chunk）组成的链表——既像普通链表一样支持流式处理几个 GB 的超大文件而只占常数内存，又拥有接近 C 语言连续数组的 CPU 缓存局部性。",
           "本章最后讨论异常（Exceptions）。虽然纯代码里也能见到 head [] 或 1 `div` 0 触发的运行期异常，但在 Haskell 的惯用工程实践里，有一条清晰的分界线：纯代码里所有可预期的领域错误（找不到键、解析失败、除以零）都应当用 Maybe 或 Either 表达在类型签名中；而只有在与外部不可控世界打交道的 IO 边界（文件突然被删、磁盘满、网络断开），才使用 Control.Exception 的 catch / try 与 isDoesNotExistError 捕获并妥善恢复系统级 IOException。"
         ],
         "keyPoints": [
           "String = [Char] 链表内存开销大，生产环境处理二进制用 ByteString、处理 Unicode 文本用 Data.Text",
-          "Lazy ByteString 以 64KB Chunk 为粒度按需加载，兼顾大文件低内存与高吞吐",
+          "Lazy ByteString 以 32KB Chunk 为粒度按需加载，兼顾大文件低内存与高吞吐",
           "纯逻辑错误用 Maybe / Either 编入类型系统；IO 边界外部故障用 Control.Exception 的 catch / try 拦截"
         ],
         "code": {
@@ -2906,7 +2906,7 @@
         "heading": "扩展 RPN 为微型领域语言：浮点、乘方、ln 与 sum",
         "lead": "当指令集从基础四则运算扩展到一元函数与全栈聚合时，模式匹配如何保持清晰的扩展结构？",
         "content": [
-          "刚才的基础版 RPN 已经展示了模式匹配的清晰度，现在来看它的扩展方式也很直接。想支持浮点除法 \"/\" 和幂运算 \"^\"（在浮点上使用 **）？只需各自加一条匹配 (x:y:ys) 的分支；想支持一元数学算子如自然对数 \"ln\" 或平方根 \"sqrt\"？只需匹配单栈顶元素 (x:xs)，把 log x 或 sqrt x 压回；甚至想支持一个消耗「整个当前栈」的聚合算子 \"sum\"？只需写 foldingFunction xs \"sum\" = [sum xs]。",
+          "刚才的基础版 RPN 已经展示了模式匹配的清晰度，现在来看它的扩展方式也很直接。想支持浮点除法 \"/\" 和幂运算 \"^\"（在浮点上使用 `**`）？只需各自加一条匹配 (x:y:ys) 的分支；想支持一元数学算子如自然对数 \"ln\" 或平方根 \"sqrt\"？只需匹配单栈顶元素 (x:xs)，把 log x 或 sqrt x 压回；甚至想支持一个消耗「整个当前栈」的聚合算子 \"sum\"？只需写 foldingFunction xs \"sum\" = [sum xs]。",
           "短短十行代码，你不仅实现了一个计算器，实际上还创造了一门微型的基于栈的领域特定语言（Stack-based DSL，类似于 Forth 与 PostScript 的核心求值引擎）。把每个 token 看作一条「栈变换指令」，foldl 就是在依次执行整段字节码程序。",
           "敏锐的读者此时一定会追问一个工程问题：目前的版本如果遇到非法输入（例如 \"1 2 * +\" 栈里元素不够，或者 \"10 hello +\" 里的 read 解析失败），会直接抛出运行期异常崩溃。如何把它改造成完全容错、返回 Maybe Double 的安全计算器？答案是把 foldl 升级为第 13 章即将深入学习的单子折叠 foldM :: Monad m => (b -> a -> m b) -> b -> [a] -> m b——每一步返回 Maybe [Double]，一旦某步解析失败或栈下溢立刻返回 Nothing 并自动短路后续所有步骤。"
         ],
@@ -2923,7 +2923,7 @@
         },
         "code": {
           "id": "ch10-rpn-extended",
-          "title": "扩展版 RPN 引擎：支持 /、**、ln、sqrt 与 sum",
+          "title": "扩展版 RPN 引擎：支持 `/`、`**`、`ln`、`sqrt` 与 `sum`",
           "description": "测试含浮点除法、乘方、自然对数、平方根及全栈求和指令的增强版 RPN 表达式。",
           "code": "let step (x:y:ys) \"*\" = (x * y) : ys; step (x:y:ys) \"+\" = (x + y) : ys; step (x:y:ys) \"-\" = (y - x) : ys; step (x:y:ys) \"/\" = (y / x) : ys; step (x:y:ys) \"^\" = (y ** x) : ys; step (x:xs) \"ln\" = log x : xs; step (x:xs) \"sqrt\" = sqrt x : xs; step xs \"sum\" = [sum xs]; step xs numStr = read numStr : xs; solveRPN = head . foldl step [] . words in (solveRPN \"2.7 ln\", solveRPN \"10 10 10 10 sum 4 /\", solveRPN \"10 2 ^\", solveRPN \"9 sqrt 4 +\")",
           "displayCode": "let step (x:y:ys) \"*\" = (x * y) : ys\n    step (x:y:ys) \"+\" = (x + y) : ys\n    step (x:y:ys) \"-\" = (y - x) : ys\n    step (x:y:ys) \"/\" = (y / x) : ys\n    step (x:y:ys) \"^\" = (y ** x) : ys\n    step (x:xs) \"ln\"  = log x : xs\n    step (x:xs) \"sqrt\"= sqrt x : xs\n    step xs \"sum\"     = [sum xs]\n    step xs numStr    = read numStr : xs\n    solveRPN = head . foldl step [] . words\nin ( solveRPN \"2.7 ln\"\n   , solveRPN \"10 10 10 10 sum 4 /\"\n   , solveRPN \"10 2 ^\"\n   , solveRPN \"9 sqrt 4 +\"\n   )",
@@ -2950,7 +2950,7 @@
           "id": "ch10-heathrow-groups",
           "title": "用 groupsOf 3 解析希思罗到伦敦的路网数据",
           "description": "把原书 12 个路权数字按每组 3 个切分，映射为强类型的 Section 列表。",
-          "code": "data Section = Section Int Int Int\ngroupsOf 0 _ = []\ngroupsOf _ [] = []\ngroupsOf n xs = take n xs : groupsOf n (drop n xs)\nrawNums = [50, 10, 30, 5, 90, 20, 40, 2, 25, 10, 8, 0]\ntoSection (a:b:c:_) = Section a b c\nmap toSection (groupsOf 3 rawNums)",
+          "code": "data Section = Section Int Int Int deriving (Show)\ngroupsOf 0 _ = []\ngroupsOf _ [] = []\ngroupsOf n xs = take n xs : groupsOf n (drop n xs)\nrawNums = [50, 10, 30, 5, 90, 20, 40, 2, 25, 10, 8, 0]\ntoSection (a:b:c:_) = Section a b c\nmap toSection (groupsOf 3 rawNums)",
           "typeQuery": "splitAt",
           "expectedOutput": "[Section 50 10 30,Section 5 90 20,Section 40 2 25,Section 10 8 0]"
         }
@@ -3000,8 +3000,8 @@
           "id": "ch10-heathrow-solver",
           "title": "完整运行 Heathrow to London 最短路径求解器",
           "description": "用 roadStep + foldl 计算原书路网的最优路线与最短总耗时（75）。",
-          "code": "data Section = Section Int Int Int\ndata Label = A | B | C\nroadStep (pathA, pathB) (Section a b c) = let priceA = sum (map snd pathA); priceB = sum (map snd pathB); forwardA = priceA + a; crossA = priceB + b + c; forwardB = priceB + b; crossB = priceA + a + c; newA = if forwardA <= crossA then (A, a) : pathA else (C, c) : (B, b) : pathB; newB = if forwardB <= crossB then (B, b) : pathB else (C, c) : (A, a) : pathA in (newA, newB)\noptimalPath roadSystem = let (bestA, bestB) = foldl roadStep ([], []) roadSystem in if sum (map snd bestA) <= sum (map snd bestB) then reverse bestA else reverse bestB\nheathrowToLondon = [Section 50 10 30, Section 5 90 20, Section 40 2 25, Section 10 8 0]\nbest = optimalPath heathrowToLondon\n(best, sum (map snd best))",
-          "displayCode": "data Section = Section Int Int Int\ndata Label = A | B | C\n\nroadStep (pathA, pathB) (Section a b c) =\n  let priceA   = sum (map snd pathA)\n      priceB   = sum (map snd pathB)\n      forwardA = priceA + a\n      crossA   = priceB + b + c\n      forwardB = priceB + b\n      crossB   = priceA + a + c\n      newA = if forwardA <= crossA\n               then (A, a) : pathA\n               else (C, c) : (B, b) : pathB\n      newB = if forwardB <= crossB\n               then (B, b) : pathB\n               else (C, c) : (A, a) : pathA\n  in (newA, newB)\n\noptimalPath roadSystem =\n  let (bestA, bestB) = foldl roadStep ([], []) roadSystem\n  in if sum (map snd bestA) <= sum (map snd bestB)\n       then reverse bestA\n       else reverse bestB\n\nheathrowToLondon =\n  [ Section 50 10 30\n  , Section 5 90 20\n  , Section 40 2 25\n  , Section 10 8 0\n  ]\nbest = optimalPath heathrowToLondon\n(best, sum (map snd best))",
+          "code": "data Section = Section Int Int Int\ndata Label = A | B | C deriving (Show)\nroadStep (pathA, pathB) (Section a b c) = let priceA = sum (map snd pathA); priceB = sum (map snd pathB); forwardA = priceA + a; crossA = priceB + b + c; forwardB = priceB + b; crossB = priceA + a + c; newA = if forwardA <= crossA then (A, a) : pathA else (C, c) : (B, b) : pathB; newB = if forwardB <= crossB then (B, b) : pathB else (C, c) : (A, a) : pathA in (newA, newB)\noptimalPath roadSystem = let (bestA, bestB) = foldl roadStep ([], []) roadSystem in if sum (map snd bestA) <= sum (map snd bestB) then reverse bestA else reverse bestB\nheathrowToLondon = [Section 50 10 30, Section 5 90 20, Section 40 2 25, Section 10 8 0]\nbest = optimalPath heathrowToLondon\n(best, sum (map snd best))",
+          "displayCode": "data Section = Section Int Int Int\ndata Label = A | B | C deriving (Show)\n\nroadStep (pathA, pathB) (Section a b c) =\n  let priceA   = sum (map snd pathA)\n      priceB   = sum (map snd pathB)\n      forwardA = priceA + a\n      crossA   = priceB + b + c\n      forwardB = priceB + b\n      crossB   = priceA + a + c\n      newA = if forwardA <= crossA\n               then (A, a) : pathA\n               else (C, c) : (B, b) : pathB\n      newB = if forwardB <= crossB\n               then (B, b) : pathB\n               else (C, c) : (A, a) : pathA\n  in (newA, newB)\n\noptimalPath roadSystem =\n  let (bestA, bestB) = foldl roadStep ([], []) roadSystem\n  in if sum (map snd bestA) <= sum (map snd bestB)\n       then reverse bestA\n       else reverse bestB\n\nheathrowToLondon =\n  [ Section 50 10 30\n  , Section 5 90 20\n  , Section 40 2 25\n  , Section 10 8 0\n  ]\nbest = optimalPath heathrowToLondon\n(best, sum (map snd best))",
           "typeQuery": "snd",
           "expectedOutput": "([(B,10),(C,30),(A,5),(C,20),(B,2),(B,8),(C,0)],75)"
         }
@@ -3076,7 +3076,7 @@
       {
         "prompt": "在 RPN 计算器中增加取余算子 \"mod\"（整数版，使用 `mod`）与交换栈顶两个元素的指令 \"swap\"，计算 \"10 3 swap -\"（等价于 3 - 10 = -7）。",
         "hint": "swap 匹配 (x:y:ys) 并返回 (y:x:ys)。",
-        "solution": "step (x:y:ys) \"swap\" = y : x : ys"
+        "solution": "step (x:y:ys) \"mod\"  = (y `mod` x) : ys\nstep (x:y:ys) \"swap\" = y : x : ys\n-- \"10 3 swap -\" 栈演变: [10] -> [3,10] -> [10,3] -> [3 - 10] = [-7]"
       },
       {
         "prompt": "优化 Heathrow to London 求解器：在 foldl' 累加器中缓存当前总耗时 ((costA, pathA), (costB, pathB))，无需每步调用 sum，以真正 O(n) 复杂度求出原书路网的最优解。",
@@ -3108,7 +3108,7 @@
       "精确区分 type（别名）、newtype（零运行时开销、单构造子单字段、惰性匹配）与 data（完整代数类型）",
       "掌握现代 base（GHC 8.4+）中 Semigroup (<>) 作为 Monoid 超类的规则，熟练运用 Sum/Product/Any/All/Ordering/First/Last 与 Foldable.foldMap 折叠自定义树"
     ],
-    "relatedReduction": "monad-desugar",
+    "relatedReduction": "applicative-lift",
     "relatedLab": "monad",
     "hackageRefs": [
       "typeclass-functor",
@@ -3181,7 +3181,7 @@
             "id": "ch11-cmaybe-counterexample",
             "title": "反例构造：CMaybe 伪函子如何违背单位律",
             "description": "观察在 fmap 中递增计数器如何导致 fmap id /= id。",
-            "code": "data CMaybe a = CNothing | CJust Int a\nlet badFmap _ CNothing = CNothing\n    badFmap f (CJust c x) = CJust (c + 1) (f x)\n    v = CJust 0 \"haha\"\nin (v, badFmap id v)",
+            "code": "data CMaybe a = CNothing | CJust Int a deriving (Show)\nlet badFmap _ CNothing = CNothing\n    badFmap f (CJust c x) = CJust (c + 1) (f x)\n    v = CJust 0 \"haha\"\nin (v, badFmap id v)",
             "typeQuery": "fmap",
             "expectedOutput": "(CJust 0 \"haha\",CJust 1 \"haha\")"
           }
@@ -3198,7 +3198,7 @@
           "第二堵墙（引出第十二章 Monad）：继续沿用刚才的总价 total = Just 30，假设下一步需要按人数分摊费用，使用安全除法 safeDiv :: Int -> Int -> Maybe Int（除数为 0 时返回 Nothing）。如果硬用 Applicative 写 safeDiv <$> total <*> Just 0，类型会变成 Maybe (Maybe Int)，结果是 Just Nothing 而不是单层的 Nothing；更根本的是，假如第二步需要“取出上一步的查表结果（比如会员等级）作为键再去查折扣表”，由于 (<*>) 右侧的上下文必须独立于左侧解包出的值，Applicative 根本无法表达“下一步的结构或成败取决于上一步的解包值”。只有第十二章的 Monad 算子 (>>=) :: m a -> (a -> m b) -> m b 才能把解包值喂给下一步并把嵌套上下文压平。",
           "在确定各上下文彼此独立的前提下，不同类型对 (<*>) 的语义各不相同：Maybe 中任一参数为 Nothing 即短路；列表 [] 中 (<*>) 计算函数列表与参数列表的笛卡尔积 [f x | f <- fs, x <- xs]；函数 ((->) r) 中 (f <*> g) r = f r (g r)，会把同一份输入 r 同时分发给两条支路再汇总。若希望两个列表按位置逐一配对（zipWith），可改用 Control.Applicative.ZipList 包装器，其 pure x = ZipList (repeat x) 借助无限流保证与任意长度列表对齐。利用 Applicative 还能写出 sequenceA :: Applicative f => [f a] -> f [a]，把“一组带上下文的值”翻转为“上下文里的一组值”——例如把 [Just 3, Just 2, Just 1] 收集为 Just [3,2,1]，或把 [(+3), (+2), (+1)] 翻转为接收一个数同时返回三个结果列表的函数。"
         ],
-        "embedReduction": "monad-desugar",
+        "embedReduction": "applicative-lift",
         "imperativeContrast": {
           "title": "表单多字段独立校验：手写空值判断 vs Applicative 提升",
           "imperativeLabel": "命令式空值防御",
@@ -3326,8 +3326,8 @@
           "id": "ch11-newtype-pair-swap",
           "title": "翻转参数顺序：对二元组第一分量做 Functor 映射",
           "description": "模拟 LYAH 中的 newtype Pair b a 思路，实现只变换元组左元素的映射器，并对比标准 fmap。",
-          "code": "data SwappedPair b a = SwappedPair (a, b)\nlet mapFirst f (SwappedPair (a, b)) = SwappedPair (f a, b)\n    getPair (SwappedPair p) = p\nin (getPair (mapFirst (*100) (SwappedPair (4, \"hello\"))), fmap (*100) (\"hello\", 4))",
-          "displayCode": "data SwappedPair b a = SwappedPair (a, b)\nlet mapFirst f (SwappedPair (a, b)) = SwappedPair (f a, b)\n    getPair (SwappedPair p)         = p\nin ( getPair (mapFirst (*100) (SwappedPair (4, \"hello\")))\n   , fmap (*100) (\"hello\", 4)\n   )",
+          "code": "newtype SwappedPair b a = SwappedPair (a, b)\nlet mapFirst f (SwappedPair (a, b)) = SwappedPair (f a, b)\n    getPair (SwappedPair p) = p\nin (getPair (mapFirst (*100) (SwappedPair (4, \"hello\"))), fmap (*100) (\"hello\", 4))",
+          "displayCode": "newtype SwappedPair b a = SwappedPair (a, b)\nlet mapFirst f (SwappedPair (a, b)) = SwappedPair (f a, b)\n    getPair (SwappedPair p)         = p\nin ( getPair (mapFirst (*100) (SwappedPair (4, \"hello\")))\n   , fmap (*100) (\"hello\", 4)\n   )",
           "typeQuery": "fst",
           "expectedOutput": "((400,\"hello\"),(\"hello\",400))"
         }
@@ -4184,7 +4184,8 @@
             "typeQuery": "(>>=)",
             "expectedOutput": "((88,[\"discount -> 80\",\"tax -> 88\"]),88,(88,(88,2)))"
           }
-        ]
+        ],
+        "embedReduction": "state-monad-threading"
       },
       {
         "id": "ch13-either-error",
@@ -4298,8 +4299,8 @@
             "id": "ch13-safe-rpn-and-prob",
             "title": "安全 RPN 计算器（foldM）与加权概率展平（Prob Monad 直觉）",
             "description": "用 foldM 改写安全 RPN 处理栈下溢与除零，并演示离散概率分布“分布的分布”按条件概率相乘展平（joinProb）。",
-            "code": "let step (x:y:ys) \"+\" = Just ((y + x) : ys)\n    step (x:y:ys) \"-\" = Just ((y - x) : ys)\n    step (x:y:ys) \"*\" = Just ((y * x) : ys)\n    step (0:_:_)  \"/\" = Nothing\n    step (x:y:ys) \"/\" = Just ((y / x) : ys)\n    step xs num       = if all (`elem` \"0123456789.\") num then Just ((read num :: Double) : xs) else Nothing\n    safeRPN s = case foldM step [] (words s) of { Just [res] -> Just res; _ -> Nothing }\n    joinProb outer = [(x, p * q) | (inner, p) <- outer, (x, q) <- inner]\n    twoCoins = joinProb [([(\"HH\", 0.5), (\"HT\", 0.5)], 0.5), ([(\"TH\", 0.5), (\"TT\", 0.5)], 0.5)]\nin (safeRPN \"10 4 3 + 2 * -\", safeRPN \"10 0 /\", safeRPN \"10 +\", twoCoins)",
-            "displayCode": "let step (x:y:ys) \"+\" = Just ((y + x) : ys)\n    step (x:y:ys) \"-\" = Just ((y - x) : ys)\n    step (x:y:ys) \"*\" = Just ((y * x) : ys)\n    step (0:_:_)  \"/\" = Nothing\n    step (x:y:ys) \"/\" = Just ((y / x) : ys)\n    step xs num\n      | all (`elem` \"0123456789.\") num = Just ((read num :: Double) : xs)\n      | otherwise                      = Nothing\n    safeRPN s =\n      case foldM step [] (words s) of\n        Just [res] -> Just res\n        _          -> Nothing\n    joinProb outer =\n      [(x, p * q) | (inner, p) <- outer, (x, q) <- inner]\n    twoCoins =\n      joinProb\n        [ ([(\"HH\", 0.5), (\"HT\", 0.5)], 0.5)\n        , ([(\"TH\", 0.5), (\"TT\", 0.5)], 0.5)\n        ]\nin ( safeRPN \"10 4 3 + 2 * -\"\n   , safeRPN \"10 0 /\"\n   , safeRPN \"10 +\"\n   , twoCoins\n   )",
+            "code": "let step (x:y:ys) \"+\" = Just ((y + x) : ys)\n    step (x:y:ys) \"-\" = Just ((y - x) : ys)\n    step (x:y:ys) \"*\" = Just ((y * x) : ys)\n    step (0:_:_)  \"/\" = Nothing\n    step (x:y:ys) \"/\" = Just ((y / x) : ys)\n    step xs num       = case reads num :: [(Double, String)] of { [(n, \"\")] -> Just (n : xs); _ -> Nothing }\n    safeRPN s = case foldM step [] (words s) of { Just [res] -> Just res; _ -> Nothing }\n    joinProb outer = [(x, p * q) | (inner, p) <- outer, (x, q) <- inner]\n    twoCoins = joinProb [([(\"HH\", 0.5), (\"HT\", 0.5)], 0.5), ([(\"TH\", 0.5), (\"TT\", 0.5)], 0.5)]\nin (safeRPN \"10 4 3 + 2 * -\", safeRPN \"10 0 /\", safeRPN \"10 +\", twoCoins)",
+            "displayCode": "let step (x:y:ys) \"+\" = Just ((y + x) : ys)\n    step (x:y:ys) \"-\" = Just ((y - x) : ys)\n    step (x:y:ys) \"*\" = Just ((y * x) : ys)\n    step (0:_:_)  \"/\" = Nothing\n    step (x:y:ys) \"/\" = Just ((y / x) : ys)\n    step xs num =\n      case reads num :: [(Double, String)] of\n        [(n, \"\")] -> Just (n : xs)\n        _         -> Nothing\n    safeRPN s =\n      case foldM step [] (words s) of\n        Just [res] -> Just res\n        _          -> Nothing\n    joinProb outer =\n      [(x, p * q) | (inner, p) <- outer, (x, q) <- inner]\n    twoCoins =\n      joinProb\n        [ ([(\"HH\", 0.5), (\"HT\", 0.5)], 0.5)\n        , ([(\"TH\", 0.5), (\"TT\", 0.5)], 0.5)\n        ]\nin ( safeRPN \"10 4 3 + 2 * -\"\n   , safeRPN \"10 0 /\"\n   , safeRPN \"10 +\"\n   , twoCoins\n   )",
             "typeQuery": "foldM",
             "expectedOutput": "(Just (-4.0),Nothing,Nothing,[(\"HH\",0.25),(\"HT\",0.25),(\"TH\",0.25),(\"TT\",0.25)])"
           }
@@ -4390,7 +4391,8 @@
         "hint": "用 replicate n moveKnight 生成 n 个单步函数列表，再用 foldr (<=<) return 组合成一个复合 Kleisli 函数。",
         "solution": "inMany :: Int -> KnightPos -> [KnightPos]\ninMany n start = return start >>= foldr (<=<) return (replicate n moveKnight)"
       }
-    ]
+    ],
+    "relatedReduction": "state-monad-threading"
   },
   {
     "id": 14,
@@ -4518,8 +4520,8 @@
           "id": "ch14-tree-zipper-full",
           "title": "二叉树 Zipper 全套操作：下潜、改值、挂载与拉链还原",
           "description": "使用 ADT 定义 Tree 与 Crumb，借助 (-:) 管道算子下潜至左子树的右节点改值为 'P'，再调用 topMost 还原整棵树。",
-          "code": "data Tree a = Empty | Node a (Tree a) (Tree a)\ndata Crumb a = LeftCrumb a (Tree a) | RightCrumb a (Tree a)\nlet (-:) x f = f x\n    goLeft  (Node x l r, bs) = (l, LeftCrumb x r : bs)\n    goRight (Node x l r, bs) = (r, RightCrumb x l : bs)\n    goUp (t, LeftCrumb x r : bs)  = (Node x t r, bs)\n    goUp (t, RightCrumb x l : bs) = (Node x l t, bs)\n    modify f (Node x l r, bs) = (Node (f x) l r, bs)\n    modify _ (Empty, bs)      = (Empty, bs)\n    attach t (_, bs)          = (t, bs)\n    topMost (t, []) = (t, [])\n    topMost z       = topMost (goUp z)\n    t0 = Node 'A' (Node 'B' (Node 'D' Empty Empty) (Node 'E' Empty Empty)) (Node 'C' Empty Empty)\n    zEdited = (t0, []) -: goLeft -: goRight -: modify (const 'P')\n    (tUpdated, _) = topMost zEdited\nin (zEdited, tUpdated)",
-          "displayCode": "data Tree a = Empty | Node a (Tree a) (Tree a)\ndata Crumb a = LeftCrumb a (Tree a) | RightCrumb a (Tree a)\nlet (-:) x f = f x\n    goLeft  (Node x l r, bs) = (l, LeftCrumb x r : bs)\n    goRight (Node x l r, bs) = (r, RightCrumb x l : bs)\n    goUp (t, LeftCrumb x r : bs)  = (Node x t r, bs)\n    goUp (t, RightCrumb x l : bs) = (Node x l t, bs)\n    modify f (Node x l r, bs) = (Node (f x) l r, bs)\n    modify _ (Empty, bs)      = (Empty, bs)\n    attach t (_, bs)          = (t, bs)\n    topMost (t, []) = (t, [])\n    topMost z       = topMost (goUp z)\n    t0 =\n      Node 'A'\n        (Node 'B' (Node 'D' Empty Empty) (Node 'E' Empty Empty))\n        (Node 'C' Empty Empty)\n    zEdited       = (t0, []) -: goLeft -: goRight -: modify (const 'P')\n    (tUpdated, _) = topMost zEdited\nin (zEdited, tUpdated)",
+          "code": "data Tree a = Empty | Node a (Tree a) (Tree a) deriving (Show)\ndata Crumb a = LeftCrumb a (Tree a) | RightCrumb a (Tree a) deriving (Show)\nlet (-:) x f = f x\n    goLeft  (Node x l r, bs) = (l, LeftCrumb x r : bs)\n    goRight (Node x l r, bs) = (r, RightCrumb x l : bs)\n    goUp (t, LeftCrumb x r : bs)  = (Node x t r, bs)\n    goUp (t, RightCrumb x l : bs) = (Node x l t, bs)\n    modify f (Node x l r, bs) = (Node (f x) l r, bs)\n    modify _ (Empty, bs)      = (Empty, bs)\n    attach t (_, bs)          = (t, bs)\n    topMost (t, []) = (t, [])\n    topMost z       = topMost (goUp z)\n    t0 = Node 'A' (Node 'B' (Node 'D' Empty Empty) (Node 'E' Empty Empty)) (Node 'C' Empty Empty)\n    zEdited = (t0, []) -: goLeft -: goRight -: modify (const 'P')\n    (tUpdated, _) = topMost zEdited\nin (zEdited, tUpdated)",
+          "displayCode": "data Tree a = Empty | Node a (Tree a) (Tree a) deriving (Show)\ndata Crumb a = LeftCrumb a (Tree a) | RightCrumb a (Tree a) deriving (Show)\nlet (-:) x f = f x\n    goLeft  (Node x l r, bs) = (l, LeftCrumb x r : bs)\n    goRight (Node x l r, bs) = (r, RightCrumb x l : bs)\n    goUp (t, LeftCrumb x r : bs)  = (Node x t r, bs)\n    goUp (t, RightCrumb x l : bs) = (Node x l t, bs)\n    modify f (Node x l r, bs) = (Node (f x) l r, bs)\n    modify _ (Empty, bs)      = (Empty, bs)\n    attach t (_, bs)          = (t, bs)\n    topMost (t, []) = (t, [])\n    topMost z       = topMost (goUp z)\n    t0 =\n      Node 'A'\n        (Node 'B' (Node 'D' Empty Empty) (Node 'E' Empty Empty))\n        (Node 'C' Empty Empty)\n    zEdited       = (t0, []) -: goLeft -: goRight -: modify (const 'P')\n    (tUpdated, _) = topMost zEdited\nin (zEdited, tUpdated)",
           "typeQuery": "flip",
           "expectedOutput": "((Node 'P' Empty Empty,[RightCrumb 'B' (Node 'D' Empty Empty),LeftCrumb 'A' (Node 'C' Empty Empty)]),Node 'A' (Node 'B' (Node 'D' Empty Empty) (Node 'P' Empty Empty)) (Node 'C' Empty Empty))"
         }
@@ -4538,7 +4540,7 @@
         "imperativeContrast": {
           "title": "编辑器光标移动与中间插入：单向链表 O(n) vs List Zipper O(1)",
           "imperativeLabel": "普通单向链表按索引编辑",
-          "imperative": "// 在普通不可变链表第 k 处插入元素，每次都要从头拷贝前 k 个节点：\ninsertAt k val xs = take k xs ++ [val] ++ drop k xs  -- O(k) 耗时且无法直接向左回退",
+          "imperative": "-- 在普通不可变链表第 k 处插入元素，每次都要从头拷贝前 k 个节点：\ninsertAt k val xs = take k xs ++ [val] ++ drop k xs  -- O(k) 耗时且无法直接向左回退",
           "haskell": "-- List Zipper 把光标拆成 (右侧列表, 逆序左侧栈)：\ngoForward (x:xs, bs) = (xs, x:bs)        -- O(1) 右移\ngoBack    (xs, b:bs) = (b:xs, bs)        -- O(1) 左移\ninsertCur v (xs, bs) = (v:xs, bs)        -- O(1) 光标处插入",
           "insight": "把线性结构在焦点处拆成两半并让左侧倒转朝向焦点，单向链表就获得了 O(1) 的双向游走与局部插删能力，同时仍保持 100% 不可变。"
         },
@@ -4570,7 +4572,7 @@
         "keyPoints": [
           "ListZipper a = ([a], [a])：第一项为“当前及后续”，第二项为“已越过的逆序历史栈”",
           "前进、后退、光标处插入、删除、改写全为 O(1) 纯操作",
-          "配合上方的 Manim 动画剧场，可以清晰看到焦点移动与面包屑入栈/出栈的镜像联动"
+          "配合上方的 概念演示动画，可以清晰看到焦点移动与面包屑入栈/出栈的镜像联动"
         ],
         "pitfall": {
           "title": "常见逻辑错：还原 ListZipper 为普通列表时漏掉 reverse",
@@ -4605,7 +4607,7 @@
         ],
         "pitfall": {
           "title": "生产级必避坑：不要把未处理空边界的偏函数 Zipper 暴露给外部输入",
-          "body": "前半章为了聚焦核心机制，先写了不带 Maybe 的 goLeft / goUp。一旦对根节点 (t, []) 调用偏函数 goUp，GHCi 会直接抛出运行时崩溃“*** Exception: Non-exhaustive patterns in function goUp”。在真实应用中，用户输入路径或快捷键随时可能触碰边界，必须为所有边界分支补齐返回 Nothing 的模式，并用 (>>=) 驱动导航。",
+          "body": "前半章为了聚焦核心机制，先写了不带 Maybe 的 `goLeft` / `goUp`。一旦对根节点 `(t, [])` 调用偏函数 `goUp`，GHCi 会直接抛出运行时崩溃 `*** Exception: Non-exhaustive patterns in function goUp`。在真实应用中，用户输入路径或导航指令随时可能触碰边界，必须为所有边界分支补齐返回 `Nothing` 的模式，并用 `(>>=)` 驱动导航。",
           "wrongCode": "-- 偏函数版本：对 (t, []) 调用 goUp 抛出 *** Exception: Non-exhaustive patterns\ngoUp (t, LeftCrumb x r : bs) = (Node x t r, bs)",
           "rightCode": "-- 安全全函数版本：用 Maybe 兜底所有边界，越界返回 Nothing：\nsafeGoUp (t, LeftCrumb x r : bs)  = Just (Node x t r, bs)\nsafeGoUp (t, RightCrumb x l : bs) = Just (Node x l t, bs)\nsafeGoUp (_, [])                  = Nothing"
         },
@@ -4613,8 +4615,8 @@
           "id": "ch14-fs-zipper",
           "title": "简易文件系统 Zipper：进入目录、重命名、新建文件与返回上级",
           "description": "在不可变目录树中进入 \"pics\" 文件夹，新建文件 \"lambda.png\" 并重命名目录，再一路 fsUp 返回根目录。",
-          "code": "data FSItem = File String String | Folder String [FSItem]\ndata FSCrumb = FSCrumb String [FSItem] [FSItem]\nlet (-:) x f = f x\n    nameIs name (Folder fn _) = name == fn\n    nameIs name (File fn _)   = name == fn\n    fsTo name (Folder folderName items, bs) =\n      let (ls, item:rs) = break (nameIs name) items\n      in (item, FSCrumb folderName ls rs : bs)\n    fsUp (item, FSCrumb name ls rs : bs) = (Folder name (ls ++ [item] ++ rs), bs)\n    fsRename newName (Folder _ items, bs) = (Folder newName items, bs)\n    fsRename newName (File _ dat, bs)     = (File newName dat, bs)\n    fsNewFile item (Folder folderName items, bs) = (Folder folderName (item : items), bs)\n    myDisk = Folder \"root\" [File \"readme.md\" \"LYAH\", Folder \"pics\" [File \"skull.jpg\" \"img\"]]\n    (updatedDisk, _) = (myDisk, []) -: fsTo \"pics\" -: fsNewFile (File \"lambda.png\" \"svg\") -: fsRename \"gallery\" -: fsUp\nin updatedDisk",
-          "displayCode": "data FSItem  = File String String | Folder String [FSItem]\ndata FSCrumb = FSCrumb String [FSItem] [FSItem]\nlet (-:) x f = f x\n    nameIs name (Folder fn _) = name == fn\n    nameIs name (File fn _)   = name == fn\n    fsTo name (Folder folderName items, bs) =\n      let (ls, item:rs) = break (nameIs name) items\n      in (item, FSCrumb folderName ls rs : bs)\n    fsUp (item, FSCrumb name ls rs : bs) =\n      (Folder name (ls ++ [item] ++ rs), bs)\n    fsRename newName (Folder _ items, bs) = (Folder newName items, bs)\n    fsRename newName (File _ dat, bs)     = (File newName dat, bs)\n    fsNewFile item (Folder folderName items, bs) =\n      (Folder folderName (item : items), bs)\n    myDisk =\n      Folder \"root\"\n        [ File \"readme.md\" \"LYAH\"\n        , Folder \"pics\" [File \"skull.jpg\" \"img\"]\n        ]\n    (updatedDisk, _) =\n      (myDisk, [])\n        -: fsTo \"pics\"\n        -: fsNewFile (File \"lambda.png\" \"svg\")\n        -: fsRename \"gallery\"\n        -: fsUp\nin updatedDisk",
+          "code": "data FSItem = File String String | Folder String [FSItem] deriving (Show)\ndata FSCrumb = FSCrumb String [FSItem] [FSItem] deriving (Show)\nlet (-:) x f = f x\n    nameIs name (Folder fn _) = name == fn\n    nameIs name (File fn _)   = name == fn\n    fsTo name (Folder folderName items, bs) =\n      let (ls, item:rs) = break (nameIs name) items\n      in (item, FSCrumb folderName ls rs : bs)\n    fsUp (item, FSCrumb name ls rs : bs) = (Folder name (ls ++ [item] ++ rs), bs)\n    fsRename newName (Folder _ items, bs) = (Folder newName items, bs)\n    fsRename newName (File _ dat, bs)     = (File newName dat, bs)\n    fsNewFile item (Folder folderName items, bs) = (Folder folderName (item : items), bs)\n    myDisk = Folder \"root\" [File \"readme.md\" \"LYAH\", Folder \"pics\" [File \"skull.jpg\" \"img\"]]\n    (updatedDisk, _) = (myDisk, []) -: fsTo \"pics\" -: fsNewFile (File \"lambda.png\" \"svg\") -: fsRename \"gallery\" -: fsUp\nin updatedDisk",
+          "displayCode": "data FSItem  = File String String | Folder String [FSItem] deriving (Show)\ndata FSCrumb = FSCrumb String [FSItem] [FSItem] deriving (Show)\nlet (-:) x f = f x\n    nameIs name (Folder fn _) = name == fn\n    nameIs name (File fn _)   = name == fn\n    fsTo name (Folder folderName items, bs) =\n      let (ls, item:rs) = break (nameIs name) items\n      in (item, FSCrumb folderName ls rs : bs)\n    fsUp (item, FSCrumb name ls rs : bs) =\n      (Folder name (ls ++ [item] ++ rs), bs)\n    fsRename newName (Folder _ items, bs) = (Folder newName items, bs)\n    fsRename newName (File _ dat, bs)     = (File newName dat, bs)\n    fsNewFile item (Folder folderName items, bs) =\n      (Folder folderName (item : items), bs)\n    myDisk =\n      Folder \"root\"\n        [ File \"readme.md\" \"LYAH\"\n        , Folder \"pics\" [File \"skull.jpg\" \"img\"]\n        ]\n    (updatedDisk, _) =\n      (myDisk, [])\n        -: fsTo \"pics\"\n        -: fsNewFile (File \"lambda.png\" \"svg\")\n        -: fsRename \"gallery\"\n        -: fsUp\nin updatedDisk",
           "typeQuery": "break",
           "expectedOutput": "Folder \"root\" [File \"readme.md\" \"LYAH\",Folder \"gallery\" [File \"lambda.png\" \"svg\",File \"skull.jpg\" \"img\"]]"
         },
@@ -4623,7 +4625,7 @@
             "id": "ch14-safe-maybe-zipper",
             "title": "Maybe Monad + 二叉树/列表 Zipper：越界安全短路导航",
             "description": "将 goLeft / goRight / goUp 升级为返回 Maybe 的安全版本，用 (>>=) 链式导航并验证越界时返回 Nothing。",
-            "code": "data Tree a = Empty | Node a (Tree a) (Tree a)\ndata Crumb a = LeftCrumb a (Tree a) | RightCrumb a (Tree a)\nlet goLeft  (Node x l r, bs) = Just (l, LeftCrumb x r : bs)\n    goLeft  (Empty, _)       = Nothing\n    goRight (Node x l r, bs) = Just (r, RightCrumb x l : bs)\n    goRight (Empty, _)       = Nothing\n    goUp (t, LeftCrumb x r : bs)  = Just (Node x t r, bs)\n    goUp (t, RightCrumb x l : bs) = Just (Node x l t, bs)\n    goUp (_, [])                  = Nothing\n    t = Node 10 (Node 5 Empty Empty) (Node 20 Empty Empty)\n    okPath   = return (t, []) >>= goLeft >>= goUp >>= goRight\n    badDown  = return (t, []) >>= goLeft >>= goLeft >>= goLeft\n    badUp    = return (t, []) >>= goUp\nin (okPath, badDown, badUp)",
+            "code": "data Tree a = Empty | Node a (Tree a) (Tree a) deriving (Show)\ndata Crumb a = LeftCrumb a (Tree a) | RightCrumb a (Tree a) deriving (Show)\nlet goLeft  (Node x l r, bs) = Just (l, LeftCrumb x r : bs)\n    goLeft  (Empty, _)       = Nothing\n    goRight (Node x l r, bs) = Just (r, RightCrumb x l : bs)\n    goRight (Empty, _)       = Nothing\n    goUp (t, LeftCrumb x r : bs)  = Just (Node x t r, bs)\n    goUp (t, RightCrumb x l : bs) = Just (Node x l t, bs)\n    goUp (_, [])                  = Nothing\n    t = Node 10 (Node 5 Empty Empty) (Node 20 Empty Empty)\n    okPath   = return (t, []) >>= goLeft >>= goUp >>= goRight\n    badDown  = return (t, []) >>= goLeft >>= goLeft >>= goLeft\n    badUp    = return (t, []) >>= goUp\nin (okPath, badDown, badUp)",
             "typeQuery": "(>>=)",
             "expectedOutput": "(Just (Node 20 Empty Empty,[RightCrumb 10 (Node 5 Empty Empty)]),Nothing,Nothing)"
           }
@@ -4828,7 +4830,7 @@
           "id": "ch15-code-has-pattern",
           "title": "Has 模式 + 细粒度 mtl 约束",
           "description": "函数只索取它真正需要的配置切片与能力，单元测试无需构造完整生产环境。",
-          "code": "{-# LANGUAGE FlexibleContexts #-}\nimport Control.Monad.Reader\n\nclass HasTimeout env where\n  getTimeoutMs :: env -> Int\n\nclass HasLogger env where\n  getLogFn :: env -> String -> IO ()\n\nlogTimeout :: (MonadReader env m, HasTimeout env, HasLogger env, MonadIO m) => m ()\nlogTimeout = do\n  ms  <- asks getTimeoutMs\n  log <- asks getLogFn\n  liftIO $ log (\"Current timeout: \" <> show ms <> \"ms\")",
+          "code": "{-# LANGUAGE FlexibleContexts #-}\nimport Control.Monad.Reader\n\nclass HasTimeout env where\n  getTimeoutMs :: env -> Int\n\nclass HasLogger env where\n  getLogFn :: env -> String -> IO ()\n\nlogTimeout :: (MonadReader env m, HasTimeout env, HasLogger env, MonadIO m) => m ()\nlogTimeout = do\n  ms  <- asks getTimeoutMs\n  logFn <- asks getLogFn\n  liftIO $ logFn (\"Current timeout: \" <> show ms <> \"ms\")",
           "expectedOutput": "-- 任何同时实现 HasTimeout 与 HasLogger 的生产或测试环境都可直接运行 logTimeout"
         }
       },
@@ -5029,7 +5031,7 @@
         "heading": "严格性工程工具箱：BangPatterns、StrictData 与 UNPACK",
         "lead": "一句经验法则：数据结构的字段默认严格（StrictData），控制流与流式管道保持惰性。",
         "content": [
-          "**`{-# LANGUAGE BangPatterns #-}`**：在函数参数或 `let` 绑定前加感叹号 `!acc`，语义等价于在进入函数体前执行 `acc `seq` ...`，比手写 `seq` 直观得多，特别适合尾递归循环累加器。",
+          "**`{-# LANGUAGE BangPatterns #-}`**：在函数参数或 `let` 绑定前加感叹号 `!acc`，语义等价于在进入函数体前执行 ``acc `seq` ...``，比手写 `seq` 直观得多，特别适合尾递归循环累加器。",
           "**`{-# LANGUAGE StrictData #-}`**：现代生产 Haskell 项目的标配模块扩展！它自动把当前模块中所有 `data` 类型的字段设为严格（除非显式加 `~` 标注为惰性），从源头消灭“配置记录或领域实体里偷偷藏着未求值 Thunk”的隐患，同时仍保留函数与局部 `let` 的惰性语义。",
           "**`{-# UNPACK #-}`**：对严格的基本类型字段（`Int`、`Double`、`Word64`、`Bool`），加上 UNPACK（或在 `-O2` 下开启 `-funbox-small-strict-fields`）能直接把数值内联平铺进父对象内存块，消灭一次指针间接寻址与额外堆对象分配，显著降低 GC 停顿时间。"
         ],
@@ -5210,7 +5212,7 @@
         "content": [
           "`STM`（Software Transactional Memory）把数据库事务的 ACI（原子性、一致性、隔离性）带进了内存并发。在 `STM` Monad 内部，你只能读写事务变量 `TVar a`，而**编译器严格禁止在 `STM` 里执行任意 `IO` 副作用**（如发 HTTP 请求或写磁盘）。",
           "正是这一类型级约束让 STM 威力无穷：GHC 运行时乐观执行整个 `atomically` 事务并记录读写日志；提交时若检测到其他线程修改了任何已读 `TVar`，运行时只需**静默回滚并自动重试**——因为事务内不含任何不可逆的外部 IO！",
-          "更惊艳的是 `retry` 与 `orElse`：当账户余额不足时调用 `retry`（或 `check (bal >= amt)`），GHC 会把当前线程精准挂载到本事务读过的所有 `TVar` 等待列表上休眠（零忙等 CPU 消耗！），直到任意相关 `TVar` 被写入才瞬间唤醒重试；`tx1 `orElse` tx2` 则允许在主队列为空时原子切换到备用队列读取，完美实现多路复用。"
+          "更惊艳的是 `retry` 与 `orElse`：当账户余额不足时调用 `retry`（或 `check (bal >= amt)`），GHC 会把当前线程精准挂载到本事务读过的所有 `TVar` 等待列表上休眠（零忙等 CPU 消耗！），直到任意相关 `TVar` 被写入才瞬间唤醒重试；``tx1 `orElse` tx2`` 则允许在主队列为空时原子切换到备用队列读取，完美实现多路复用。"
         ],
         "imperativeContrast": {
           "title": "跨账户原子转账：传统锁排序 vs STM 可组合事务",

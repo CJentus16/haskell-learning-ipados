@@ -302,13 +302,21 @@ private struct PatternEditorialArticleView: View {
 
     // MARK: Expressive Asymmetric Editorial Opener
 
+    private var monographNumeralGradient: LinearGradient {
+        LinearGradient(
+            colors: [palette.monographNumeralTop, palette.monographNumeralBottom],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
     private var detailHeader: some View {
         VStack(alignment: .leading, spacing: 18) {
             if isWideCanvas {
                 HStack(alignment: .top, spacing: 24) {
                     Text(pattern.num)
                         .font(EditorialFonts.scaled(72, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(monographNumeralGradient)
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.top, -8)
@@ -326,7 +334,7 @@ private struct PatternEditorialArticleView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(pattern.num)
                         .font(EditorialFonts.scaled(54, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(monographNumeralGradient)
                         .lineLimit(1)
 
                     titleColumn
@@ -350,19 +358,42 @@ private struct PatternEditorialArticleView: View {
     }
 
     private var titleColumn: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let diffColor = difficultyColor(pattern.difficulty)
+        let diffTint = difficultyTint(pattern.difficulty)
+
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(pattern.category)
-                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                    .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.secondaryInk)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(palette.linen, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                    )
 
-                Text("·")
-                    .foregroundStyle(palette.mutedInk)
-                    .accessibilityHidden(true)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(diffColor)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
 
-                Text(pattern.difficulty)
-                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(difficultyColor(pattern.difficulty))
+                    Text(pattern.difficulty)
+                        .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(diffColor)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(diffTint, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            diffColor.opacity(palette.isHighContrast ? 0.55 : 0.22),
+                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                        )
+                )
             }
 
             EditorialInlineText(
@@ -428,7 +459,7 @@ private struct PatternEditorialArticleView: View {
         }
     }
 
-    // MARK: Architectural Problem & Solution Split (Open Editorial Layout)
+    // MARK: Sculpted Tonal Problem & Solution Diptych Panes
 
     @ViewBuilder
     private var problemSolutionSection: some View {
@@ -436,53 +467,71 @@ private struct PatternEditorialArticleView: View {
             EditorialSectionHeader(title: "问题与解法")
 
             if isWideCanvas {
-                HStack(alignment: .top, spacing: 24) {
-                    editorialSplitColumn(
+                HStack(alignment: .top, spacing: 18) {
+                    sculptedAnalysisPane(
                         title: "工程痛点",
+                        systemImage: "exclamationmark.triangle.fill",
                         body: pattern.problemStatement,
-                        accentBar: palette.vermilion
+                        accent: palette.vermilion,
+                        surface: palette.antiPatternSurface,
+                        border: palette.antiPatternBorder
                     )
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-                    Rectangle()
-                        .fill(palette.hairline)
-                        .frame(width: palette.isHighContrast ? 1.0 : 0.5)
-                        .accessibilityHidden(true)
-
-                    editorialSplitColumn(
+                    sculptedAnalysisPane(
                         title: "解法原理",
+                        systemImage: "sparkles",
                         body: pattern.solutionExplanation,
-                        accentBar: palette.accent
+                        accent: palette.accent,
+                        surface: palette.solutionPaneSurface,
+                        border: palette.solutionPaneBorder
                     )
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 4)
             } else {
-                VStack(alignment: .leading, spacing: 20) {
-                    editorialSplitColumn(
+                VStack(alignment: .leading, spacing: 16) {
+                    sculptedAnalysisPane(
                         title: "工程痛点",
+                        systemImage: "exclamationmark.triangle.fill",
                         body: pattern.problemStatement,
-                        accentBar: palette.vermilion
+                        accent: palette.vermilion,
+                        surface: palette.antiPatternSurface,
+                        border: palette.antiPatternBorder
                     )
 
-                    HairlineDivider()
-
-                    editorialSplitColumn(
+                    sculptedAnalysisPane(
                         title: "解法原理",
+                        systemImage: "sparkles",
                         body: pattern.solutionExplanation,
-                        accentBar: palette.accent
+                        accent: palette.accent,
+                        surface: palette.solutionPaneSurface,
+                        border: palette.solutionPaneBorder
                     )
                 }
             }
         }
     }
 
-    private func editorialSplitColumn(title: String, body: String, accentBar: Color) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(EditorialFonts.scaledCardTitle(fontScale))
-                .foregroundStyle(palette.ink)
+    private func sculptedAnalysisPane(
+        title: String,
+        systemImage: String,
+        body: String,
+        accent: Color,
+        surface: Color,
+        border: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                Image(systemName: systemImage)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(accent)
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(EditorialFonts.scaledCardTitle(fontScale))
+                    .foregroundStyle(palette.ink)
+            }
 
             EditorialInlineText(
                 body,
@@ -492,19 +541,42 @@ private struct PatternEditorialArticleView: View {
                 lineSpacing: 6.5
             )
             .textSelection(.enabled)
+
+            Spacer(minLength: 0)
         }
-        .padding(.leading, 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 18)
+        .padding(.trailing, 18)
+        .padding(.vertical, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.leading, 2.5)
+        .background(surface)
         .overlay(alignment: .leading) {
-            Capsule()
-                .fill(accentBar)
-                .frame(width: 3)
-                .padding(.vertical, 3)
+            Rectangle()
+                .fill(accent)
+                .frame(width: 2.5)
                 .accessibilityHidden(true)
         }
+        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [palette.isDark ? palette.plateTopRim : border, border],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                )
+        )
+        .shadow(
+            color: palette.isDark ? Color.black.opacity(0.24) : Color.clear,
+            radius: 10,
+            x: 0,
+            y: 4
+        )
     }
 
-    // MARK: Clean Hairline-Ruled Key Takeaways
+    // MARK: Sculpted Hairline-Ruled Key Takeaways
 
     private var takeawaysSection: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -512,12 +584,16 @@ private struct PatternEditorialArticleView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(pattern.keyTakeaways.enumerated()), id: \.offset) { index, takeaway in
-                    HStack(alignment: .top, spacing: 16) {
+                    HStack(alignment: .top, spacing: 14) {
                         Text(String(format: "%02d", index + 1))
-                            .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale).monospacedDigit())
+                            .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.accent)
-                            .frame(width: max(24, fontScale.scaledCodePoints(24)), alignment: .leading)
-                            .padding(.top, 3)
+                            .frame(minWidth: max(26, fontScale.scaledCodePoints(26)), minHeight: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(palette.accentTint)
+                            )
+                            .padding(.top, 1)
 
                         EditorialInlineText(
                             takeaway,
@@ -529,13 +605,28 @@ private struct PatternEditorialArticleView: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: EditorialMetrics.proseSpaciousWidth, alignment: .leading)
                     }
+                    .padding(.horizontal, 18)
                     .padding(.vertical, 14)
 
                     if index < pattern.keyTakeaways.count - 1 {
                         HairlineDivider()
+                            .padding(.horizontal, 18)
                     }
                 }
             }
+            .background(palette.folio)
+            .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                    )
+            )
         }
     }
 
@@ -599,6 +690,16 @@ private struct PatternEditorialArticleView: View {
         }
         return palette.jade
     }
+
+    private func difficultyTint(_ difficulty: String) -> Color {
+        if difficulty.contains("核心") || difficulty.contains("难") {
+            return palette.vermilionTint
+        }
+        if difficulty.contains("进阶") {
+            return palette.accentTint
+        }
+        return palette.jadeTint
+    }
 }
 
 // MARK: - Sculpted Architectural Contrast Code Plate (Zero Copy-Button Clutter)
@@ -634,7 +735,8 @@ private struct PatternContrastPlate: View {
 
     var body: some View {
         let accentColor = isAntiPattern ? palette.vermilion : palette.jade
-        let headerTint = isAntiPattern ? palette.vermilionTint : palette.jadeTint
+        let headerBackground = isAntiPattern ? palette.antiPatternHeader : palette.idiomaticHeader
+        let borderColor = isAntiPattern ? palette.antiPatternBorder : palette.idiomaticBorder
         let shouldShowGutter = lineCount >= 2
         let highlighted = HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark)
 
@@ -651,32 +753,38 @@ private struct PatternContrastPlate: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 6)
+
+                Text(isAntiPattern ? "ANTI-PATTERN" : "IDIOMATIC")
+                    .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale))
+                    .tracking(0.8)
+                    .foregroundStyle(palette.codeMuted)
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            // Composite subtle semantic tint over crisp folio surface so WCAG >= 4.9:1 in both 柔白 and 墨夜
-            .background(palette.folio)
-            .background(headerTint)
+            .padding(.vertical, 10.5)
+            .background(headerBackground)
 
-            HairlineDivider()
+            HairlineDivider(color: borderColor)
 
             HStack(alignment: .top, spacing: 0) {
                 if shouldShowGutter {
                     Text(lineNumberText)
                         .font(plateCodeFont.monospacedDigit())
-                        .foregroundStyle(palette.codeMuted.opacity(palette.isHighContrast ? 1.0 : 0.82))
+                        .foregroundStyle(palette.codeMuted.opacity(palette.isHighContrast ? 1.0 : 0.78))
                         .lineSpacing(plateLineSpacing)
                         .multilineTextAlignment(.trailing)
                         .fixedSize(horizontal: true, vertical: false)
-                        .padding(.leading, 10)
-                        .padding(.trailing, 7)
+                        .padding(.leading, 11)
+                        .padding(.trailing, 8)
                         .padding(.vertical, 14)
+                        .frame(maxHeight: .infinity, alignment: .topTrailing)
+                        .background(palette.codeGutterBackground)
                         .accessibilityHidden(true)
 
                     Rectangle()
                         .fill(palette.hairline)
                         .frame(width: 0.5)
-                        .padding(.vertical, 11)
                         .accessibilityHidden(true)
                 }
 
@@ -687,12 +795,13 @@ private struct PatternContrastPlate: View {
                         .lineSpacing(plateLineSpacing)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: true, vertical: false)
-                        .padding(.leading, shouldShowGutter ? 11 : 14)
+                        .padding(.leading, shouldShowGutter ? 12 : 14)
                         .padding(.trailing, 14)
                         .padding(.vertical, 14)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .background(palette.codeWell)
         }
         .padding(.leading, 2.5)
@@ -706,13 +815,26 @@ private struct PatternContrastPlate: View {
         }
         .overlay {
             if !isAntiPattern {
-                SpectralSheenOverlay(angle: 0.34, intensity: 0.16)
+                SpectralSheenOverlay(angle: 0.34, intensity: 0.14)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [palette.isDark ? palette.plateTopRim : borderColor, borderColor],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                )
+        )
+        .shadow(
+            color: palette.isDark ? Color.black.opacity(0.32) : Color.clear,
+            radius: 14,
+            x: 0,
+            y: 6
         )
         .draggable(code)
         .accessibilityElement(children: .contain)

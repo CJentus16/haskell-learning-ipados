@@ -192,7 +192,7 @@
       {
         "name": "BangPatterns",
         "pragma": "{-# LANGUAGE BangPatterns #-}",
-        "since": "GHC 6.8.1",
+        "since": "GHC 6.6.1",
         "status": "GHC2021 / GHC2024 默认启用",
         "summary": "在模式前加感叹号 !acc 强制在进入函数体前将该参数求值到弱头部范式（WHNF），是消除尾递归累加器空间泄漏的直接手段。",
         "example": "sumStrict :: [Int] -> Int\nsumStrict = go 0\n  where\n    go !acc []     = acc\n    go !acc (x:xs) = go (acc + x) xs"
@@ -229,7 +229,7 @@
       {
         "name": "BangPatterns",
         "pragma": "{-# LANGUAGE BangPatterns #-}",
-        "since": "GHC 6.8.1",
+        "since": "GHC 6.6.1",
         "status": "GHC2021 / GHC2024 默认启用",
         "summary": "既用于手写严格循环，也揭示了标准库 foldl' 的底层实现原理——每步对新累加器强制求值到 WHNF，防止 Thunk 链堆积。",
         "example": "myFoldl' :: (b -> a -> b) -> b -> [a] -> b\nmyFoldl' _ !z []     = z\nmyFoldl' f !z (x:xs) = myFoldl' f (f z x) xs"
@@ -321,7 +321,7 @@
         "name": "GADTs",
         "pragma": "{-# LANGUAGE GADTs #-}",
         "since": "GHC 6.8.1",
-        "status": "GHC2024 默认启用",
+        "status": "按需启用（GHC2024 默认仅启用 GADTSyntax，完整 GADTs 需显式启用）",
         "summary": "广义代数数据类型（Generalised Algebraic Data Types）允许每个构造子显式声明更精确的返回类型索引，可在编译期保证表达式树、状态机或长度向量的类型安全。",
         "example": "data Expr a where\n  LitInt  :: Int  -> Expr Int\n  LitBool :: Bool -> Expr Bool\n  Add     :: Expr Int -> Expr Int -> Expr Int\n  If      :: Expr Bool -> Expr a -> Expr a -> Expr a"
       },
@@ -702,7 +702,7 @@
         "name": "MultiParamTypeClasses & FunctionalDependencies",
         "pragma": "{-# LANGUAGE MultiParamTypeClasses, FunctionalDependencies #-}",
         "since": "GHC 6.8.1",
-        "status": "mtl 核心依赖",
+        "status": "MultiParamTypeClasses 已入 GHC2021/GHC2024；FunctionalDependencies 按需启用",
         "summary": "mtl 中的 class Monad m => MonadReader r m | m -> r 通过函数依赖 | m -> r 告知 GHC：一旦确定了栈类型 m，环境类型 r 就唯一确定，避免调用 ask 时出现歧义类型报错。",
         "example": "class Monad m => MonadState s m | m -> s where\n  get :: m s\n  put :: s -> m ()"
       }
@@ -794,12 +794,12 @@
         "example": "threadDelay 5_000_000  -- 清晰表示 5 秒（5,000,000 微秒）"
       },
       {
-        "name": "ScopedTypeVariables",
-        "pragma": "{-# LANGUAGE ScopedTypeVariables #-}",
-        "since": "GHC 6.8.1",
+        "name": "TypeApplications",
+        "pragma": "{-# LANGUAGE TypeApplications #-}",
+        "since": "GHC 8.0.1",
         "status": "GHC2021 / GHC2024 默认启用",
-        "summary": "在并发异常捕获（catch / handle / try）与泛型回调中，常需要精确标注异常类型（如 @SomeException、@IOException），配合 TypeApplications 极其清晰。",
-        "example": "try @IOException (readFile path)"
+        "summary": "在并发异常捕获（catch / handle / try）与泛型回调中，用 @SomeException、@IOException 显式指定异常类型参数，消除歧义类型报错。",
+        "example": "import Control.Exception (IOException, try)\ntry @IOException (readFile path)"
       }
     ],
     "deepInsights": [
@@ -807,7 +807,7 @@
         "title": "异步异常（Asynchronous Exceptions）与 mask/bracket 哲学",
         "tag": "核心机制",
         "source": "Simon Marlow · Parallel and Concurrent Programming in Haskell",
-        "body": "Haskell 之所以能写出通用的 timeout 与 async cancel，是因为 GHC 支持从外部向任意线程投递异步异常。代价是你必须用 bracket 保护所有资源获取-释放对，并切记不要盲目 catch SomeException 吞掉 AsyncCancelled（应使用 unliftio / safe-exceptions 的 catchSync）。"
+        "body": "Haskell 之所以能写出通用的 timeout 与 async cancel，是因为 GHC 支持从外部向任意线程投递异步异常。代价是你必须用 bracket 保护所有资源获取-释放对，并切记不要盲目 catch SomeException 吞掉 AsyncCancelled（应使用 unliftio / safe-exceptions 的 catchAny）。"
       },
       {
         "title": "STM 事务保持短小精悍，切忌在事务中塞入长计算",

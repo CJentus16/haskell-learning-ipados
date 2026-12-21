@@ -10,8 +10,7 @@ import UIKit
 public enum EditorialInlineMarkdown {
     private struct CacheKey: Hashable, Sendable {
         let text: String
-        let theme: ReaderTheme
-        let isHighContrast: Bool
+        let paletteKey: String
         let codeSizeBucket: Int
         let showCodeBackground: Bool
     }
@@ -28,7 +27,9 @@ public enum EditorialInlineMarkdown {
         _ text: String,
         palette: EditorialPalette,
         codePointSize: CGFloat = 14.5,
-        showCodeBackground: Bool = true
+        showCodeBackground: Bool = true,
+        inlineCodeInkOverride: Color? = nil,
+        inlineCodeBackgroundOverride: Color? = nil
     ) -> AttributedString {
         guard !text.isEmpty else { return AttributedString("") }
 
@@ -37,10 +38,24 @@ public enum EditorialInlineMarkdown {
             return AttributedString(text)
         }
 
+        let hasCustomOverrides = inlineCodeInkOverride != nil || inlineCodeBackgroundOverride != nil
+        let effectiveInk = inlineCodeInkOverride ?? palette.inlineCodeInk
+        let effectiveBg = inlineCodeBackgroundOverride ?? palette.inlineCodeBackground
+
+        if hasCustomOverrides {
+            return buildAttributed(
+                text,
+                isHighContrast: palette.isHighContrast,
+                inlineCodeInk: effectiveInk,
+                inlineCodeBackground: effectiveBg,
+                codePointSize: codePointSize,
+                showCodeBackground: showCodeBackground
+            )
+        }
+
         let key = CacheKey(
             text: text,
-            theme: palette.theme,
-            isHighContrast: palette.isHighContrast,
+            paletteKey: palette.cacheKey,
             codeSizeBucket: Int((codePointSize * 2).rounded()),
             showCodeBackground: showCodeBackground
         )
@@ -54,7 +69,9 @@ public enum EditorialInlineMarkdown {
 
         let built = buildAttributed(
             text,
-            palette: palette,
+            isHighContrast: palette.isHighContrast,
+            inlineCodeInk: effectiveInk,
+            inlineCodeBackground: effectiveBg,
             codePointSize: codePointSize,
             showCodeBackground: showCodeBackground
         )
@@ -71,7 +88,9 @@ public enum EditorialInlineMarkdown {
 
     private static func buildAttributed(
         _ input: String,
-        palette: EditorialPalette,
+        isHighContrast: Bool,
+        inlineCodeInk: Color,
+        inlineCodeBackground: Color,
         codePointSize: CGFloat,
         showCodeBackground: Bool
     ) -> AttributedString {
@@ -102,15 +121,15 @@ public enum EditorialInlineMarkdown {
             // Use narrow no-breaking space + word joiners so CoreText never orphans a colored space on the previous line.
             let content = showCodeBackground ? "\u{202F}\u{2060}\(protectedCode)\u{2060}\u{202F}" : protectedCode
             var run = AttributedString(content)
-            let codeWeight: Font.Weight = bold ? .semibold : (palette.isHighContrast ? .medium : .regular)
+            let codeWeight: Font.Weight = bold ? .semibold : (isHighContrast ? .medium : .regular)
             run.font = .system(
                 size: codePointSize,
                 weight: codeWeight,
                 design: .monospaced
             )
-            run.foregroundColor = palette.inlineCodeInk
+            run.foregroundColor = inlineCodeInk
             if showCodeBackground {
-                run.backgroundColor = palette.inlineCodeBackground
+                run.backgroundColor = inlineCodeBackground
             }
             result.append(run)
         }
@@ -289,6 +308,8 @@ public struct EditorialInlineText: View {
     public var alignment: TextAlignment
     public var showCodeBackground: Bool
     public var scalesWithEnvironment: Bool
+    public var inlineCodeInk: Color?
+    public var inlineCodeBackground: Color?
 
     public init(
         _ text: String,
@@ -299,7 +320,9 @@ public struct EditorialInlineText: View {
         lineLimit: Int? = nil,
         alignment: TextAlignment = .leading,
         showCodeBackground: Bool = true,
-        scalesWithEnvironment: Bool = true
+        scalesWithEnvironment: Bool = true,
+        inlineCodeInk: Color? = nil,
+        inlineCodeBackground: Color? = nil
     ) {
         self.text = text
         self.font = font
@@ -310,6 +333,8 @@ public struct EditorialInlineText: View {
         self.alignment = alignment
         self.showCodeBackground = showCodeBackground
         self.scalesWithEnvironment = scalesWithEnvironment
+        self.inlineCodeInk = inlineCodeInk
+        self.inlineCodeBackground = inlineCodeBackground
     }
 
     public var body: some View {
@@ -328,7 +353,9 @@ public struct EditorialInlineText: View {
                 text,
                 palette: palette,
                 codePointSize: resolvedCodeSize,
-                showCodeBackground: showCodeBackground
+                showCodeBackground: showCodeBackground,
+                inlineCodeInkOverride: inlineCodeInk,
+                inlineCodeBackgroundOverride: inlineCodeBackground
             )
         )
         .font(resolvedFont)
@@ -542,26 +569,29 @@ public struct SpectralSheenOverlay: View {
 
     public let angle: Double
     public let intensity: Double
+    public let isDarkOverride: Bool?
 
-    public init(angle: Double = 0.35, intensity: Double = 0.72) {
+    public init(angle: Double = 0.35, intensity: Double = 0.72, isDarkOverride: Bool? = nil) {
         self.angle = angle
         self.intensity = intensity
+        self.isDarkOverride = isDarkOverride
     }
 
     public var body: some View {
+        let effectiveDark = isDarkOverride ?? palette.isDark
         let effectiveIntensity = reduceMotion ? min(intensity * 0.25, 0.22) : intensity
         let effectiveAngle = reduceMotion ? 0.35 : angle
 
-        Color(white: palette.isDark ? 0.0 : 0.5)
+        Color(white: effectiveDark ? 0.0 : 0.5)
             .modifier(
                 SpectralSheenModifier(
                     angle: effectiveAngle,
                     intensity: effectiveIntensity,
-                    isDark: palette.isDark
+                    isDark: effectiveDark
                 )
             )
-            .blendMode(palette.isDark ? .screen : .softLight)
-            .opacity(palette.isDark ? 0.92 : 0.78)
+            .blendMode(effectiveDark ? .screen : .softLight)
+            .opacity(effectiveDark ? 0.92 : 0.78)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -844,7 +874,7 @@ public struct StudioAppearancePopover: View {
         case .light:
             return (Color(hex: 0xFAF9F6), Color(hex: 0x15171C), Color(hex: 0x2643B8), Color(hex: 0x15171C, alpha: 0.16))
         case .dark:
-            return (Color(hex: 0x0D0F13), Color(hex: 0xF2F3F5), Color(hex: 0x82A2FF), Color(hex: 0xF2F3F5, alpha: 0.22))
+            return (Color(hex: 0x0B0D11), Color(hex: 0xEEF1F7), Color(hex: 0x8EA8FF), Color(hex: 0xEEF1F7, alpha: 0.22))
         }
     }
 
@@ -1433,7 +1463,7 @@ public struct StudioSidebarEmptyState: View {
     }
 }
 
-// MARK: - Cached Lightweight Haskell Syntax Highlighter (Xcode Light & Dark Inspired)
+// MARK: - Cached Boutique Haskell Syntax Highlighter (Tokyo Night / Rosé Pine Moon & Museum Alabaster)
 
 public enum HaskellSyntaxHighlighter {
     private final class CacheBox: @unchecked Sendable {
@@ -1447,9 +1477,15 @@ public enum HaskellSyntaxHighlighter {
 
     private static let keywords: Set<String> = [
         "module", "where", "import", "qualified", "as", "hiding",
-        "data", "newtype", "type", "class", "instance", "deriving", "via",
+        "data", "newtype", "type", "class", "instance", "deriving",
+        "stock", "anyclass", "via",
         "let", "in", "case", "of", "if", "then", "else", "do", "forall",
         "infix", "infixl", "infixr", "family", "default"
+    ]
+
+    private static let operatorScalars: Set<Character> = [
+        ":", "!", "#", "$", "%", "&", "*", "+", ".", "/",
+        "<", "=", ">", "?", "@", "\\", "^", "|", "-", "~"
     ]
 
     public static func highlight(_ code: String, onDarkWell: Bool = true) -> AttributedString {
@@ -1478,13 +1514,14 @@ public enum HaskellSyntaxHighlighter {
     }
 
     private static func buildHighlighted(_ code: String, onDarkWell: Bool) -> AttributedString {
-        // Swiss-Japanese Mathematical Atelier calibrated syntax palette (WCAG >= 4.5:1 verified on Light & Dark codeWells)
-        let baseColor = onDarkWell ? Color(hex: 0xEEF0F5) : Color(hex: 0x15171C)
-        let keywordColor = onDarkWell ? Color(hex: 0xF5836B) : Color(hex: 0xB53920)
-        let typeColor = onDarkWell ? Color(hex: 0x82A2FF) : Color(hex: 0x2440B3)
-        let stringColor = onDarkWell ? Color(hex: 0x4CCBA4) : Color(hex: 0x136E52)
-        let commentColor = onDarkWell ? Color(hex: 0x8E96A8) : Color(hex: 0x5D626E)
-        let numberColor = onDarkWell ? Color(hex: 0xC0AEFF) : Color(hex: 0x4E3FA3)
+        // Boutique museum-grade Haskell syntax palette (every token verified >= 5.0:1 WCAG on #0E1117 & #F2EFE8)
+        let baseColor = onDarkWell ? Color(hex: 0xE8ECF4) : Color(hex: 0x15171C)
+        let keywordColor = onDarkWell ? Color(hex: 0xC4B5FD) : Color(hex: 0x6D28D9)
+        let typeColor = onDarkWell ? Color(hex: 0x7DD3FC) : Color(hex: 0x1E40AF)
+        let stringColor = onDarkWell ? Color(hex: 0x6EE7B7) : Color(hex: 0x0F6E52)
+        let numberColor = onDarkWell ? Color(hex: 0xFBBF24) : Color(hex: 0x9A4A06)
+        let operatorColor = onDarkWell ? Color(hex: 0x93C5FD) : Color(hex: 0x2643B8)
+        let commentColor = onDarkWell ? Color(hex: 0x7B869C) : Color(hex: 0x555B68)
 
         var result = AttributedString(code)
         result.foregroundColor = baseColor
@@ -1518,6 +1555,26 @@ public enum HaskellSyntaxHighlighter {
                 continue
             }
 
+            // Nested block comment `{- ... -}` or GHC pragma `{-# ... #-}`
+            if c == "{", i + 1 < n, chars[i + 1] == "-" {
+                let start = i
+                var depth = 1
+                i += 2
+                while i < n && depth > 0 {
+                    if chars[i] == "{", i + 1 < n, chars[i + 1] == "-" {
+                        depth += 1
+                        i += 2
+                    } else if chars[i] == "-", i + 1 < n, chars[i + 1] == "}" {
+                        depth -= 1
+                        i += 2
+                    } else {
+                        i += 1
+                    }
+                }
+                apply(commentColor, start: start, end: i)
+                continue
+            }
+
             // String literal `"..."`
             if c == "\"" {
                 let start = i
@@ -1535,6 +1592,20 @@ public enum HaskellSyntaxHighlighter {
                 }
                 apply(stringColor, start: start, end: i)
                 continue
+            }
+
+            // Character literal `'a'`, `'@'`, `'\n'` (safe for DataKinds promoted constructors like `'True`)
+            if c == "'" {
+                if i + 2 < n, chars[i + 1] != "'", chars[i + 1] != "\n", chars[i + 1] != "\\", chars[i + 2] == "'" {
+                    apply(stringColor, start: i, end: i + 3)
+                    i += 3
+                    continue
+                }
+                if i + 3 < n, chars[i + 1] == "\\", chars[i + 2] != "\n", chars[i + 3] == "'" {
+                    apply(stringColor, start: i, end: i + 4)
+                    i += 4
+                    continue
+                }
             }
 
             // Identifier / Keyword / Type constructor
@@ -1561,6 +1632,20 @@ public enum HaskellSyntaxHighlighter {
                     i += 1
                 }
                 apply(numberColor, start: start, end: i)
+                continue
+            }
+
+            // Symbolic Haskell operators (`::`, `->`, `=>`, `<-`, `>>=`, `<$>`, `<*>`, `<|>`, `++`, `|`, `\`, etc.)
+            if operatorScalars.contains(c) {
+                let start = i
+                i += 1
+                while i < n && operatorScalars.contains(chars[i]) {
+                    if chars[i] == "-", i + 1 < n, chars[i + 1] == "-" {
+                        break
+                    }
+                    i += 1
+                }
+                apply(operatorColor, start: start, end: i)
                 continue
             }
 
@@ -1646,14 +1731,16 @@ public struct HairlineDivider: View {
     @Environment(\.editorialPalette) private var palette
 
     public var structural: Bool
+    public var color: Color?
 
-    public init(structural: Bool = false) {
+    public init(structural: Bool = false, color: Color? = nil) {
         self.structural = structural
+        self.color = color
     }
 
     public var body: some View {
         Rectangle()
-            .fill(structural ? palette.structuralRule : palette.hairline)
+            .fill(color ?? (structural ? palette.structuralRule : palette.hairline))
             .frame(height: palette.isHighContrast ? 1.0 : 0.5)
             .accessibilityHidden(true)
     }
@@ -1869,7 +1956,7 @@ public struct CodePlateView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 9)
-                    .background(palette.codeHeader.opacity(0.68))
+                    .background(palette.codeHeader)
 
                     HairlineDivider()
                 }
@@ -1879,19 +1966,20 @@ public struct CodePlateView: View {
                     if shouldShowGutter {
                         Text(lineNumberText)
                             .font(resolvedFont.monospacedDigit())
-                            .foregroundStyle(palette.codeMuted.opacity(palette.isHighContrast ? 1.0 : 0.82))
+                            .foregroundStyle(palette.codeMuted.opacity(palette.isHighContrast ? 1.0 : 0.78))
                             .lineSpacing(resolvedLineSpacing)
                             .multilineTextAlignment(.trailing)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.leading, 14)
                             .padding(.trailing, 10)
                             .padding(.vertical, 15)
+                            .frame(maxHeight: .infinity, alignment: .topTrailing)
+                            .background(palette.codeGutterBackground)
                             .accessibilityHidden(true)
 
                         Rectangle()
                             .fill(palette.hairline)
                             .frame(width: 0.5)
-                            .padding(.vertical, 12)
                             .accessibilityHidden(true)
                     }
 
@@ -1909,6 +1997,7 @@ public struct CodePlateView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .fixedSize(horizontal: false, vertical: true)
 
                 // Optional expected output or concise description footer
                 if (expectedOutput != nil && !(expectedOutput?.isEmpty ?? true)) ||
@@ -1954,7 +2043,20 @@ public struct CodePlateView: View {
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                )
+        )
+        .shadow(
+            color: palette.isDark ? Color.black.opacity(0.28) : Color.clear,
+            radius: 12,
+            x: 0,
+            y: 5
         )
         .draggable(code)
     }
@@ -2038,8 +2140,12 @@ public struct PitfallCalloutView: View {
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(palette.vermilionTint)
+        .background(palette.antiPatternSurface)
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .strokeBorder(palette.antiPatternBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.75)
+        )
     }
 
     private var hasContrastCode: Bool {

@@ -81,7 +81,7 @@
     "problemStatement": "单个 Monad 只能表达一种效应，而真实服务需要同时读取配置（Reader）、维护状态（State）、报告业务错误（Except）并执行网络/磁盘读写（IO）。直接手写多层嵌套 case 不仅冗长，而且 StateT s (Either e) a 与 ExceptT e (State s) a 在出错时的状态回滚语义截然不同，一旦堆错顺序会导致难以排查的事务 bug。",
     "solutionExplanation": "展开底层表示即可一眼看透堆叠顺序：StateT s (Either e) a 同构于 s -> Either e (a, s)，出错时返回 Left e，状态自动事务性回滚；而 ExceptT e (State s) a 同构于 s -> (Either e a, s)，即便返回 Left e 仍保留出错前的最新状态 s（适合保留失败日志或重试计数）。工程中常用“ReaderT Design Pattern”（ReaderT Env IO a）作为主栈，并对业务函数标注多态约束 (MonadReader Config m, MonadError AppErr m) => m a，实现无 lift 样板的清晰分层。",
     "antiPatternCode": "-- 反模式：把具体栈写死在每个函数签名中，充斥层层 lift . lift\ntype App a = ExceptT String (StateT Int (ReaderT Config IO)) a\n\nprocessItem :: App String\nprocessItem = do\n  cfg <- lift (lift ask)            -- 栈顺序一调整，所有 lift 全碎\n  n   <- lift get\n  lift (lift (lift (putStrLn \"ok\")))\n  pure (show n)",
-    "idiomaticCode": "-- 现代 mtl 风格：依赖最小能力约束而非具体变换器栈\nprocessItem :: (MonadReader Int m, MonadState Int m, MonadError String m) => m Int\nprocessItem = do\n  limit <- ask\n  count <- get\n  if count >= limit\n    then throwError \"超出配额上限\"\n    else do\n      modify (+ 1)\n      pure (count + 1)\n\n-- 两种栈顺序对比：\n-- StateT s (Either e) a  ~  s -> Either e (a, s)   (出错自动回滚状态)\n-- ExceptT e (State s) a  ~  s -> (Either e a, s)   (出错仍保留状态)",
+    "idiomaticCode": "-- 现代 mtl 风格：依赖最小能力约束而非具体变换器栈\nprocessItem :: (MonadReader Int m, MonadState Int m, MonadError String m) => m Int\nprocessItem = do\n  limit <- ask\n  count <- get\n  if count >= limit\n    then throwError \"超出配额上限\"\n    else do\n      modify' (+ 1)\n      pure (count + 1)\n\n-- 两种栈顺序对比：\n-- StateT s (Either e) a  ~  s -> Either e (a, s)   (出错自动回滚状态)\n-- ExceptT e (State s) a  ~  s -> (Either e a, s)   (出错仍保留状态)",
     "relatedChapterIds": [
       12,
       13,
@@ -310,9 +310,9 @@
     "difficulty": "进阶",
     "summary": "通过显式传递“下一步要做什么”的续延函数（CPS）消除深递归栈压力并实现早退控制流；再通过去函数化（Defunctionalization）将高阶闭包转为可序列化、可检查的一阶 ADT。",
     "problemStatement": "深层递归遍历（如数百万层偏斜树）或需要“遇到目标立即跳出多层递归”的搜索算法，直接递归容易导致栈空间攀升或被迫在每层手动拆包 Maybe；而纯高阶回调函数虽然灵活，却无法 Show、无法序列化，也难以做静态检查。",
-    "solutionExplanation": "第一步（CPS）：把函数 `Tree a -> r` 改写为接收“剩余计算续延 k”的 `Tree a -> (a -> r) -> r -> r`，即可实现零层层回溯的提前短路（直接忽略 k 返回终值）并把树遍历变为尾调用。第二步（去函数化）：把所有可能生成的续延闭包枚举成一个显式 ADT 栈（类似 Zipper 面包屑或状态机帧！），把隐式函数调用栈彻底变成可控、可检查的数据结构。",
+    "solutionExplanation": "第一步（CPS）：把函数 `Tree Int -> Int` 改写为接收“剩余计算续延 k”的 `Tree Int -> (Int -> r) -> r`（若是带提前退出分支的搜索，还可传入成功与失败双续延），即可实现零层层回溯的提前短路（直接忽略 k 返回终值）并把树遍历变为尾调用。第二步（去函数化）：把所有可能生成的续延闭包枚举成一个显式 ADT 栈（类似 Zipper 面包屑或状态机帧！），把隐式函数调用栈彻底变成可控、可检查的数据结构。",
     "antiPatternCode": "-- ❌ 深层递归树求和：严重右倾树会消耗 O(depth) 调用栈：\nsumTreeNaive :: Tree Int -> Int\nsumTreeNaive Empty        = 0\nsumTreeNaive (Node x l r) = x + sumTreeNaive l + sumTreeNaive r",
-    "idiomaticCode": "-- 1. CPS 尾递归版：用显式续延 k 表达“算完左子树后做什么”\nsumTreeCPS :: Tree Int -> (Int -> r) -> r\nsumTreeCPS Empty        k = k 0\nsumTreeCPS (Node x l r) k =\n  sumTreeCPS l $ \\sl ->\n  sumTreeCPS r $ \\sr ->\n    let !total = x + sl + sr in k total\n\n-- 2. 去函数化：将续延闭包显式化为可检查的一阶帧列表（零高阶闭包分配）\nsumTreeIter :: Tree Int -> Int\nsumTreeIter root = go 0 [root]\n  where\n    go !acc []                 = acc\n    go !acc (Empty : rest)     = go acc rest\n    go !acc (Node x l r : rest) = go (acc + x) (l : r : rest)",
+    "idiomaticCode": "{-# LANGUAGE BangPatterns #-}\n\n-- 1. CPS 尾递归版：用显式续延 k 表达“算完左子树后做什么”\nsumTreeCPS :: Tree Int -> (Int -> r) -> r\nsumTreeCPS Empty        k = k 0\nsumTreeCPS (Node x l r) k =\n  sumTreeCPS l $ \\sl ->\n  sumTreeCPS r $ \\sr ->\n    let !total = x + sl + sr in k total\n\n-- 2. 去函数化：将续延闭包显式化为可检查的一阶帧列表（零高阶闭包分配）\nsumTreeIter :: Tree Int -> Int\nsumTreeIter root = go 0 [root]\n  where\n    go !acc []                 = acc\n    go !acc (Empty : rest)     = go acc rest\n    go !acc (Node x l r : rest) = go (acc + x) (l : r : rest)",
     "relatedChapterIds": [
       5,
       14,

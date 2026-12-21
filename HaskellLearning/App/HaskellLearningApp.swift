@@ -51,6 +51,8 @@ struct HaskellLearningApp: App {
     ///   -reductionPredictMode
     ///   -scrollToCheckpoint
     ///   -showHudDemo
+    ///   -openCardDesigner
+    ///   -cardPreset <atelierPaper|obsidianGold|indigoNocturne|jadeBamboo|terracottaClay>
     @MainActor
     private static func applyDebugLaunchArguments(to store: AppStateStore) {
         let args = ProcessInfo.processInfo.arguments
@@ -126,6 +128,27 @@ struct HaskellLearningApp: App {
 
         if args.contains("-showHudDemo") {
             store.debugShowHudDemo = true
+        }
+
+        if args.contains("-openCardDesigner") {
+            store.debugOpenCardDesigner = true
+        }
+
+        if let presetIndex = args.firstIndex(of: "-cardPreset"), presetIndex + 1 < args.count {
+            let rawPreset = args[presetIndex + 1]
+            store.flashcardStyle.preset = FlashcardSurfacePreset.fromStored(rawPreset)
+        }
+
+        if let typoIndex = args.firstIndex(of: "-cardTypography"), typoIndex + 1 < args.count {
+            store.flashcardStyle.typography = FlashcardTypographyStyle.fromStored(args[typoIndex + 1])
+        }
+
+        if let cornerIndex = args.firstIndex(of: "-cardCorner"), cornerIndex + 1 < args.count {
+            store.flashcardStyle.cornerStyle = FlashcardCornerStyle.fromStored(args[cornerIndex + 1])
+        }
+
+        if let motifIndex = args.firstIndex(of: "-cardMotif"), motifIndex + 1 < args.count {
+            store.flashcardStyle.motif = FlashcardSurfaceMotif.fromStored(args[motifIndex + 1])
         }
     }
     #endif

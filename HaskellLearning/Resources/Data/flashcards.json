@@ -471,13 +471,13 @@
     "id": "fc-40",
     "chapterId": 15,
     "stageLabel": "第五阶段 · 性能、并发与类型级工程",
-    "category": "类型签名",
-    "frontTitle": "lift 与 liftIO 的能力边界",
-    "frontPrompt": "在多层 Monad Transformer 栈中，MonadTrans 的 lift 和 MonadIO 的 liftIO 各自做什么？",
-    "frontCode": "lift   :: (MonadTrans t, Monad m) => m a -> t m a\nliftIO :: MonadIO m => IO a -> m a",
-    "backAnswer": "lift 每次只把紧邻内层的 Monad 动作向上提升 1 层（叠 3 层就要写 lift . lift . lift）；而 liftIO 无论栈叠了多少层，只要底座是 IO，一步就能直接把 IO 动作穿透提升到栈顶。",
-    "backCode": "logLine :: MonadIO m => String -> m ()\nlogLine = liftIO . putStrLn",
-    "intuitionNote": "业务签名尽量用 MonadIO / MonadReader 等 mtl 约束，避免暴露脆弱的 lift . lift 堆叠层数。"
+    "category": "核心概念",
+    "frontTitle": "MonadUnliftIO 与 Transformer 栈资源安全",
+    "frontPrompt": "为什么 `ReaderT AppEnv IO` 能实现 `MonadUnliftIO` 以安全调用 `bracket` / `withAsync`，而 `StateT` 与 `ExceptT` 却不能？",
+    "frontCode": "class MonadIO m => MonadUnliftIO m where\n  withRunInIO :: ((forall a. m a -> IO a) -> IO b) -> m b",
+    "backAnswer": "MonadUnliftIO 要求能把当前栈 m a 无损降级回 IO a（不能丢失额外状态或返回分支）。ReaderT r IO 只需喂入只读环境 r 即可变成纯 IO a；而 StateT 会产出新状态 s'、ExceptT 会产出 Either e a，无法在通用 IO 回调（如 forkIO / bracket）中无损还原状态与异常分支，因此只有 ReaderT IO 栈天然满足 MonadUnliftIO。",
+    "backCode": "-- ReaderT AppEnv IO 可直接配合 unliftio 的 bracket 与 concurrently：\nwithResource :: App a -> App a\nwithResource action = bracket acquire release (const action)",
+    "intuitionNote": "liftIO 是“把 IO 抬进栈里”，MonadUnliftIO 是“把栈安全放回 IO 里”——能否无损放回，正是 ReaderT 架构称霸工程界的关键！"
   },
   {
     "id": "fc-41",
@@ -559,7 +559,7 @@
     "frontTitle": "STM 中 retry 与 orElse 的阻塞唤醒机制",
     "frontPrompt": "在 STM 事务里调用 `retry` 会消耗 CPU 忙轮询吗？`tx1 `orElse` tx2` 的精确语义是什么？",
     "frontCode": "readTBQueue highQ `orElse` readTBQueue lowQ",
-    "backAnswer": "绝不忙轮询！调用 retry 时，GHC 运行时自动把当前绿色线程挂起到本事务读取过的所有 TVar 的等待集合上休眠（零 CPU 占用），一旦任一相关 TVar 被其他线程修改即精准唤醒重跑。tx1 `orElse` tx2 先试 tx1，若 tx1 调用 retry 则回滚其写入并原子转而尝试 tx2。",
+    "backAnswer": "绝不忙轮询！调用 retry 时，GHC 运行时自动把当前绿色线程挂起到本事务读取过的所有 TVar 的等待集合上休眠（零 CPU 占用），一旦任一相关 TVar 被其他线程修改即精准唤醒重跑。``tx1 `orElse` tx2`` 先试 tx1，若 tx1 调用 retry 则回滚其写入并原子转而尝试 tx2。",
     "backCode": "withdraw acc amt = do\n  bal <- readTVar acc\n  check (bal >= amt)  -- False 时自动 retry\n  writeTVar acc $! (bal - amt)",
     "intuitionNote": "再也不用像 C/Java 那样手动维护条件变量 cond.signal()，绝不会遗漏唤醒通知！"
   },
@@ -596,7 +596,7 @@
     "frontPrompt": "同样检查列表非空，`validateNonEmpty :: [a] -> Bool` 与 `parseNonEmpty :: [a] -> Maybe (NonEmpty a)` 在工程架构上有何天壤之别？",
     "frontCode": "validate :: [a] -> Bool\nparse    :: [a] -> Maybe (NonEmpty a)",
     "backAnswer": "validate 检查完返回 Bool 后把“非空”这条证据直接丢掉了，下游拿到普通 [a] 仍可能触发 head 崩溃或被迫重复判空；parse 则把合法性永久编码进 NonEmpty a 类型里，让整个内核代码库依靠编译器静态保证绝无空列表分支。",
-    "backCode": "import Data.List.NonEmpty (NonEmpty(..), nonEmpty, head)\n-- Data.List.NonEmpty.head :: NonEmpty a -> a 是 100% 永不崩溃的全函数！",
+    "backCode": "import qualified Data.List.NonEmpty as NE\n-- NE.head :: NE.NonEmpty a -> a 是 100% 永不崩溃的全函数！",
     "intuitionNote": "核心口诀：把弱类型拦在系统 I/O 边界一次性解析成强类型，让非法状态在类型系统里根本写不出来。"
   },
   {

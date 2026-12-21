@@ -279,7 +279,7 @@ public struct RecommendedNextAction: Equatable, Sendable {
 @Observable
 public final class AppStateStore {
     // MARK: Persistence Keys
-    // Legacy keys from previous versions (e.g. flashcard/gamification keys) remain untouched in UserDefaults and are safely ignored.
+    // Legacy keys from previous versions (e.g. flashcard/gamification/achievement keys) remain untouched in UserDefaults and are safely ignored.
     private enum StorageKey {
         static let readerAppearance = "haskell.readerAppearance"
         static let readerFontScale = "haskell.readerFontScale"
@@ -290,13 +290,10 @@ public final class AppStateStore {
         static let quizAnswers = "haskell.quizAnswers"
         static let activeChapterId = "haskell.activeChapterId"
         static let solvedCheckpointIds = "haskell.solvedCheckpointIds"
-        static let predictedReductionStepKeys = "haskell.predictedReductionStepKeys"
-        static let solvedPlaygroundPuzzleIds = "haskell.solvedPlaygroundPuzzleIds"
         static let savedHighlightKeys = "haskell.savedHighlightKeys"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var celebrationDismissTask: Task<Void, Never>?
     @ObservationIgnored private var hudDismissTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSaveTasks: [String: Task<Void, Never>] = [:]
 
@@ -404,28 +401,12 @@ public final class AppStateStore {
     // Precomputed O(1) counts so shell & sidebar badges never scan dictionaries during body evaluation.
     public private(set) var completedChapterCount: Int = 0
     public private(set) var solvedCheckpointCount: Int = 0
-    public private(set) var predictedReductionStepCount: Int = 0
-    public private(set) var solvedPlaygroundPuzzleCount: Int = 0
     public private(set) var savedHighlightCount: Int = 0
 
     public var solvedCheckpointIds: Set<String> = [] {
         didSet {
             solvedCheckpointCount = solvedCheckpointIds.count
             scheduleSaveJSON(Array(solvedCheckpointIds).sorted(), forKey: StorageKey.solvedCheckpointIds)
-        }
-    }
-
-    public var predictedReductionStepKeys: Set<String> = [] {
-        didSet {
-            predictedReductionStepCount = predictedReductionStepKeys.count
-            scheduleSaveJSON(Array(predictedReductionStepKeys).sorted(), forKey: StorageKey.predictedReductionStepKeys)
-        }
-    }
-
-    public var solvedPlaygroundPuzzleIds: Set<String> = [] {
-        didSet {
-            solvedPlaygroundPuzzleCount = solvedPlaygroundPuzzleIds.count
-            scheduleSaveJSON(Array(solvedPlaygroundPuzzleIds).sorted(), forKey: StorageKey.solvedPlaygroundPuzzleIds)
         }
     }
 
@@ -436,8 +417,7 @@ public final class AppStateStore {
         }
     }
 
-    // MARK: Celebration & Floating HUD Toast State
-    public var celebrationMessage: String? = nil
+    // MARK: Floating HUD Toast State
     public var activeHudToast: StudioHudToast? = nil
 
     // MARK: Initialization
@@ -491,16 +471,6 @@ public final class AppStateStore {
             let set = Set(checkpoints)
             self.solvedCheckpointIds = set
             self.solvedCheckpointCount = set.count
-        }
-        if let predicted: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.predictedReductionStepKeys) {
-            let set = Set(predicted)
-            self.predictedReductionStepKeys = set
-            self.predictedReductionStepCount = set.count
-        }
-        if let solvedPlaygrounds: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.solvedPlaygroundPuzzleIds) {
-            let set = Set(solvedPlaygrounds)
-            self.solvedPlaygroundPuzzleIds = set
-            self.solvedPlaygroundPuzzleCount = set.count
         }
         if let highlights: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.savedHighlightKeys) {
             let set = Set(highlights)
@@ -605,17 +575,6 @@ public final class AppStateStore {
             )
         }
 
-        if predictedReductionStepCount < 10 {
-            let target = selectedReductionId ?? "lazy-sharing"
-            return RecommendedNextAction(
-                title: "规约预测挑战",
-                subtitle: "主动预测 Call-by-Need 下一步规约，检验惰性求值心智模型",
-                icon: "arrow.triangle.branch",
-                mode: .reduction,
-                targetId: "reduction:\(target)"
-            )
-        }
-
         return RecommendedNextAction(
             title: "Typed Holes 类型推导",
             subtitle: "通过 GHC 类型约束统一推导巩固代数层级直觉",
@@ -669,27 +628,12 @@ public final class AppStateStore {
         solvedCheckpointIds.contains(id)
     }
 
-    public func isReductionStepPredicted(_ key: String) -> Bool {
-        predictedReductionStepKeys.contains(key)
-    }
-
-    public func isPlaygroundSolved(_ id: String) -> Bool {
-        solvedPlaygroundPuzzleIds.contains(id)
-    }
-
     public func toggleChapterCompleted(_ chapterId: Int, chapterTitle: String? = nil) {
+        _ = chapterTitle
         if completedChapterIds.contains(chapterId) {
             completedChapterIds.remove(chapterId)
-            showHud(
-                icon: "arrow.uturn.backward.circle",
-                message: "已取消第 \(String(format: "%02d", chapterId)) 章已读标记",
-                tone: .neutral
-            )
         } else {
             completedChapterIds.insert(chapterId)
-            let label = chapterTitle.map { "已完成第 \(String(format: "%02d", chapterId)) 章 · \($0)" }
-                ?? "已完成第 \(String(format: "%02d", chapterId)) 章精读"
-            triggerCelebration(label)
         }
     }
 
@@ -727,24 +671,7 @@ public final class AppStateStore {
     }
 
     public func markCheckpointSolved(_ id: String) {
-        let inserted = solvedCheckpointIds.insert(id).inserted
-        if inserted {
-            showHud(icon: "checkmark.seal.fill", message: "检查点已掌握", tone: .jade)
-        }
-    }
-
-    public func markReductionStepPredicted(_ key: String) {
-        let inserted = predictedReductionStepKeys.insert(key).inserted
-        if inserted {
-            showHud(icon: "checkmark.circle.fill", message: "规约步预测正确", tone: .jade)
-        }
-    }
-
-    public func markPlaygroundSolved(_ id: String) {
-        let inserted = solvedPlaygroundPuzzleIds.insert(id).inserted
-        if inserted {
-            showHud(icon: "checkmark.seal.fill", message: "交互工坊挑战达成", tone: .jade)
-        }
+        solvedCheckpointIds.insert(id)
     }
 
     public func saveChapterNote(_ note: String, for chapterId: Int) {
@@ -757,10 +684,8 @@ public final class AppStateStore {
     }
 
     public func recordQuizAnswer(_ optionIndex: Int, for questionId: String, isCorrect: Bool? = nil) {
+        _ = isCorrect
         quizAnswers[questionId] = optionIndex
-        if isCorrect == true {
-            triggerCelebration("回答正确，类型与语义验证通过")
-        }
     }
 
     // MARK: - Raycast Floating HUD Toast Trigger (1.6s Tactile Auto-Dismiss)
@@ -790,23 +715,6 @@ public final class AppStateStore {
     public func dismissHud() {
         hudDismissTask?.cancel()
         activeHudToast = nil
-    }
-
-    // MARK: - Celebration Trigger
-
-    public func triggerCelebration(_ message: String) {
-        celebrationDismissTask?.cancel()
-        celebrationMessage = message
-        celebrationDismissTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            guard !Task.isCancelled else { return }
-            self?.celebrationMessage = nil
-        }
-    }
-
-    public func dismissCelebration() {
-        celebrationDismissTask?.cancel()
-        celebrationMessage = nil
     }
 
     // MARK: - Debounced Async Persistence

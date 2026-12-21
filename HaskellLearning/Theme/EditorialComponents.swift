@@ -804,30 +804,6 @@ private struct OptionalAccessibilityLabelModifier: ViewModifier {
 
 // MARK: - Unified Studio Settings Control (Identical Across All 5 Modules)
 
-/// Tactile press style for sidebar rows (silky spring compression `0.985` + soft tonal fill).
-private struct StudioSidebarRowButtonStyle: ButtonStyle {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let isSelected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                    .fill(
-                        configuration.isPressed
-                            ? (isSelected ? palette.accentTint.opacity(1.35) : palette.linen.opacity(0.78))
-                            : Color.clear
-                    )
-            )
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
-    }
-}
-
 /// Single unified Settings button (`设置`) shared across Reader, Reduction, Typeclass, Hackage & Patterns.
 /// Styled as a crisp icon-only native iPadOS 26 Liquid Glass toolbar action matching the top-left sidebar toggle
 /// and Reader's sibling `涂鸦` (`pencil.tip`) button.
@@ -880,20 +856,23 @@ public struct StudioAppearanceButton: View {
     }
 }
 
-/// Minimal, cohesive Apple Studio Settings popover (`设置`):
-///   1. Two sculpted studio surface swatches (`柔白` | `墨夜`) committed atomically with animations disabled
-///   2. Compact 3-step global font-scale bar (`A-` | `标准` | `A+`) committed atomically with animations disabled
-///   3. Native `专注阅读（隐藏侧栏）` toggle shown exclusively in Reader mode (`store.activeMode == .reader`)
+/// Minimal, cohesive Apple Books-grade Settings popover (`设置`):
+///   1. Two sculpted studio surface swatches (`柔白` | `墨夜`) with spring border/checkmark choreography
+///      paired with a velvety 240ms GPU window cross-dissolve around the atomic root commit.
+///   2. Compact 3-step global font-scale bar (`A-` | `标准` | `A+`) with `matchedGeometryEffect` gliding pill
+///      paired with a gentle 160ms GPU window cross-dissolve around the atomic root commit.
+///   3. Native `专注阅读（隐藏侧栏）` toggle shown exclusively in Reader mode (`store.activeMode == .reader`).
 public struct StudioAppearancePopover: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    public init() {}
+    @State private var displayedAppearance: ReaderAppearance = .light
+    @State private var displayedFontScale: ReaderFontScale = .standard
+    @Namespace private var fontScaleNamespace
 
-    private var activeTheme: ReaderTheme {
-        palette.theme
-    }
+    public init() {}
 
     private var focusReadingBinding: Binding<Bool> {
         Binding(
@@ -902,11 +881,6 @@ public struct StudioAppearancePopover: View {
                 guard store.isFocusReadingMode != newValue else { return }
                 StudioHaptics.selection()
                 store.isFocusReadingMode = newValue
-                store.showHud(
-                    icon: newValue ? "book.pages" : "sidebar.left",
-                    message: newValue ? "专注阅读模式" : "已恢复常规工作区",
-                    tone: newValue ? .accent : .neutral
-                )
             }
         )
     }
@@ -927,15 +901,24 @@ public struct StudioAppearancePopover: View {
 
                 Spacer(minLength: 4)
 
-                Text("\(palette.theme.displayName) · \(store.readerFontScale.displayName)")
+                Text("\(displayedAppearance.displayName) · \(displayedFontScale.displayName)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(palette.mutedInk)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                        value: displayedAppearance
+                    )
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: displayedFontScale
+                    )
             }
 
             HairlineDivider()
 
-            // 1. 外观主题: 2 calm sculpted studio swatches (柔白 | 墨夜)
+            // 1. 外观主题: 2 calm sculpted studio swatches (柔白 | 墨夜) with spring border & checkmark pop
             VStack(alignment: .leading, spacing: 8) {
                 Text("外观主题")
                     .font(.caption.weight(.semibold))
@@ -946,11 +929,15 @@ public struct StudioAppearancePopover: View {
                         surfaceSwatchButton(swatch)
                     }
                 }
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                    value: displayedAppearance
+                )
             }
 
             HairlineDivider()
 
-            // 2. 全局字号: Direct 3-option selector (A- | 标准 | A+) with >=44pt touch targets
+            // 2. 全局字号: Direct 3-option selector (A- | 标准 | A+) with gliding matchedGeometryEffect pill
             VStack(alignment: .leading, spacing: 8) {
                 Text("全局字号")
                     .font(.caption.weight(.semibold))
@@ -981,6 +968,10 @@ public struct StudioAppearancePopover: View {
                         accessibilityHintText: "切换为舒适大字号"
                     )
                 }
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                    value: displayedFontScale
+                )
                 .padding(3)
                 .background(
                     Capsule(style: .continuous)
@@ -1010,6 +1001,22 @@ public struct StudioAppearancePopover: View {
         .padding(16)
         .frame(width: 268)
         .background(palette.elevatedSurface)
+        .onAppear {
+            displayedAppearance = store.readerAppearance
+            displayedFontScale = store.readerFontScale
+        }
+        .onChange(of: store.readerAppearance) { _, newValue in
+            guard displayedAppearance != newValue else { return }
+            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                displayedAppearance = newValue
+            }
+        }
+        .onChange(of: store.readerFontScale) { _, newValue in
+            guard displayedFontScale != newValue else { return }
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                displayedFontScale = newValue
+            }
+        }
     }
 
     private func fontScaleSegmentButton(
@@ -1019,20 +1026,18 @@ public struct StudioAppearancePopover: View {
         fontDesign: Font.Design,
         accessibilityHintText: String
     ) -> some View {
-        let isSelected = store.readerFontScale == targetScale
+        let isSelected = displayedFontScale == targetScale
         let thumbFill = palette.isDark ? Color(hex: 0x202634) : palette.folio
 
         return Button {
             guard store.readerFontScale != targetScale else { return }
             StudioHaptics.selection()
-            commitWithoutAnimation {
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                displayedFontScale = targetScale
+            }
+            StudioWindowTransition.crossDissolve(duration: 0.16, reduceMotion: reduceMotion) {
                 store.readerFontScale = targetScale
             }
-            store.showHud(
-                icon: "textformat",
-                message: "全局字号：\(targetScale.displayName)",
-                tone: .neutral
-            )
         } label: {
             Text(title)
                 .font(.system(size: fontSize, weight: isSelected ? .semibold : .medium, design: fontDesign))
@@ -1050,11 +1055,18 @@ public struct StudioAppearancePopover: View {
                                         lineWidth: palette.isHighContrast ? 1.0 : 0.5
                                     )
                             )
+                            .shadow(
+                                color: Color.black.opacity(palette.isDark ? 0.28 : 0.07),
+                                radius: 3.5,
+                                x: 0,
+                                y: 1
+                            )
+                            .matchedGeometryEffect(id: "studioAppearanceFontScaleThumb", in: fontScaleNamespace)
                     }
                 }
                 .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.92))
         .hoverEffect(.highlight)
         .accessibilityLabel(title)
         .accessibilityHint(accessibilityHintText)
@@ -1062,20 +1074,18 @@ public struct StudioAppearancePopover: View {
     }
 
     private func surfaceSwatchButton(_ appearance: ReaderAppearance) -> some View {
-        let isSelected = activeTheme.appearance == appearance
+        let isSelected = displayedAppearance == appearance
         let spec = swatchVisuals(for: appearance)
 
         return Button {
             guard store.readerAppearance != appearance else { return }
             StudioHaptics.selection()
-            commitWithoutAnimation {
+            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                displayedAppearance = appearance
+            }
+            StudioWindowTransition.crossDissolve(duration: 0.24, reduceMotion: reduceMotion) {
                 store.readerAppearance = appearance
             }
-            store.showHud(
-                icon: appearance.iconName,
-                message: "已切换至\(appearance.displayName)",
-                tone: .accent
-            )
         } label: {
             VStack(spacing: 8) {
                 ZStack(alignment: .topTrailing) {
@@ -1112,6 +1122,11 @@ public struct StudioAppearancePopover: View {
                             .foregroundStyle(palette.accent)
                             .background(Circle().fill(spec.bg).padding(1))
                             .padding(6)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .scale(scale: 0.6).combined(with: .opacity)
+                            )
                             .accessibilityHidden(true)
                     }
                 }
@@ -1132,7 +1147,7 @@ public struct StudioAppearancePopover: View {
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
         .hoverEffect(.highlight)
         .accessibilityLabel(appearance.displayName)
         .accessibilityHint("切换\(appearance.displayName)外观主题")
@@ -1145,16 +1160,6 @@ public struct StudioAppearancePopover: View {
             return (Color(hex: 0xFAF9F6), Color(hex: 0x16171B), Color(hex: 0x2B4ACB), Color(hex: 0x16171B, alpha: 0.14))
         case .dark:
             return (Color(hex: 0x0B0D11), Color(hex: 0xECEDF0), Color(hex: 0x7C9BFF), Color(hex: 0xECEDF0, alpha: 0.18))
-        }
-    }
-
-    /// Commits root appearance & typography mutations in a single non-animated atomic SwiftUI transaction
-    /// so iPadOS performs ONE instantaneous repaint instead of 30+ frames of root-wide interpolation.
-    private func commitWithoutAnimation(_ action: () -> Void) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            action()
         }
     }
 }
@@ -1188,26 +1193,111 @@ public struct EditorialStaticBrandMark: View {
 
 public struct StudioSidebarStyleModifier: ViewModifier {
     @Environment(\.editorialPalette) private var palette
-    public let title: String
+    public let title: String?
 
-    public init(title: String) {
+    public init(title: String? = nil) {
         self.title = title
     }
 
     public func body(content: Content) -> some View {
+        // Deliberately omits `.navigationTitle` so keep-alive sidebars hosted inside
+        // RootShellView's persistent ZStack never emit competing UINavigationItem title preferences.
         content
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .background(palette.sidebarBackground.ignoresSafeArea())
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
     }
 }
 
 public extension View {
     /// Applies the unified native iPadOS sidebar styling used identically across all 5 workspace sidebars.
-    func studioSidebarStyle(title: String) -> some View {
+    func studioSidebarStyle(title: String? = nil) -> some View {
         modifier(StudioSidebarStyleModifier(title: title))
+    }
+}
+
+/// Lightweight, pinned native Apple-style search field for all 5 workspace sidebars.
+/// Replaces `.searchable` / `UISearchController` so keep-alive tab switches never tear down
+/// navigation search bars and typing never triggers `List` header relayout.
+public struct StudioSidebarSearchField: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @FocusState private var isFocused: Bool
+
+    @Binding public var text: String
+    public let prompt: String
+    public let accessibilityIdentifier: String?
+
+    public init(
+        text: Binding<String>,
+        prompt: String,
+        accessibilityIdentifier: String? = nil
+    ) {
+        self._text = text
+        self.prompt = prompt
+        self.accessibilityIdentifier = accessibilityIdentifier
+    }
+
+    public var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(isFocused ? palette.accent : palette.mutedInk)
+                .accessibilityHidden(true)
+
+            TextField(prompt, text: $text)
+                .font(EditorialFonts.scaled(13.5, scale: fontScale))
+                .foregroundStyle(palette.ink)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
+                .submitLabel(.search)
+                .focused($isFocused)
+                .accessibilityLabel(prompt)
+                .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
+
+            if !text.isEmpty {
+                Button {
+                    StudioHaptics.selection()
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(palette.mutedInk)
+                        .frame(minWidth: 28, minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 38)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.linen)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isFocused
+                        ? palette.accent.opacity(0.65)
+                        : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                    lineWidth: isFocused ? 1.0 : (palette.isHighContrast ? 1.0 : 0.5)
+                )
+        )
+    }
+}
+
+private struct OptionalAccessibilityIdentifierModifier: ViewModifier {
+    let identifier: String?
+
+    func body(content: Content) -> some View {
+        if let identifier, !identifier.isEmpty {
+            content.accessibilityIdentifier(identifier)
+        } else {
+            content
+        }
     }
 }
 
@@ -1498,7 +1588,6 @@ public struct StudioSidebarSectionHeader: View {
 public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let title: String
@@ -1531,11 +1620,7 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
     }
 
     public var body: some View {
-        Button {
-            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                action()
-            }
-        } label: {
+        Button(action: action) {
             HStack(alignment: .center, spacing: 8) {
                 leading
 
@@ -1597,27 +1682,19 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
             .background(
                 RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
                     .fill(isSelected ? palette.accentTint : Color.clear)
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                        value: isSelected
-                    )
             )
             .overlay(alignment: .leading) {
-                Capsule()
-                    .fill(palette.accent)
-                    .frame(width: 2.5, height: 18)
-                    .padding(.leading, 2.5)
-                    .scaleEffect(y: isSelected ? 1.0 : 0.25, anchor: .center)
-                    .opacity(isSelected ? 1.0 : 0.0)
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                        value: isSelected
-                    )
-                    .accessibilityHidden(true)
+                if isSelected {
+                    Capsule()
+                        .fill(palette.accent)
+                        .frame(width: 2.5, height: 18)
+                        .padding(.leading, 2.5)
+                        .accessibilityHidden(true)
+                }
             }
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
         }
-        .buttonStyle(StudioSidebarRowButtonStyle(isSelected: isSelected))
+        .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
@@ -1697,7 +1774,6 @@ public extension StudioSidebarRow where Leading == EmptyView {
 /// Compact tabular monospace index badge for `StudioSidebarRow` (e.g., "01", "P1", "λ").
 public struct StudioSidebarIndexBadge: View {
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public let text: String
     public let isSelected: Bool
@@ -1727,14 +1803,6 @@ public struct StudioSidebarIndexBadge: View {
                             ? palette.accent
                             : (isCompleted ? palette.verifiedTint : palette.linen)
                     )
-            )
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                value: isSelected
-            )
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                value: isCompleted
             )
     }
 }
@@ -4084,68 +4152,6 @@ public struct EditorialFlowLayout: Layout {
             rowHeight = max(rowHeight, size.height)
             currentX += size.width + horizontalSpacing
         }
-    }
-}
-
-// MARK: - Celebration Toast Banner (Native Liquid Glass / Material Pill)
-
-public struct CelebrationToastBanner: View {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
-    public let message: String
-    public let onDismiss: () -> Void
-
-    public init(message: String, onDismiss: @escaping () -> Void) {
-        self.message = message
-        self.onDismiss = onDismiss
-    }
-
-    public var body: some View {
-        let content = HStack(spacing: 10) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(palette.verified)
-                .accessibilityHidden(true)
-
-            Text(message)
-                .font(EditorialFonts.captionProse)
-                .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-                .foregroundStyle(palette.ink)
-                .lineLimit(2)
-
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
-                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.78))
-            .hoverEffect(.highlight)
-            .accessibilityLabel("关闭提示")
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 4)
-        .padding(.vertical, 2)
-
-        Group {
-            if #available(iOS 26.0, *) {
-                content
-                    .glassEffect(.regular, in: Capsule())
-            } else {
-                content
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(palette.hairline, lineWidth: 0.5)
-                    )
-            }
-        }
-        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("已完成：\(message)")
     }
 }
 

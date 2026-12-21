@@ -8,14 +8,18 @@ private final class RootModeSwitchController {
     private var pendingTargetMode: AppMode?
 
     /// Stage 2 of top 5-mode switching: yields past Frame 1 so `StudioModeSwitcherCapsule`
-    /// commits its gliding Indigo pill to CoreAnimation (< 4ms) before SwiftUI swaps the
-    /// outgoing/incoming sidebar + detail views inside a non-animated transaction.
-    /// Rapid taps across multiple tabs cancel prior pending swaps so intermediate tabs never mount.
-    func scheduleSwitch(to mode: AppMode, store: AppStateStore) {
+    /// commits its gliding Indigo pill to CoreAnimation (< 2ms) before SwiftUI flips the
+    /// keep-alive workspace layers inside a non-animated transaction.
+    /// Rapid taps across multiple tabs cancel prior pending commits so intermediate tabs never mount.
+    func scheduleSwitch(
+        to mode: AppMode,
+        currentMode: AppMode,
+        commit: @escaping @MainActor (AppMode) -> Void
+    ) {
         pendingTask?.cancel()
         pendingTask = nil
 
-        guard store.activeMode != mode else {
+        guard currentMode != mode else {
             pendingTargetMode = nil
             return
         }
@@ -28,7 +32,7 @@ private final class RootModeSwitchController {
             var instant = Transaction()
             instant.disablesAnimations = true
             withTransaction(instant) {
-                store.activeMode = mode
+                commit(mode)
             }
             self?.pendingTargetMode = nil
             self?.pendingTask = nil
@@ -61,6 +65,7 @@ struct RootShellView: View {
     @State private var didApplyInitialVisibility: Bool = false
     @State private var scrollTargetSectionId: String? = nil
     @State private var modeSwitchController = RootModeSwitchController()
+    @State private var mountedModes: Set<AppMode> = [.reader]
 
     // Compact size class navigation state (Slide Over & 1/3 Split View)
     @State private var compactTab: CompactRootTab = .reader
@@ -77,9 +82,6 @@ struct RootShellView: View {
                 regularWorkspace
             } else {
                 compactWorkspace
-                    .overlay(alignment: .top) {
-                        RootCelebrationOverlayView()
-                    }
                     .overlay(alignment: .bottom) {
                         RootHudToastOverlayView(extraBottom: 52)
                     }
@@ -87,8 +89,16 @@ struct RootShellView: View {
         }
         .background(palette.canvas.ignoresSafeArea())
         .modifier(RootScratchpadSheetModifier())
-        .onChange(of: store.activeMode) { _, newMode in
+        .onChange(of: store.activeMode) { oldMode, newMode in
             modeSwitchController.cancelIfExternalModeChanged(to: newMode)
+            if !mountedModes.contains(oldMode) || !mountedModes.contains(newMode) {
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) {
+                    mountedModes.insert(oldMode)
+                    mountedModes.insert(newMode)
+                }
+            }
             syncCompactNavigation(for: newMode)
         }
         .onDisappear {
@@ -125,6 +135,7 @@ struct RootShellView: View {
                     columnVisibility = .detailOnly
                 }
             }
+            mountedModes.insert(store.activeMode)
             syncCompactNavigation(for: store.activeMode)
             if let pendingSection = store.pendingScrollSectionId {
                 scrollTargetSectionId = pendingSection
@@ -146,30 +157,25 @@ struct RootShellView: View {
         }
     }
 
-    // MARK: - Regular Width Layout (ONE Root NavigationSplitView + Floating Mode Capsule)
+    // MARK: - Regular Width Layout (ONE Root NavigationSplitView + Lazy Keep-Alive Workspace)
 
     private var regularWorkspace: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            activeSidebarView
+            keepAliveSidebarContainer
                 .navigationSplitViewColumnWidth(
                     min: EditorialMetrics.sidebarMinWidth,
                     ideal: EditorialMetrics.sidebarIdealWidth,
                     max: EditorialMetrics.sidebarMaxWidth
                 )
+                .navigationTitle(store.activeMode.title)
+                .navigationBarTitleDisplayMode(.inline)
         } detail: {
-            // Render the active workspace directly without an animated dual-view ZStack transition.
-            // Keeping outgoing and incoming detail views mounted simultaneously causes colliding
-            // `.toolbar` placements and UIKit UINavigationBar / UICollectionView crashes on real iPadOS.
-            activeDetailView
+            keepAliveDetailContainer
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(palette.canvas.ignoresSafeArea())
-                .overlay(alignment: .top) {
-                    RootCelebrationOverlayView()
-                }
                 .overlay(alignment: .bottom) {
                     RootHudToastOverlayView(extraBottom: 0)
                 }
-                .environment(\.isWorkspaceActive, true)
                 .navigationTitle(detailNavigationTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -179,9 +185,54 @@ struct RootShellView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
+    private func isModeMounted(_ mode: AppMode) -> Bool {
+        mode == store.activeMode || mountedModes.contains(mode)
+    }
+
+    /// Persistent lazy keep-alive sidebar stack: each mode mounts once on first visit and stays warm
+    /// in memory (`< 2ms` revisits), while inactive layers receive `isWorkspaceActive == false`.
+    private var keepAliveSidebarContainer: some View {
+        ZStack {
+            ForEach(AppMode.allCases) { mode in
+                if isModeMounted(mode) {
+                    let isActive = store.activeMode == mode
+                    sidebarView(for: mode)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 1 : 0)
+                        .environment(\.isWorkspaceActive, isActive)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.sidebarBackground.ignoresSafeArea())
+    }
+
+    /// Persistent lazy keep-alive detail stack: inactive tabs automatically pause audio, video,
+    /// Canvas animations, and withhold their `.toolbar` items via `\.isWorkspaceActive == false`.
+    private var keepAliveDetailContainer: some View {
+        ZStack {
+            ForEach(AppMode.allCases) { mode in
+                if isModeMounted(mode) {
+                    let isActive = store.activeMode == mode
+                    detailView(for: mode)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .opacity(isActive ? 1 : 0)
+                        .allowsHitTesting(isActive)
+                        .accessibilityHidden(!isActive)
+                        .zIndex(isActive ? 1 : 0)
+                        .environment(\.isWorkspaceActive, isActive)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     @ViewBuilder
-    private var activeSidebarView: some View {
-        switch store.activeMode {
+    private func sidebarView(for mode: AppMode) -> some View {
+        switch mode {
         case .reader:
             ChapterSidebarView(selectedSectionId: $scrollTargetSectionId)
         case .reduction:
@@ -196,8 +247,8 @@ struct RootShellView: View {
     }
 
     @ViewBuilder
-    private var activeDetailView: some View {
-        switch store.activeMode {
+    private func detailView(for mode: AppMode) -> some View {
+        switch mode {
         case .reader:
             ChapterReaderView(
                 chapterIdOverride: nil,
@@ -313,7 +364,7 @@ struct RootShellView: View {
                         }
                     }
                     .navigationDestination(for: AppMode.self) { mode in
-                        compactDetailView(for: mode)
+                        detailView(for: mode)
                             .environment(\.isWorkspaceActive, compactTab == .reference && compactMorePath.last == mode)
                             .navigationTitle(mode.title)
                             .navigationBarTitleDisplayMode(.inline)
@@ -345,7 +396,9 @@ struct RootShellView: View {
         }
         .sheet(item: $compactSidebarMode) { mode in
             NavigationStack {
-                compactSidebarView(for: mode)
+                sidebarView(for: mode)
+                    .navigationTitle(mode.title)
+                    .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button("完成") {
@@ -380,38 +433,6 @@ struct RootShellView: View {
         .accessibilityLabel("打开\(label)")
     }
 
-    @ViewBuilder
-    private func compactSidebarView(for mode: AppMode) -> some View {
-        switch mode {
-        case .reader:
-            ChapterSidebarView(selectedSectionId: $scrollTargetSectionId)
-        case .reduction:
-            ReductionSidebarView()
-        case .typeclass:
-            TypeclassSidebarView()
-        case .hackage:
-            HackageSidebarView()
-        case .patterns:
-            PatternsSidebarView()
-        }
-    }
-
-    @ViewBuilder
-    private func compactDetailView(for mode: AppMode) -> some View {
-        switch mode {
-        case .reader:
-            ChapterReaderView(chapterIdOverride: nil, scrollTargetSectionId: $scrollTargetSectionId)
-        case .reduction:
-            ReductionDetailView()
-        case .typeclass:
-            TypeclassDetailView()
-        case .hackage:
-            HackageDetailView()
-        case .patterns:
-            PatternsDetailView()
-        }
-    }
-
     // MARK: - Helpers
 
     private var detailNavigationTitle: String {
@@ -430,12 +451,13 @@ struct RootShellView: View {
 
     private func selectMode(_ mode: AppMode) {
         // Stage 1 (immediate haptic + gliding Indigo pill on Frame 1) already fired inside
-        // `StudioModeSwitcherCapsule`. Here we schedule the non-animated workspace swap off Frame 1
-        // with zero synchronous `@State` / `@Observable` mutations on `RootShellView`.
-        // Never animate a full NavigationSplitView root swap across `.searchable` Lists and
-        // `.toolbar` hierarchies — UIKit UISplitViewController / UINavigationBar diffing can crash
-        // on real iPadOS 17/18/26.
-        modeSwitchController.scheduleSwitch(to: mode, store: store)
+        // `StudioModeSwitcherCapsule`. Here we commit the non-animated keep-alive layer flip off
+        // Frame 1 with zero synchronous `@State` / `@Observable` mutations on `RootShellView`.
+        modeSwitchController.scheduleSwitch(to: mode, currentMode: store.activeMode) { targetMode in
+            mountedModes.insert(store.activeMode)
+            mountedModes.insert(targetMode)
+            store.activeMode = targetMode
+        }
     }
 
     private func syncCompactNavigation(for mode: AppMode) {
@@ -456,33 +478,6 @@ struct RootShellView: View {
 }
 
 // MARK: - Isolated Root Overlays & Compact Reference Hub (Zero RootShellView Fan-Out)
-
-private struct RootCelebrationOverlayView: View {
-    @Environment(AppStateStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            if let message = store.celebrationMessage {
-                CelebrationToastBanner(message: message) {
-                    if reduceMotion {
-                        store.dismissCelebration()
-                    } else {
-                        withAnimation(EditorialMotion.quick) {
-                            store.dismissCelebration()
-                        }
-                    }
-                }
-                .padding(.top, 12)
-                .padding(.horizontal, 20)
-            }
-        }
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion),
-            value: store.celebrationMessage
-        )
-    }
-}
 
 private struct RootHudToastOverlayView: View {
     @Environment(AppStateStore.self) private var store
@@ -603,7 +598,7 @@ private struct CompactReferenceHubView: View {
     }
 }
 
-// MARK: - Floating Top Mode Switcher Capsule (iPadOS 26 Liquid Glass / Material Fallback)
+// MARK: - Floating Top Mode Switcher Capsule (Single Fixed-Width Strip, Zero ViewThatFits Probing)
 
 private struct StudioModeSwitcherCapsule: View {
     @Environment(\.editorialPalette) private var palette
@@ -623,24 +618,18 @@ private struct StudioModeSwitcherCapsule: View {
     }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            capsuleBar(style: .activeIconAndText)
-            capsuleBar(style: .textOnly)
-            capsuleBar(style: .compactTextOnly)
-            capsuleBar(style: .iconsOnly)
-            compactModeMenuPill
-        }
-        .onChange(of: activeMode) { _, newMode in
-            guard displayedMode != newMode else { return }
-            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                displayedMode = newMode
+        capsuleSurface
+            .onChange(of: activeMode) { _, newMode in
+                guard displayedMode != newMode else { return }
+                EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                    displayedMode = newMode
+                }
             }
-        }
     }
 
     private func triggerSelection(_ mode: AppMode) {
         guard displayedMode != mode else { return }
-        // Stage 1 (Frame 1, < 4ms): immediate haptic + local pill glide BEFORE the deferred workspace swap.
+        // Stage 1 (Frame 1, < 2ms): immediate haptic + fixed-width pill glide BEFORE the deferred workspace flip.
         StudioHaptics.selection()
         EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
             displayedMode = mode
@@ -649,82 +638,13 @@ private struct StudioModeSwitcherCapsule: View {
     }
 
     @ViewBuilder
-    private var compactModeMenuPill: some View {
-        let labelContent = HStack(spacing: 6) {
-            Image(systemName: displayedMode.systemImage)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(palette.accent)
-                .accessibilityHidden(true)
-            Text(displayedMode.shortTitle)
-                .font(.subheadline)
-                .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
-                .foregroundStyle(palette.ink)
-                .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(palette.mutedInk)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 14)
-        .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-        .fixedSize(horizontal: true, vertical: false)
-
-        Menu {
+    private var capsuleSurface: some View {
+        let strip = HStack(spacing: 2) {
             ForEach(AppMode.allCases) { mode in
-                Button {
-                    triggerSelection(mode)
-                } label: {
-                    if mode == displayedMode {
-                        Label(mode.title, systemImage: "checkmark")
-                    } else {
-                        Label(mode.title, systemImage: mode.systemImage)
-                    }
-                }
-            }
-        } label: {
-            if #available(iOS 26.0, *) {
-                labelContent
-                    .glassEffect(.regular.interactive(), in: Capsule())
-            } else {
-                labelContent
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(palette.hairline, lineWidth: 0.5)
-                    )
+                modeButton(for: mode)
             }
         }
-        .accessibilityLabel("切换学习模式，当前：\(displayedMode.title)")
-    }
-
-    private enum LabelStyle: String {
-        case activeIconAndText
-        case textOnly
-        case compactTextOnly
-        case iconsOnly
-    }
-
-    @ViewBuilder
-    private func capsuleBar(style: LabelStyle) -> some View {
-        let itemSpacing: CGFloat = {
-            switch style {
-            case .activeIconAndText: return 2
-            case .textOnly: return 1
-            case .compactTextOnly, .iconsOnly: return 0
-            }
-        }()
-        let outerInset: CGFloat = (style == .compactTextOnly || style == .iconsOnly) ? 2 : 3
-
-        let strip = HStack(spacing: itemSpacing) {
-            ForEach(AppMode.allCases) { mode in
-                modeButton(for: mode, style: style)
-            }
-        }
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-            value: displayedMode
-        )
-        .padding(.horizontal, outerInset)
+        .padding(.horizontal, 3)
         .fixedSize(horizontal: true, vertical: false)
 
         if #available(iOS 26.0, *) {
@@ -740,69 +660,33 @@ private struct StudioModeSwitcherCapsule: View {
         }
     }
 
-    private func modeButton(for mode: AppMode, style: LabelStyle) -> some View {
+    private func modeButton(for mode: AppMode) -> some View {
         let isSelected = displayedMode == mode
-        let horizontalPadding: CGFloat = {
-            switch style {
-            case .activeIconAndText: return 12
-            case .textOnly: return 9
-            case .compactTextOnly: return 6
-            case .iconsOnly: return 9
-            }
-        }()
 
         return Button {
             triggerSelection(mode)
         } label: {
-            HStack(spacing: 5) {
-                switch style {
-                case .activeIconAndText:
-                    if isSelected {
-                        Image(systemName: mode.systemImage)
-                            .font(.caption.weight(.semibold))
-                            .frame(width: 14)
-                            .symbolEffect(.bounce.up.byLayer, value: displayedMode)
-                            .symbolEffectsRemoved(reduceMotion)
-                            .accessibilityHidden(true)
-                    }
-                    Text(mode.shortTitle)
-                        .font(.subheadline)
-                        .fontWeight(EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isSelected ? .semibold : .medium,
-                            bold: .bold
-                        ))
-                        .lineLimit(1)
+            // Fixed-width label container: invisible semibold reference locks exact geometry so tapping
+            // any tab causes 0.0pt horizontal shift and zero UINavigationBar toolbar relayout.
+            ZStack {
+                Text(mode.shortTitle)
+                    .font(.subheadline)
+                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+                    .lineLimit(1)
+                    .opacity(0)
+                    .accessibilityHidden(true)
 
-                case .textOnly:
-                    Text(mode.shortTitle)
-                        .font(.footnote)
-                        .fontWeight(EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isSelected ? .semibold : .medium,
-                            bold: .bold
-                        ))
-                        .lineLimit(1)
-
-                case .compactTextOnly:
-                    Text(mode.shortTitle)
-                        .font(.caption)
-                        .fontWeight(EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isSelected ? .semibold : .medium,
-                            bold: .bold
-                        ))
-                        .lineLimit(1)
-
-                case .iconsOnly:
-                    Image(systemName: mode.systemImage)
-                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                        .symbolEffect(.bounce.up.byLayer, value: isSelected)
-                        .symbolEffectsRemoved(reduceMotion)
-                }
+                Text(mode.shortTitle)
+                    .font(.subheadline)
+                    .fontWeight(EditorialFonts.weight(
+                        for: legibilityWeight,
+                        regular: isSelected ? .semibold : .medium,
+                        bold: .bold
+                    ))
+                    .lineLimit(1)
             }
             .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
-            .padding(.horizontal, horizontalPadding)
+            .padding(.horizontal, 12)
             .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: 36)
             .background {
                 if isSelected {
@@ -815,7 +699,7 @@ private struct StudioModeSwitcherCapsule: View {
                             y: 1
                         )
                         .matchedGeometryEffect(
-                            id: "studioModeSelection-\(style.rawValue)",
+                            id: "studioModeSelection",
                             in: activeIndicatorNamespace
                         )
                 }

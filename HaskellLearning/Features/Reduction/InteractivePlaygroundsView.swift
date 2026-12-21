@@ -150,7 +150,9 @@ public struct InteractivePlaygroundSidebarRows: View {
                 action: {
                     guard store.selectedPlayground != kind || store.reductionSubmode != .playgrounds else { return }
                     StudioHaptics.selection()
-                    EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
                         store.reductionSubmode = .playgrounds
                         store.selectedPlayground = kind
                     }
@@ -182,10 +184,9 @@ public struct InteractivePlaygroundSidebarRows: View {
     private func trailingStatus(for kind: InteractivePlaygroundKind, isSelected: Bool) -> some View {
         switch kind {
         case .cubeComposer:
-            let solvedCount = CubeComposerPuzzle.all.filter { store.isPlaygroundSolved($0.id) }.count
-            Text("\(solvedCount)/\(CubeComposerPuzzle.all.count)")
-                .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
-                .foregroundStyle(solvedCount == CubeComposerPuzzle.all.count ? palette.verified : (isSelected ? palette.accent : palette.mutedInk))
+            Text("\(CubeComposerPuzzle.all.count) 关")
+                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
                 .fixedSize()
         case .ensoDataflow:
             Text("4 节点")
@@ -688,7 +689,6 @@ private struct CubeComposerPuzzle: Identifiable, Equatable {
 }
 
 public struct CubeComposerLabView: View {
-    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.studioPlaygroundWidth) private var playgroundWidth
@@ -780,7 +780,6 @@ public struct CubeComposerLabView: View {
         .onChange(of: finalOutput) { _, newValue in
             if newValue == puzzle.target {
                 StudioHaptics.success()
-                store.markPlaygroundSolved(puzzle.id)
                 triggerCompletionBloom()
             }
         }
@@ -809,7 +808,6 @@ public struct CubeComposerLabView: View {
             HStack(spacing: 8) {
                 ForEach(Array(CubeComposerPuzzle.all.enumerated()), id: \.element.id) { idx, item in
                     let isSelected = idx == puzzleIndex
-                    let isSolved = store.isPlaygroundSolved(item.id)
 
                     Button {
                         selectPuzzle(at: idx)
@@ -817,18 +815,12 @@ public struct CubeComposerLabView: View {
                         HStack(spacing: 6) {
                             Text(item.indexLabel)
                                 .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                                .foregroundStyle(isSelected ? palette.accentForeground : (isSolved ? palette.verified : palette.mutedInk))
+                                .foregroundStyle(isSelected ? palette.accentForeground : palette.mutedInk)
 
                             Text(item.title)
                                 .font(EditorialFonts.scaled(13, weight: isSelected ? .semibold : .medium, scale: fontScale))
                                 .foregroundStyle(isSelected ? palette.accentForeground : palette.ink)
                                 .lineLimit(1)
-
-                            if isSolved {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(isSelected ? palette.accentForeground : palette.verified)
-                            }
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
@@ -845,7 +837,7 @@ public struct CubeComposerLabView: View {
                         .overlay(
                             Capsule(style: .continuous)
                                 .strokeBorder(
-                                    isSelected ? palette.accent : (isSolved ? palette.verified.opacity(0.35) : palette.hairline),
+                                    isSelected ? palette.accent : palette.hairline,
                                     lineWidth: isSelected ? 1.0 : 0.75
                                 )
                         )
@@ -1064,7 +1056,7 @@ public struct CubeComposerLabView: View {
                     Spacer(minLength: 4)
 
                     if isMatched {
-                        EditorialBadge("已通关", tone: .verified, systemImage: "checkmark.seal.fill")
+                        EditorialBadge("目标已匹配", tone: .verified, systemImage: "checkmark.circle.fill")
                             .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
                 }
@@ -1833,7 +1825,6 @@ private enum EnsoNodeVisualState: Equatable {
 }
 
 public struct EnsoDataflowLabView: View {
-    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.studioPlaygroundWidth) private var playgroundWidth
@@ -1901,11 +1892,6 @@ public struct EnsoDataflowLabView: View {
         }
         .onChange(of: mode) { _, _ in
             triggerSignalPulse()
-        }
-        .onChange(of: node3Value) { _, newValue in
-            if !newValue.isValid {
-                store.markPlaygroundSolved("enso-shortcircuit")
-            }
         }
     }
 
@@ -3568,7 +3554,6 @@ public struct StrudelRhythmLabView: View {
         }
 
         playback.triggerTapPulse(stepIndex: stepIndex)
-        store.markPlaygroundSolved("strudel-compose")
     }
 
     private func toggleTransform(_ transform: StrudelTransform) {
@@ -3579,9 +3564,6 @@ public struct StrudelRhythmLabView: View {
             } else {
                 activeTransforms.append(transform)
             }
-        }
-        if activeTransforms.count >= 2 {
-            store.markPlaygroundSolved("strudel-compose")
         }
     }
 }
@@ -6291,7 +6273,6 @@ public struct StrudelSongStudioView: View {
         if inserted {
             playbackClock.auditionCell(instrument: selectedInstrument, rowValue: rowValue)
         }
-        store.markPlaygroundSolved("strudel-song-studio")
     }
 
     private func setNote(step: Int, rowValue: Int, active: Bool) {
@@ -6303,7 +6284,6 @@ public struct StrudelSongStudioView: View {
         if active {
             playbackClock.auditionCell(instrument: selectedInstrument, rowValue: rowValue)
         }
-        store.markPlaygroundSolved("strudel-song-studio")
     }
 
     private func toggleMute(_ instrument: StudioInstrument) {
@@ -6335,7 +6315,6 @@ public struct StrudelSongStudioView: View {
                 activeTransforms.append(transform)
             }
         }
-        store.markPlaygroundSolved("strudel-song-studio")
     }
 
     private func copyCurrentBarToNext() {

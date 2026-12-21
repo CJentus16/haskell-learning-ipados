@@ -1,24 +1,33 @@
 import SwiftUI
 
-// MARK: - Grouped Pattern Section Model
+// MARK: - Pre-Indexed Pattern Sidebar Models
+
+private struct IndexedPatternEntry: Identifiable, Hashable {
+    let pattern: FPPatternItem
+    let conciseSubtitle: String
+    let searchHaystack: String
+
+    var id: String { pattern.id }
+}
 
 private struct PatternCategoryGroup: Identifiable, Hashable {
     let category: String
-    let items: [FPPatternItem]
+    let entries: [IndexedPatternEntry]
 
     var id: String { category }
 }
 
-// MARK: - Patterns Sidebar View (Unified Native iPadOS Sidebar)
+// MARK: - Patterns Sidebar View (Zero-Lag Pinned Header + Flat Virtualized List)
 
 public struct PatternsSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.studioFontScale) private var fontScale
 
     @State private var searchText: String = ""
     @State private var selectedCategory: String = "ALL"
+    @State private var indexedEntries: [IndexedPatternEntry] = []
     @State private var groupedSections: [PatternCategoryGroup] = []
     @State private var filteredCount: Int = 0
     @State private var cachedCategoryOptions: [StudioSidebarFilterOption] = [
@@ -32,7 +41,7 @@ public struct PatternsSidebarView: View {
     }
 
     private var activePatternId: String? {
-        store.selectedPatternId ?? groupedSections.first?.items.first?.id ?? allPatterns.first?.id
+        store.selectedPatternId ?? allPatterns.first?.id
     }
 
     private func buildCategoryOptions() -> [StudioSidebarFilterOption] {
@@ -45,140 +54,315 @@ public struct PatternsSidebarView: View {
         return options
     }
 
+    private func rebuildIndexIfNeeded() {
+        let patterns = allPatterns
+        guard indexedEntries.count != patterns.count else { return }
+
+        var built: [IndexedPatternEntry] = []
+        built.reserveCapacity(patterns.count)
+        for item in patterns {
+            let subtitle = item.enTitle.isEmpty
+                ? item.difficulty
+                : "\(item.enTitle) · \(item.difficulty)"
+            let takeaways = item.keyTakeaways.joined(separator: " ")
+            let haystack = "\(item.num) \(item.title) \(item.enTitle) \(item.category) \(item.summary) \(takeaways)".lowercased()
+            built.append(
+                IndexedPatternEntry(
+                    pattern: item,
+                    conciseSubtitle: subtitle,
+                    searchHaystack: haystack
+                )
+            )
+        }
+        indexedEntries = built
+        cachedCategoryOptions = buildCategoryOptions()
+    }
+
     private var filterTaskKey: String {
-        "\(selectedCategory)|\(searchText)|\(allPatterns.count)"
+        "\(selectedCategory)|\(searchText)|\(indexedEntries.count)"
     }
 
     public var body: some View {
-        List {
-            Section {
-                StudioSidebarHeader(
-                    subtitle: "生产级纯函数式范式 · \(filteredCount) / \(allPatterns.count) 篇",
-                    controls: {
-                        StudioSidebarFilterStrip(
-                            options: cachedCategoryOptions,
-                            selection: $selectedCategory
-                        )
-                    }
+        VStack(spacing: 0) {
+            // Stationary top header pinned ABOVE `List` (zero `.searchable`, zero `.numericText()`, zero `matchedGeometryEffect`)
+            VStack(alignment: .leading, spacing: 9) {
+                StudioSidebarSearchField(
+                    text: $searchText,
+                    prompt: "搜索模式、反模式或关键词",
+                    accessibilityIdentifier: "patterns_sidebar_search"
                 )
-                .contentTransition(.numericText())
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                    value: filteredCount
-                )
-                .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 10))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
 
-            if groupedSections.isEmpty {
-                Section {
-                    StudioSidebarEmptyState(
-                        systemImage: "square.stack.3d.up",
-                        title: "未找到匹配模式",
-                        message: "尝试清空搜索词或切换全部分类。",
-                        resetLabel: "重置筛选"
-                    ) {
-                        searchText = ""
-                        selectedCategory = "ALL"
-                    }
-                }
-            } else {
-                ForEach(groupedSections) { group in
+                PatternCategoryFilterStrip(
+                    options: cachedCategoryOptions,
+                    selection: $selectedCategory
+                )
+
+                Text("生产级纯函数式范式 · \(filteredCount) / \(allPatterns.count) 篇")
+                    .font(EditorialFonts.scaledFootnote(fontScale))
+                    .foregroundStyle(palette.mutedInk)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+
+            HairlineDivider()
+
+            List {
+                if groupedSections.isEmpty {
                     Section {
-                        ForEach(group.items) { pattern in
-                            let isSelected = activePatternId == pattern.id
-                            StudioSidebarRow(
-                                title: pattern.title,
-                                subtitle: conciseSubtitle(for: pattern),
-                                isSelected: isSelected,
-                                action: {
-                                    StudioHaptics.selection()
-                                    store.selectedPatternId = pattern.id
-                                },
-                                leading: {
-                                    StudioSidebarIndexBadge(
-                                        pattern.num,
-                                        isSelected: isSelected
-                                    )
-                                }
-                            )
-                            .accessibilityLabel("模式 \(pattern.num)，\(pattern.title)，\(pattern.category)，难度\(pattern.difficulty)")
+                        StudioSidebarEmptyState(
+                            systemImage: "square.stack.3d.up",
+                            title: "未找到匹配模式",
+                            message: "尝试清空搜索词或切换全部分类。",
+                            resetLabel: "重置筛选"
+                        ) {
+                            searchText = ""
+                            selectedCategory = "ALL"
                         }
-                    } header: {
-                        StudioSidebarSectionHeader(group.category, countText: "\(group.items.count)")
+                    }
+                } else {
+                    ForEach(groupedSections) { group in
+                        Section {
+                            ForEach(group.entries) { entry in
+                                let isSelected = activePatternId == entry.id
+                                PatternSidebarRow(
+                                    num: entry.pattern.num,
+                                    title: entry.pattern.title,
+                                    subtitle: entry.conciseSubtitle,
+                                    category: entry.pattern.category,
+                                    difficulty: entry.pattern.difficulty,
+                                    isSelected: isSelected,
+                                    action: {
+                                        selectPattern(entry.pattern)
+                                    }
+                                )
+                            }
+                        } header: {
+                            StudioSidebarSectionHeader(group.category, countText: "\(group.entries.count)")
+                        }
                     }
                 }
             }
+            .studioSidebarStyle()
         }
-        .studioSidebarStyle(title: "实战模式")
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "搜索模式、反模式或关键词"
-        )
+        .background(palette.sidebarBackground.ignoresSafeArea())
         .onAppear {
-            cachedCategoryOptions = buildCategoryOptions()
-            rebuildGroups(autoSelectIfMissing: store.selectedPatternId == nil)
+            rebuildIndexIfNeeded()
+            rebuildGroups()
+            if store.selectedPatternId == nil, let first = allPatterns.first {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    store.selectedPatternId = first.id
+                }
+            }
         }
         .onChange(of: allPatterns.count) { _, _ in
-            cachedCategoryOptions = buildCategoryOptions()
+            rebuildIndexIfNeeded()
+            rebuildGroups()
+            if store.selectedPatternId == nil, let first = allPatterns.first {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    store.selectedPatternId = first.id
+                }
+            }
         }
         .task(id: filterTaskKey) {
             let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                try? await Task.sleep(nanoseconds: 90_000_000)
+                try? await Task.sleep(nanoseconds: 130_000_000)
                 guard !Task.isCancelled else { return }
             }
-            rebuildGroups(autoSelectIfMissing: true)
+            rebuildGroups()
         }
     }
 
-    private func conciseSubtitle(for pattern: FPPatternItem) -> String {
-        if pattern.enTitle.isEmpty {
-            return pattern.difficulty
+    private func selectPattern(_ pattern: FPPatternItem) {
+        guard store.selectedPatternId != pattern.id else { return }
+        StudioHaptics.selection()
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.selectedPatternId = pattern.id
         }
-        return "\(pattern.enTitle) · \(pattern.difficulty)"
     }
 
-    private func rebuildGroups(autoSelectIfMissing: Bool) {
+    /// Rebuilds grouped sections from pre-lowercased `indexedEntries` inside a non-animated
+    /// transaction. NEVER auto-mutates `store.selectedPatternId` while typing so detail view
+    /// syntax highlighting never rebuilds on every keystroke.
+    private func rebuildGroups() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let matched = allPatterns.filter { item in
-            if selectedCategory != "ALL" && item.category != selectedCategory {
+        let matched = indexedEntries.filter { entry in
+            if selectedCategory != "ALL" && entry.pattern.category != selectedCategory {
                 return false
             }
             guard !query.isEmpty else { return true }
-            if item.title.lowercased().contains(query) { return true }
-            if item.enTitle.lowercased().contains(query) { return true }
-            if item.category.lowercased().contains(query) { return true }
-            if item.summary.lowercased().contains(query) { return true }
-            if item.num.lowercased().contains(query) { return true }
-            return item.keyTakeaways.contains { $0.lowercased().contains(query) }
+            return entry.searchHaystack.contains(query)
         }
 
         var order: [String] = []
-        var buckets: [String: [FPPatternItem]] = [:]
-        for item in matched {
-            if buckets[item.category] == nil {
-                order.append(item.category)
-                buckets[item.category] = []
+        var buckets: [String: [IndexedPatternEntry]] = [:]
+        for entry in matched {
+            let category = entry.pattern.category
+            if buckets[category] == nil {
+                order.append(category)
+                buckets[category] = []
             }
-            buckets[item.category, default: []].append(item)
+            buckets[category, default: []].append(entry)
         }
 
-        groupedSections = order.map { cat in
-            PatternCategoryGroup(category: cat, items: buckets[cat] ?? [])
+        let nextGroups = order.map { cat in
+            PatternCategoryGroup(category: cat, entries: buckets[cat] ?? [])
         }
-        filteredCount = matched.count
+        let nextCount = matched.count
 
-        if autoSelectIfMissing {
-            if let current = store.selectedPatternId, matched.contains(where: { $0.id == current }) {
-                return
-            }
-            if let first = matched.first {
-                store.selectedPatternId = first.id
-            }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            groupedSections = nextGroups
+            filteredCount = nextCount
         }
+    }
+}
+
+// MARK: - Lightweight Zero-Animation Category Filter Pills & Isolated Row
+
+private struct PatternCategoryFilterStrip: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let options: [StudioSidebarFilterOption]
+    @Binding var selection: String
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(options) { option in
+                    let isSelected = selection == option.id
+                    Button {
+                        guard !isSelected else { return }
+                        StudioHaptics.selection()
+                        selection = option.id
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(option.title)
+                                .font(EditorialFonts.footnote)
+                                .fontWeight(EditorialFonts.weight(
+                                    for: legibilityWeight,
+                                    regular: isSelected ? .semibold : .medium,
+                                    bold: .bold
+                                ))
+                                .lineLimit(1)
+
+                            if let count = option.count {
+                                Text("\(count)")
+                                    .font(EditorialFonts.monoBadge.monospacedDigit())
+                                    .opacity(isSelected ? 0.92 : 0.78)
+                            }
+                        }
+                        .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? palette.accent : palette.linen)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                )
+                        )
+                        .frame(minHeight: EditorialMetrics.minTapTarget)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+}
+
+private struct PatternSidebarRow: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let num: String
+    let title: String
+    let subtitle: String
+    let category: String
+    let difficulty: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 8) {
+                Text(num)
+                    .font(EditorialFonts.monoNumeral)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(isSelected ? palette.accentForeground : palette.mutedInk)
+                    .frame(minWidth: 26, minHeight: 24)
+                    .padding(.horizontal, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isSelected ? palette.accent : palette.linen)
+                    )
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(title)
+                        .font(EditorialFonts.scaled(
+                            14,
+                            weight: EditorialFonts.weight(
+                                for: legibilityWeight,
+                                regular: isSelected ? .semibold : .medium,
+                                bold: .bold
+                            ),
+                            scale: fontScale
+                        ))
+                        .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text(subtitle)
+                        .font(EditorialFonts.scaled(12, scale: fontScale))
+                        .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                    .fill(isSelected ? palette.accentTint : Color.clear)
+            )
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule()
+                        .fill(palette.accent)
+                        .frame(width: 2.5, height: 18)
+                        .padding(.leading, 2.5)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .accessibilityLabel("模式 \(num)，\(title)，\(category)，难度\(difficulty)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -189,6 +373,7 @@ public struct PatternsDetailView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     public init() {}
 

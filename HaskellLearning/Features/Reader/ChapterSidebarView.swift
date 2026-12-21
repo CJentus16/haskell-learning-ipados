@@ -116,7 +116,19 @@ public struct ChapterSidebarView: View {
         let activeChapterId = store.activeChapterId
         let collapsedChapterId = expansionModel.collapsedChapterId
 
-        List {
+        VStack(spacing: 0) {
+            StudioSidebarSearchField(
+                text: $searchText,
+                prompt: "搜索章节、小节或主题…",
+                accessibilityIdentifier: "chapter-sidebar-search"
+            )
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
+
+            HairlineDivider()
+
+            List {
             // Ultra-lightweight isolated header: 1-line reading progress + slim hairline bar + flat filter pills
             Section {
                 ChapterSidebarHeaderPanel(
@@ -204,13 +216,9 @@ public struct ChapterSidebarView: View {
                     }
                 }
             }
+            }
         }
-        .studioSidebarStyle(title: "精读")
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "搜索章节、小节或主题…"
-        )
+        .studioSidebarStyle()
         .onAppear {
             rebuildStaticIndexesIfNeeded()
             rebuildFilteredGroups()

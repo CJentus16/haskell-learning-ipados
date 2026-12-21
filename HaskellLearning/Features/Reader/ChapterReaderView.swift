@@ -226,7 +226,7 @@ private struct ArchivalHighlightStyle: Sendable {
 // MARK: - Off-Main-Thread Pre-Rendered Chapter Model & LRU Cache
 
 /// Theme-invariant (`light`/`dark` share ONE cached entry via dynamic adaptive colors!) so switching
-/// `柔白` ↔ `墨夜` performs ZERO `PreparedChapterBuilder` work, ZERO Lottie flash, and ZERO scroll reset.
+/// `柔白` ↔ `墨夜` performs ZERO `PreparedChapterBuilder` work and ZERO scroll reset.
 private struct PreparedChapterCacheKey: Hashable, Sendable {
     let chapterId: Int
     let isHighContrast: Bool
@@ -634,11 +634,6 @@ private enum PreparedChapterBuilder {
             return max(maxCols, currentCols)
         }
 
-        // Pre-decode any Lottie concept media assets off-main-thread so scrolling past them never hits disk
-        for mediaEntry in snapshot.conceptMediaItems where mediaEntry.item.isLottie {
-            _ = LottieCache.shared.animation(named: mediaEntry.item.resourceName)
-        }
-
         func buildCodePlate(
             title: String?,
             code: String,
@@ -794,7 +789,7 @@ private enum PreparedChapterBuilder {
             )
         }
 
-        // 1.5 Restored Inline Concept Media Plate (Paused-by-default Manim HD Video & Interactive Lottie Figures)
+        // 1.5 Inline Concept Explainer Video Plate (Paused-by-default Manim HD Video on Ch.06 / Ch.11 / Ch.14)
         if !snapshot.conceptMediaItems.isEmpty {
             blocks.append(
                 PreparedReaderBlock(
@@ -1458,6 +1453,7 @@ public struct ChapterReaderView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var studioFontScale
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1654,6 +1650,11 @@ public struct ChapterReaderView: View {
             doodleStore.cancelPendingWork()
             sectionHighlightState.reset()
         }
+        .onChange(of: isWorkspaceActive) { _, active in
+            if !active && isDoodleMode {
+                exitDoodleMode()
+            }
+        }
         .onChange(of: effectiveChapterId) { _, newChapterId in
             neighborPrewarmTask?.cancel()
             if isDoodleMode {
@@ -1726,12 +1727,12 @@ public struct ChapterReaderView: View {
         let hackageItems = repository.hackageSignatures(for: chapter.hackageRefs)
         let conceptMediaItems: [PreparedConceptMediaItem] = repository
             .chapterConceptAnimations(forChapter: chapter.id)
-            .filter { !$0.isMastheadOrChromeAsset && $0.resourceName != "lambda_masthead_pulse" }
+            .filter { $0.isVideo && !$0.isMastheadOrChromeAsset && $0.resourceName != "lambda_masthead_pulse" }
             .map { item in
                 PreparedConceptMediaItem(
                     id: item.id,
                     item: item,
-                    mediaURL: item.isVideo ? repository.mediaURL(forResource: item.resourceName) : nil
+                    mediaURL: repository.mediaURL(forResource: item.resourceName)
                 )
             }
 
@@ -1857,7 +1858,7 @@ public struct ChapterReaderView: View {
 
     @ToolbarContentBuilder
     private var readerToolbarContent: some ToolbarContent {
-        if activeChapter != nil {
+        if isWorkspaceActive && activeChapter != nil {
             if #available(iOS 26.0, *) {
                 if isDoodleMode {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -3542,7 +3543,7 @@ private struct MonographObjectivesIndexView: View {
     }
 }
 
-/// Museum-grade inline monograph plate for restored paused-by-default Manim HD Videos & Lottie Concept Figures.
+/// Museum-grade inline monograph plate for paused-by-default Manim HD Concept Explainer Videos (Ch.06 / Ch.11 / Ch.14).
 private struct MonographConceptMediaBlockView: View {
     let media: PreparedConceptMedia
     let fontScale: ReaderFontScale
@@ -3551,24 +3552,14 @@ private struct MonographConceptMediaBlockView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    private var hasVideoAndLottie: Bool {
-        media.items.contains(where: \.item.isVideo) && media.items.contains(where: \.item.isLottie)
-    }
-
     private var plateHeading: String {
-        if hasVideoAndLottie {
-            return "概念动态演示 · Manim 短片与交互图解"
-        }
-        if media.items.contains(where: \.item.isVideo) {
-            return "概念动态演示 · Manim 高清短片"
-        }
-        return "概念动态图解 · 交互式步进演示"
+        "概念精讲短片"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("图解")
+                Text("短片")
                     .font(EditorialFonts.scaled(11.5, weight: .semibold, design: .serif, scale: fontScale))
                     .foregroundStyle(palette.secondaryInk)
                     .padding(.horizontal, 7)

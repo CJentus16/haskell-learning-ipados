@@ -14,9 +14,7 @@ private final class TypeclassStudioCoordinator {
     var focusRequestToken: Int = 0
     var focusRequestNodeId: String? = nil
 
-    // Typed Holes progress & filter coordination between Sidebar and Detail
-    var holeFilterRaw: String = TypedHoleFilter.all.rawValue
-    var solvedHoleIds: Set<String> = []
+    // Typed Holes interactive session state (calm per-hole candidate testing, zero achievement counters)
     var selectedCandidateByHole: [String: String] = [:]
     var revealedStepsCountByHole: [String: Int] = [:]
     var showGhcHintByHole: [String: Bool] = [:]
@@ -53,9 +51,6 @@ private final class TypeclassSwitchController {
 
     private var clusterFilterTask: Task<Void, Never>?
     private var pendingClusterFilter: String?
-
-    private var holeFilterTask: Task<Void, Never>?
-    private var pendingHoleFilter: String?
 
     func scheduleSubmode(_ newMode: TypeclassSubmode, store: AppStateStore) {
         submodeTask?.cancel()
@@ -117,36 +112,6 @@ private final class TypeclassSwitchController {
         }
     }
 
-    func scheduleHoleFilter(_ newFilter: String, studio: TypeclassStudioCoordinator) {
-        holeFilterTask?.cancel()
-        holeFilterTask = nil
-        guard studio.holeFilterRaw != newFilter else {
-            pendingHoleFilter = nil
-            return
-        }
-        pendingHoleFilter = newFilter
-        holeFilterTask = Task { @MainActor [weak self] in
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 8_000_000)
-            guard !Task.isCancelled else { return }
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                studio.holeFilterRaw = newFilter
-            }
-            self?.pendingHoleFilter = nil
-            self?.holeFilterTask = nil
-        }
-    }
-
-    func cancelHoleFilterIfExternalChange(to newFilter: String) {
-        if let pending = pendingHoleFilter, pending != newFilter {
-            holeFilterTask?.cancel()
-            holeFilterTask = nil
-            pendingHoleFilter = nil
-        }
-    }
-
     func cancelAll() {
         submodeTask?.cancel()
         submodeTask = nil
@@ -154,9 +119,6 @@ private final class TypeclassSwitchController {
         clusterFilterTask?.cancel()
         clusterFilterTask = nil
         pendingClusterFilter = nil
-        holeFilterTask?.cancel()
-        holeFilterTask = nil
-        pendingHoleFilter = nil
     }
 }
 
@@ -185,22 +147,6 @@ private struct IndexedTypedHoleSidebarItem: Identifiable {
     let searchText: String
 
     var id: String { holeId }
-}
-
-private enum TypedHoleFilter: String, CaseIterable, Identifiable {
-    case all
-    case unsolved
-    case solved
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .all: return "全部"
-        case .unsolved: return "待推导"
-        case .solved: return "已通过"
-        }
-    }
 }
 
 /// Single-identity modal destination so tapping related nodes inside the sheet
@@ -267,9 +213,9 @@ private struct ConstellationWeightedButtonStyle: ButtonStyle {
 // MARK: - Unified Native Sidebar (`TypeclassSidebarView`)
 
 /// Native iPadOS sidebar for the Typeclass Graph & Typed Holes studio.
-/// Renders inside the single root `NavigationSplitView` sidebar using shared `StudioSidebar*` primitives.
-/// Selection state is isolated inside row leaves so tapping any of the 24 typeclasses or 20 Typed Holes
-/// never invalidates the sidebar `List` structure or recomputes filtered groups.
+/// Pinned stationary header (search field + submode switch + lightweight cluster chips) sits ABOVE `List`
+/// so scrolling and searching stay locked at 120fps with zero `.searchable` / `UISearchController` churn,
+/// zero synchronous filtering in `var body`, and zero auto-selection mutations while typing.
 public struct TypeclassSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -281,17 +227,18 @@ public struct TypeclassSidebarView: View {
     @State private var switchController = TypeclassSwitchController()
     @State private var segmentedSubmode: TypeclassSubmode = .graph
     @State private var localClusterFilter: String = TypeclassStudioCoordinator.shared.selectedClusterFilter
-    @State private var localHoleFilterRaw: String = TypeclassStudioCoordinator.shared.holeFilterRaw
     @State private var graphSearchQuery: String = ""
     @State private var holeSearchQuery: String = ""
 
-    // Pre-indexed sidebar caches rebuilt ONLY when dataset, search query, or filter changes (never on row tap)
+    // Pre-indexed sidebar caches updated strictly via debounced `.task(id:)` (NEVER filtered inside `var body`)
     @State private var indexedNodes: [IndexedTypeclassSidebarNode] = []
     @State private var indexedHoles: [IndexedTypedHoleSidebarItem] = []
-    @State private var cachedGraphGroups: [TypeclassSidebarGroup] = []
-    @State private var cachedVisibleGraphCount: Int = 0
-    @State private var cachedFilteredHoles: [IndexedTypedHoleSidebarItem] = []
+    @State private var filteredNodeGroups: [TypeclassSidebarGroup] = []
+    @State private var filteredVisibleGraphCount: Int = 0
+    @State private var filteredHoles: [IndexedTypedHoleSidebarItem] = []
     @State private var cachedClusterFilterOptions: [StudioSidebarFilterOption] = []
+    @State private var lastAppliedGraphQuery: String = ""
+    @State private var lastAppliedHoleQuery: String = ""
     @State private var hasInitializedCache: Bool = false
 
     public init() {}
@@ -319,6 +266,14 @@ public struct TypeclassSidebarView: View {
                 }
             }
         )
+    }
+
+    private var graphFilterTaskKey: String {
+        "\(graphSearchQuery)|\(studio.selectedClusterFilter)|\(dataset.nodes.count)"
+    }
+
+    private var holeFilterTaskKey: String {
+        "\(holeSearchQuery)|\(dataset.typedHoles.count)"
     }
 
     private func buildClusterFilterOptions() -> [StudioSidebarFilterOption] {
@@ -402,149 +357,128 @@ public struct TypeclassSidebarView: View {
 
     private func computeFilteredHoles(
         from entries: [IndexedTypedHoleSidebarItem],
-        filterRaw: String,
-        solvedIds: Set<String>,
         query: String
     ) -> [IndexedTypedHoleSidebarItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filterMode = TypedHoleFilter(rawValue: filterRaw) ?? .all
-
-        return entries.filter { entry in
-            let isSolved = solvedIds.contains(entry.holeId)
-            switch filterMode {
-            case .all: break
-            case .unsolved: if isSolved { return false }
-            case .solved: if !isSolved { return false }
-            }
-            if !trimmed.isEmpty && !entry.searchText.contains(trimmed) {
-                return false
-            }
-            return true
-        }
+        guard !trimmed.isEmpty else { return entries }
+        return entries.filter { $0.searchText.contains(trimmed) }
     }
 
     private func rebuildAllSidebarCaches() {
         let nodes = buildIndexedNodes()
         let holes = buildIndexedHoles()
-        indexedNodes = nodes
-        indexedHoles = holes
-        cachedClusterFilterOptions = buildClusterFilterOptions()
+        let clusterOptions = buildClusterFilterOptions()
         let graphResult = computeGraphGroups(
             from: nodes,
             clusterFilter: studio.selectedClusterFilter,
             query: graphSearchQuery
         )
-        cachedGraphGroups = graphResult.groups
-        cachedVisibleGraphCount = graphResult.visibleCount
-        cachedFilteredHoles = computeFilteredHoles(
+        let holeResult = computeFilteredHoles(
             from: holes,
-            filterRaw: studio.holeFilterRaw,
-            solvedIds: studio.solvedHoleIds,
             query: holeSearchQuery
         )
-        hasInitializedCache = true
+
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            indexedNodes = nodes
+            indexedHoles = holes
+            cachedClusterFilterOptions = clusterOptions
+            filteredNodeGroups = graphResult.groups
+            filteredVisibleGraphCount = graphResult.visibleCount
+            filteredHoles = holeResult
+            lastAppliedGraphQuery = graphSearchQuery
+            lastAppliedHoleQuery = holeSearchQuery
+            hasInitializedCache = true
+        }
     }
 
-    private func refreshGraphGroupsCache() {
-        let source = indexedNodes.isEmpty && !dataset.nodes.isEmpty ? buildIndexedNodes() : indexedNodes
+    private func applyDebouncedGraphFilter() async {
+        let query = graphSearchQuery
+        if hasInitializedCache && query != lastAppliedGraphQuery && !query.isEmpty {
+            try? await Task.sleep(nanoseconds: 130_000_000)
+            guard !Task.isCancelled else { return }
+        }
+
+        let sourceNodes: [IndexedTypeclassSidebarNode]
+        let clusterOptions: [StudioSidebarFilterOption]
+        if indexedNodes.count != dataset.nodes.count || cachedClusterFilterOptions.isEmpty && !dataset.nodes.isEmpty {
+            sourceNodes = buildIndexedNodes()
+            clusterOptions = buildClusterFilterOptions()
+        } else {
+            sourceNodes = indexedNodes
+            clusterOptions = cachedClusterFilterOptions
+        }
+
         let result = computeGraphGroups(
-            from: source,
+            from: sourceNodes,
             clusterFilter: studio.selectedClusterFilter,
-            query: graphSearchQuery
+            query: query
         )
-        cachedGraphGroups = result.groups
-        cachedVisibleGraphCount = result.visibleCount
+        guard !Task.isCancelled else { return }
+
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if indexedNodes.count != sourceNodes.count {
+                indexedNodes = sourceNodes
+            }
+            if cachedClusterFilterOptions != clusterOptions {
+                cachedClusterFilterOptions = clusterOptions
+            }
+            filteredNodeGroups = result.groups
+            filteredVisibleGraphCount = result.visibleCount
+            lastAppliedGraphQuery = query
+            hasInitializedCache = true
+        }
     }
 
-    private func refreshFilteredHolesCache() {
-        let source = indexedHoles.isEmpty && !dataset.typedHoles.isEmpty ? buildIndexedHoles() : indexedHoles
-        cachedFilteredHoles = computeFilteredHoles(
-            from: source,
-            filterRaw: studio.holeFilterRaw,
-            solvedIds: studio.solvedHoleIds,
-            query: holeSearchQuery
-        )
+    private func applyDebouncedHoleFilter() async {
+        let query = holeSearchQuery
+        if hasInitializedCache && query != lastAppliedHoleQuery && !query.isEmpty {
+            try? await Task.sleep(nanoseconds: 130_000_000)
+            guard !Task.isCancelled else { return }
+        }
+
+        let sourceHoles: [IndexedTypedHoleSidebarItem]
+        if indexedHoles.count != dataset.typedHoles.count {
+            sourceHoles = buildIndexedHoles()
+        } else {
+            sourceHoles = indexedHoles
+        }
+
+        let result = computeFilteredHoles(from: sourceHoles, query: query)
+        guard !Task.isCancelled else { return }
+
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if indexedHoles.count != sourceHoles.count {
+                indexedHoles = sourceHoles
+            }
+            filteredHoles = result
+            lastAppliedHoleQuery = query
+            hasInitializedCache = true
+        }
     }
 
     public var body: some View {
         let isGraphSubmode = store.typeclassSubmode == .graph
-        let clusterOptions = cachedClusterFilterOptions.isEmpty && !dataset.nodes.isEmpty
-            ? buildClusterFilterOptions()
-            : cachedClusterFilterOptions
-        let resolvedGraphGroups: [TypeclassSidebarGroup] = {
-            guard isGraphSubmode else { return [] }
-            if hasInitializedCache { return cachedGraphGroups }
-            return computeGraphGroups(
-                from: buildIndexedNodes(),
-                clusterFilter: studio.selectedClusterFilter,
-                query: graphSearchQuery
-            ).groups
-        }()
-        let visibleGraphCount: Int = {
-            guard isGraphSubmode else { return 0 }
-            if hasInitializedCache { return cachedVisibleGraphCount }
-            return resolvedGraphGroups.reduce(0) { $0 + $1.items.count }
-        }()
-        let resolvedHoles: [IndexedTypedHoleSidebarItem] = {
-            guard !isGraphSubmode else { return [] }
-            if hasInitializedCache { return cachedFilteredHoles }
-            return computeFilteredHoles(
-                from: buildIndexedHoles(),
-                filterRaw: studio.holeFilterRaw,
-                solvedIds: studio.solvedHoleIds,
-                query: holeSearchQuery
-            )
-        }()
 
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    StudioSlidingSegmentedControl(
-                        options: TypeclassSubmode.allCases,
-                        selection: $segmentedSubmode,
-                        style: .fullWidth,
-                        accessibilityTitle: "切换代数图谱与 Typed Holes",
-                        title: \.title
-                    )
+        VStack(spacing: 0) {
+            stationarySidebarHeader(isGraphSubmode: isGraphSubmode)
 
-                    if isGraphSubmode {
-                        StudioSidebarHeader(
-                            subtitle: "\(dataset.nodes.count) 个类型类 · \(dataset.edges.count) 条关系"
-                        ) {
-                            EditorialBadge("\(visibleGraphCount) 项", tone: .neutral)
-                        } controls: {
-                            StudioSidebarFilterStrip(
-                                options: clusterOptions,
-                                selection: $localClusterFilter
-                            )
-                        }
-                    } else {
-                        TypedHoleSidebarHeaderView(
-                            total: dataset.typedHoles.count,
-                            studio: studio,
-                            localHoleFilterRaw: $localHoleFilterRaw
-                        )
-                    }
+            HairlineDivider()
+
+            List {
+                if isGraphSubmode {
+                    graphDirectorySections(groups: filteredNodeGroups)
+                } else {
+                    typedHolesDirectorySections(items: filteredHoles)
                 }
-                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-
-            if isGraphSubmode {
-                graphDirectorySections(groups: resolvedGraphGroups)
-            } else {
-                typedHolesDirectorySections(items: resolvedHoles)
             }
         }
-        .studioSidebarStyle(title: "类型类图谱")
-        .searchable(
-            text: activeSearchBinding,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: isGraphSubmode
-                ? "搜索 Functor、Monad、模块…"
-                : "搜索空洞类型、概念标签…"
-        )
+        .studioSidebarStyle()
         .onAppear {
             if !hasInitializedCache || indexedNodes.count != dataset.nodes.count || indexedHoles.count != dataset.typedHoles.count {
                 rebuildAllSidebarCaches()
@@ -555,53 +489,24 @@ public struct TypeclassSidebarView: View {
             if localClusterFilter != studio.selectedClusterFilter {
                 localClusterFilter = studio.selectedClusterFilter
             }
-            if localHoleFilterRaw != studio.holeFilterRaw {
-                localHoleFilterRaw = studio.holeFilterRaw
-            }
         }
         .onDisappear {
             switchController.cancelAll()
         }
-        .onChange(of: dataset.nodes.count) { _, _ in
-            rebuildAllSidebarCaches()
+        .task(id: graphFilterTaskKey) {
+            await applyDebouncedGraphFilter()
         }
-        .onChange(of: dataset.typedHoles.count) { _, _ in
-            rebuildAllSidebarCaches()
-        }
-        .onChange(of: graphSearchQuery) { _, _ in
-            refreshGraphGroupsCache()
+        .task(id: holeFilterTaskKey) {
+            await applyDebouncedHoleFilter()
         }
         .onChange(of: studio.selectedClusterFilter) { _, newFilter in
             switchController.cancelClusterFilterIfExternalChange(to: newFilter)
-            refreshGraphGroupsCache()
             if localClusterFilter != newFilter {
-                EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                    localClusterFilter = newFilter
-                }
+                localClusterFilter = newFilter
             }
         }
         .onChange(of: localClusterFilter) { _, newFilter in
             switchController.scheduleClusterFilter(newFilter, studio: studio)
-        }
-        .onChange(of: holeSearchQuery) { _, _ in
-            refreshFilteredHolesCache()
-        }
-        .onChange(of: studio.holeFilterRaw) { _, newFilter in
-            switchController.cancelHoleFilterIfExternalChange(to: newFilter)
-            refreshFilteredHolesCache()
-            if localHoleFilterRaw != newFilter {
-                EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                    localHoleFilterRaw = newFilter
-                }
-            }
-        }
-        .onChange(of: localHoleFilterRaw) { _, newFilter in
-            switchController.scheduleHoleFilter(newFilter, studio: studio)
-        }
-        .onChange(of: studio.solvedHoleIds) { _, _ in
-            if studio.holeFilterRaw != TypedHoleFilter.all.rawValue {
-                refreshFilteredHolesCache()
-            }
         }
         .onChange(of: segmentedSubmode) { _, newMode in
             switchController.scheduleSubmode(newMode, store: store)
@@ -612,6 +517,113 @@ public struct TypeclassSidebarView: View {
             EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
                 segmentedSubmode = newMode
             }
+        }
+    }
+
+    private func stationarySidebarHeader(isGraphSubmode: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            StudioSidebarSearchField(
+                text: activeSearchBinding,
+                prompt: isGraphSubmode
+                    ? "搜索 Functor、Monad、模块…"
+                    : "搜索空洞类型、概念标签…",
+                accessibilityIdentifier: "typeclass_sidebar_search_field"
+            )
+
+            StudioSlidingSegmentedControl(
+                options: TypeclassSubmode.allCases,
+                selection: $segmentedSubmode,
+                style: .fullWidth,
+                accessibilityTitle: "切换代数图谱与 Typed Holes",
+                title: \.title
+            )
+
+            if isGraphSubmode {
+                HStack(alignment: .center, spacing: 8) {
+                    Text("\(dataset.nodes.count) 个类型类 · \(dataset.edges.count) 条关系")
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    Text("\(filteredVisibleGraphCount) 项")
+                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineLimit(1)
+                }
+
+                if !cachedClusterFilterOptions.isEmpty {
+                    clusterFilterChipsStrip(options: cachedClusterFilterOptions)
+                }
+            } else {
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Hindley-Milner 类型推导")
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    let total = dataset.typedHoles.count
+                    let visible = filteredHoles.count
+                    Text(visible == total ? "\(total) 题" : "\(visible) / \(total) 题")
+                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background(palette.sidebarBackground)
+    }
+
+    private func clusterFilterChipsStrip(options: [StudioSidebarFilterOption]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(options) { option in
+                    let isSelected = localClusterFilter == option.id
+                    Button {
+                        guard localClusterFilter != option.id else { return }
+                        StudioHaptics.selection()
+                        localClusterFilter = option.id
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(option.title)
+                                .font(EditorialFonts.scaled(12, weight: isSelected ? .semibold : .medium, scale: fontScale))
+                                .lineLimit(1)
+
+                            if let count = option.count {
+                                Text("\(count)")
+                                    .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale).monospacedDigit())
+                                    .opacity(isSelected ? 0.85 : 0.65)
+                            }
+                        }
+                        .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .frame(minHeight: 30)
+                        .background(
+                            Capsule()
+                                .fill(isSelected ? palette.accent : palette.linen)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    isSelected ? Color.clear : palette.hairline,
+                                    lineWidth: 0.5
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel("\(option.title)\(option.count.map { "，\($0) 项" } ?? "")")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 1)
         }
     }
 
@@ -667,7 +679,7 @@ public struct TypeclassSidebarView: View {
             Section {
                 StudioSidebarEmptyState(
                     systemImage: "questionmark.square.dashed",
-                    title: "暂无 Typed Holes 挑战",
+                    title: "暂无 Typed Holes 练习",
                     message: "类型推导数据集尚未加载。",
                     resetLabel: nil,
                     onReset: nil
@@ -678,11 +690,9 @@ public struct TypeclassSidebarView: View {
                 StudioSidebarEmptyState(
                     systemImage: "questionmark.square.dashed",
                     title: "没有匹配的推导题",
-                    message: "尝试清空搜索词或切换到“全部”列表。"
+                    message: "请尝试清空搜索词以查看全部题目。"
                 ) {
                     holeSearchQuery = ""
-                    localHoleFilterRaw = TypedHoleFilter.all.rawValue
-                    studio.holeFilterRaw = TypedHoleFilter.all.rawValue
                 }
             }
         } else {
@@ -690,8 +700,7 @@ public struct TypeclassSidebarView: View {
                 ForEach(items) { entry in
                     TypedHoleSidebarRow(
                         item: entry,
-                        defaultHoleId: fallbackHoleId,
-                        studio: studio
+                        defaultHoleId: fallbackHoleId
                     )
                 }
             } header: {
@@ -732,37 +741,6 @@ public struct TypeclassSidebarView: View {
     }
 }
 
-private struct TypedHoleSidebarHeaderView: View {
-    let total: Int
-    let studio: TypeclassStudioCoordinator
-    @Binding var localHoleFilterRaw: String
-
-    var body: some View {
-        let solved = studio.solvedHoleIds.count
-        let progress = total > 0 ? Double(solved) / Double(total) : 0
-        let holeFilterOptions: [StudioSidebarFilterOption] = [
-            StudioSidebarFilterOption(id: TypedHoleFilter.all.rawValue, title: "全部", count: total),
-            StudioSidebarFilterOption(id: TypedHoleFilter.unsolved.rawValue, title: "待推导", count: max(0, total - solved)),
-            StudioSidebarFilterOption(id: TypedHoleFilter.solved.rawValue, title: "已通过", count: solved)
-        ]
-
-        StudioSidebarHeader(
-            subtitle: "已验证 \(solved) / \(total) 题",
-            progress: progress
-        ) {
-            EditorialBadge(
-                "\(solved)/\(total)",
-                tone: solved == total && total > 0 ? .verified : .neutral
-            )
-        } controls: {
-            StudioSidebarFilterStrip(
-                options: holeFilterOptions,
-                selection: $localHoleFilterRaw
-            )
-        }
-    }
-}
-
 // MARK: - Zero-Truncation Isolated Sidebar Rows (`TypeclassGraphSidebarRow` & `TypedHoleSidebarRow`)
 
 private struct TypeclassGraphSidebarRow: View {
@@ -770,7 +748,6 @@ private struct TypeclassGraphSidebarRow: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     let node: TypeclassNode
@@ -865,27 +842,19 @@ private struct TypeclassGraphSidebarRow: View {
             .background(
                 RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
                     .fill(isSelected ? palette.accentTint : Color.clear)
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                        value: isSelected
-                    )
             )
             .overlay(alignment: .leading) {
-                Capsule()
-                    .fill(palette.accent)
-                    .frame(width: 2.5, height: 18)
-                    .padding(.leading, 2.5)
-                    .scaleEffect(y: isSelected ? 1.0 : 0.25, anchor: .center)
-                    .opacity(isSelected ? 1.0 : 0.0)
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                        value: isSelected
-                    )
-                    .accessibilityHidden(true)
+                if isSelected {
+                    Capsule()
+                        .fill(palette.accent)
+                        .frame(width: 2.5, height: 18)
+                        .padding(.leading, 2.5)
+                        .accessibilityHidden(true)
+                }
             }
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
         }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+        .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
@@ -899,16 +868,13 @@ private struct TypedHoleSidebarRow: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     let item: IndexedTypedHoleSidebarItem
     let defaultHoleId: String?
-    let studio: TypeclassStudioCoordinator
 
     var body: some View {
         let isSelected = (store.selectedTypedHoleId ?? defaultHoleId) == item.holeId
-        let isSolved = studio.solvedHoleIds.contains(item.holeId)
 
         Button {
             guard !isSelected else { return }
@@ -923,31 +889,24 @@ private struct TypedHoleSidebarRow: View {
                 StudioSidebarIndexBadge(
                     item.indexText,
                     isSelected: isSelected,
-                    isCompleted: isSolved
+                    isCompleted: false
                 )
 
                 VStack(alignment: .leading, spacing: 2.5) {
-                    Text(
-                        EditorialInlineMarkdown.attributedString(
-                            item.displayTitle,
-                            isHighContrast: palette.isHighContrast,
-                            codePointSize: fontScale.scaledCodePoints(12.5),
-                            showCodeBackground: false
-                        )
-                    )
-                    .font(EditorialFonts.scaled(
-                        13.5,
-                        weight: EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isSelected ? .semibold : .medium,
-                            bold: .bold
-                        ),
-                        scale: fontScale
-                    ))
-                    .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.76)
-                    .allowsTightening(true)
+                    Text(item.displayTitle)
+                        .font(EditorialFonts.scaled(
+                            13.5,
+                            weight: EditorialFonts.weight(
+                                for: legibilityWeight,
+                                regular: isSelected ? .semibold : .medium,
+                                bold: .bold
+                            ),
+                            scale: fontScale
+                        ))
+                        .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+                        .allowsTightening(true)
 
                     Text(item.compactSignature)
                         .font(EditorialFonts.scaledCode(11.0, weight: .regular, scale: fontScale))
@@ -958,15 +917,6 @@ private struct TypedHoleSidebarRow: View {
                         .fixedSize(horizontal: false, vertical: item.allowsTwoLineSignature)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-                if isSolved {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.jade)
-                        .symbolEffect(.bounce.byLayer, value: isSolved)
-                        .symbolEffectsRemoved(reduceMotion)
-                        .accessibilityHidden(true)
-                }
             }
             .padding(.leading, 9)
             .padding(.trailing, 8)
@@ -975,32 +925,24 @@ private struct TypedHoleSidebarRow: View {
             .background(
                 RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
                     .fill(isSelected ? palette.accentTint : Color.clear)
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                        value: isSelected
-                    )
             )
             .overlay(alignment: .leading) {
-                Capsule()
-                    .fill(palette.accent)
-                    .frame(width: 2.5, height: 18)
-                    .padding(.leading, 2.5)
-                    .scaleEffect(y: isSelected ? 1.0 : 0.25, anchor: .center)
-                    .opacity(isSelected ? 1.0 : 0.0)
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                        value: isSelected
-                    )
-                    .accessibilityHidden(true)
+                if isSelected {
+                    Capsule()
+                        .fill(palette.accent)
+                        .frame(width: 2.5, height: 18)
+                        .padding(.leading, 2.5)
+                        .accessibilityHidden(true)
+                }
             }
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
         }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+        .buttonStyle(.plain)
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .accessibilityLabel("第 \(item.indexText) 题，\(item.fullTitle)，推断类型 \(item.compactSignature)\(isSolved ? "，已验证通过" : "")")
+        .accessibilityLabel("第 \(item.indexText) 题，\(item.fullTitle)，推断类型 \(item.compactSignature)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -1112,7 +1054,7 @@ public struct TypeclassDetailView: View {
 
     @ToolbarContentBuilder
     private var detailToolbarItems: some ToolbarContent {
-        if store.typeclassSubmode == .typedHoles {
+        if isWorkspaceActive && store.typeclassSubmode == .typedHoles {
             ToolbarItem(placement: .topBarTrailing) {
                 TypedHoleRelatedToolbarButton()
             }
@@ -1932,12 +1874,6 @@ private struct TypeclassHolesWorkspaceHost: View {
         }
         if candidate.isValid {
             StudioHaptics.success()
-            _ = studio.solvedHoleIds.insert(hole.id)
-            store.showHud(
-                icon: "checkmark.seal.fill",
-                message: "类型统一通过 · \(candidate.code)",
-                tone: .jade
-            )
         } else {
             StudioHaptics.softError()
             studio.wrongShakeTriggerByKey["\(hole.id)::\(candidate.id)", default: 0] &+= 1
@@ -1952,18 +1888,8 @@ private struct TypeclassHolesWorkspaceHost: View {
         let currentIndex = activeHole.flatMap { current in
             holes.firstIndex(where: { $0.id == current.id })
         } ?? 0
+        let target = holes[(currentIndex + 1) % holes.count]
 
-        // Prefer the next unsolved hole after current index; fall back cleanly to sequential wrap-around
-        let total = holes.count
-        var nextHole: TypedHoleChallenge?
-        for offset in 1...total {
-            let candidate = holes[(currentIndex + offset) % total]
-            if !studio.solvedHoleIds.contains(candidate.id) {
-                nextHole = candidate
-                break
-            }
-        }
-        let target = nextHole ?? holes[(currentIndex + 1) % total]
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -2004,19 +1930,6 @@ private struct TypedHolesWorkbenchView: View {
     let onSelectCandidate: (TypedHoleCandidate, TypedHoleChallenge) -> Void
     let onAdvanceToNextHole: () -> Void
 
-    private var currentHoleIndex: Int? {
-        guard let hole else { return nil }
-        return allHoles.firstIndex(where: { $0.id == hole.id })
-    }
-
-    private var solvedHoleIndices: Set<Int> {
-        var result: Set<Int> = []
-        for (idx, item) in allHoles.enumerated() where studio.solvedHoleIds.contains(item.id) {
-            result.insert(idx)
-        }
-        return result
-    }
-
     var body: some View {
         if let hole {
             if let prepared = preparedHole {
@@ -2028,12 +1941,6 @@ private struct TypedHolesWorkbenchView: View {
 
                     ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
-                            // Open top mastery telemetry directly on the calm canvas (zero rounded box)
-                            if !allHoles.isEmpty {
-                                typedHoleMasteryTrackBar(hole: hole)
-                                HairlineDivider()
-                            }
-
                             // Open editorial challenge header directly on canvas
                             typedHoleHeader(prepared: prepared)
 
@@ -2211,67 +2118,12 @@ private struct TypedHolesWorkbenchView: View {
         )
     }
 
-    private func typedHoleMasteryTrackBar(hole: TypedHoleChallenge) -> some View {
-        let solvedSet = solvedHoleIndices
-        let total = allHoles.count
-        let activeIdx = currentHoleIndex
-        let isCurrentSolved = studio.solvedHoleIds.contains(hole.id)
-
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 10) {
-                HStack(spacing: 6) {
-                    Text("推导掌握进度")
-                        .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-
-                    if let activeIdx {
-                        Text("· 第 \(String(format: "%02d", activeIdx + 1)) / \(String(format: "%02d", total)) 题")
-                            .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.mutedInk)
-                            .contentTransition(.numericText())
-                            .animation(
-                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                                value: activeIdx
-                            )
-                    }
-                }
-
-                Spacer(minLength: 8)
-
-                if isCurrentSolved {
-                    EditorialBadge(
-                        "已通过 \(solvedSet.count)/\(total)",
-                        tone: .verified,
-                        systemImage: "checkmark.seal.fill"
-                    )
-                    .transition(.scale(scale: 0.90).combined(with: .opacity))
-                } else {
-                    EditorialBadge(
-                        "已通过 \(solvedSet.count)/\(total)",
-                        tone: .neutral
-                    )
-                }
-            }
-
-            EditorialSegmentedProgressTrack(
-                total: total,
-                completedIndices: solvedSet,
-                activeIndex: activeIdx,
-                compact: true
-            )
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
     private func typedHoleHeader(prepared: PreparedTypedHole) -> some View {
         let hole = prepared.hole
         return VStack(alignment: .leading, spacing: 10) {
             TypeclassChipFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                 EditorialBadge(hole.conceptTag, tone: .accent, systemImage: "questionmark.square.dashed")
                 EditorialBadge("_ :: \(hole.inferredHoleType)", tone: .neutral)
-                if studio.solvedHoleIds.contains(hole.id) {
-                    EditorialBadge("已验证", tone: .verified, systemImage: "checkmark.circle.fill")
-                }
             }
 
             Text(prepared.renderedTitle)
@@ -2541,7 +2393,7 @@ private struct TypedHolesWorkbenchView: View {
 
                             if isChosen {
                                 EditorialBadge(
-                                    candidate.isValid ? "类型匹配" : "再试试",
+                                    candidate.isValid ? "✓ 类型匹配" : "✗ 类型冲突",
                                     tone: candidate.isValid ? .verified : .fault
                                 )
                                 .transition(.scale(scale: 0.88).combined(with: .opacity))
@@ -2582,7 +2434,7 @@ private struct TypedHolesWorkbenchView: View {
                     .editorialShake(trigger: shakeTrigger, amplitude: 7)
                     .hoverEffect(.highlight)
                     .accessibilityLabel("候选表达式 \(candidate.code)，类型 \(candidate.typeSignature)")
-                    .accessibilityValue(isChosen ? (candidate.isValid ? "已验证通过" : "类型不匹配") : "未检验")
+                    .accessibilityValue(isChosen ? (candidate.isValid ? "类型匹配" : "类型冲突") : "未检验")
                     .accessibilityAddTraits(isChosen ? [.isButton, .isSelected] : [.isButton])
                 }
             }
@@ -2595,7 +2447,6 @@ private struct TypedHolesWorkbenchView: View {
     ) -> some View {
         let candidate = preparedCandidate.candidate
         let accent = candidate.isValid ? palette.jade : palette.vermilion
-        let allSolved = !allHoles.isEmpty && studio.solvedHoleIds.count >= allHoles.count
 
         return VStack(alignment: .leading, spacing: 14) {
             HairlineDivider()
@@ -2609,23 +2460,18 @@ private struct TypedHolesWorkbenchView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
-                        Image(systemName: candidate.isValid ? "checkmark.seal.fill" : "lightbulb.max.fill")
+                        Image(systemName: candidate.isValid ? "checkmark.circle.fill" : "xmark.circle.fill")
                             .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
                             .foregroundStyle(accent)
                             .contentTransition(.symbolEffect(.replace))
-                            .symbolEffect(.bounce.byLayer, value: candidate.isValid)
                             .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
 
-                        Text(candidate.isValid ? "Hindley-Milner 类型统一成功" : "类型尚未统一 · 对照线索再试一次")
+                        Text(candidate.isValid ? "✓ 类型匹配 · Hindley-Milner 类型统一" : "✗ 类型冲突 · 对照线索再试一次")
                             .font(EditorialFonts.scaledCardTitle(fontScale))
                             .foregroundStyle(accent)
 
                         Spacer(minLength: 8)
-
-                        if candidate.isValid {
-                            EditorialBadge("推导完成", tone: .verified, systemImage: "checkmark.seal.fill")
-                        }
                     }
 
                     // Calm Socratic Guiding Cue directly on canvas (zero nested box)
@@ -2695,7 +2541,7 @@ private struct TypedHolesWorkbenchView: View {
                                 onAdvanceToNextHole()
                             } label: {
                                 HStack(spacing: 6) {
-                                    Text(allSolved ? "全部 \(allHoles.count) 题已统一 · 重温下一题" : "下一道空洞")
+                                    Text("下一道空洞")
                                     Image(systemName: "arrow.right")
                                         .accessibilityHidden(true)
                                 }

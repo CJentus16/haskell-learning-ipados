@@ -87,7 +87,7 @@ public struct ReductionSidebarView: View {
         ),
     ]
 
-    private func rebuildFilteredGroups() {
+    private func rebuildFilteredGroups(disableAnimation: Bool = false) {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let category = ReductionScenarioCategory(rawValue: selectedCategoryId) ?? .all
 
@@ -100,69 +100,88 @@ public struct ReductionSidebarView: View {
         }
 
         let ordered: [ReductionScenarioCategory] = [.laziness, .folds, .monadic, .structure]
-        filteredGroups = ordered.compactMap { cat in
+        let nextGroups = ordered.compactMap { cat -> ReductionScenarioGroup? in
             let items = matched.filter { $0.category == cat }
             guard !items.isEmpty else { return nil }
             return ReductionScenarioGroup(category: cat, items: items)
+        }
+
+        if disableAnimation {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                filteredGroups = nextGroups
+            }
+        } else {
+            filteredGroups = nextGroups
         }
     }
 
     // MARK: - Body
 
     public var body: some View {
-        List {
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    StudioSlidingSegmentedControl(
-                        options: ReductionSubmode.allCases,
-                        selection: $segmentedSubmode,
-                        style: .fullWidth,
-                        accessibilityTitle: "切换等式归约与交互工坊",
-                        title: \.title
+        VStack(spacing: 0) {
+            // Stationary top header pinned ABOVE `List` (zero `.searchable` UISearchController churn across tabs)
+            VStack(alignment: .leading, spacing: 10) {
+                StudioSidebarSearchField(
+                    text: activeSearchBinding,
+                    prompt: store.reductionSubmode == .equational
+                        ? "搜索场景、表达式或规则"
+                        : "搜索 Cube、Enso、Strudel…",
+                    accessibilityIdentifier: "reduction_sidebar_search"
+                )
+
+                StudioSlidingSegmentedControl(
+                    options: ReductionSubmode.allCases,
+                    selection: $segmentedSubmode,
+                    style: .fullWidth,
+                    accessibilityTitle: "切换等式归约与交互工坊",
+                    title: \.title
+                )
+
+                if store.reductionSubmode == .equational {
+                    ReductionCategoryFilterStrip(
+                        options: Self.filterOptions,
+                        selection: $selectedCategoryId
                     )
 
-                    if store.reductionSubmode == .equational {
-                        StudioSidebarHeader(
-                            subtitle: "\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体",
-                            controls: {
-                                ReductionCategoryFilterStrip(
-                                    options: Self.filterOptions,
-                                    selection: $selectedCategoryId
-                                )
-                            }
-                        )
-                    } else {
-                        StudioSidebarHeader(
-                            subtitle: "纯函数交互工坊",
-                            accessory: {
-                                EditorialBadge("\(InteractivePlaygroundKind.allCases.count) 工坊", tone: .neutral)
-                            }
-                        )
+                    Text("\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体")
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                } else {
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("纯函数交互工坊")
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.mutedInk)
+                            .lineLimit(1)
+
+                        Spacer(minLength: 4)
+
+                        EditorialBadge("\(InteractivePlaygroundKind.allCases.count) 工坊", tone: .neutral)
                     }
                 }
-                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
             }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
 
-            if store.reductionSubmode == .equational {
-                equationalDirectorySections
-            } else {
-                playgroundsDirectorySections
+            HairlineDivider()
+
+            List {
+                if store.reductionSubmode == .equational {
+                    equationalDirectorySections
+                } else {
+                    playgroundsDirectorySections
+                }
             }
+            .studioSidebarStyle()
         }
-        .studioSidebarStyle(title: "归约步进")
-        .searchable(
-            text: activeSearchBinding,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: store.reductionSubmode == .equational
-                ? "搜索场景、表达式或规则"
-                : "搜索 Cube、Enso、Strudel…"
-        )
+        .background(palette.sidebarBackground.ignoresSafeArea())
         .onAppear {
             segmentedSubmode = store.reductionSubmode
             rebuildCacheIfNeeded()
-            rebuildFilteredGroups()
+            rebuildFilteredGroups(disableAnimation: true)
             ensureValidSelection()
         }
         .onChange(of: segmentedSubmode) { _, newMode in
@@ -176,14 +195,14 @@ public struct ReductionSidebarView: View {
         }
         .onChange(of: repository.reductionScenarios.count) { _, _ in
             rebuildCacheIfNeeded()
-            rebuildFilteredGroups()
+            rebuildFilteredGroups(disableAnimation: true)
             ensureValidSelection()
         }
         .onChange(of: searchQuery) { _, _ in
-            rebuildFilteredGroups()
+            rebuildFilteredGroups(disableAnimation: true)
         }
         .onChange(of: selectedCategoryId) { _, _ in
-            rebuildFilteredGroups()
+            rebuildFilteredGroups(disableAnimation: true)
         }
     }
 
@@ -380,6 +399,7 @@ public struct ReductionDetailView: View {
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     @State private var resetNonce: Int = 0
     @State private var canReset: Bool = false
@@ -454,7 +474,7 @@ public struct ReductionDetailView: View {
             }
         }
         .toolbar {
-            if store.reductionSubmode == .equational {
+            if isWorkspaceActive && store.reductionSubmode == .equational {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         StudioHaptics.tap()
@@ -591,15 +611,11 @@ public struct ReductionDetailView: View {
                             relatedTypeclassKind: relatedTypeclass?.kindShort,
                             isPredictMode: predictModeBinding,
                             reductFadingLevel: reductFadingBinding,
-                            predictedStepKeys: store.predictedReductionStepKeys,
                             onActiveVariantChange: nil,
                             onCanResetChange: { resettable in
                                 if canReset != resettable {
                                     canReset = resettable
                                 }
-                            },
-                            onStepPredicted: { stepKey in
-                                store.markReductionStepPredicted(stepKey)
                             },
                             onJumpToChapter: { chapterId in
                                 StudioHaptics.tap()

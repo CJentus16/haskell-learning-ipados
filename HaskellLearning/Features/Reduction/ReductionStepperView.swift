@@ -26,10 +26,8 @@ public struct ReductionStepperView: View {
     private let relatedTypeclassKind: String?
     private let externalPredictMode: Binding<Bool>?
     private let externalFadingLevel: Binding<ReductFadingLevel>?
-    private let predictedStepKeys: Set<String>
     private let onActiveVariantChange: ((Int) -> Void)?
     private let onCanResetChange: ((Bool) -> Void)?
-    private let onStepPredicted: ((String) -> Void)?
     private let onJumpToChapter: ((Int) -> Void)?
     private let onJumpToTypeclass: ((String) -> Void)?
 
@@ -72,10 +70,8 @@ public struct ReductionStepperView: View {
         self.relatedTypeclassKind = nil
         self.externalPredictMode = nil
         self.externalFadingLevel = nil
-        self.predictedStepKeys = []
         self.onActiveVariantChange = nil
         self.onCanResetChange = nil
-        self.onStepPredicted = nil
         self.onJumpToChapter = nil
         self.onJumpToTypeclass = nil
         self._fallbackPrepared = State(initialValue: PreparedReductionScenarioCache.prepared(for: scenario))
@@ -95,10 +91,8 @@ public struct ReductionStepperView: View {
         relatedTypeclassKind: String?,
         isPredictMode: Binding<Bool>? = nil,
         reductFadingLevel: Binding<ReductFadingLevel>? = nil,
-        predictedStepKeys: Set<String> = [],
         onActiveVariantChange: ((Int) -> Void)?,
         onCanResetChange: ((Bool) -> Void)?,
-        onStepPredicted: ((String) -> Void)? = nil,
         onJumpToChapter: ((Int) -> Void)?,
         onJumpToTypeclass: ((String) -> Void)?
     ) {
@@ -113,10 +107,8 @@ public struct ReductionStepperView: View {
         self.relatedTypeclassKind = relatedTypeclassKind
         self.externalPredictMode = isPredictMode
         self.externalFadingLevel = reductFadingLevel
-        self.predictedStepKeys = predictedStepKeys
         self.onActiveVariantChange = onActiveVariantChange
         self.onCanResetChange = onCanResetChange
-        self.onStepPredicted = onStepPredicted
         self.onJumpToChapter = onJumpToChapter
         self.onJumpToTypeclass = onJumpToTypeclass
         self._fallbackPrepared = State(initialValue: nil)
@@ -207,22 +199,6 @@ public struct ReductionStepperView: View {
         )
     }
 
-    private func predictionStepKey(variantId: String, stepIndex: Int) -> String {
-        "\(prepared.scenarioId)::\(variantId)::\(stepIndex)"
-    }
-
-    private func predictedIndices(for variant: PreparedReductionVariant) -> Set<Int> {
-        guard !predictedStepKeys.isEmpty else { return [] }
-        let predictableCount = max(0, variant.steps.count - 1)
-        var result: Set<Int> = []
-        for idx in 0..<predictableCount {
-            if predictedStepKeys.contains(predictionStepKey(variantId: variant.id, stepIndex: idx)) {
-                result.insert(idx)
-            }
-        }
-        return result
-    }
-
     private var isLandscapeWorkbench: Bool {
         !compact && effectiveCanvasWidth >= 920
     }
@@ -250,15 +226,12 @@ public struct ReductionStepperView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: compact ? 14 : 18) {
             if let variant = activeVariant, let step = activeStep {
-                let predictedSet = predictedIndices(for: variant)
                 let isPredictChallengeStep = isPredictModeActive && !step.isFinalStep && !step.predictionOptions.isEmpty
                 let hideContractumSpoiler = isPredictChallengeStep && !solvedCurrentStepInSession
-                let currentStepKey = predictionStepKey(variantId: variant.id, stepIndex: step.index)
-                let isCurrentStepAlreadyMastered = predictedStepKeys.contains(currentStepKey)
 
                 // Studio Header (compact inline Variant Menu Pill + ONE primary mode switch)
                 if !compact {
-                    studioHeader(variant: variant, predictedCount: predictedSet.count)
+                    studioHeader(variant: variant)
                 } else if prepared.variants.count > 1 {
                     HStack(alignment: .center, spacing: 8) {
                         Text("对比变体")
@@ -285,18 +258,16 @@ public struct ReductionStepperView: View {
 
                                 scrubberAndTransportView(
                                     variant: variant,
-                                    predictedSet: predictedSet,
                                     hideContractumSpoiler: hideContractumSpoiler
                                 )
 
                                 if isPredictChallengeStep {
                                     predictionDeckView(
                                         variant: variant,
-                                        step: step,
-                                        isCurrentStepAlreadyMastered: isCurrentStepAlreadyMastered
+                                        step: step
                                     )
                                 } else if isPredictModeActive && step.isFinalStep {
-                                    predictCompletionBannerView(variant: variant, predictedSet: predictedSet)
+                                    predictCompletionBannerView(variant: variant)
                                 }
                             }
                             .frame(width: stageColumnWidth, alignment: .topLeading)
@@ -321,7 +292,6 @@ public struct ReductionStepperView: View {
                                     currentIndex: safeStepIndex,
                                     isPredictMode: isPredictModeActive,
                                     revealedMaxIndex: max(revealedMaxStepIndex, safeStepIndex),
-                                    predictedIndices: predictedSet,
                                     showTopDivider: true,
                                     palette: palette,
                                     fontScale: fontScale,
@@ -358,16 +328,14 @@ public struct ReductionStepperView: View {
                     if isPredictChallengeStep {
                         predictionDeckView(
                             variant: variant,
-                            step: step,
-                            isCurrentStepAlreadyMastered: isCurrentStepAlreadyMastered
+                            step: step
                         )
                     } else if isPredictModeActive && step.isFinalStep {
-                        predictCompletionBannerView(variant: variant, predictedSet: predictedSet)
+                        predictCompletionBannerView(variant: variant)
                     }
 
                     scrubberAndTransportView(
                         variant: variant,
-                        predictedSet: predictedSet,
                         hideContractumSpoiler: hideContractumSpoiler
                     )
 
@@ -387,8 +355,7 @@ public struct ReductionStepperView: View {
                         studioTierThree(
                             variant: variant,
                             step: step,
-                            hideSpoiler: hideContractumSpoiler,
-                            predictedIndices: predictedSet
+                            hideSpoiler: hideContractumSpoiler
                         )
                     }
                 }
@@ -481,7 +448,6 @@ public struct ReductionStepperView: View {
 
     private func scrubberAndTransportView(
         variant: PreparedReductionVariant,
-        predictedSet: Set<Int>,
         hideContractumSpoiler: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: compact ? 10 : 10) {
@@ -489,7 +455,6 @@ public struct ReductionStepperView: View {
                 variantId: variant.id,
                 steps: steps,
                 currentIndex: safeStepIndex,
-                predictedIndices: predictedSet,
                 hideRuleSpoiler: hideContractumSpoiler,
                 palette: palette,
                 fontScale: fontScale,
@@ -525,8 +490,7 @@ public struct ReductionStepperView: View {
 
     private func predictionDeckView(
         variant: PreparedReductionVariant,
-        step: PreparedReductionStep,
-        isCurrentStepAlreadyMastered: Bool
+        step: PreparedReductionStep
     ) -> some View {
         ReductionPredictionDeck(
             variantId: variant.id,
@@ -536,7 +500,6 @@ public struct ReductionStepperView: View {
             shakeTriggerByOptionId: shakeTriggerByOptionId,
             activeMisconceptionHint: activeMisconceptionHint,
             isSolved: solvedCurrentStepInSession,
-            isAlreadyMastered: isCurrentStepAlreadyMastered,
             palette: palette,
             fontScale: fontScale,
             reduceMotion: reduceMotion,
@@ -552,14 +515,12 @@ public struct ReductionStepperView: View {
     }
 
     private func predictCompletionBannerView(
-        variant: PreparedReductionVariant,
-        predictedSet: Set<Int>
+        variant: PreparedReductionVariant
     ) -> some View {
         ReductionPredictCompletionBanner(
             variant: variant,
             totalVariants: prepared.variants.count,
             currentVariantIndex: safeVariantIndex,
-            predictedIndices: predictedSet,
             palette: palette,
             fontScale: fontScale,
             onReplay: {
@@ -574,10 +535,8 @@ public struct ReductionStepperView: View {
 
     // MARK: - Studio Header (Swiss-Japanese Atelier Opener — Zero Segmented Control Fatigue)
 
-    private func studioHeader(variant: PreparedReductionVariant, predictedCount: Int) -> some View {
-        let totalPredictable = max(variant.steps.count - 1, 1)
-
-        return VStack(alignment: .leading, spacing: 8) {
+    private func studioHeader(variant: PreparedReductionVariant) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             if isHeaderInlineRow {
                 // Single architectural header row: Title on left, Inline Variant Menu Pill + ONE Mode Switch on right
                 HStack(alignment: .center, spacing: 14) {
@@ -587,7 +546,7 @@ public struct ReductionStepperView: View {
 
                     HStack(alignment: .center, spacing: 10) {
                         variantMenuControl(variant: variant)
-                        modeTogglePicker(predictedCount: predictedCount, totalPredictable: totalPredictable)
+                        modeTogglePicker
                     }
                     .fixedSize(horizontal: true, vertical: false)
                 }
@@ -597,7 +556,7 @@ public struct ReductionStepperView: View {
                 HStack(alignment: .center, spacing: 10) {
                     variantMenuControl(variant: variant)
                     Spacer(minLength: 8)
-                    modeTogglePicker(predictedCount: predictedCount, totalPredictable: totalPredictable)
+                    modeTogglePicker
                 }
             }
 
@@ -712,27 +671,15 @@ public struct ReductionStepperView: View {
         }
     }
 
-    private func modeTogglePicker(predictedCount: Int, totalPredictable: Int) -> some View {
-        HStack(spacing: 8) {
-            StudioSlidingSegmentedControl(
-                options: ReductionInteractionMode.allCases,
-                selection: interactionModeBinding,
-                style: .compact,
-                accessibilityTitle: "切换观察推演与预测挑战模式",
-                title: \.title
-            )
-            .fixedSize(horizontal: true, vertical: false)
-
-            if isPredictModeActive && predictedCount > 0 {
-                EditorialBadge(
-                    "\(predictedCount)/\(totalPredictable)",
-                    tone: predictedCount >= totalPredictable ? .verified : .accent,
-                    systemImage: predictedCount >= totalPredictable ? "checkmark.seal.fill" : "sparkles"
-                )
-                .transition(.scale(scale: 0.88).combined(with: .opacity))
-            }
-        }
-        .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: predictedCount)
+    private var modeTogglePicker: some View {
+        StudioSlidingSegmentedControl(
+            options: ReductionInteractionMode.allCases,
+            selection: interactionModeBinding,
+            style: .compact,
+            accessibilityTitle: "切换观察推演与预测模式",
+            title: \.title
+        )
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     // MARK: - Studio Tier 3 (Open Hairline-Ruled Insight & Proof Ledger below 920pt)
@@ -741,8 +688,7 @@ public struct ReductionStepperView: View {
     private func studioTierThree(
         variant: PreparedReductionVariant,
         step: PreparedReductionStep,
-        hideSpoiler: Bool,
-        predictedIndices: Set<Int>
+        hideSpoiler: Bool
     ) -> some View {
         let insightColumn = ReductionStepInsightPanel(
             step: step,
@@ -763,7 +709,6 @@ public struct ReductionStepperView: View {
                 currentIndex: safeStepIndex,
                 isPredictMode: isPredictModeActive,
                 revealedMaxIndex: max(revealedMaxStepIndex, safeStepIndex),
-                predictedIndices: predictedIndices,
                 showTopDivider: !isWideTierThree,
                 palette: palette,
                 fontScale: fontScale,
@@ -905,8 +850,6 @@ public struct ReductionStepperView: View {
         if option.isCorrect {
             StudioHaptics.success()
             cancelAutoAdvance()
-            let key = predictionStepKey(variantId: variant.id, stepIndex: step.index)
-            onStepPredicted?(key)
 
             let markSolved = {
                 solvedCurrentStepInSession = true
@@ -4107,7 +4050,6 @@ private struct ReductionPredictionDeck: View, Equatable {
     let shakeTriggerByOptionId: [String: Int]
     let activeMisconceptionHint: String?
     let isSolved: Bool
-    let isAlreadyMastered: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
@@ -4125,7 +4067,6 @@ private struct ReductionPredictionDeck: View, Equatable {
             && lhs.shakeTriggerByOptionId == rhs.shakeTriggerByOptionId
             && lhs.activeMisconceptionHint == rhs.activeMisconceptionHint
             && lhs.isSolved == rhs.isSolved
-            && lhs.isAlreadyMastered == rhs.isAlreadyMastered
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.reduceMotion == rhs.reduceMotion
@@ -4158,10 +4099,10 @@ private struct ReductionPredictionDeck: View, Equatable {
 
                 Spacer(minLength: 8)
 
-                if isAlreadyMastered || isSolved {
-                    EditorialBadge("已预测掌握", tone: .verified, systemImage: "checkmark.circle.fill")
+                if isSolved {
+                    EditorialBadge("预测准确", tone: .verified, systemImage: "checkmark.circle.fill")
                 } else {
-                    EditorialBadge("预测挑战", tone: .neutral, systemImage: "sparkles")
+                    EditorialBadge("逐步预测", tone: .neutral, systemImage: "sparkles")
                 }
             }
 
@@ -4371,18 +4312,15 @@ private struct ReductionPredictCompletionBanner: View {
     let variant: PreparedReductionVariant
     let totalVariants: Int
     let currentVariantIndex: Int
-    let predictedIndices: Set<Int>
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let onReplay: () -> Void
     let onNextVariant: (() -> Void)?
 
     var body: some View {
-        let totalPredictable = max(variant.steps.count - 1, 1)
-
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 10) {
-                Image(systemName: "checkmark.seal.fill")
+                Image(systemName: "checkmark.circle.fill")
                     .font(EditorialFonts.scaled(20, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.jade)
                     .accessibilityHidden(true)
@@ -4391,7 +4329,7 @@ private struct ReductionPredictCompletionBanner: View {
                     Text("已推演至最终范式")
                         .font(EditorialFonts.scaledCardTitle(fontScale))
                         .foregroundStyle(palette.ink)
-                    Text("本变体已预测掌握 \(predictedIndices.count) / \(totalPredictable) 步")
+                    Text("本变体共 \(variant.steps.count) 步，已完成全部等式推导")
                         .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.secondaryInk)
                 }
@@ -4399,18 +4337,11 @@ private struct ReductionPredictCompletionBanner: View {
                 Spacer(minLength: 8)
             }
 
-            EditorialSegmentedProgressTrack(
-                total: totalPredictable,
-                completedIndices: predictedIndices,
-                activeIndex: nil,
-                compact: false
-            )
-
             HStack(spacing: 10) {
                 Button {
                     onReplay()
                 } label: {
-                    Label("再挑战一次", systemImage: "arrow.counterclockwise")
+                    Label("重新推演", systemImage: "arrow.counterclockwise")
                 }
                 .buttonStyle(EditorialOutlineButtonStyle(compact: true))
 
@@ -4451,7 +4382,6 @@ private struct ReductionProgressScrubber: View, Equatable {
     let variantId: String
     let steps: [PreparedReductionStep]
     let currentIndex: Int
-    let predictedIndices: Set<Int>
     let hideRuleSpoiler: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
@@ -4466,7 +4396,6 @@ private struct ReductionProgressScrubber: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.variantId == rhs.variantId
             && lhs.currentIndex == rhs.currentIndex
-            && lhs.predictedIndices == rhs.predictedIndices
             && lhs.hideRuleSpoiler == rhs.hideRuleSpoiler
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
@@ -4486,14 +4415,9 @@ private struct ReductionProgressScrubber: View, Equatable {
                 ForEach(steps) { step in
                     let isCurrent = step.index == currentIndex
                     let isCompleted = step.index < currentIndex
-                    let isPredicted = predictedIndices.contains(step.index)
                     let barColor: Color = {
                         if isCurrent {
-                            if step.isFinalStep || isPredicted { return palette.jade }
-                            return palette.accent
-                        }
-                        if isPredicted {
-                            return palette.jade.opacity(palette.isDark ? 0.72 : 0.62)
+                            return step.isFinalStep ? palette.jade : palette.accent
                         }
                         if isCompleted {
                             return palette.accent.opacity(0.46)
@@ -4530,7 +4454,6 @@ private struct ReductionProgressScrubber: View, Equatable {
                 }
             }
             .animation(EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion), value: currentIndex)
-            .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: predictedIndices)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 max(proxy.size.width, 1)
             } action: { width in
@@ -4588,14 +4511,9 @@ private struct ReductionProgressScrubber: View, Equatable {
                     .foregroundStyle(palette.jade)
                     .lineLimit(1)
                 } else if hideRuleSpoiler {
-                    Text("已预测掌握 \(predictedIndices.count) / \(max(count - 1, 1)) 步")
-                        .font(EditorialFonts.scaledFootnote(fontScale).monospacedDigit())
-                        .foregroundStyle(predictedIndices.isEmpty ? palette.mutedInk : palette.jade)
-                        .contentTransition(.numericText())
-                        .animation(
-                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                            value: predictedIndices.count
-                        )
+                    Text("请预测下一步归约结果")
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.mutedInk)
                         .lineLimit(1)
                 } else if let currentStep = steps[safe: currentIndex] {
                     Text(currentStep.rule)
@@ -4955,7 +4873,6 @@ private struct ReductionProofLedger: View, Equatable {
     let currentIndex: Int
     let isPredictMode: Bool
     let revealedMaxIndex: Int
-    let predictedIndices: Set<Int>
     let showTopDivider: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
@@ -4968,7 +4885,6 @@ private struct ReductionProofLedger: View, Equatable {
             && lhs.currentIndex == rhs.currentIndex
             && lhs.isPredictMode == rhs.isPredictMode
             && lhs.revealedMaxIndex == rhs.revealedMaxIndex
-            && lhs.predictedIndices == rhs.predictedIndices
             && lhs.showTopDivider == rhs.showTopDivider
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
@@ -4999,15 +4915,13 @@ private struct ReductionProofLedger: View, Equatable {
 
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
-                    let isMasked = isPredictMode && step.index > revealedMaxIndex && !predictedIndices.contains(step.index)
-                    let isPredicted = predictedIndices.contains(step.index)
+                    let isMasked = isPredictMode && step.index > revealedMaxIndex
 
                     ReductionLedgerRow(
                         step: step,
                         isCurrent: step.index == currentIndex,
                         isVisited: step.index < currentIndex,
                         isMasked: isMasked,
-                        isPredicted: isPredicted,
                         palette: palette,
                         fontScale: fontScale,
                         reduceMotion: reduceMotion,
@@ -5036,7 +4950,6 @@ private struct ReductionLedgerRow: View, Equatable {
     let isCurrent: Bool
     let isVisited: Bool
     let isMasked: Bool
-    let isPredicted: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
@@ -5048,7 +4961,6 @@ private struct ReductionLedgerRow: View, Equatable {
             && lhs.isCurrent == rhs.isCurrent
             && lhs.isVisited == rhs.isVisited
             && lhs.isMasked == rhs.isMasked
-            && lhs.isPredicted == rhs.isPredicted
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.reduceMotion == rhs.reduceMotion
@@ -5056,7 +4968,7 @@ private struct ReductionLedgerRow: View, Equatable {
 
     var body: some View {
         let style = step.presentation
-        let indicatorColor = (step.isFinalStep || isPredicted) ? palette.verified : palette.accent
+        let indicatorColor = step.isFinalStep ? palette.verified : palette.accent
 
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 10) {
@@ -5106,16 +5018,6 @@ private struct ReductionLedgerRow: View, Equatable {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
-
-                    if isPredicted {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
-                            .foregroundStyle(palette.jade)
-                            .symbolEffect(.bounce.byLayer, value: isPredicted)
-                            .symbolEffectsRemoved(reduceMotion)
-                            .padding(.top, 2)
-                            .accessibilityLabel("已预测掌握")
-                    }
                 }
             }
             .animation(

@@ -744,7 +744,7 @@ public enum EditorialMotion {
     /// Cohesive morph spring for workspace crossfades, inspector specimen swaps, and swatch selections.
     public static let heroMorph: Animation = .spring(response: 0.38, dampingFraction: 0.84)
 
-    /// Lively spring tuned for Raycast-style bottom HUD toasts and celebration pills.
+    /// Lively spring tuned for Raycast-style bottom HUD toasts.
     public static let hudPop: Animation = .spring(response: 0.36, dampingFraction: 0.78)
 
     /// Crisp spring for selection highlights, tabs, chips, and step transitions.
@@ -777,6 +777,54 @@ public enum EditorialMotion {
         } else {
             withAnimation(animation, body)
         }
+    }
+}
+
+// MARK: - GPU Window Cross-Dissolve Transition (Apple Books-Grade Theme & Typography Switch)
+
+/// Performs a silky, lag-free GPU `UIView.transition(... .transitionCrossDissolve)` on the active
+/// key window around an atomic non-animated SwiftUI state commit.
+/// Delivers Apple Books-grade fluid cross-dissolves with ZERO 30-frame SwiftUI tree interpolation.
+@MainActor
+public enum StudioWindowTransition {
+    public static func crossDissolve(
+        duration: TimeInterval,
+        reduceMotion: Bool,
+        commit: @escaping @MainActor () -> Void
+    ) {
+        let commitAtomically: @MainActor () -> Void = {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                commit()
+            }
+        }
+
+        guard !reduceMotion, duration > 0 else {
+            commitAtomically()
+            return
+        }
+
+        let foregroundWindows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+            .flatMap(\.windows)
+            .filter { !$0.isHidden && $0.alpha > 0 }
+
+        guard let keyWindow = foregroundWindows.first(where: \.isKeyWindow) ?? foregroundWindows.first else {
+            commitAtomically()
+            return
+        }
+
+        UIView.transition(
+            with: keyWindow,
+            duration: duration,
+            options: [.transitionCrossDissolve, .allowUserInteraction],
+            animations: {
+                commitAtomically()
+            },
+            completion: nil
+        )
     }
 }
 

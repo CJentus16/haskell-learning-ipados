@@ -1,6 +1,6 @@
 import SwiftUI
 
-// MARK: - Hackage Sidebar View (Unified Native iPadOS Sidebar)
+// MARK: - Hackage Sidebar View (Zero-Lag Pinned Header + Off-Main-Thread Search)
 
 public struct HackageSidebarView: View {
     @Environment(AppStateStore.self) private var store
@@ -9,7 +9,8 @@ public struct HackageSidebarView: View {
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    // Local search & filter state (keeps keystrokes from invalidating the root store)
+    // Local search, scope & filter state (keeps keystrokes from invalidating the root store)
+    @State private var segmentedScope: HackageBrowseScope = .curated
     @State private var searchText: String = ""
     @State private var selectedCuratedCategory: String = "ALL"
     @State private var selectedIndexPackage: String = "ALL"
@@ -22,7 +23,6 @@ public struct HackageSidebarView: View {
     @State private var indexSignatureTotalCount: Int = 0
     @State private var indexPackageResults: [HackageIndexPackage] = []
     @State private var indexPackageTotalCount: Int = 0
-    @State private var isSearchingIndex: Bool = false
     @State private var cachedCuratedCategoryOptions: [StudioSidebarFilterOption] = [
         StudioSidebarFilterOption(id: "ALL", title: "全部")
     ]
@@ -33,20 +33,17 @@ public struct HackageSidebarView: View {
         StudioSidebarFilterOption(id: "ALL", title: "全部分类")
     ]
 
-    private static let renderLimit = 100
+    private static let renderLimit = 60
 
     public init() {}
 
-    private var scopeBinding: Binding<HackageBrowseScope> {
-        Binding(
-            get: { store.hackageScope },
-            set: { newValue in
-                guard store.hackageScope != newValue else { return }
-                EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
-                    store.hackageScope = newValue
-                }
-            }
-        )
+    private func commitScopeChange(_ newValue: HackageBrowseScope) {
+        guard store.hackageScope != newValue else { return }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.hackageScope = newValue
+        }
     }
 
     private var searchPrompt: String {
@@ -117,47 +114,64 @@ public struct HackageSidebarView: View {
     }
 
     public var body: some View {
-        List {
-            // Unified native header & filter controls section
-            Section {
-                StudioSidebarHeader(subtitle: sidebarSubtitle) {
-                    headerAccessory
-                } controls: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        StudioSlidingSegmentedControl(
-                            options: HackageBrowseScope.allCases,
-                            selection: scopeBinding,
-                            style: .fullWidth,
-                            accessibilityTitle: "索引范围",
-                            title: { $0.title }
-                        )
-
-                        contextualFilterStrip
-                    }
-                }
-                .contentTransition(.numericText())
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                    value: sidebarSubtitle
+        VStack(spacing: 0) {
+            // Stationary top header pinned ABOVE `List` (zero `.searchable`, zero `.numericText()`, zero `matchedGeometryEffect` in scrolling rows)
+            VStack(alignment: .leading, spacing: 9) {
+                StudioSidebarSearchField(
+                    text: $searchText,
+                    prompt: searchPrompt,
+                    accessibilityIdentifier: "hackage_sidebar_search"
                 )
-                .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 10))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
 
-            // Results section
-            resultsSection
+                StudioSlidingSegmentedControl(
+                    options: HackageBrowseScope.allCases,
+                    selection: $segmentedScope,
+                    style: .fullWidth,
+                    accessibilityTitle: "索引范围",
+                    title: { $0.title }
+                )
+
+                contextualFilterStrip
+
+                HStack(alignment: .center, spacing: 8) {
+                    Text(sidebarSubtitle)
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    headerAccessory
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
+
+            HairlineDivider()
+
+            List {
+                resultsSection
+            }
+            .studioSidebarStyle()
         }
-        .studioSidebarStyle(title: "Hackage 速查")
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: searchPrompt
-        )
+        .background(palette.sidebarBackground.ignoresSafeArea())
+        .onAppear {
+            segmentedScope = store.hackageScope
+        }
+        .onChange(of: segmentedScope) { _, newValue in
+            commitScopeChange(newValue)
+        }
+        .onChange(of: store.hackageScope) { _, newValue in
+            guard segmentedScope != newValue else { return }
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                segmentedScope = newValue
+            }
+        }
         .task {
             rebuildFilterOptions()
             consumeIncomingStoreQueryIfNeeded()
-            refreshCuratedResults(autoSelectFirst: store.selectedCuratedSignatureId == nil)
+            refreshCuratedResults(initializeSelectionIfNil: true)
             await repository.loadHackageIndexIfNeeded()
             rebuildFilterOptions()
         }
@@ -179,7 +193,7 @@ public struct HackageSidebarView: View {
 
     @ViewBuilder
     private var headerAccessory: some View {
-        if repository.isLoadingHackageIndex || isSearchingIndex {
+        if repository.isLoadingHackageIndex {
             ProgressView()
                 .controlSize(.small)
                 .tint(palette.accent)
@@ -212,10 +226,10 @@ public struct HackageSidebarView: View {
                     Capsule()
                         .fill(selectedIndexKind == "ALL" ? palette.linen : palette.accentTint)
                 )
-                .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget, alignment: .trailing)
+                .frame(minHeight: 30, alignment: .trailing)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+            .buttonStyle(.plain)
             .hoverEffect(.highlight)
             .accessibilityLabel("按符号种类筛选")
             .accessibilityValue(kindLabel(selectedIndexKind))
@@ -226,17 +240,17 @@ public struct HackageSidebarView: View {
     private var contextualFilterStrip: some View {
         switch store.hackageScope {
         case .curated:
-            StudioSidebarFilterStrip(
+            HackageFilterPillStrip(
                 options: cachedCuratedCategoryOptions,
                 selection: $selectedCuratedCategory
             )
         case .indexSignatures:
-            StudioSidebarFilterStrip(
+            HackageFilterPillStrip(
                 options: cachedCorePackageOptions,
                 selection: $selectedIndexPackage
             )
         case .packages:
-            StudioSidebarFilterStrip(
+            HackageFilterPillStrip(
                 options: cachedPackageCategoryOptions,
                 selection: $selectedPackageCategory
             )
@@ -260,7 +274,7 @@ public struct HackageSidebarView: View {
                         if searchText.isEmpty {
                             selectedCuratedCategory = "ALL"
                         } else {
-                            store.hackageScope = .indexSignatures
+                            commitScopeChange(.indexSignatures)
                         }
                     }
                 }
@@ -268,21 +282,13 @@ public struct HackageSidebarView: View {
                 Section {
                     ForEach(curatedResults) { sig in
                         let isSelected = activeCuratedId == sig.id
-                        StudioSidebarRow(
+                        HackageSidebarRow(
                             title: sig.name,
                             subtitle: curatedSubtitle(for: sig),
+                            trailingText: (sig.laws?.count ?? 0) > 0 ? "\(sig.laws?.count ?? 0) 定律" : nil,
                             isSelected: isSelected,
-                            isMonospacedTitle: true,
                             action: {
-                                StudioHaptics.selection()
-                                store.selectedCuratedSignatureId = sig.id
-                            },
-                            trailing: {
-                                if let lawCount = sig.laws?.count, lawCount > 0 {
-                                    Text("\(lawCount) 定律")
-                                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                        .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                }
+                                selectCuratedSignature(sig.id)
                             }
                         )
                     }
@@ -319,19 +325,13 @@ public struct HackageSidebarView: View {
                 Section {
                     ForEach(indexSignatureResults) { item in
                         let isSelected = activeIndexSignatureId == item.id
-                        StudioSidebarRow(
+                        HackageSidebarRow(
                             title: item.symbolName,
                             subtitle: indexSignatureSubtitle(for: item),
+                            trailingText: shortKindTag(item.kind),
                             isSelected: isSelected,
-                            isMonospacedTitle: true,
                             action: {
-                                StudioHaptics.selection()
-                                store.selectedIndexSignature = item
-                            },
-                            trailing: {
-                                Text(shortKindTag(item.kind))
-                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                                selectIndexSignature(item)
                             }
                         )
                     }
@@ -367,19 +367,13 @@ public struct HackageSidebarView: View {
                 Section {
                     ForEach(indexPackageResults) { pkg in
                         let isSelected = activeIndexPackageId == pkg.id
-                        StudioSidebarRow(
+                        HackageSidebarRow(
                             title: pkg.name,
                             subtitle: pkg.synopsis.isEmpty ? pkg.category : pkg.synopsis,
+                            trailingText: "v\(pkg.version)",
                             isSelected: isSelected,
-                            isMonospacedTitle: true,
                             action: {
-                                StudioHaptics.selection()
-                                store.selectedIndexPackage = pkg
-                            },
-                            trailing: {
-                                Text("v\(pkg.version)")
-                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                                selectIndexPackage(pkg)
                             }
                         )
                     }
@@ -410,21 +404,51 @@ public struct HackageSidebarView: View {
         .listRowSeparator(.hidden)
     }
 
-    // MARK: - Selection Resolution Helpers
+    // MARK: - Explicit Row Selection (Never Auto-Mutated While Typing)
 
     private var activeCuratedId: String? {
-        store.selectedCuratedSignatureId ?? curatedResults.first?.id
+        store.selectedCuratedSignatureId ?? (searchText.isEmpty ? curatedResults.first?.id : nil)
     }
 
     private var activeIndexSignatureId: String? {
-        store.selectedIndexSignature?.id ?? indexSignatureResults.first?.id
+        store.selectedIndexSignature?.id ?? (searchText.isEmpty ? indexSignatureResults.first?.id : nil)
     }
 
     private var activeIndexPackageId: String? {
-        store.selectedIndexPackage?.id ?? indexPackageResults.first?.id
+        store.selectedIndexPackage?.id ?? (searchText.isEmpty ? indexPackageResults.first?.id : nil)
     }
 
-    // MARK: - Off-Main-Thread Debounced Search (130ms, 13,336+ Signatures)
+    private func selectCuratedSignature(_ id: String) {
+        guard store.selectedCuratedSignatureId != id else { return }
+        StudioHaptics.selection()
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.selectedCuratedSignatureId = id
+        }
+    }
+
+    private func selectIndexSignature(_ item: HackageIndexSignature) {
+        guard store.selectedIndexSignature?.id != item.id else { return }
+        StudioHaptics.selection()
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.selectedIndexSignature = item
+        }
+    }
+
+    private func selectIndexPackage(_ pkg: HackageIndexPackage) {
+        guard store.selectedIndexPackage?.id != pkg.id else { return }
+        StudioHaptics.selection()
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.selectedIndexPackage = pkg
+        }
+    }
+
+    // MARK: - Off-Main-Thread Pre-Indexed Debounced Search (180ms, 13,336+ Signatures)
 
     private func consumeIncomingStoreQueryIfNeeded() {
         let incoming = store.hackageSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -436,7 +460,7 @@ public struct HackageSidebarView: View {
             selectedIndexPackage = pkgName
             selectedIndexKind = "ALL"
             searchText = ""
-            store.hackageScope = .indexSignatures
+            commitScopeChange(.indexSignatures)
             store.hackageSearchQuery = ""
             return
         }
@@ -444,83 +468,81 @@ public struct HackageSidebarView: View {
         guard incoming != searchText else { return }
         searchText = incoming
         selectedCuratedCategory = "ALL"
-        refreshCuratedResults(autoSelectFirst: true)
-        if store.hackageScope == .curated && curatedResults.isEmpty {
-            store.hackageScope = .indexSignatures
+        let curatedHits = repository.searchCuratedSignatures(query: incoming, category: "ALL")
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            curatedResults = curatedHits
+        }
+        if store.hackageScope == .curated && curatedHits.isEmpty {
+            commitScopeChange(.indexSignatures)
         }
     }
 
     private func performDebouncedSearch() async {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            try? await Task.sleep(nanoseconds: 130_000_000)
+            try? await Task.sleep(nanoseconds: 180_000_000)
             guard !Task.isCancelled else { return }
         }
 
         switch store.hackageScope {
         case .curated:
-            refreshCuratedResults(autoSelectFirst: false)
+            refreshCuratedResults(initializeSelectionIfNil: trimmed.isEmpty)
 
         case .indexSignatures:
             guard repository.isHackageIndexLoaded else { return }
-            isSearchingIndex = true
-            let result = await repository.searchHackageSignatures(
+            let result = await repository.searchIndexSignaturesAsync(
                 query: searchText,
                 package: selectedIndexPackage,
                 kind: selectedIndexKind,
                 limit: Self.renderLimit
             )
             guard !Task.isCancelled else { return }
-            indexSignatureResults = result.matches
-            indexSignatureTotalCount = result.totalCount
-            if let current = store.selectedIndexSignature {
-                if !result.matches.isEmpty && !result.matches.contains(where: { $0.id == current.id }) {
-                    store.selectedIndexSignature = result.matches.first
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                indexSignatureResults = result.items
+                indexSignatureTotalCount = result.totalCount
+                // ONLY initialize selection on cold mount when nil & not typing; NEVER auto-mutate while searching!
+                if store.selectedIndexSignature == nil && trimmed.isEmpty {
+                    store.selectedIndexSignature = result.items.first
                 }
-            } else {
-                store.selectedIndexSignature = result.matches.first
             }
-            isSearchingIndex = false
 
         case .packages:
             guard repository.isHackageIndexLoaded else { return }
-            isSearchingIndex = true
-            let result = await repository.searchHackagePackages(
+            let result = await repository.searchIndexPackagesAsync(
                 query: searchText,
                 category: selectedPackageCategory,
                 limit: Self.renderLimit
             )
             guard !Task.isCancelled else { return }
-            indexPackageResults = result.matches
-            indexPackageTotalCount = result.totalCount
-            if let current = store.selectedIndexPackage {
-                if !result.matches.isEmpty && !result.matches.contains(where: { $0.id == current.id }) {
-                    store.selectedIndexPackage = result.matches.first
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                indexPackageResults = result.items
+                indexPackageTotalCount = result.totalCount
+                // ONLY initialize selection on cold mount when nil & not typing; NEVER auto-mutate while searching!
+                if store.selectedIndexPackage == nil && trimmed.isEmpty {
+                    store.selectedIndexPackage = result.items.first
                 }
-            } else {
-                store.selectedIndexPackage = result.matches.first
             }
-            isSearchingIndex = false
         }
     }
 
-    private func refreshCuratedResults(autoSelectFirst: Bool) {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = repository.hackageSignatures.filter { sig in
-            if selectedCuratedCategory != "ALL" && sig.category != selectedCuratedCategory {
-                return false
+    private func refreshCuratedResults(initializeSelectionIfNil: Bool) {
+        let filtered = repository.searchCuratedSignatures(
+            query: searchText,
+            category: selectedCuratedCategory
+        )
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            curatedResults = filtered
+            if initializeSelectionIfNil && store.selectedCuratedSignatureId == nil {
+                store.selectedCuratedSignatureId = filtered.first?.id
             }
-            guard !query.isEmpty else { return true }
-            if sig.name.lowercased().contains(query) { return true }
-            if sig.module.lowercased().contains(query) { return true }
-            if sig.signature.lowercased().contains(query) { return true }
-            if sig.summary.lowercased().contains(query) { return true }
-            if sig.category.lowercased().contains(query) { return true }
-            return false
-        }
-        curatedResults = filtered
-        if autoSelectFirst || store.selectedCuratedSignatureId == nil || !filtered.contains(where: { $0.id == store.selectedCuratedSignatureId }) {
-            store.selectedCuratedSignatureId = filtered.first?.id
         }
     }
 
@@ -561,6 +583,137 @@ public struct HackageSidebarView: View {
     }
 }
 
+// MARK: - Lightweight Zero-Animation Hackage Filter Strip & Row
+
+private struct HackageFilterPillStrip: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let options: [StudioSidebarFilterOption]
+    @Binding var selection: String
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(options) { option in
+                    let isSelected = selection == option.id
+                    Button {
+                        guard !isSelected else { return }
+                        StudioHaptics.selection()
+                        selection = option.id
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(option.title)
+                                .font(EditorialFonts.footnote)
+                                .fontWeight(EditorialFonts.weight(
+                                    for: legibilityWeight,
+                                    regular: isSelected ? .semibold : .medium,
+                                    bold: .bold
+                                ))
+                                .lineLimit(1)
+
+                            if let count = option.count {
+                                Text("\(count)")
+                                    .font(EditorialFonts.monoBadge.monospacedDigit())
+                                    .opacity(isSelected ? 0.92 : 0.78)
+                            }
+                        }
+                        .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? palette.accent : palette.linen)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                )
+                        )
+                        .frame(minHeight: EditorialMetrics.minTapTarget)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(.vertical, 1)
+        }
+    }
+}
+
+private struct HackageSidebarRow: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let title: String
+    let subtitle: String
+    let trailingText: String?
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(title)
+                        .font(EditorialFonts.scaledCode(
+                            14,
+                            weight: EditorialFonts.weight(
+                                for: legibilityWeight,
+                                regular: isSelected ? .semibold : .medium,
+                                bold: .bold
+                            ),
+                            scale: fontScale
+                        ))
+                        .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                        .lineLimit(1)
+
+                    Text(subtitle)
+                        .font(EditorialFonts.scaled(12, scale: fontScale))
+                        .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let trailingText, !trailingText.isEmpty {
+                    Text(trailingText)
+                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                        .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                        .fixedSize()
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                    .fill(isSelected ? palette.accentTint : Color.clear)
+            )
+            .overlay(alignment: .leading) {
+                if isSelected {
+                    Capsule()
+                        .fill(palette.accent)
+                        .frame(width: 2.5, height: 18)
+                        .padding(.leading, 2.5)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 // MARK: - Hackage Detail View (Swiss-Japanese Studio Reference)
 
 public struct HackageDetailView: View {
@@ -570,6 +723,7 @@ public struct HackageDetailView: View {
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
+    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     public init() {}
 
@@ -688,7 +842,7 @@ public struct HackageDetailView: View {
             StudioCanvasBackdrop()
         }
         .toolbar {
-            if let url = toolbarWebURL {
+            if isWorkspaceActive, let url = toolbarWebURL {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         StudioHaptics.tap()

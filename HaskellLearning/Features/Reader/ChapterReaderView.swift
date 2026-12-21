@@ -98,7 +98,7 @@ private final class ReaderScrollState {
     }
 }
 
-// MARK: - Apple Books Archival Amber-Gold Highlight Palette (WCAG AA Verified)
+// MARK: - Subtle Warm-Editorial Archival Highlight Palette (Harmonized with Quiet Warm Umber Syntax)
 
 private struct ArchivalHighlightStyle: Sendable {
     let wash: Color
@@ -109,17 +109,17 @@ private struct ArchivalHighlightStyle: Sendable {
     static func resolve(for palette: EditorialPalette) -> ArchivalHighlightStyle {
         if palette.isDark {
             return ArchivalHighlightStyle(
-                wash: Color(hex: 0xE8B44C, alpha: palette.isHighContrast ? 0.24 : 0.16),
-                rail: Color(hex: 0xF0C05A),
-                border: Color(hex: 0xF0C05A, alpha: palette.isHighContrast ? 0.54 : 0.30),
-                icon: Color(hex: 0xF3C86A)
+                wash: Color(hex: 0xC8A97E, alpha: palette.isHighContrast ? 0.20 : 0.12),
+                rail: Color(hex: 0xCFAF82),
+                border: Color(hex: 0xCFAF82, alpha: palette.isHighContrast ? 0.45 : 0.24),
+                icon: Color(hex: 0xD4B68C)
             )
         } else {
             return ArchivalHighlightStyle(
-                wash: Color(hex: 0xD99B26, alpha: palette.isHighContrast ? 0.22 : 0.145),
-                rail: Color(hex: 0xA86E08),
-                border: Color(hex: 0xB87A0F, alpha: palette.isHighContrast ? 0.55 : 0.32),
-                icon: Color(hex: 0x9C6406)
+                wash: Color(hex: 0xB8915E, alpha: palette.isHighContrast ? 0.18 : 0.11),
+                rail: Color(hex: 0x8F6B3E),
+                border: Color(hex: 0x9C7646, alpha: palette.isHighContrast ? 0.44 : 0.24),
+                icon: Color(hex: 0x7D5A38)
             )
         }
     }
@@ -1324,6 +1324,7 @@ public struct ChapterReaderView: View {
                         triggerScrollToAnchor(anchorId)
                     }
                 )
+                .studioArchitecturalSettle(prepared.chapterId)
             } else if !repository.isCoreLoaded || activeChapter != nil {
                 VStack(spacing: 14) {
                     ProgressView()
@@ -2287,7 +2288,7 @@ private struct AppleBooksSectionScrubberPopover: View {
                             HStack(spacing: 10) {
                                 Image(systemName: "bolt.fill")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.jade)
+                                    .foregroundStyle(palette.accent)
                                     .frame(minWidth: 20, alignment: .leading)
 
                                 Text("节中主动检查点")
@@ -2298,11 +2299,11 @@ private struct AppleBooksSectionScrubberPopover: View {
                                 Spacer(minLength: 6)
 
                                 Text("+20 XP")
-                                    .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale))
-                                    .foregroundStyle(palette.jade)
+                                    .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(palette.secondaryInk)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(palette.jadeTint, in: Capsule())
+                                    .background(palette.linen, in: Capsule())
                             }
                             .padding(.horizontal, 10)
                             .padding(.vertical, 8)
@@ -2662,8 +2663,8 @@ private struct AppleBooksBookmarkRibbonButton: View {
     var body: some View {
         let isBookmarked = store.isBookmarked(chapterId)
         let ribbonSpring: Animation = isBookmarked
-            ? .spring(response: 0.44, dampingFraction: 0.66)
-            : .spring(response: 0.36, dampingFraction: 0.80)
+            ? .spring(response: 0.42, dampingFraction: 0.58)
+            : .spring(response: 0.34, dampingFraction: 0.82)
 
         Button {
             StudioHaptics.tap()
@@ -2683,13 +2684,14 @@ private struct AppleBooksBookmarkRibbonButton: View {
                     .overlay(
                         BookmarkRibbonShape()
                             .strokeBorder(
-                                isBookmarked ? Color.white.opacity(palette.isDark ? 0.22 : 0.28) : palette.hairline,
+                                isBookmarked ? Color.white.opacity(palette.isDark ? 0.18 : 0.24) : palette.hairline,
                                 lineWidth: isBookmarked ? 0.5 : 0.75
                             )
                     )
-                    .frame(width: isBookmarked ? 24 : 22, height: isBookmarked ? 44 : 26)
+                    .frame(width: isBookmarked ? 24 : 22, height: isBookmarked ? 46 : 25)
+                    .scaleEffect(x: 1.0, y: isBookmarked ? 1.0 : 0.96, anchor: .top)
                     .shadow(
-                        color: isBookmarked ? palette.vermilion.opacity(palette.isDark ? 0.34 : 0.24) : Color.clear,
+                        color: isBookmarked ? palette.vermilion.opacity(palette.isDark ? 0.30 : 0.20) : Color.clear,
                         radius: isBookmarked ? 6 : 0,
                         x: 0,
                         y: isBookmarked ? 3 : 0
@@ -2698,7 +2700,7 @@ private struct AppleBooksBookmarkRibbonButton: View {
                 Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                     .font(.system(size: isBookmarked ? 10.5 : 9.5, weight: .semibold))
                     .foregroundStyle(isBookmarked ? palette.accentForeground.opacity(0.95) : palette.mutedInk.opacity(0.85))
-                    .padding(.top, isBookmarked ? 10 : 5)
+                    .padding(.top, isBookmarked ? 11 : 5)
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: isBookmarked)
                     .symbolEffectsRemoved(reduceMotion)
@@ -2940,11 +2942,15 @@ private struct MonographConceptMediaBlockView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("图解")
-                    .font(EditorialFonts.scaled(12, weight: .semibold, design: .serif, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+                    .font(EditorialFonts.scaled(11.5, weight: .semibold, design: .serif, scale: fontScale))
+                    .foregroundStyle(palette.secondaryInk)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
-                    .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
                     .accessibilityHidden(true)
 
                 Text(plateHeading)
@@ -3113,7 +3119,7 @@ private struct MonographKeyPointsView: View {
 
         HStack(alignment: .top, spacing: 0) {
             Rectangle()
-                .fill(activeHighlights > 0 ? archival.rail : palette.accent)
+                .fill(activeHighlights > 0 ? archival.rail : palette.structuralRule)
                 .frame(width: 2.5)
                 .animation(
                     EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
@@ -3125,12 +3131,12 @@ private struct MonographKeyPointsView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "bookmark.fill")
                         .font(.caption2)
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.secondaryInk)
                         .accessibilityHidden(true)
 
                     Text("核心要点")
                         .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.ink)
 
                     Spacer(minLength: 8)
 
@@ -3266,10 +3272,10 @@ private struct MonographCodePlateLeaf: View, Equatable {
         let shouldShowGutter = plate.lineNumberText != nil
 
         HStack(alignment: .top, spacing: 0) {
-            // Sculptural architectural left accent rail matching CodePlateView
+            // Calm monochrome architectural left rail matching CodePlateView
             Rectangle()
-                .fill(palette.accent.opacity(palette.isDark ? 0.72 : 0.58))
-                .frame(width: 2.5)
+                .fill(palette.structuralRule)
+                .frame(width: 2)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 0) {
@@ -3399,10 +3405,14 @@ private struct MonographContrastLeaf: View, Equatable {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("范式对照")
                     .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.secondaryInk)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(palette.accentTint, in: Capsule())
+                    .background(palette.linen, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
 
                 Text(contrast.title)
                     .font(EditorialFonts.scaledCardTitle(fontScale))
@@ -3444,7 +3454,7 @@ private struct MonographContrastLeaf: View, Equatable {
 
             HStack(alignment: .top, spacing: 12) {
                 Rectangle()
-                    .fill(palette.accent)
+                    .fill(palette.structuralRule)
                     .frame(width: 2)
                     .accessibilityHidden(true)
 
@@ -3531,10 +3541,14 @@ private struct MonographDerivationLeaf: View, Equatable {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("等式推导")
                     .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.secondaryInk)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(palette.accentTint, in: Capsule())
+                    .background(palette.linen, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
 
                 Text(derivation.title)
                     .font(EditorialFonts.scaledCardTitle(fontScale))
@@ -3550,7 +3564,7 @@ private struct MonographDerivationLeaf: View, Equatable {
                         VStack(spacing: 4) {
                             Text(step.indexLabel)
                                 .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
-                                .foregroundStyle(isLast ? palette.jade : palette.accent)
+                                .foregroundStyle(isLast ? palette.jade : palette.secondaryInk)
                                 .frame(minWidth: 24, alignment: .center)
                                 .padding(.top, 10)
 
@@ -3567,7 +3581,7 @@ private struct MonographDerivationLeaf: View, Equatable {
                         VStack(alignment: .leading, spacing: 7) {
                             HStack(alignment: .top, spacing: 0) {
                                 Rectangle()
-                                    .fill(isLast ? palette.jade : palette.accent.opacity(0.65))
+                                    .fill(isLast ? palette.jade : palette.structuralRule)
                                     .frame(width: 2)
                                     .accessibilityHidden(true)
 
@@ -3829,10 +3843,14 @@ private struct MonographDivisionHeaderLeaf: View, Equatable {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(indexLabel)
                     .font(EditorialFonts.scaled(13, weight: .semibold, design: .serif, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.ink)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
                     .accessibilityHidden(true)
 
                 Text(title)
@@ -3955,10 +3973,14 @@ private struct MonographGhcExtensionLeaf: View, Equatable {
 
             Text(ext.pragma)
                 .font(EditorialFonts.scaledCodeCaption(fontScale))
-                .foregroundStyle(palette.accent)
+                .foregroundStyle(palette.codeInk)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                )
                 .textSelection(.enabled)
 
             Text(ext.summary)
@@ -3987,7 +4009,7 @@ private struct MonographDeepInsightLeaf: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                EditorialBadge(insight.tag, tone: .accent)
+                EditorialBadge(insight.tag, tone: .neutral)
                 Text(insight.source)
                     .font(EditorialFonts.scaledFootnote(fontScale))
                     .foregroundStyle(palette.mutedInk)
@@ -4079,10 +4101,14 @@ private struct MonographTakeawaysView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("悟")
                         .font(EditorialFonts.scaled(13, weight: .semibold, design: .serif, scale: fontScale))
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.ink)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
                         .accessibilityHidden(true)
 
                     Text("核心收获自检")
@@ -4187,10 +4213,14 @@ private struct MonographQuizzesHeaderView: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("测")
                     .font(EditorialFonts.scaled(13, weight: .semibold, design: .serif, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.ink)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
                     .accessibilityHidden(true)
 
                 Text(header.hasInlinePreCheckpoint ? "终章精通检验" : "随堂概念检验")
@@ -4254,19 +4284,18 @@ private struct MonographQuizBlockView: View {
     var body: some View {
         let solved = isSolved
         let solvedIndices = solvedIndicesInChapter
-        let archival = ArchivalHighlightStyle.resolve(for: palette)
         let totalCheckpoints = max(quiz.chapterQuizIds.count, 1)
 
         HStack(alignment: .top, spacing: 0) {
-            // Left structural accent rail transitions smoothly to botanical jade on mastery
+            // Left structural accent rail transitions smoothly to Muted Sage on mastery
             Rectangle()
-                .fill(solved ? palette.jade : (quiz.isInlinePulse ? palette.accent : palette.accent.opacity(0.65)))
-                .frame(width: 3)
+                .fill(solved ? palette.jade : (quiz.isInlinePulse ? palette.accent : palette.structuralRule))
+                .frame(width: 2.5)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 15) {
-                    // 1. Brilliant Checkpoint Header + Segmented Progress Dots
+                VStack(alignment: .leading, spacing: 16) {
+                    // 1. Brilliant Checkpoint Header + Segmented Progress Dots (Strict 2+1 Monochrome Restraint)
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .center, spacing: 8) {
                             if quiz.isInlinePulse {
@@ -4292,13 +4321,17 @@ private struct MonographQuizBlockView: View {
                                 )
                             } else {
                                 Text("检查点 \(quiz.numberLabel)")
-                                    .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale).monospacedDigit())
-                                    .foregroundStyle(solved ? palette.jade : palette.accent)
+                                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(solved ? palette.jade : palette.ink)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3.5)
                                     .background(
                                         Capsule()
-                                            .fill(solved ? palette.jadeTint : palette.accentTint)
+                                            .fill(solved ? palette.jadeTint : palette.linen)
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(solved ? Color.clear : palette.hairline, lineWidth: 0.5)
                                     )
                             }
 
@@ -4331,18 +4364,22 @@ private struct MonographQuizBlockView: View {
                                     Text("换个角度再试")
                                         .font(EditorialFonts.scaled(11, weight: .semibold, scale: fontScale))
                                 }
-                                .foregroundStyle(archival.icon)
+                                .foregroundStyle(palette.vermilion)
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
-                                .background(archival.wash, in: Capsule())
+                                .background(palette.vermilionTint, in: Capsule())
                                 .transition(.opacity)
                             } else {
                                 Text("+20 XP")
-                                    .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
-                                    .foregroundStyle(palette.accent)
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(palette.secondaryInk)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3.5)
-                                    .background(palette.accentTint, in: Capsule())
+                                    .background(palette.linen, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                                    )
                             }
                         }
 
@@ -4370,27 +4407,26 @@ private struct MonographQuizBlockView: View {
                             let isDimmedAfterSolve = solved && !isOptionCorrect
 
                             let strokeColor: Color = {
-                                if showAsMasteredCorrect { return palette.jade }
-                                if wasTriedWrong { return archival.border }
+                                if showAsMasteredCorrect { return palette.jade.opacity(0.75) }
+                                if wasTriedWrong { return palette.vermilion.opacity(0.55) }
                                 return palette.hairline
                             }()
 
                             let fillColor: Color = {
                                 if showAsMasteredCorrect { return palette.jadeTint }
-                                if wasTriedWrong { return archival.wash.opacity(0.75) }
+                                if wasTriedWrong { return palette.vermilionTint }
                                 return palette.canvas
                             }()
 
                             let badgeBg: Color = {
                                 if showAsMasteredCorrect { return palette.jade }
-                                if wasTriedWrong { return archival.wash }
+                                if wasTriedWrong { return palette.vermilion }
                                 return palette.linen
                             }()
 
                             let badgeFg: Color = {
-                                if showAsMasteredCorrect { return palette.accentForeground }
-                                if wasTriedWrong { return archival.icon }
-                                return palette.accent
+                                if showAsMasteredCorrect || wasTriedWrong { return palette.accentForeground }
+                                return palette.secondaryInk
                             }()
 
                             Button {
@@ -4430,7 +4466,7 @@ private struct MonographQuizBlockView: View {
                                     } else if wasTriedWrong {
                                         Text("再想想")
                                             .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                                            .foregroundStyle(archival.icon)
+                                            .foregroundStyle(palette.vermilion)
                                             .lineLimit(1)
                                             .transition(.opacity)
                                     }
@@ -4446,10 +4482,10 @@ private struct MonographQuizBlockView: View {
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .strokeBorder(
                                             strokeColor,
-                                            lineWidth: (showAsMasteredCorrect || wasTriedWrong) ? 1.4 : 0.75
+                                            lineWidth: (showAsMasteredCorrect || wasTriedWrong) ? 1.25 : 0.6
                                         )
                                 )
-                                .opacity(isDimmedAfterSolve ? 0.70 : 1.0)
+                                .opacity(isDimmedAfterSolve ? 0.68 : 1.0)
                                 .animation(
                                     EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
                                     value: solved
@@ -4526,11 +4562,11 @@ private struct MonographQuizBlockView: View {
                     }
                 }
 
-                // 5. Warm Non-Punitive Socratic Guiding Hint (Auto-Unfolds on Wrong Choice!)
+                // 5. Calm Signature Indigo Socratic Guiding Hint (Auto-Unfolds on Wrong Choice, zero nested border noise!)
                 EditorialFluidReveal(isExpanded: showHint && !solved) {
                     HStack(alignment: .top, spacing: 11) {
                         Rectangle()
-                            .fill(archival.rail)
+                            .fill(palette.accent)
                             .frame(width: 2.5)
                             .accessibilityHidden(true)
 
@@ -4538,11 +4574,11 @@ private struct MonographQuizBlockView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "lightbulb.fill")
                                     .font(.caption)
-                                    .foregroundStyle(archival.icon)
+                                    .foregroundStyle(palette.accent)
                                     .accessibilityHidden(true)
                                 Text(lastAttemptWasWrong ? "思考引导 · 再试一次" : "渐进思考提示")
                                     .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
-                                    .foregroundStyle(archival.icon)
+                                    .foregroundStyle(palette.accent)
                             }
 
                             Text(quiz.hint)
@@ -4558,11 +4594,7 @@ private struct MonographQuizBlockView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(archival.wash)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(archival.border, lineWidth: 0.6)
+                            .fill(palette.accentTint)
                     )
                     .padding(.top, 14)
                 }
@@ -4771,7 +4803,7 @@ private struct MonographExerciseBlockView: View {
             EditorialFluidReveal(isExpanded: showHint) {
                 HStack(alignment: .top, spacing: 10) {
                     Rectangle()
-                        .fill(palette.vermilion)
+                        .fill(palette.accent.opacity(0.75))
                         .frame(width: 2)
                         .accessibilityHidden(true)
 
@@ -4834,10 +4866,14 @@ private struct MonographNotesSectionView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("注")
                         .font(EditorialFonts.scaled(13, weight: .semibold, design: .serif, scale: fontScale))
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.ink)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
                         .accessibilityHidden(true)
 
                     Text("批注与草稿纸")
@@ -4955,7 +4991,7 @@ private struct MonographChapterFooterView: View {
             if let preview = footer.preview {
                 HStack(alignment: .top, spacing: 14) {
                     Rectangle()
-                        .fill(palette.accent.opacity(0.65))
+                        .fill(palette.structuralRule)
                         .frame(width: 2)
                         .accessibilityHidden(true)
 
@@ -5092,7 +5128,7 @@ private struct MonographChapterFooterView: View {
                     if isNext {
                         Text(target.formattedNumber)
                             .font(EditorialFonts.scaled(34, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.accent.opacity(palette.isDark ? 0.62 : 0.48))
+                            .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.34 : 0.24))
                             .accessibilityHidden(true)
                     }
                 }

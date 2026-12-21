@@ -220,7 +220,7 @@ public struct PencilScratchpadView: View {
                         }
                     } label: {
                         Image(systemName: isEraserActive ? "eraser.fill" : "pencil.tip")
-                            .foregroundStyle(isEraserActive ? palette.warn : palette.accent)
+                            .foregroundStyle(isEraserActive ? palette.vermilion : palette.accent)
                             .contentTransition(.symbolEffect(.replace))
                             .symbolEffect(.bounce, value: isEraserActive)
                             .symbolEffectsRemoved(reduceMotion)

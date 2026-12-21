@@ -618,8 +618,6 @@ public struct HackageDetailView: View {
                             )
                         }
                     )
-                    .id(sig.id)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
                 } else {
                     emptyDetailView("从左侧目录选择任意签名以查看类型声明、语义与代数定律。")
                 }
@@ -641,8 +639,6 @@ public struct HackageDetailView: View {
                             )
                         }
                     )
-                    .id(item.id)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
                 } else if !repository.isHackageIndexLoaded {
                     loadingDetailView("正在后台载入 Hackage 全量签名索引…")
                 } else {
@@ -666,8 +662,6 @@ public struct HackageDetailView: View {
                             )
                         }
                     )
-                    .id(pkg.id)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
                 } else if !repository.isHackageIndexLoaded {
                     loadingDetailView("正在后台载入 Hackage 热门生态包目录…")
                 } else {
@@ -675,10 +669,7 @@ public struct HackageDetailView: View {
                 }
             }
         }
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
-            value: activeDetailTransitionKey
-        )
+        .studioArchitecturalSettle(activeDetailTransitionKey)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             StudioCanvasBackdrop()
@@ -794,14 +785,22 @@ private struct CuratedSignatureDocView: View {
                         Spacer(minLength: 12)
 
                         if isRegularWidth, let complexity = signature.complexity, !complexity.isEmpty {
-                            VStack(alignment: .trailing, spacing: 2) {
+                            VStack(alignment: .trailing, spacing: 3) {
                                 Text("复杂度")
-                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                                    .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
                                     .foregroundStyle(palette.mutedInk)
                                 Text(HackageLabels.conciseComplexity(complexity))
-                                    .font(EditorialFonts.scaledCode(14, weight: .semibold, scale: fontScale))
-                                    .foregroundStyle(palette.accent)
+                                    .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(palette.ink)
+                                    .contentTransition(.numericText())
                             }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(palette.folio, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                            )
                             .fixedSize(horizontal: true, vertical: false)
                         }
                     }
@@ -850,7 +849,7 @@ private struct CuratedSignatureDocView: View {
                     }
                 }
 
-                // 代数定律 (Clean hairline-ruled Swiss specification rows)
+                // 代数定律 (Clean hairline-ruled Swiss specification table)
                 if let laws = signature.laws, !laws.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
                         EditorialSectionHeader(title: "代数定律（\(laws.count) 条）")
@@ -859,10 +858,18 @@ private struct CuratedSignatureDocView: View {
                             ForEach(Array(laws.enumerated()), id: \.element.id) { index, law in
                                 HStack(alignment: .top, spacing: 16) {
                                     Text(String(format: "%02d", index + 1))
-                                        .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale).monospacedDigit())
-                                        .foregroundStyle(palette.accent)
-                                        .frame(width: max(24, fontScale.scaledCodePoints(24)), alignment: .leading)
-                                        .padding(.top, 3)
+                                        .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
+                                        .foregroundStyle(palette.secondaryInk)
+                                        .frame(minWidth: max(26, fontScale.scaledCodePoints(26)), minHeight: 24)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .fill(palette.linen)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 0.9 : 0.5)
+                                        )
+                                        .padding(.top, 1)
 
                                     VStack(alignment: .leading, spacing: 10) {
                                         EditorialInlineText(
@@ -898,19 +905,34 @@ private struct CuratedSignatureDocView: View {
                                             font: EditorialFonts.captionProse,
                                             color: palette.secondaryInk,
                                             codePointSize: 13.5,
-                                            lineSpacing: 5
+                                            lineSpacing: 5.5
                                         )
                                         .textSelection(.enabled)
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 }
+                                .padding(.horizontal, 18)
                                 .padding(.vertical, 16)
 
                                 if index < laws.count - 1 {
                                     HairlineDivider()
+                                        .padding(.horizontal, 18)
                                 }
                             }
                         }
+                        .background(palette.folio)
+                        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                                )
+                        )
                     }
                 }
 
@@ -1155,18 +1177,39 @@ private struct IndexPackageDocView: View {
                     languageLabel: "Cabal"
                 )
 
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
                     EditorialSectionHeader(title: "包规格")
 
                     VStack(spacing: 0) {
                         specRow(label: "最新版本", value: "v\(package.version)")
                         HairlineDivider()
+                            .padding(.horizontal, 18)
                         specRow(label: "历史发布", value: "\(package.versionCount) 个版本")
+                        if package.reverseDeps > 0 {
+                            HairlineDivider()
+                                .padding(.horizontal, 18)
+                            specRow(label: "反向依赖", value: "\(package.reverseDeps) 个包")
+                        }
                         HairlineDivider()
+                            .padding(.horizontal, 18)
                         specRow(label: "生态分类", value: package.category)
                         HairlineDivider()
+                            .padding(.horizontal, 18)
                         specRow(label: "开源协议", value: package.license.isEmpty ? "BSD / MIT" : package.license)
                     }
+                    .background(palette.folio)
+                    .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                            )
+                    )
                 }
             }
             .padding(.horizontal, isRegularWidth ? 40 : 20)
@@ -1184,13 +1227,14 @@ private struct IndexPackageDocView: View {
                 .frame(width: fontScale == .large ? 104 : 88, alignment: .leading)
 
             Text(value)
-                .font(EditorialFonts.scaledCode(14, weight: .medium, scale: fontScale))
+                .font(EditorialFonts.scaledCode(14, weight: .medium, scale: fontScale).monospacedDigit())
                 .foregroundStyle(palette.ink)
                 .textSelection(.enabled)
 
             Spacer(minLength: 8)
         }
-        .padding(.vertical, 12)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 13)
     }
 }
 
@@ -1221,29 +1265,31 @@ private struct HeroDeclarationPlate: View {
 
             HairlineDivider()
 
-            HStack(spacing: 10) {
-                Text("导入")
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+            HStack(spacing: 12) {
+                Text("IMPORT")
+                    .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale))
+                    .tracking(0.8)
+                    .foregroundStyle(palette.mutedInk)
+                    .accessibilityLabel("导入语句")
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     Text(importLine)
                         .font(EditorialFonts.scaledCodeCaption(fontScale))
-                        .foregroundStyle(palette.codeMuted)
+                        .foregroundStyle(palette.secondaryInk)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 11)
-            .background(palette.codeHeader.opacity(0.55))
+            .background(palette.codeHeader.opacity(0.60))
         }
-        .padding(.leading, 3.5)
+        .padding(.leading, 2.5)
         .background(palette.codeWell)
         .overlay(alignment: .leading) {
             Rectangle()
                 .fill(palette.accent)
-                .frame(width: 3.5)
+                .frame(width: 2.5)
                 .accessibilityHidden(true)
         }
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))

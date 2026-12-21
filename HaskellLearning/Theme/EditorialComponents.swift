@@ -549,11 +549,11 @@ public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: Vi
     }
 
     private var trackFill: Color {
-        palette.isDark ? Color(hex: 0x131722) : palette.linen
+        palette.isDark ? Color(hex: 0x11151D) : palette.linen
     }
 
     private var thumbFill: Color {
-        palette.isDark ? Color(hex: 0x242C3D) : palette.folio
+        palette.isDark ? Color(hex: 0x202634) : palette.folio
     }
 
     private var thumbBorder: Color {
@@ -632,10 +632,10 @@ public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: Vi
                                         .strokeBorder(thumbBorder, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                                 )
                                 .shadow(
-                                    color: Color.black.opacity(palette.isDark ? 0.32 : 0.08),
-                                    radius: 4,
+                                    color: Color.black.opacity(palette.isDark ? 0.28 : 0.07),
+                                    radius: 3.5,
                                     x: 0,
-                                    y: 1.5
+                                    y: 1
                                 )
                                 .matchedGeometryEffect(id: "studioSlidingSegmentedThumb", in: thumbNamespace)
                         }
@@ -648,6 +648,10 @@ public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: Vi
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+            value: selection
+        )
         .padding(3)
         .background(
             Capsule(style: .continuous)
@@ -967,9 +971,9 @@ public struct StudioAppearancePopover: View {
     private func swatchVisuals(for appearance: ReaderAppearance) -> (bg: Color, fg: Color, accent: Color, border: Color) {
         switch appearance {
         case .light:
-            return (Color(hex: 0xFAF9F6), Color(hex: 0x15171C), Color(hex: 0x2643B8), Color(hex: 0x15171C, alpha: 0.16))
+            return (Color(hex: 0xFAF9F6), Color(hex: 0x16171B), Color(hex: 0x2B4ACB), Color(hex: 0x16171B, alpha: 0.14))
         case .dark:
-            return (Color(hex: 0x0B0D11), Color(hex: 0xEEF1F7), Color(hex: 0x8EA8FF), Color(hex: 0xEEF1F7, alpha: 0.22))
+            return (Color(hex: 0x0B0D11), Color(hex: 0xECEDF0), Color(hex: 0x7C9BFF), Color(hex: 0xECEDF0, alpha: 0.18))
         }
     }
 
@@ -1034,6 +1038,7 @@ public extension View {
 public struct StudioSidebarHeader<Accessory: View, Controls: View>: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let subtitle: String?
@@ -1081,6 +1086,10 @@ public struct StudioSidebarHeader<Accessory: View, Controls: View>: View {
                             .fill(palette.accent)
                             .frame(width: max(0, proxy.size.width * clamped))
                     }
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: clamped
+                    )
                 }
                 .frame(height: 3)
                 .accessibilityHidden(true)
@@ -1238,6 +1247,7 @@ public struct StudioSidebarFilterChip: View {
 
 /// Horizontal scrollable strip of unified sidebar filter chips with `matchedGeometryEffect` gliding active pill.
 public struct StudioSidebarFilterStrip: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var activeFilterNamespace
 
     public let options: [StudioSidebarFilterOption]
@@ -1263,6 +1273,10 @@ public struct StudioSidebarFilterStrip: View {
                     }
                 }
             }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                value: selection
+            )
             .padding(.vertical, 1)
         }
     }
@@ -1495,6 +1509,7 @@ public extension StudioSidebarRow where Leading == EmptyView {
 /// Compact tabular monospace index badge for `StudioSidebarRow` (e.g., "01", "P1", "λ").
 public struct StudioSidebarIndexBadge: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public let text: String
     public let isSelected: Bool
@@ -1524,6 +1539,14 @@ public struct StudioSidebarIndexBadge: View {
                             ? palette.accent
                             : (isCompleted ? palette.verifiedTint : palette.linen)
                     )
+            )
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                value: isSelected
+            )
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                value: isCompleted
             )
     }
 }
@@ -1583,7 +1606,65 @@ public struct StudioSidebarEmptyState: View {
     }
 }
 
-// MARK: - Cached Boutique Haskell Syntax Highlighter (Tokyo Night / Rosé Pine Moon & Museum Alabaster)
+// MARK: - Quiet 3-Tone Editorial Monograph Haskell Syntax Palette & Highlighter
+// Inspired by Linear / Stripe / Apple Developer Docs / iA Writer (every token verified >= 4.8:1 WCAG AA).
+
+public struct EditorialSyntaxPalette: Sendable, Equatable {
+    /// Identifiers & punctuation (primary ink).
+    public let ink: Color
+    /// Language keywords (`let`, `in`, `where`, `data`, `newtype`, `class`, `instance`, `case`, `of`, `deriving`).
+    public let keyword: Color
+    /// Types & data constructors (`Maybe`, `Int`, `Functor`, `Just`, `String`).
+    public let typeName: Color
+    /// Strings, characters & numeric literals (quiet cohesive warm umber/sand).
+    public let literal: Color
+    /// Symbolic Haskell operators (`::`, `->`, `=>`, `>>=`, `<$>`, `<*>`).
+    public let `operator`: Color
+    /// Line/block comments & GHC pragmas (calm muted slate).
+    public let comment: Color
+
+    public init(
+        ink: Color,
+        keyword: Color,
+        typeName: Color,
+        literal: Color,
+        operator: Color,
+        comment: Color
+    ) {
+        self.ink = ink
+        self.keyword = keyword
+        self.typeName = typeName
+        self.literal = literal
+        self.operator = `operator`
+        self.comment = comment
+    }
+
+    /// Quiet 3-Tone Monograph Syntax for Light alabaster code wells (`#F2F1EC`).
+    /// Verified WCAG contrast on `#F2F1EC`: ink 15.8:1, keyword 6.3:1, type 5.5:1, literal 5.5:1, operator 6.7:1, comment 5.0:1.
+    public static let light = EditorialSyntaxPalette(
+        ink: Color(hex: 0x16171B),
+        keyword: Color(hex: 0x2B4ACB),
+        typeName: Color(hex: 0x1F6A73),
+        literal: Color(hex: 0x7D5A38),
+        operator: Color(hex: 0x475470),
+        comment: Color(hex: 0x616773)
+    )
+
+    /// Quiet 3-Tone Monograph Syntax for Dark obsidian code wells (`#0E1117`).
+    /// Verified WCAG contrast on `#0E1117`: ink 15.7:1, keyword 8.3:1, type 9.6:1, literal 9.1:1, operator 7.9:1, comment 5.1:1.
+    public static let dark = EditorialSyntaxPalette(
+        ink: Color(hex: 0xE6EAF2),
+        keyword: Color(hex: 0x8FA8FF),
+        typeName: Color(hex: 0x7CC4CF),
+        literal: Color(hex: 0xCFAF82),
+        operator: Color(hex: 0x9AA8C7),
+        comment: Color(hex: 0x7D8699)
+    )
+
+    public static func resolved(onDarkWell: Bool) -> EditorialSyntaxPalette {
+        onDarkWell ? .dark : .light
+    }
+}
 
 public enum HaskellSyntaxHighlighter {
     private final class CacheBox: @unchecked Sendable {
@@ -1594,6 +1675,11 @@ public enum HaskellSyntaxHighlighter {
 
     private static let cache = CacheBox()
     private static let maxEntries = 384
+
+    /// Returns the calibrated Quiet 3-Tone Editorial Monograph syntax palette for the given well polarity.
+    public static func syntaxPalette(onDarkWell: Bool) -> EditorialSyntaxPalette {
+        EditorialSyntaxPalette.resolved(onDarkWell: onDarkWell)
+    }
 
     private static let keywords: Set<String> = [
         "module", "where", "import", "qualified", "as", "hiding",
@@ -1634,14 +1720,15 @@ public enum HaskellSyntaxHighlighter {
     }
 
     private static func buildHighlighted(_ code: String, onDarkWell: Bool) -> AttributedString {
-        // Boutique museum-grade Haskell syntax palette (every token verified >= 5.0:1 WCAG on #0E1117 & #F2EFE8)
-        let baseColor = onDarkWell ? Color(hex: 0xE8ECF4) : Color(hex: 0x15171C)
-        let keywordColor = onDarkWell ? Color(hex: 0xC4B5FD) : Color(hex: 0x6D28D9)
-        let typeColor = onDarkWell ? Color(hex: 0x7DD3FC) : Color(hex: 0x1E40AF)
-        let stringColor = onDarkWell ? Color(hex: 0x6EE7B7) : Color(hex: 0x0F6E52)
-        let numberColor = onDarkWell ? Color(hex: 0xFBBF24) : Color(hex: 0x9A4A06)
-        let operatorColor = onDarkWell ? Color(hex: 0x93C5FD) : Color(hex: 0x2643B8)
-        let commentColor = onDarkWell ? Color(hex: 0x7B869C) : Color(hex: 0x555B68)
+        // Quiet 3-Tone Editorial Monograph Syntax (all tokens verified >= 4.8:1 WCAG on #0E1117 & #F2F1EC)
+        let syntax = EditorialSyntaxPalette.resolved(onDarkWell: onDarkWell)
+        let baseColor = syntax.ink
+        let keywordColor = syntax.keyword
+        let typeColor = syntax.typeName
+        let stringColor = syntax.literal
+        let numberColor = syntax.literal
+        let operatorColor = syntax.operator
+        let commentColor = syntax.comment
 
         var result = AttributedString(code)
         result.foregroundColor = baseColor
@@ -1776,7 +1863,7 @@ public enum HaskellSyntaxHighlighter {
     }
 }
 
-// MARK: - Editorial Badge (Soft Tonal Pill — No Boxy CSS Borders)
+// MARK: - Editorial Badge (Calm Monochrome Neutral by Default, Functional Semantics Only on Request)
 
 public enum EditorialBadgeTone: Sendable {
     case neutral
@@ -1812,7 +1899,7 @@ public struct EditorialBadge: View {
                 .lineLimit(1)
         }
         .foregroundStyle(foregroundColor)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 8.5)
         .padding(.vertical, 3.5)
         .background(
             Capsule()
@@ -1820,7 +1907,7 @@ public struct EditorialBadge: View {
         )
         .overlay(
             Capsule()
-                .strokeBorder(palette.isHighContrast ? foregroundColor.opacity(0.55) : Color.clear, lineWidth: 1)
+                .strokeBorder(borderColor, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
         )
     }
 
@@ -1836,11 +1923,24 @@ public struct EditorialBadge: View {
 
     private var backgroundColor: Color {
         switch tone {
-        case .neutral: return palette.linen
+        case .neutral: return palette.folio
         case .accent: return palette.accentTint
         case .warn: return palette.warnTint
         case .fault: return palette.faultTint
         case .verified: return palette.verifiedTint
+        }
+    }
+
+    private var borderColor: Color {
+        if palette.isHighContrast {
+            return foregroundColor.opacity(0.55)
+        }
+        switch tone {
+        case .neutral: return palette.hairline
+        case .accent: return palette.accent.opacity(0.22)
+        case .warn: return palette.warn.opacity(0.24)
+        case .fault: return palette.fault.opacity(0.24)
+        case .verified: return palette.verified.opacity(0.24)
         }
     }
 }
@@ -2028,7 +2128,7 @@ public struct CodePlateView: View {
     public var body: some View {
         let resolvedFont = codeFont ?? EditorialFonts.scaledCodeBody(fontScale)
         let resolvedLineSpacing = 4.5 * fontScale.codeScaleMultiplier
-        let resolvedRail = railColor ?? palette.accent.opacity(palette.isDark ? 0.68 : 0.56)
+        let resolvedRail = railColor ?? (palette.isDark ? Color(hex: 0xECEDF0, alpha: 0.14) : Color(hex: 0x16171B, alpha: 0.12))
         let shouldShowGutter = showLineNumbers && lineCount >= 2
         let highlighted = languageLabel.lowercased().contains("haskell")
             ? HaskellSyntaxHighlighter.highlight(visibleCode, onDarkWell: palette.isDark)
@@ -2169,7 +2269,7 @@ public struct CodePlateView: View {
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                    lineWidth: palette.isHighContrast ? 1.25 : 0.5
                 )
         )
         .shadow(
@@ -2220,7 +2320,7 @@ public struct PitfallCalloutView: View {
         HStack(alignment: .top, spacing: 0) {
             Rectangle()
                 .fill(palette.vermilion)
-                .frame(width: 3)
+                .frame(width: 2.5)
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
@@ -2264,7 +2364,7 @@ public struct PitfallCalloutView: View {
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.antiPatternBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.75)
+                .strokeBorder(palette.antiPatternBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
     }
 
@@ -2319,7 +2419,7 @@ public struct PitfallCalloutView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                .strokeBorder(accent.opacity(palette.isHighContrast ? 0.58 : 0.28), lineWidth: palette.isHighContrast ? 1.25 : 0.75)
+                .strokeBorder(accent.opacity(palette.isHighContrast ? 0.55 : 0.22), lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
         .draggable(code)
     }
@@ -2667,8 +2767,14 @@ public struct EditorialConceptMediaCard: View {
         return CGFloat(meta.width / meta.height)
     }
 
+    private var isActivelyPlaying: Bool {
+        item.isVideo ? (activePlayer != nil) : isLottiePlaying
+    }
+
     private var railAccent: Color {
-        item.isVideo ? palette.accent : palette.jade
+        isActivelyPlaying
+            ? palette.accent
+            : (palette.isDark ? Color(hex: 0xECEDF0, alpha: 0.14) : Color(hex: 0x16171B, alpha: 0.12))
     }
 
     public var body: some View {
@@ -2677,8 +2783,12 @@ public struct EditorialConceptMediaCard: View {
         } else {
             HStack(alignment: .top, spacing: 0) {
                 Rectangle()
-                    .fill(railAccent.opacity(palette.isDark ? 0.78 : 0.68))
+                    .fill(railAccent)
                     .frame(width: 2.5)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                        value: isActivelyPlaying
+                    )
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: compact ? 12 : 14) {
@@ -2766,7 +2876,7 @@ public struct EditorialConceptMediaCard: View {
                 HStack(spacing: 6) {
                     EditorialBadge(
                         item.isVideo ? "Manim 概念短片" : "交互动态图解",
-                        tone: item.isVideo ? .accent : .verified,
+                        tone: .neutral,
                         systemImage: item.isVideo ? "film" : "waveform.path.ecg"
                     )
 
@@ -2959,15 +3069,20 @@ public struct EditorialConceptMediaCard: View {
                             .padding(10)
                             .allowsHitTesting(false)
                     } else if !isLottiePlaying {
-                        Label("轻点播放", systemImage: "play.fill")
-                            .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(palette.folio.opacity(0.92), in: Capsule())
-                            .overlay(Capsule().strokeBorder(palette.accent.opacity(0.32), lineWidth: 0.75))
-                            .padding(10)
-                            .allowsHitTesting(false)
+                        HStack(spacing: 5) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                            Text("轻点播放")
+                                .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.ink)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(palette.folio.opacity(0.94), in: Capsule())
+                        .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
+                        .padding(10)
+                        .allowsHitTesting(false)
                     }
                 }
             }
@@ -3055,7 +3170,7 @@ public struct EditorialConceptMediaCard: View {
             } label: {
                 Text(lottieSpeedLabel)
                     .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.secondaryInk)
                     .contentTransition(.numericText())
                     .animation(
                         EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
@@ -3063,7 +3178,11 @@ public struct EditorialConceptMediaCard: View {
                     )
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(palette.accentTint, in: Capsule())
+                    .background(palette.linen, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
                     .frame(minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
@@ -3082,7 +3201,11 @@ public struct EditorialConceptMediaCard: View {
                     .lineLimit(1)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(palette.linen, in: Capsule())
+                    .background(palette.canvas, in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                    )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3395,9 +3518,13 @@ public struct StudioHudToastView: View {
         .transition(
             reduceMotion
                 ? .opacity
-                : .move(edge: .bottom)
-                    .combined(with: .opacity)
-                    .combined(with: .scale(scale: 0.96))
+                : .asymmetric(
+                    insertion: .move(edge: .bottom)
+                        .combined(with: .opacity)
+                        .combined(with: .scale(scale: 0.94)),
+                    removal: .opacity
+                        .combined(with: .scale(scale: 0.97))
+                )
         )
         .onAppear {
             didAppear = true
@@ -3493,6 +3620,171 @@ public extension View {
     /// Automatically disables motion when `@Environment(\.accessibilityReduceMotion)` is enabled.
     func editorialShake(trigger: Int, amplitude: CGFloat = 7) -> some View {
         modifier(EditorialShakeModifier(trigger: trigger, amplitude: amplitude))
+    }
+}
+
+// MARK: - Studio Architectural Motion Primitives (GPU-Composited, 60/120fps, Reduce-Motion Aware)
+
+/// Subtle GPU-composited content-change settle modifier driven by `EditorialMotion.heroMorph`.
+/// Makes switching chapters, patterns, Hackage symbols, scenarios, or cards feel weightlessly choreographed
+/// without ever slowing down rapid browsing. Automatically degrades to an instant swap under Reduce Motion.
+public struct StudioArchitecturalSettle<Key: Hashable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public let key: Key
+    public let offsetY: CGFloat
+    public let animation: Animation
+
+    public init(
+        key: Key,
+        offsetY: CGFloat = 6,
+        animation: Animation = EditorialMotion.heroMorph
+    ) {
+        self.key = key
+        self.offsetY = offsetY
+        self.animation = animation
+    }
+
+    public func body(content: Content) -> some View {
+        ZStack(alignment: .topLeading) {
+            content
+                .id(key)
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: offsetY)),
+                            removal: .opacity
+                        )
+                )
+        }
+        .animation(
+            EditorialMotion.resolve(animation, reduceMotion: reduceMotion),
+            value: key
+        )
+    }
+}
+
+/// Crisp GPU-composited directional slide transition (`±14pt` + opacity) for stepping forward (`direction >= 0`)
+/// or backward (`direction < 0`) in Reduction Lab expressions and Flashcard decks.
+/// Falls back to a calm opacity crossfade when `reduceMotion` is enabled.
+public struct StudioDirectionalSlideTransition: Transition {
+    public let direction: Int
+    public let distance: CGFloat
+    public let reduceMotion: Bool
+
+    public init(
+        direction: Int,
+        distance: CGFloat = 14,
+        reduceMotion: Bool = false
+    ) {
+        self.direction = direction
+        self.distance = distance
+        self.reduceMotion = reduceMotion
+    }
+
+    public func body(content: Content, phase: TransitionPhase) -> some View {
+        let sign: CGFloat = direction < 0 ? -1.0 : 1.0
+        let xOffset: CGFloat = {
+            guard !reduceMotion else { return 0 }
+            switch phase {
+            case .willAppear:
+                return sign * distance
+            case .identity:
+                return 0
+            case .didDisappear:
+                return -sign * distance
+            }
+        }()
+
+        content
+            .offset(x: xOffset)
+            .opacity(phase.isIdentity ? 1.0 : 0.0)
+    }
+
+    /// Convenience `AnyTransition` bridge for contexts that compose with `AnyTransition`.
+    public static func anyTransition(
+        direction: Int,
+        distance: CGFloat = 14,
+        reduceMotion: Bool = false
+    ) -> AnyTransition {
+        guard !reduceMotion else { return .opacity }
+        let sign: CGFloat = direction < 0 ? -1.0 : 1.0
+        return .asymmetric(
+            insertion: .opacity.combined(with: .offset(x: sign * distance)),
+            removal: .opacity.combined(with: .offset(x: -sign * distance))
+        )
+    }
+}
+
+/// Modifier pairing `.id(key)` + `StudioDirectionalSlideTransition` inside a top-leading `ZStack`,
+/// reading `@Environment(\.accessibilityReduceMotion)` automatically.
+public struct StudioDirectionalSlideModifier<Key: Hashable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public let key: Key
+    public let direction: Int
+    public let distance: CGFloat
+    public let animation: Animation
+
+    public init(
+        key: Key,
+        direction: Int,
+        distance: CGFloat = 14,
+        animation: Animation = EditorialMotion.heroMorph
+    ) {
+        self.key = key
+        self.direction = direction
+        self.distance = distance
+        self.animation = animation
+    }
+
+    public func body(content: Content) -> some View {
+        ZStack(alignment: .topLeading) {
+            content
+                .id(key)
+                .transition(
+                    StudioDirectionalSlideTransition(
+                        direction: direction,
+                        distance: distance,
+                        reduceMotion: reduceMotion
+                    )
+                )
+        }
+        .animation(
+            EditorialMotion.resolve(animation, reduceMotion: reduceMotion),
+            value: key
+        )
+    }
+}
+
+public extension View {
+    /// Applies a subtle GPU-composited architectural settle (`+6pt` vertical fade-in, pure fade-out)
+    /// driven by `EditorialMotion.heroMorph` whenever `key` changes.
+    func studioArchitecturalSettle<Key: Hashable>(
+        _ key: Key,
+        offsetY: CGFloat = 6,
+        animation: Animation = EditorialMotion.heroMorph
+    ) -> some View {
+        modifier(StudioArchitecturalSettle(key: key, offsetY: offsetY, animation: animation))
+    }
+
+    /// Applies a crisp GPU-composited directional slide (`±14pt` + opacity) whenever `key` changes.
+    /// Pass `direction >= 0` (`+1`) for forward motion (right-to-left) and `direction < 0` (`-1`) for backward motion.
+    func studioDirectionalSlide<Key: Hashable>(
+        _ key: Key,
+        direction: Int,
+        distance: CGFloat = 14,
+        animation: Animation = EditorialMotion.heroMorph
+    ) -> some View {
+        modifier(
+            StudioDirectionalSlideModifier(
+                key: key,
+                direction: direction,
+                distance: distance,
+                animation: animation
+            )
+        )
     }
 }
 

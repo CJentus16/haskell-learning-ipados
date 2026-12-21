@@ -239,7 +239,7 @@ public struct ChapterSidebarView: View {
                 if isBookmarked {
                     Image(systemName: "bookmark.fill")
                         .font(.caption2)
-                        .foregroundStyle(palette.accent)
+                        .foregroundStyle(palette.vermilion)
                         .symbolEffect(.bounce, value: isBookmarked)
                         .symbolEffectsRemoved(reduceMotion)
                         .transition(.scale(scale: 0.72).combined(with: .opacity))
@@ -524,6 +524,7 @@ private struct BrilliantSidebarMomentumStrip: View {
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Namespace private var stagePathNamespace
 
     private var stageCount: Int {
         max(stageGroups.count, 5)
@@ -562,7 +563,11 @@ private struct BrilliantSidebarMomentumStrip: View {
 
                     Text("\(completedCount)/\(totalChapters)")
                         .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(completedCount > 0 ? palette.jade : palette.mutedInk)
+                        .foregroundStyle(
+                            totalChapters > 0 && completedCount >= totalChapters
+                                ? palette.jade
+                                : palette.secondaryInk
+                        )
                         .contentTransition(.numericText())
                         .animation(
                             EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
@@ -578,7 +583,7 @@ private struct BrilliantSidebarMomentumStrip: View {
                     HStack(spacing: 2.5) {
                         Image(systemName: "flame.fill")
                             .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(store.dailyStreakDays > 0 ? palette.vermilion : palette.mutedInk)
+                            .foregroundStyle(store.dailyStreakDays > 0 ? palette.ink : palette.mutedInk)
                             .symbolEffect(.bounce, value: store.dailyStreakDays)
                             .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
@@ -619,6 +624,10 @@ private struct BrilliantSidebarMomentumStrip: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
                 .background(palette.linen, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                )
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
                 .accessibilityElement(children: .combine)
@@ -626,7 +635,7 @@ private struct BrilliantSidebarMomentumStrip: View {
             }
             .minimumScaleFactor(0.85)
 
-            // 2. 5-Stage Visual Guided Path Nodes (Jade completed · Indigo active · Clean connectors)
+            // 2. 5-Stage Visual Guided Path Nodes (Sage completed · Indigo active · Clean monochrome connectors)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 0) {
                     ForEach(0..<stageCount, id: \.self) { index in
@@ -638,7 +647,11 @@ private struct BrilliantSidebarMomentumStrip: View {
                         if index < stageCount - 1 {
                             let connectorPassed = completed || index < activeStageIndex
                             Capsule(style: .continuous)
-                                .fill(connectorPassed ? palette.jade.opacity(0.65) : palette.hairline)
+                                .fill(
+                                    completed
+                                        ? palette.jade.opacity(0.55)
+                                        : (connectorPassed ? palette.accent.opacity(0.45) : palette.hairline)
+                                )
                                 .frame(height: 1.5)
                                 .frame(maxWidth: .infinity)
                                 .padding(.horizontal, 4)
@@ -647,7 +660,7 @@ private struct BrilliantSidebarMomentumStrip: View {
                     }
                 }
                 .animation(
-                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
                     value: activeStageIndex
                 )
 
@@ -697,7 +710,7 @@ private struct BrilliantSidebarMomentumStrip: View {
             .frame(height: 3)
             .accessibilityHidden(true)
 
-            // 4. 1-Tap Touch "继续精进" Guided Action Pill
+            // 4. 1-Tap Touch "继续精进" Guided Action Pill (Calm monochrome surface + Signature Indigo anchor)
             Button {
                 StudioHaptics.impact()
                 store.executeRecommendedNextAction()
@@ -726,12 +739,20 @@ private struct BrilliantSidebarMomentumStrip: View {
                     Spacer(minLength: 4)
 
                     Text("+\(nextAction.xpHint) XP")
-                        .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.jade)
+                        .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.secondaryInk)
                         .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: nextAction.xpHint
+                        )
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(palette.jadeTint, in: Capsule())
+                        .background(palette.folio, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
                         .fixedSize()
 
                     Image(systemName: "arrow.right")
@@ -742,7 +763,11 @@ private struct BrilliantSidebarMomentumStrip: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-                .background(palette.accentTint.opacity(0.68), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(palette.linen, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                )
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
             .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.88))
@@ -772,6 +797,7 @@ private struct BrilliantSidebarMomentumStrip: View {
             Capsule(style: .continuous)
                 .fill(palette.accent)
                 .frame(width: 18, height: 7)
+                .matchedGeometryEffect(id: "sidebarActiveStageCapsule", in: stagePathNamespace)
                 .accessibilityHidden(true)
         } else {
             Capsule(style: .continuous)

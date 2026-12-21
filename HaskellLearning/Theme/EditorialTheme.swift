@@ -252,11 +252,13 @@ public struct StudioRGBA: Sendable, Equatable, Hashable {
     }
 }
 
-// MARK: - Swiss-Japanese Mathematical Atelier Palette
-// Strictly 3 disciplined chromatic roles across the entire app:
-//   1. Indigo-Ultramarine (Primary focus, structure, functor/monad spine)
-//   2. Sculptural Vermilion (Active redexes, pitfalls, anti-patterns)
-//   3. Botanical Jade (Verified derivations, subclasses, idiomatic patterns)
+// MARK: - Dieter Rams / Linear / Apple Studio 2+1 Architectural Palette
+// Strictly disciplined chromatic hierarchy across the entire app:
+//   - 92% Pure Architectural Neutrals (Alabaster/Stone Light & Deep Obsidian/Graphite Dark)
+//   - 1 Signature Primary Accent: Calibrated Studio Indigo (#2B4ACB Light / #7C9BFF Dark)
+//   - Restrained Muted Functional Semantics (ONLY when functionally meaningful, NEVER decorative):
+//     * Muted Sage (#1B7A5E Light / #3DC295 Dark) for verified / correct / idiomatic states
+//     * Muted Rose-Terracotta (#BE443D Light / #E37079 Dark) for anti-patterns, errors & active redex/pitfalls
 
 public struct EditorialPalette: Sendable, Equatable {
     public let theme: ReaderTheme
@@ -370,11 +372,14 @@ public struct EditorialPalette: Sendable, Equatable {
     private static func build(_ theme: ReaderTheme, highContrast: Bool) -> EditorialPalette {
         switch theme {
         case .light:
-            // Museum Editorial Alabaster (#FAF9F6) + Indigo-Ultramarine (#2643B8) + Sculptural Vermilion (#B93B22) + Botanical Jade (#137356)
-            // Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.5:1 WCAG AA.
-            let accentHex: UInt32 = highContrast ? 0x1A339E : 0x2643B8
-            let vermilionHex: UInt32 = highContrast ? 0x992D18 : 0xB93B22
-            let jadeHex: UInt32 = highContrast ? 0x0C5B42 : 0x137356
+            // Dieter Rams / Linear / Apple Studio Light:
+            // 92% Warm Alabaster/Stone (#FAF9F6 canvas, #F2F1EC codeWell, #16171B ink, #575B66 secondaryInk)
+            // + 1 Signature Studio Indigo (#2B4ACB)
+            // + Restrained Muted Sage (#1B7A5E) & Muted Rose-Terracotta (#BE443D) strictly for functional semantics.
+            // Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.8:1 WCAG AA.
+            let accentHex: UInt32 = highContrast ? 0x1E38AD : 0x2B4ACB
+            let vermilionHex: UInt32 = highContrast ? 0x9B302A : 0xBE443D
+            let jadeHex: UInt32 = highContrast ? 0x115E47 : 0x1B7A5E
             let canvasHex: UInt32 = 0xFAF9F6
 
             return EditorialPalette(
@@ -382,49 +387,49 @@ public struct EditorialPalette: Sendable, Equatable {
                 isHighContrast: highContrast,
                 variantId: "",
                 canvas: Color(hex: canvasHex),
-                sidebarBackground: Color(hex: 0xF2F0EA),
+                sidebarBackground: Color(hex: 0xF3F2EE),
                 folio: Color(hex: 0xFFFFFF),
                 elevatedSurface: Color(hex: 0xFFFFFF),
-                linen: Color(hex: 0xECE9E1),
-                ink: Color(hex: 0x15171C),
-                secondaryInk: highContrast ? Color(hex: 0x2A2D36) : Color(hex: 0x454954),
-                mutedInk: highContrast ? Color(hex: 0x454954) : Color(hex: 0x5E636E),
+                linen: Color(hex: 0xECEBE6),
+                ink: Color(hex: 0x16171B),
+                secondaryInk: highContrast ? Color(hex: 0x2D303A) : Color(hex: 0x575B66),
+                mutedInk: highContrast ? Color(hex: 0x454954) : Color(hex: 0x616672),
                 accent: Color(hex: accentHex),
-                accentDeep: Color(hex: 0x1B3394),
-                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.15 : 0.095),
+                accentDeep: Color(hex: 0x1E38AD),
+                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.085),
                 accentForeground: Color(hex: 0xFFFFFF),
                 vermilion: Color(hex: vermilionHex),
-                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.145 : 0.088),
+                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
                 jade: Color(hex: jadeHex),
-                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.145 : 0.088),
-                codeWell: Color(hex: 0xF2EFE8),
-                codeHeader: Color(hex: 0xEAE6DC),
-                codeGutterBackground: Color(hex: 0xECE8E0),
-                codeInk: Color(hex: 0x15171C),
-                codeMuted: highContrast ? Color(hex: 0x3E434E) : Color(hex: 0x5A5F6B),
+                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.135 : 0.075),
+                codeWell: Color(hex: 0xF2F1EC),
+                codeHeader: Color(hex: 0xEAE9E3),
+                codeGutterBackground: Color(hex: 0xECEBE6),
+                codeInk: Color(hex: 0x16171B),
+                codeMuted: highContrast ? Color(hex: 0x434854) : Color(hex: 0x616773),
                 codeAccent: Color(hex: accentHex),
-                // Serene museum-press inline code: warm stone-neutral wash (~6.8%) + crisp deep slate-indigo ink
-                inlineCodeInk: highContrast ? Color(hex: 0x1A294E) : Color(hex: 0x26365E),
-                inlineCodeBackground: Color(hex: 0x22201B, alpha: highContrast ? 0.11 : 0.068),
+                // Quiet neutral-slate editorial inline code (zero loud color blobs inside prose)
+                inlineCodeInk: highContrast ? Color(hex: 0x16171B) : Color(hex: 0x262C3D),
+                inlineCodeBackground: Color(hex: 0x16171B, alpha: highContrast ? 0.105 : 0.062),
                 warn: Color(hex: vermilionHex),
-                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.14 : 0.082),
+                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
                 fault: Color(hex: vermilionHex),
-                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.145 : 0.088),
+                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
                 verified: Color(hex: jadeHex),
-                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.145 : 0.088),
-                antiPatternHeader: Color(hex: 0xFCF2F0),
-                antiPatternSurface: Color(hex: 0xFCF6F5),
-                antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.42 : 0.20),
-                idiomaticHeader: Color(hex: 0xEFF7F3),
-                idiomaticSurface: Color(hex: 0xF3FAF6),
-                idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.42 : 0.20),
-                solutionPaneSurface: Color(hex: 0xF3F5FC),
-                solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.40 : 0.18),
-                hairline: Color(hex: 0x15171C, alpha: highContrast ? 0.26 : 0.095),
-                structuralRule: Color(hex: 0x15171C, alpha: highContrast ? 0.44 : 0.19),
+                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.135 : 0.075),
+                antiPatternHeader: Color(hex: 0xF9F2F1),
+                antiPatternSurface: Color(hex: 0xFBF7F6),
+                antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.40 : 0.18),
+                idiomaticHeader: Color(hex: 0xF0F6F3),
+                idiomaticSurface: Color(hex: 0xF5FAF7),
+                idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.40 : 0.18),
+                solutionPaneSurface: Color(hex: 0xF4F6FB),
+                solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.38 : 0.16),
+                hairline: Color(hex: 0x16171B, alpha: highContrast ? 0.25 : 0.09),
+                structuralRule: Color(hex: 0x16171B, alpha: highContrast ? 0.42 : 0.18),
                 plateTopRim: Color(hex: 0xFFFFFF, alpha: 0.72),
                 monographNumeralTop: Color(hex: accentHex),
-                monographNumeralBottom: Color(hex: 0x1B3394),
+                monographNumeralBottom: Color(hex: 0x1E38AD),
                 accentRGBA: StudioRGBA(hex: accentHex),
                 vermilionRGBA: StudioRGBA(hex: vermilionHex),
                 jadeRGBA: StudioRGBA(hex: jadeHex),
@@ -432,13 +437,14 @@ public struct EditorialPalette: Sendable, Equatable {
             )
 
         case .dark:
-            // Luxury Boutique Obsidian Studio Craft (Linear / Raycast / Tokyo Night / Rosé Pine Moon inspired)
-            // Deep sculpted obsidian layering (#0B0D11 -> #12161E -> #141821, codeWell #0E1117),
-            // Luminous Studio Periwinkle-Indigo (#8EA8FF), Coral-Rose (#FB7185), Jade-Mint (#34D399).
+            // Dieter Rams / Linear / Apple Studio Dark:
+            // 92% Deep Obsidian/Graphite (#0B0D11 canvas, #0E1117 codeWell, #ECEDF0 ink, #98A0B0 secondaryInk)
+            // + 1 Signature Studio Indigo (#7C9BFF)
+            // + Restrained Muted Sage (#3DC295) & Muted Rose-Terracotta (#E37079) strictly for functional semantics.
             // Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.8:1 WCAG AA.
-            let accentHex: UInt32 = highContrast ? 0xAEC3FF : 0x8EA8FF
-            let vermilionHex: UInt32 = highContrast ? 0xFDA4AF : 0xFB7185
-            let jadeHex: UInt32 = highContrast ? 0x6EE7B7 : 0x34D399
+            let accentHex: UInt32 = highContrast ? 0xA4BCFF : 0x7C9BFF
+            let vermilionHex: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
+            let jadeHex: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
             let canvasHex: UInt32 = 0x0B0D11
 
             return EditorialPalette(
@@ -447,48 +453,48 @@ public struct EditorialPalette: Sendable, Equatable {
                 variantId: "",
                 canvas: Color(hex: canvasHex),
                 sidebarBackground: Color(hex: 0x0F1218),
-                folio: Color(hex: 0x141821),
-                elevatedSurface: Color(hex: 0x12161E),
-                linen: Color(hex: 0x1B202C),
-                ink: Color(hex: 0xEEF1F7),
-                secondaryInk: highContrast ? Color(hex: 0xD6DDE9) : Color(hex: 0xB3BCCB),
-                mutedInk: highContrast ? Color(hex: 0xB3BCCB) : Color(hex: 0x8B95A8),
+                folio: Color(hex: 0x13161D),
+                elevatedSurface: Color(hex: 0x161A22),
+                linen: Color(hex: 0x1B1F29),
+                ink: Color(hex: 0xECEDF0),
+                secondaryInk: highContrast ? Color(hex: 0xD2D8E3) : Color(hex: 0x98A0B0),
+                mutedInk: highContrast ? Color(hex: 0xB0B8C9) : Color(hex: 0x848C9E),
                 accent: Color(hex: accentHex),
-                accentDeep: Color(hex: 0x6F8DF5),
-                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.22 : 0.14),
+                accentDeep: Color(hex: 0x6182F2),
+                accentTint: Color(hex: accentHex, alpha: highContrast ? 0.21 : 0.13),
                 accentForeground: Color(hex: 0x090B10),
                 vermilion: Color(hex: vermilionHex),
-                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.22 : 0.14),
+                vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
                 jade: Color(hex: jadeHex),
-                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.22 : 0.14),
+                jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.20 : 0.12),
                 codeWell: Color(hex: 0x0E1117),
-                codeHeader: Color(hex: 0x141923),
+                codeHeader: Color(hex: 0x141821),
                 codeGutterBackground: Color(hex: 0x0B0E14),
-                codeInk: Color(hex: 0xE8ECF4),
-                codeMuted: highContrast ? Color(hex: 0xB2BCCF) : Color(hex: 0x838FA6),
+                codeInk: Color(hex: 0xE6EAF2),
+                codeMuted: highContrast ? Color(hex: 0xA7B0C2) : Color(hex: 0x7D8699),
                 codeAccent: Color(hex: accentHex),
-                // Serene obsidian-press inline code: alabaster mist (~8.5%) + pearlescent periwinkle-ivory ink
-                inlineCodeInk: highContrast ? Color(hex: 0xE5ECFF) : Color(hex: 0xD2DCF5),
-                inlineCodeBackground: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.14 : 0.085),
+                // Quiet neutral-alabaster editorial inline code (zero loud glare inside prose)
+                inlineCodeInk: highContrast ? Color(hex: 0xECEDF0) : Color(hex: 0xD5DCEB),
+                inlineCodeBackground: Color(hex: 0xECEDF0, alpha: highContrast ? 0.14 : 0.08),
                 warn: Color(hex: vermilionHex),
-                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.22 : 0.135),
+                warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
                 fault: Color(hex: vermilionHex),
-                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.22 : 0.14),
+                faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
                 verified: Color(hex: jadeHex),
-                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.22 : 0.14),
-                antiPatternHeader: Color(hex: 0x191216),
-                antiPatternSurface: Color(hex: 0x141015),
-                antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.46 : 0.24),
-                idiomaticHeader: Color(hex: 0x0E1A18),
-                idiomaticSurface: Color(hex: 0x0D1615),
-                idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.46 : 0.24),
-                solutionPaneSurface: Color(hex: 0x111624),
-                solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.46 : 0.24),
-                hairline: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.28 : 0.095),
-                structuralRule: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.44 : 0.18),
-                plateTopRim: Color(hex: 0xFFFFFF, alpha: highContrast ? 0.16 : 0.075),
-                monographNumeralTop: Color(hex: 0xE4EBF8),
-                monographNumeralBottom: Color(hex: 0x8EA2CB),
+                verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.20 : 0.12),
+                antiPatternHeader: Color(hex: 0x171214),
+                antiPatternSurface: Color(hex: 0x131012),
+                antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.44 : 0.22),
+                idiomaticHeader: Color(hex: 0x101816),
+                idiomaticSurface: Color(hex: 0x0E1514),
+                idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.44 : 0.22),
+                solutionPaneSurface: Color(hex: 0x111520),
+                solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.44 : 0.22),
+                hairline: Color(hex: 0xECEDF0, alpha: highContrast ? 0.26 : 0.09),
+                structuralRule: Color(hex: 0xECEDF0, alpha: highContrast ? 0.42 : 0.17),
+                plateTopRim: Color(hex: 0xFFFFFF, alpha: highContrast ? 0.15 : 0.068),
+                monographNumeralTop: Color(hex: 0xE4E8F0),
+                monographNumeralBottom: Color(hex: 0x8C96AD),
                 accentRGBA: StudioRGBA(hex: accentHex),
                 vermilionRGBA: StudioRGBA(hex: vermilionHex),
                 jadeRGBA: StudioRGBA(hex: jadeHex),
@@ -741,223 +747,223 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
         switch preset {
         case .atelierPaper:
             if appTheme == .dark {
-                let accentHex: UInt32 = highContrast ? 0xAEC3FF : 0x8EA8FF
-                let posHex: UInt32 = highContrast ? 0x6EE7B7 : 0x34D399
-                let cautHex: UInt32 = highContrast ? 0xFDA4AF : 0xFB7185
+                let accentHex: UInt32 = highContrast ? 0xA4BCFF : 0x7C9BFF
+                let posHex: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
+                let cautHex: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
                 return FlashcardResolvedPalette(
                     preset: .atelierPaper,
                     isDarkSurface: true,
                     isHighContrast: highContrast,
-                    surface: Color(hex: 0x141821),
-                    surfaceGradientTop: Color(hex: 0x171C26),
-                    surfaceGradientBottom: Color(hex: 0x12161E),
-                    deckBack1: Color(hex: 0x10141C),
-                    deckBack2: Color(hex: 0x0D1017),
-                    deckBackBorder: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.24 : 0.085),
-                    border: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.30 : 0.11),
-                    backBorder: Color(hex: accentHex, alpha: highContrast ? 0.62 : 0.32),
-                    topHighlightRim: Color(hex: 0xFFFFFF, alpha: highContrast ? 0.14 : 0.065),
-                    hairline: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.24 : 0.095),
+                    surface: Color(hex: 0x13161D),
+                    surfaceGradientTop: Color(hex: 0x161A22),
+                    surfaceGradientBottom: Color(hex: 0x11141B),
+                    deckBack1: Color(hex: 0x0F1218),
+                    deckBack2: Color(hex: 0x0C0F14),
+                    deckBackBorder: Color(hex: 0xECEDF0, alpha: highContrast ? 0.22 : 0.08),
+                    border: Color(hex: 0xECEDF0, alpha: highContrast ? 0.28 : 0.105),
+                    backBorder: Color(hex: accentHex, alpha: highContrast ? 0.60 : 0.30),
+                    topHighlightRim: Color(hex: 0xFFFFFF, alpha: highContrast ? 0.14 : 0.062),
+                    hairline: Color(hex: 0xECEDF0, alpha: highContrast ? 0.24 : 0.09),
                     shadowColor: Color.black.opacity(0.40),
-                    ink: Color(hex: 0xEEF1F7),
-                    secondaryInk: highContrast ? Color(hex: 0xD6DDE9) : Color(hex: 0xB3BCCB),
-                    mutedInk: highContrast ? Color(hex: 0xB3BCCB) : Color(hex: 0x8E98AB),
+                    ink: Color(hex: 0xECEDF0),
+                    secondaryInk: highContrast ? Color(hex: 0xD2D8E3) : Color(hex: 0x98A0B0),
+                    mutedInk: highContrast ? Color(hex: 0xB0B8C9) : Color(hex: 0x848C9E),
                     accent: Color(hex: accentHex),
-                    accentTint: Color(hex: accentHex, alpha: highContrast ? 0.22 : 0.14),
+                    accentTint: Color(hex: accentHex, alpha: highContrast ? 0.21 : 0.13),
                     accentForeground: Color(hex: 0x090B10),
                     positive: Color(hex: posHex),
-                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.22 : 0.14),
+                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.20 : 0.12),
                     caution: Color(hex: cautHex),
-                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.22 : 0.14),
+                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.20 : 0.12),
                     codeWell: Color(hex: 0x0E1117),
-                    codeWellBorder: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.24 : 0.09),
-                    codeInk: Color(hex: 0xE8ECF4),
-                    inlineCodeInk: highContrast ? Color(hex: 0xE5ECFF) : Color(hex: 0xD2DCF5),
-                    inlineCodeBackground: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.14 : 0.085)
+                    codeWellBorder: Color(hex: 0xECEDF0, alpha: highContrast ? 0.22 : 0.085),
+                    codeInk: Color(hex: 0xE6EAF2),
+                    inlineCodeInk: highContrast ? Color(hex: 0xECEDF0) : Color(hex: 0xD5DCEB),
+                    inlineCodeBackground: Color(hex: 0xECEDF0, alpha: highContrast ? 0.14 : 0.08)
                 )
             } else {
-                let accentHex: UInt32 = highContrast ? 0x1A339E : 0x2643B8
-                let posHex: UInt32 = highContrast ? 0x0C5B42 : 0x137356
-                let cautHex: UInt32 = highContrast ? 0x992D18 : 0xB93B22
+                let accentHex: UInt32 = highContrast ? 0x1E38AD : 0x2B4ACB
+                let posHex: UInt32 = highContrast ? 0x115E47 : 0x1B7A5E
+                let cautHex: UInt32 = highContrast ? 0x9B302A : 0xBE443D
                 return FlashcardResolvedPalette(
                     preset: .atelierPaper,
                     isDarkSurface: false,
                     isHighContrast: highContrast,
                     surface: Color(hex: 0xFFFFFF),
                     surfaceGradientTop: Color(hex: 0xFFFFFF),
-                    surfaceGradientBottom: Color(hex: 0xFAF8F4),
-                    deckBack1: Color(hex: 0xF3F0E9),
-                    deckBack2: Color(hex: 0xEAE6DC),
-                    deckBackBorder: Color(hex: 0x15171C, alpha: highContrast ? 0.24 : 0.10),
-                    border: Color(hex: 0x15171C, alpha: highContrast ? 0.30 : 0.11),
-                    backBorder: Color(hex: accentHex, alpha: highContrast ? 0.60 : 0.28),
+                    surfaceGradientBottom: Color(hex: 0xFAF9F6),
+                    deckBack1: Color(hex: 0xF3F2EE),
+                    deckBack2: Color(hex: 0xECEBE6),
+                    deckBackBorder: Color(hex: 0x16171B, alpha: highContrast ? 0.24 : 0.095),
+                    border: Color(hex: 0x16171B, alpha: highContrast ? 0.28 : 0.105),
+                    backBorder: Color(hex: accentHex, alpha: highContrast ? 0.56 : 0.26),
                     topHighlightRim: Color(hex: 0xFFFFFF, alpha: 0.85),
-                    hairline: Color(hex: 0x15171C, alpha: highContrast ? 0.24 : 0.095),
-                    shadowColor: Color(hex: 0x15171C, alpha: 0.10),
-                    ink: Color(hex: 0x15171C),
-                    secondaryInk: highContrast ? Color(hex: 0x2A2D36) : Color(hex: 0x454954),
-                    mutedInk: highContrast ? Color(hex: 0x454954) : Color(hex: 0x5B606C),
+                    hairline: Color(hex: 0x16171B, alpha: highContrast ? 0.24 : 0.09),
+                    shadowColor: Color(hex: 0x16171B, alpha: 0.09),
+                    ink: Color(hex: 0x16171B),
+                    secondaryInk: highContrast ? Color(hex: 0x2D303A) : Color(hex: 0x575B66),
+                    mutedInk: highContrast ? Color(hex: 0x454954) : Color(hex: 0x616672),
                     accent: Color(hex: accentHex),
-                    accentTint: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.095),
+                    accentTint: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.085),
                     accentForeground: Color(hex: 0xFFFFFF),
                     positive: Color(hex: posHex),
-                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.14 : 0.095),
+                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.135 : 0.075),
                     caution: Color(hex: cautHex),
-                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.14 : 0.09),
-                    codeWell: Color(hex: 0xF2EFE8),
-                    codeWellBorder: Color(hex: 0x15171C, alpha: highContrast ? 0.22 : 0.09),
-                    codeInk: Color(hex: 0x15171C),
-                    inlineCodeInk: highContrast ? Color(hex: 0x1A294E) : Color(hex: 0x26365E),
-                    inlineCodeBackground: Color(hex: 0x22201B, alpha: highContrast ? 0.11 : 0.068)
+                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.135 : 0.075),
+                    codeWell: Color(hex: 0xF2F1EC),
+                    codeWellBorder: Color(hex: 0x16171B, alpha: highContrast ? 0.22 : 0.085),
+                    codeInk: Color(hex: 0x16171B),
+                    inlineCodeInk: highContrast ? Color(hex: 0x16171B) : Color(hex: 0x262C3D),
+                    inlineCodeBackground: Color(hex: 0x16171B, alpha: highContrast ? 0.105 : 0.062)
                 )
             }
 
         case .obsidianGold:
-            // Velvet matte obsidian (#111318) + warm champagne-gold (#E4BF76) + ivory ink (#F3EFE6)
-            let goldHex: UInt32 = highContrast ? 0xF3D492 : 0xE4BF76
-            let posHex: UInt32 = highContrast ? 0x74E5BA : 0x52D6A4
-            let cautHex: UInt32 = highContrast ? 0xFDA4AF : 0xFB7D8E
+            // Velvet matte obsidian (#111318) + restrained champagne-gold (#D8B878) + ivory ink (#F0ECE4)
+            let goldHex: UInt32 = highContrast ? 0xEBCF92 : 0xD8B878
+            let posHex: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
+            let cautHex: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
             return FlashcardResolvedPalette(
                 preset: .obsidianGold,
                 isDarkSurface: true,
                 isHighContrast: highContrast,
                 surface: Color(hex: 0x111318),
-                surfaceGradientTop: Color(hex: 0x161920),
+                surfaceGradientTop: Color(hex: 0x15181F),
                 surfaceGradientBottom: Color(hex: 0x0F1116),
-                deckBack1: Color(hex: 0x181B22),
-                deckBack2: Color(hex: 0x20242C),
-                deckBackBorder: Color(hex: goldHex, alpha: highContrast ? 0.36 : 0.18),
-                border: Color(hex: goldHex, alpha: highContrast ? 0.54 : 0.26),
-                backBorder: Color(hex: goldHex, alpha: highContrast ? 0.72 : 0.42),
-                topHighlightRim: Color(hex: goldHex, alpha: highContrast ? 0.26 : 0.14),
-                hairline: Color(hex: goldHex, alpha: highContrast ? 0.28 : 0.15),
-                shadowColor: Color.black.opacity(appTheme == .dark ? 0.50 : 0.28),
-                ink: Color(hex: 0xF3EFE6),
-                secondaryInk: highContrast ? Color(hex: 0xDFD9CC) : Color(hex: 0xC8C1B2),
-                mutedInk: highContrast ? Color(hex: 0xBFB7A6) : Color(hex: 0x9E9787),
+                deckBack1: Color(hex: 0x171A21),
+                deckBack2: Color(hex: 0x1E222A),
+                deckBackBorder: Color(hex: goldHex, alpha: highContrast ? 0.34 : 0.16),
+                border: Color(hex: goldHex, alpha: highContrast ? 0.50 : 0.24),
+                backBorder: Color(hex: goldHex, alpha: highContrast ? 0.68 : 0.38),
+                topHighlightRim: Color(hex: goldHex, alpha: highContrast ? 0.24 : 0.12),
+                hairline: Color(hex: goldHex, alpha: highContrast ? 0.26 : 0.14),
+                shadowColor: Color.black.opacity(appTheme == .dark ? 0.48 : 0.26),
+                ink: Color(hex: 0xF0ECE4),
+                secondaryInk: highContrast ? Color(hex: 0xDCD6CA) : Color(hex: 0xBDB6A8),
+                mutedInk: highContrast ? Color(hex: 0xB8B0A0) : Color(hex: 0x948D7E),
                 accent: Color(hex: goldHex),
-                accentTint: Color(hex: goldHex, alpha: highContrast ? 0.20 : 0.14),
+                accentTint: Color(hex: goldHex, alpha: highContrast ? 0.19 : 0.125),
                 accentForeground: Color(hex: 0x111318),
                 positive: Color(hex: posHex),
-                positiveTint: Color(hex: posHex, alpha: highContrast ? 0.20 : 0.14),
+                positiveTint: Color(hex: posHex, alpha: highContrast ? 0.19 : 0.12),
                 caution: Color(hex: cautHex),
-                cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.20 : 0.14),
-                codeWell: Color(hex: 0x0B0C10),
-                codeWellBorder: Color(hex: goldHex, alpha: highContrast ? 0.34 : 0.18),
-                codeInk: Color(hex: 0xE8ECF4),
-                inlineCodeInk: highContrast ? Color(hex: 0xFAEBCA) : Color(hex: 0xF2DDB0),
-                inlineCodeBackground: Color(hex: goldHex, alpha: highContrast ? 0.18 : 0.12)
+                cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.19 : 0.12),
+                codeWell: Color(hex: 0x0B0D12),
+                codeWellBorder: Color(hex: goldHex, alpha: highContrast ? 0.32 : 0.16),
+                codeInk: Color(hex: 0xE6EAF2),
+                inlineCodeInk: highContrast ? Color(hex: 0xF7E8C6) : Color(hex: 0xEBD6AA),
+                inlineCodeBackground: Color(hex: goldHex, alpha: highContrast ? 0.17 : 0.11)
             )
 
         case .indigoNocturne:
-            // Deep midnight indigo (#11172A) + luminous ice-indigo (#93B4FF) + alabaster ink (#EEF2FF)
-            let indigoHex: UInt32 = highContrast ? 0xB2CBFF : 0x93B4FF
-            let posHex: UInt32 = highContrast ? 0x70E8BF : 0x45D9A8
-            let cautHex: UInt32 = highContrast ? 0xFDA4B8 : 0xFB7D96
+            // Deep midnight indigo (#101626) + calibrated Studio Indigo (#88A5FF) + alabaster ink (#ECF0FA)
+            let indigoHex: UInt32 = highContrast ? 0xA8C1FF : 0x88A5FF
+            let posHex: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
+            let cautHex: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
             return FlashcardResolvedPalette(
                 preset: .indigoNocturne,
                 isDarkSurface: true,
                 isHighContrast: highContrast,
-                surface: Color(hex: 0x11172A),
-                surfaceGradientTop: Color(hex: 0x161E36),
-                surfaceGradientBottom: Color(hex: 0x0E1324),
-                deckBack1: Color(hex: 0x171F37),
-                deckBack2: Color(hex: 0x1E2845),
-                deckBackBorder: Color(hex: indigoHex, alpha: highContrast ? 0.38 : 0.18),
-                border: Color(hex: indigoHex, alpha: highContrast ? 0.54 : 0.26),
-                backBorder: Color(hex: indigoHex, alpha: highContrast ? 0.72 : 0.42),
-                topHighlightRim: Color(hex: 0xC7DAFF, alpha: highContrast ? 0.24 : 0.12),
-                hairline: Color(hex: indigoHex, alpha: highContrast ? 0.28 : 0.15),
-                shadowColor: Color(hex: 0x060A18, alpha: appTheme == .dark ? 0.52 : 0.28),
-                ink: Color(hex: 0xEEF2FF),
-                secondaryInk: highContrast ? Color(hex: 0xD6DFF7) : Color(hex: 0xBCC6E6),
-                mutedInk: highContrast ? Color(hex: 0xB5C1E3) : Color(hex: 0x93A0C8),
+                surface: Color(hex: 0x101626),
+                surfaceGradientTop: Color(hex: 0x141C30),
+                surfaceGradientBottom: Color(hex: 0x0D1220),
+                deckBack1: Color(hex: 0x161D32),
+                deckBack2: Color(hex: 0x1C253F),
+                deckBackBorder: Color(hex: indigoHex, alpha: highContrast ? 0.34 : 0.16),
+                border: Color(hex: indigoHex, alpha: highContrast ? 0.50 : 0.24),
+                backBorder: Color(hex: indigoHex, alpha: highContrast ? 0.68 : 0.38),
+                topHighlightRim: Color(hex: 0xC7DAFF, alpha: highContrast ? 0.22 : 0.11),
+                hairline: Color(hex: indigoHex, alpha: highContrast ? 0.26 : 0.14),
+                shadowColor: Color(hex: 0x060A18, alpha: appTheme == .dark ? 0.50 : 0.26),
+                ink: Color(hex: 0xECF0FA),
+                secondaryInk: highContrast ? Color(hex: 0xD1DAF2) : Color(hex: 0xB0BCDD),
+                mutedInk: highContrast ? Color(hex: 0xAEB9DB) : Color(hex: 0x8B98BE),
                 accent: Color(hex: indigoHex),
-                accentTint: Color(hex: indigoHex, alpha: highContrast ? 0.22 : 0.15),
-                accentForeground: Color(hex: 0x0C1020),
+                accentTint: Color(hex: indigoHex, alpha: highContrast ? 0.20 : 0.13),
+                accentForeground: Color(hex: 0x0B0F1E),
                 positive: Color(hex: posHex),
-                positiveTint: Color(hex: posHex, alpha: highContrast ? 0.22 : 0.14),
+                positiveTint: Color(hex: posHex, alpha: highContrast ? 0.20 : 0.12),
                 caution: Color(hex: cautHex),
-                cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.22 : 0.14),
-                codeWell: Color(hex: 0x0B0F1E),
-                codeWellBorder: Color(hex: indigoHex, alpha: highContrast ? 0.36 : 0.18),
-                codeInk: Color(hex: 0xE8ECF4),
-                inlineCodeInk: highContrast ? Color(hex: 0xE6EEFF) : Color(hex: 0xD2E0FF),
-                inlineCodeBackground: Color(hex: indigoHex, alpha: highContrast ? 0.20 : 0.13)
+                cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.20 : 0.12),
+                codeWell: Color(hex: 0x0B0E1A),
+                codeWellBorder: Color(hex: indigoHex, alpha: highContrast ? 0.34 : 0.16),
+                codeInk: Color(hex: 0xE6EAF2),
+                inlineCodeInk: highContrast ? Color(hex: 0xE6EEFF) : Color(hex: 0xCFDDFB),
+                inlineCodeBackground: Color(hex: indigoHex, alpha: highContrast ? 0.18 : 0.115)
             )
 
         case .terracottaClay:
             if appTheme == .dark {
-                // Warm matte umber (#1C1513) + refined terracotta (#F2846B)
-                let terraHex: UInt32 = highContrast ? 0xFFA18C : 0xF2846B
-                let posHex: UInt32 = highContrast ? 0x73E6BE : 0x4FD6A8
-                let cautHex: UInt32 = highContrast ? 0xFDA4AF : 0xFB7A8C
+                // Warm matte umber (#191412) + muted kiln terracotta (#E37A68)
+                let terraHex: UInt32 = highContrast ? 0xF59989 : 0xE37A68
+                let posHex: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
+                let cautHex: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
                 return FlashcardResolvedPalette(
                     preset: .terracottaClay,
                     isDarkSurface: true,
                     isHighContrast: highContrast,
-                    surface: Color(hex: 0x1C1513),
-                    surfaceGradientTop: Color(hex: 0x221A17),
-                    surfaceGradientBottom: Color(hex: 0x181210),
-                    deckBack1: Color(hex: 0x16110F),
-                    deckBack2: Color(hex: 0x120D0C),
-                    deckBackBorder: Color(hex: terraHex, alpha: highContrast ? 0.36 : 0.17),
-                    border: Color(hex: terraHex, alpha: highContrast ? 0.54 : 0.25),
-                    backBorder: Color(hex: terraHex, alpha: highContrast ? 0.72 : 0.42),
-                    topHighlightRim: Color(hex: 0xFAD3C5, alpha: highContrast ? 0.22 : 0.11),
-                    hairline: Color(hex: terraHex, alpha: highContrast ? 0.28 : 0.15),
-                    shadowColor: Color.black.opacity(0.46),
-                    ink: Color(hex: 0xF6ECE4),
-                    secondaryInk: highContrast ? Color(hex: 0xE3D4C8) : Color(hex: 0xCEBEB2),
-                    mutedInk: highContrast ? Color(hex: 0xC4B2A5) : Color(hex: 0xA79588),
+                    surface: Color(hex: 0x191412),
+                    surfaceGradientTop: Color(hex: 0x1F1816),
+                    surfaceGradientBottom: Color(hex: 0x16110F),
+                    deckBack1: Color(hex: 0x14100E),
+                    deckBack2: Color(hex: 0x100C0B),
+                    deckBackBorder: Color(hex: terraHex, alpha: highContrast ? 0.34 : 0.16),
+                    border: Color(hex: terraHex, alpha: highContrast ? 0.50 : 0.23),
+                    backBorder: Color(hex: terraHex, alpha: highContrast ? 0.68 : 0.38),
+                    topHighlightRim: Color(hex: 0xF6D2C6, alpha: highContrast ? 0.20 : 0.10),
+                    hairline: Color(hex: terraHex, alpha: highContrast ? 0.26 : 0.14),
+                    shadowColor: Color.black.opacity(0.44),
+                    ink: Color(hex: 0xF2EAE3),
+                    secondaryInk: highContrast ? Color(hex: 0xDDD0C5) : Color(hex: 0xC2B4A8),
+                    mutedInk: highContrast ? Color(hex: 0xBDACA0) : Color(hex: 0x9C8D82),
                     accent: Color(hex: terraHex),
-                    accentTint: Color(hex: terraHex, alpha: highContrast ? 0.22 : 0.14),
-                    accentForeground: Color(hex: 0x1C1513),
+                    accentTint: Color(hex: terraHex, alpha: highContrast ? 0.20 : 0.125),
+                    accentForeground: Color(hex: 0x191412),
                     positive: Color(hex: posHex),
-                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.20 : 0.14),
+                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.19 : 0.12),
                     caution: Color(hex: cautHex),
-                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.22 : 0.14),
-                    codeWell: Color(hex: 0x140F0D),
-                    codeWellBorder: Color(hex: terraHex, alpha: highContrast ? 0.34 : 0.18),
-                    codeInk: Color(hex: 0xE8ECF4),
-                    inlineCodeInk: highContrast ? Color(hex: 0xFDE2DA) : Color(hex: 0xFAD1C5),
-                    inlineCodeBackground: Color(hex: terraHex, alpha: highContrast ? 0.20 : 0.13)
+                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.20 : 0.12),
+                    codeWell: Color(hex: 0x120E0D),
+                    codeWellBorder: Color(hex: terraHex, alpha: highContrast ? 0.32 : 0.16),
+                    codeInk: Color(hex: 0xE6EAF2),
+                    inlineCodeInk: highContrast ? Color(hex: 0xFBE0D8) : Color(hex: 0xF2CDC2),
+                    inlineCodeBackground: Color(hex: terraHex, alpha: highContrast ? 0.18 : 0.115)
                 )
             } else {
-                // Archival warm parchment (#F8F1E7) + refined kiln terracotta (#B03A22)
-                let terraHex: UInt32 = highContrast ? 0x942D17 : 0xB03A22
-                let posHex: UInt32 = highContrast ? 0x0D543D : 0x156C51
-                let cautHex: UInt32 = highContrast ? 0x942D17 : 0xB03A22
+                // Archival warm parchment (#F7F1E8) + muted kiln rose-terracotta (#AD4035)
+                let terraHex: UInt32 = highContrast ? 0x8F2F26 : 0xAD4035
+                let posHex: UInt32 = highContrast ? 0x115E47 : 0x1B7A5E
+                let cautHex: UInt32 = highContrast ? 0x9B302A : 0xBE443D
                 return FlashcardResolvedPalette(
                     preset: .terracottaClay,
                     isDarkSurface: false,
                     isHighContrast: highContrast,
-                    surface: Color(hex: 0xF8F1E7),
-                    surfaceGradientTop: Color(hex: 0xFBF6EE),
-                    surfaceGradientBottom: Color(hex: 0xF3E9DC),
-                    deckBack1: Color(hex: 0xEFE5D6),
-                    deckBack2: Color(hex: 0xE6D9C6),
-                    deckBackBorder: Color(hex: terraHex, alpha: highContrast ? 0.34 : 0.16),
-                    border: Color(hex: terraHex, alpha: highContrast ? 0.46 : 0.22),
-                    backBorder: Color(hex: terraHex, alpha: highContrast ? 0.64 : 0.36),
+                    surface: Color(hex: 0xF7F1E8),
+                    surfaceGradientTop: Color(hex: 0xFAF5ED),
+                    surfaceGradientBottom: Color(hex: 0xF2EAE0),
+                    deckBack1: Color(hex: 0xEDE4D8),
+                    deckBack2: Color(hex: 0xE4D9CA),
+                    deckBackBorder: Color(hex: terraHex, alpha: highContrast ? 0.32 : 0.15),
+                    border: Color(hex: terraHex, alpha: highContrast ? 0.44 : 0.20),
+                    backBorder: Color(hex: terraHex, alpha: highContrast ? 0.62 : 0.34),
                     topHighlightRim: Color(hex: 0xFFFFFF, alpha: 0.80),
-                    hairline: Color(hex: 0x4A3426, alpha: highContrast ? 0.28 : 0.13),
-                    shadowColor: Color(hex: 0x3A2418, alpha: 0.12),
-                    ink: Color(hex: 0x231914),
-                    secondaryInk: highContrast ? Color(hex: 0x3D2E25) : Color(hex: 0x554338),
-                    mutedInk: highContrast ? Color(hex: 0x554338) : Color(hex: 0x6B5649),
+                    hairline: Color(hex: 0x4A3426, alpha: highContrast ? 0.26 : 0.12),
+                    shadowColor: Color(hex: 0x3A2418, alpha: 0.10),
+                    ink: Color(hex: 0x221915),
+                    secondaryInk: highContrast ? Color(hex: 0x3C2E26) : Color(hex: 0x57483F),
+                    mutedInk: highContrast ? Color(hex: 0x54443B) : Color(hex: 0x6B5A50),
                     accent: Color(hex: terraHex),
-                    accentTint: Color(hex: terraHex, alpha: highContrast ? 0.13 : 0.085),
+                    accentTint: Color(hex: terraHex, alpha: highContrast ? 0.13 : 0.08),
                     accentForeground: Color(hex: 0xFFFFFF),
                     positive: Color(hex: posHex),
-                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.14 : 0.09),
+                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.135 : 0.08),
                     caution: Color(hex: cautHex),
-                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.13 : 0.085),
-                    codeWell: Color(hex: 0xEFE5D6),
-                    codeWellBorder: Color(hex: 0x4A3426, alpha: highContrast ? 0.30 : 0.15),
-                    codeInk: Color(hex: 0x15171C),
-                    inlineCodeInk: highContrast ? Color(hex: 0x562214) : Color(hex: 0x6E2E1E),
-                    inlineCodeBackground: Color(hex: 0x8A4A2E, alpha: highContrast ? 0.13 : 0.085)
+                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.13 : 0.08),
+                    codeWell: Color(hex: 0xEEE5D9),
+                    codeWellBorder: Color(hex: 0x4A3426, alpha: highContrast ? 0.28 : 0.14),
+                    codeInk: Color(hex: 0x16171B),
+                    inlineCodeInk: highContrast ? Color(hex: 0x522119) : Color(hex: 0x6A2E24),
+                    inlineCodeBackground: Color(hex: 0x8A4A3A, alpha: highContrast ? 0.125 : 0.08)
                 )
             }
         }

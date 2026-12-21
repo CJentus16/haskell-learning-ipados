@@ -132,7 +132,14 @@ struct RootShellView: View {
         } detail: {
             ZStack {
                 activeDetailView
-                    .transition(.opacity)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .asymmetric(
+                                insertion: .opacity.combined(with: .offset(y: 4)),
+                                removal: .opacity
+                            )
+                    )
             }
             .animation(
                 EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
@@ -608,6 +615,10 @@ private struct StudioModeSwitcherCapsule: View {
                 modeButton(for: mode, style: style)
             }
         }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+            value: activeMode
+        )
         .padding(.horizontal, outerInset)
         .fixedSize(horizontal: true, vertical: false)
 
@@ -698,16 +709,18 @@ private struct StudioModeSwitcherCapsule: View {
                 if isSelected {
                     Capsule()
                         .fill(palette.accent)
+                        .shadow(
+                            color: Color.black.opacity(palette.isDark ? 0.28 : 0.10),
+                            radius: 4,
+                            x: 0,
+                            y: 1
+                        )
                         .matchedGeometryEffect(
                             id: "studioModeSelection-\(style.rawValue)",
                             in: activeIndicatorNamespace
                         )
                 }
             }
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                value: activeMode
-            )
             .padding(.vertical, 4)
             .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Capsule())

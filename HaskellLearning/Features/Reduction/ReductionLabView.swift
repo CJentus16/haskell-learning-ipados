@@ -321,6 +321,7 @@ public struct ReductionDetailView: View {
                     .padding(.top, 20)
                     .padding(.bottom, 40)
                     .frame(maxWidth: .infinity, alignment: .center)
+                    .studioArchitecturalSettle(scenario.id)
                 } else {
                     emptyDetailPlaceholder
                 }
@@ -423,7 +424,7 @@ private struct ReductionConceptMediaDrawer: View {
             HStack(spacing: 10) {
                 Image(systemName: isExpanded ? "play.circle.fill" : "play.circle")
                     .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(isExpanded ? palette.accent : palette.secondaryInk)
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffect(.bounce, value: isExpanded)
                     .symbolEffectsRemoved(reduceMotion)

@@ -15,6 +15,7 @@ public struct PatternsSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var searchText: String = ""
     @State private var selectedCategory: String = "ALL"
@@ -56,6 +57,11 @@ public struct PatternsSidebarView: View {
                             selection: $selectedCategory
                         )
                     }
+                )
+                .contentTransition(.numericText())
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                    value: filteredCount
                 )
                 .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 10))
                 .listRowBackground(Color.clear)
@@ -176,7 +182,6 @@ public struct PatternsDetailView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init() {}
 
@@ -201,12 +206,6 @@ public struct PatternsDetailView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let pattern = activePattern {
                 PatternEditorialArticleView(pattern: pattern)
-                    .id(pattern.id)
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .offset(y: 6))
-                    )
             } else {
                 ContentUnavailableView {
                     Label("未选择实战模式", systemImage: "square.stack.3d.up")
@@ -215,10 +214,7 @@ public struct PatternsDetailView: View {
                 }
             }
         }
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
-            value: activePattern?.id
-        )
+        .studioArchitecturalSettle(activePattern?.id ?? "empty")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             StudioCanvasBackdrop()
@@ -235,6 +231,7 @@ private struct PatternEditorialArticleView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.studioFontScale) private var fontScale
 
     @State private var relatedTypeclasses: [TypeclassNode] = []
@@ -368,10 +365,8 @@ private struct PatternEditorialArticleView: View {
     }
 
     private var titleColumn: some View {
-        let diffColor = difficultyColor(pattern.difficulty)
-        let diffTint = difficultyTint(pattern.difficulty)
-
-        return VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 9) {
+            // Calm monochrome architectural metadata strip — reserves Rose/Sage/Indigo strictly for contrast plates & solution analysis
             HStack(spacing: 8) {
                 Text(pattern.category)
                     .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
@@ -386,23 +381,20 @@ private struct PatternEditorialArticleView: View {
 
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(diffColor)
-                        .frame(width: 6, height: 6)
+                        .fill(palette.mutedInk)
+                        .frame(width: 5, height: 5)
                         .accessibilityHidden(true)
 
                     Text(pattern.difficulty)
-                        .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(diffColor)
+                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.secondaryInk)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .background(diffTint, in: Capsule())
+                .background(palette.folio, in: Capsule())
                 .overlay(
                     Capsule()
-                        .strokeBorder(
-                            diffColor.opacity(palette.isHighContrast ? 0.55 : 0.22),
-                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
-                        )
+                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                 )
             }
 
@@ -531,7 +523,7 @@ private struct PatternEditorialArticleView: View {
         surface: Color,
         border: Color
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 7) {
                 Image(systemName: systemImage)
                     .font(.caption.weight(.semibold))
@@ -546,17 +538,16 @@ private struct PatternEditorialArticleView: View {
             EditorialInlineText(
                 body,
                 font: EditorialFonts.bodyProse,
-                color: palette.secondaryInk,
+                color: palette.ink.opacity(palette.isDark ? 0.90 : 0.88),
                 codePointSize: 14.5,
-                lineSpacing: 6.5
+                lineSpacing: 7.5
             )
             .textSelection(.enabled)
 
             Spacer(minLength: 0)
         }
-        .padding(.leading, 18)
-        .padding(.trailing, 18)
-        .padding(.vertical, 16)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.leading, 2.5)
         .background(surface)
@@ -594,14 +585,18 @@ private struct PatternEditorialArticleView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(pattern.keyTakeaways.enumerated()), id: \.offset) { index, takeaway in
-                    HStack(alignment: .top, spacing: 14) {
+                    HStack(alignment: .top, spacing: 15) {
                         Text(String(format: "%02d", index + 1))
                             .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.accent)
+                            .foregroundStyle(palette.secondaryInk)
                             .frame(minWidth: max(26, fontScale.scaledCodePoints(26)), minHeight: 24)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(palette.accentTint)
+                                    .fill(palette.linen)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 0.9 : 0.5)
                             )
                             .padding(.top, 1)
 
@@ -610,17 +605,17 @@ private struct PatternEditorialArticleView: View {
                             font: EditorialFonts.bodyProse,
                             color: palette.ink,
                             codePointSize: 14.5,
-                            lineSpacing: 7
+                            lineSpacing: 7.5
                         )
                         .textSelection(.enabled)
                         .frame(maxWidth: EditorialMetrics.proseSpaciousWidth, alignment: .leading)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 14)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 16)
 
                     if index < pattern.keyTakeaways.count - 1 {
                         HairlineDivider()
-                            .padding(.horizontal, 18)
+                            .padding(.horizontal, 20)
                     }
                 }
             }
@@ -689,26 +684,6 @@ private struct PatternEditorialArticleView: View {
             }
         }
         return matched
-    }
-
-    private func difficultyColor(_ difficulty: String) -> Color {
-        if difficulty.contains("核心") || difficulty.contains("难") {
-            return palette.vermilion
-        }
-        if difficulty.contains("进阶") {
-            return palette.accent
-        }
-        return palette.jade
-    }
-
-    private func difficultyTint(_ difficulty: String) -> Color {
-        if difficulty.contains("核心") || difficulty.contains("难") {
-            return palette.vermilionTint
-        }
-        if difficulty.contains("进阶") {
-            return palette.accentTint
-        }
-        return palette.jadeTint
     }
 }
 

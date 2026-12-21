@@ -141,7 +141,7 @@ public struct ReductionStepperView: View {
     }
 
     private var stepAnimation: Animation? {
-        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)
+        EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion)
     }
 
     private var isPredictModeActive: Bool {
@@ -404,7 +404,7 @@ public struct ReductionStepperView: View {
             HStack(alignment: .firstTextBaseline, spacing: 14) {
                 Text(prepared.num)
                     .font(EditorialFonts.scaled(32, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.36 : 0.28))
                     .fixedSize()
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -696,7 +696,7 @@ public struct ReductionStepperView: View {
                           targetIndex < steps.count else { return }
                     stepDirection = 1
                     if shouldAnimate {
-                        withAnimation(EditorialMotion.snappy) {
+                        withAnimation(EditorialMotion.heroMorph) {
                             currentStepIndex = targetIndex
                             resetPredictionStateForStep()
                         }
@@ -731,7 +731,7 @@ public struct ReductionStepperView: View {
             currentStepIndex = target
             resetPredictionStateForStep()
         } else {
-            withAnimation(EditorialMotion.snappy) {
+            withAnimation(EditorialMotion.heroMorph) {
                 currentStepIndex = target
                 resetPredictionStateForStep()
             }
@@ -883,7 +883,7 @@ public struct ReductionStepperView: View {
                     if currentStepIndex < totalStepCount - 1 {
                         stepDirection = 1
                         if shouldAnimate {
-                            withAnimation(EditorialMotion.snappy) {
+                            withAnimation(EditorialMotion.heroMorph) {
                                 currentStepIndex += 1
                             }
                         } else {
@@ -978,26 +978,20 @@ private enum PlaybackSpeed: String, CaseIterable, Equatable, Sendable, Identifia
     }
 }
 
-// MARK: - Adaptive Expression Syntax Palette (柔白 / 墨夜, WCAG >= 4.5:1)
+// MARK: - Adaptive Quiet 3-Tone Editorial Syntax Palette (Synced 1:1 with HaskellSyntaxHighlighter)
 
 private enum ReductionSyntaxColors {
-    // Swiss-Japanese Mathematical Atelier 柔白 calibrated (on #F2EFE8 codeWell, all >= 5.1:1)
-    static let lightDefault = Color(hex: 0x15171C)
-    static let lightKeyword = Color(hex: 0xB53920)
-    static let lightConstructor = Color(hex: 0x2440B3)
-    static let lightString = Color(hex: 0x136E52)
-    static let lightNumber = Color(hex: 0x4E3FA3)
-    static let lightOperator = Color(hex: 0x2643B8)
-    static let lightPunctuation = Color(hex: 0x5A5F6B)
+    static var lightSyntax: EditorialSyntaxPalette {
+        HaskellSyntaxHighlighter.syntaxPalette(onDarkWell: false)
+    }
 
-    // Swiss-Japanese Mathematical Atelier 墨夜 calibrated (on #13161D codeWell, all >= 6.5:1)
-    static let darkDefault = Color(hex: 0xEEF0F5)
-    static let darkKeyword = Color(hex: 0xF5836B)
-    static let darkConstructor = Color(hex: 0x82A2FF)
-    static let darkString = Color(hex: 0x4CCBA4)
-    static let darkNumber = Color(hex: 0xC0AEFF)
-    static let darkOperator = Color(hex: 0x82A2FF)
-    static let darkPunctuation = Color(hex: 0x949CAD)
+    static var darkSyntax: EditorialSyntaxPalette {
+        HaskellSyntaxHighlighter.syntaxPalette(onDarkWell: true)
+    }
+
+    static func resolved(isDark: Bool) -> EditorialSyntaxPalette {
+        isDark ? darkSyntax : lightSyntax
+    }
 }
 
 // MARK: - Precomputed Cache Models (Built Once Per Scenario)
@@ -1521,13 +1515,13 @@ private enum HaskellExpressionHighlighter {
     static func highlight(_ source: String, isDark: Bool) -> AttributedString {
         guard !source.isEmpty else { return AttributedString() }
 
-        let defaultColor = isDark ? ReductionSyntaxColors.darkDefault : ReductionSyntaxColors.lightDefault
-        let keywordColor = isDark ? ReductionSyntaxColors.darkKeyword : ReductionSyntaxColors.lightKeyword
-        let constructorColor = isDark ? ReductionSyntaxColors.darkConstructor : ReductionSyntaxColors.lightConstructor
-        let stringColor = isDark ? ReductionSyntaxColors.darkString : ReductionSyntaxColors.lightString
-        let numberColor = isDark ? ReductionSyntaxColors.darkNumber : ReductionSyntaxColors.lightNumber
-        let operatorColor = isDark ? ReductionSyntaxColors.darkOperator : ReductionSyntaxColors.lightOperator
-        let punctuationColor = isDark ? ReductionSyntaxColors.darkPunctuation : ReductionSyntaxColors.lightPunctuation
+        let syntax = ReductionSyntaxColors.resolved(isDark: isDark)
+        let defaultColor = syntax.ink
+        let keywordColor = syntax.keyword
+        let constructorColor = syntax.typeName
+        let literalColor = syntax.literal
+        let operatorColor = syntax.operator
+        let punctuationColor = syntax.comment
 
         var result = AttributedString()
         let chars = Array(source)
@@ -1559,7 +1553,7 @@ private enum HaskellExpressionHighlighter {
                     if c == "\"" { break }
                 }
                 var segment = AttributedString(String(chars[start..<i]))
-                segment.foregroundColor = stringColor
+                segment.foregroundColor = literalColor
                 result.append(segment)
                 continue
             }
@@ -1568,7 +1562,7 @@ private enum HaskellExpressionHighlighter {
                 let start = i
                 while i < count && (chars[i].isNumber || chars[i] == ".") { i += 1 }
                 var segment = AttributedString(String(chars[start..<i]))
-                segment.foregroundColor = numberColor
+                segment.foregroundColor = literalColor
                 result.append(segment)
                 continue
             }
@@ -1582,6 +1576,7 @@ private enum HaskellExpressionHighlighter {
                 var segment = AttributedString(word)
                 if keywords.contains(word) {
                     segment.foregroundColor = keywordColor
+                    segment.inlinePresentationIntent = .stronglyEmphasized
                 } else if ch.isUppercase {
                     segment.foregroundColor = constructorColor
                 } else {
@@ -1644,17 +1639,6 @@ private struct ReductionHeroStage: View, Equatable {
             && lhs.reduceMotion == rhs.reduceMotion
     }
 
-    private var expressionTransition: AnyTransition {
-        if reduceMotion {
-            return .opacity
-        }
-        let offsetX: CGFloat = stepDirection >= 0 ? 10 : -10
-        return .asymmetric(
-            insertion: .opacity.combined(with: .offset(x: offsetX)),
-            removal: .opacity
-        )
-    }
-
     /// Calibrated studio monospace progression: `19pt -> 21pt -> 24pt` (compact: `15pt -> 16.5pt -> 19pt`).
     private var expressionPointSize: CGFloat {
         if compact {
@@ -1682,7 +1666,13 @@ private struct ReductionHeroStage: View, Equatable {
 
     var body: some View {
         let style = step.presentation
-        let redexAccent = style.accentColor(in: palette)
+        let redexAccent = style.redexColor(in: palette)
+        let ruleAccent = style.accentColor(in: palette)
+        let stageRailColor: Color = {
+            if step.isFinalStep { return palette.jade }
+            if style.badgeTone == .warn { return palette.vermilion }
+            return palette.accent.opacity(palette.isDark ? 0.68 : 0.56)
+        }()
         let cornerRadius = EditorialMetrics.plateCornerRadius + 4
 
         VStack(alignment: .leading, spacing: 0) {
@@ -1702,13 +1692,19 @@ private struct ReductionHeroStage: View, Equatable {
 
                     Spacer(minLength: 4)
                 }
+                .id("\(variantId)-prev-\(prev.index)")
+                .transition(.opacity)
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                    value: prev.index
+                )
                 .padding(.horizontal, compact ? 16 : 24)
-                .padding(.top, compact ? 13 : 18)
+                .padding(.top, compact ? 14 : 20)
                 .padding(.bottom, 2)
                 .accessibilityLabel("上一步表达式：\(prev.fullExpression)")
             }
 
-            // Hero active expression (crisp monospace, horizontal scroll if ultra-long, auto-centering on active redex)
+            // Hero active expression (crisp monospace, directional step morph, auto-centering on active redex)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .center, spacing: 0) {
@@ -1723,15 +1719,15 @@ private struct ReductionHeroStage: View, Equatable {
                                 .font(redexFont)
                                 .foregroundStyle(palette.isDark ? Color.white : palette.ink)
                                 .padding(.horizontal, compact ? 7 : 9)
-                                .padding(.vertical, compact ? 3 : 5)
+                                .padding(.vertical, compact ? 3.5 : 5)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(redexAccent.opacity(palette.isDark ? 0.24 : 0.13))
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(redexAccent.opacity(palette.isDark ? 0.18 : 0.10))
                                 )
                                 .overlay(alignment: .bottom) {
                                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                         .fill(redexAccent)
-                                        .frame(height: 2.5)
+                                        .frame(height: 2.25)
                                         .padding(.horizontal, 4)
                                 }
                                 .fixedSize(horizontal: true, vertical: false)
@@ -1746,19 +1742,23 @@ private struct ReductionHeroStage: View, Equatable {
                         }
                     }
                     .textSelection(.enabled)
-                    .id("\(variantId)-step-\(step.index)")
-                    .transition(expressionTransition)
+                    .studioDirectionalSlide(
+                        "\(variantId)-step-\(step.index)",
+                        direction: stepDirection,
+                        distance: 14,
+                        animation: EditorialMotion.heroMorph
+                    )
                     .padding(.horizontal, compact ? 16 : 24)
-                    .padding(.top, previousStep == nil ? (compact ? 22 : 34) : (compact ? 14 : 20))
-                    .padding(.bottom, compact ? 22 : 34)
+                    .padding(.top, previousStep == nil ? (compact ? 24 : 36) : (compact ? 14 : 22))
+                    .padding(.bottom, compact ? 24 : 36)
                 }
-                .frame(maxWidth: .infinity, minHeight: compact ? 72 : 108, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: compact ? 76 : 114, alignment: .leading)
                 .onChange(of: step.index) { _, _ in
                     guard !step.redex.isEmpty else { return }
                     if reduceMotion {
                         proxy.scrollTo("activeRedexAnchor", anchor: .center)
                     } else {
-                        withAnimation(EditorialMotion.snappy) {
+                        withAnimation(EditorialMotion.heroMorph) {
                             proxy.scrollTo("activeRedexAnchor", anchor: .center)
                         }
                     }
@@ -1768,92 +1768,110 @@ private struct ReductionHeroStage: View, Equatable {
             HairlineDivider()
 
             // Unmistakable single-line transformation bar (`redex  ⟹  contractum` or `redex  ⟹  ?` in Predict mode)
-            HStack(alignment: .center, spacing: 12) {
-                if hideContractumSpoiler {
-                    let redexPreview = step.outgoingDiff?.fromRedex ?? step.redex
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            Text(redexPreview)
-                                .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
-                                .foregroundStyle(redexAccent)
+            HStack(alignment: .center, spacing: 14) {
+                Group {
+                    if hideContractumSpoiler {
+                        let redexPreview = step.outgoingDiff?.fromRedex ?? step.redex
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .center, spacing: 9) {
+                                Text(redexPreview)
+                                    .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(redexAccent)
+                                    .fixedSize(horizontal: true, vertical: false)
+
+                                Text("⟹")
+                                    .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
+                                    .foregroundStyle(palette.codeMuted)
+                                    .accessibilityHidden(true)
+
+                                HStack(spacing: 4) {
+                                    Text("?")
+                                        .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale))
+                                    Text("待预测")
+                                        .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                                }
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 2.5)
+                                .background(palette.accentTint, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(palette.accent.opacity(0.28), lineWidth: 0.6)
+                                )
                                 .fixedSize(horizontal: true, vertical: false)
-
-                            Text("⟹")
-                                .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
-                                .foregroundStyle(palette.codeMuted)
-                                .accessibilityHidden(true)
-
-                            HStack(spacing: 4) {
-                                Text("?")
-                                    .font(EditorialFonts.scaledCode(13.5, weight: .bold, scale: fontScale))
-                                Text("待预测")
-                                    .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
                             }
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 2.5)
-                            .background(palette.accentTint, in: Capsule())
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(palette.accent.opacity(0.32), lineWidth: 0.75)
-                            )
-                            .fixedSize(horizontal: true, vertical: false)
                         }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("预测挑战：\(redexPreview) 将归约为什么？")
-                } else if let outgoing = step.outgoingDiff {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            Text(outgoing.fromRedex)
-                                .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
-                                .foregroundStyle(redexAccent)
-                                .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("预测挑战：\(redexPreview) 将归约为什么？")
+                    } else if let outgoing = step.outgoingDiff {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                                Text(outgoing.fromRedex)
+                                    .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(redexAccent)
+                                    .fixedSize(horizontal: true, vertical: false)
 
-                            Text("⟹")
-                                .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
-                                .foregroundStyle(palette.codeMuted)
-                                .accessibilityHidden(true)
+                                Text("⟹")
+                                    .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
+                                    .foregroundStyle(palette.codeMuted)
+                                    .accessibilityHidden(true)
 
-                            Text(outgoing.toContractum)
-                                .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
+                                Text(outgoing.toContractum)
+                                    .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
+                                    .foregroundStyle(palette.jade)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("归约变换：\(outgoing.fromRedex) 归约为 \(outgoing.toContractum)")
+                    } else {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.caption)
                                 .foregroundStyle(palette.jade)
-                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityHidden(true)
+                            Text("已达范式 · 无可继续归约子项")
+                                .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.jade)
+                                .lineLimit(1)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("归约变换：\(outgoing.fromRedex) 归约为 \(outgoing.toContractum)")
-                } else {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.caption)
-                            .foregroundStyle(palette.jade)
-                            .accessibilityHidden(true)
-                        Text("已达范式 · 无可继续归约子项")
-                            .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.jade)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .studioDirectionalSlide(
+                    "\(variantId)-diff-\(step.index)-\(hideContractumSpoiler)",
+                    direction: stepDirection,
+                    distance: 10,
+                    animation: EditorialMotion.heroMorph
+                )
 
-                // Quiet semantic rule kind indicator (or mystery indicator in Predict mode so the rule isn't spoiled early)
+                // Disciplined 2+1 semantic rule kind indicator (neutral slate for structural rules)
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(hideContractumSpoiler ? palette.accent : redexAccent)
-                        .frame(width: 6.5, height: 6.5)
+                        .fill(hideContractumSpoiler ? palette.accent : ruleAccent)
+                        .frame(width: 6, height: 6)
                         .accessibilityHidden(true)
                     Text(hideContractumSpoiler ? "主动预测" : style.semanticBadgeTitle)
                         .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(hideContractumSpoiler ? palette.accent : redexAccent)
+                        .foregroundStyle(hideContractumSpoiler ? palette.accent : ruleAccent)
                         .lineLimit(1)
                 }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule()
+                        .fill(hideContractumSpoiler ? palette.accentTint : style.tintColor(in: palette))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                )
                 .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, compact ? 14 : 22)
-            .padding(.vertical, compact ? 10 : 13)
+            .padding(.horizontal, compact ? 16 : 24)
+            .padding(.vertical, compact ? 11 : 14)
             .background(palette.codeHeader.opacity(palette.isDark ? 0.52 : 0.65))
         }
         .padding(.leading, 2.5)
@@ -1861,10 +1879,10 @@ private struct ReductionHeroStage: View, Equatable {
         .overlay(alignment: .leading) {
             // Refined 2.5pt semantic vertical left rail (zero circular rings or distracting target graphics)
             Rectangle()
-                .fill(redexAccent)
+                .fill(stageRailColor)
                 .frame(width: 2.5)
                 .animation(
-                    EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
+                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
                     value: step.index
                 )
                 .accessibilityHidden(true)
@@ -1946,7 +1964,7 @@ private struct ReductionPredictionDeck: View, Equatable {
                 if isAlreadyMastered || isSolved {
                     EditorialBadge("已预测掌握", tone: .verified, systemImage: "checkmark.circle.fill")
                 } else {
-                    EditorialBadge("+15 XP", tone: .accent, systemImage: "sparkles")
+                    EditorialBadge("+15 XP", tone: .neutral, systemImage: "sparkles")
                 }
             }
 
@@ -2056,6 +2074,7 @@ private struct ReductionPredictionDeck: View, Equatable {
                     .accessibilityValue(isCorrectRevealed ? "预测正确" : (isWrong ? "暂不匹配，可重新选择" : "轻点预测"))
                 }
             }
+            .studioArchitecturalSettle("\(variantId)-predict-\(step.index)", offsetY: 6, animation: EditorialMotion.heroMorph)
 
             // Socratic Constructive Hint (revealed smoothly on wrong guess — encouraging, non-punitive!)
             EditorialFluidReveal(isExpanded: !wrongOptionIds.isEmpty && !isSolved) {
@@ -2247,6 +2266,7 @@ private struct ReductionProgressScrubber: View, Equatable {
 
     @State private var trackWidth: CGFloat = 1
     @State private var lastScrubbedIndex: Int = -1
+    @Namespace private var scrubberNamespace
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.variantId == rhs.variantId
@@ -2286,12 +2306,22 @@ private struct ReductionProgressScrubber: View, Equatable {
                         return palette.linen
                     }()
 
-                    Capsule()
-                        .fill(barColor)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 6)
-                        .scaleEffect(x: 1.0, y: isCurrent ? 1.15 : 0.72, anchor: .center)
-                        .frame(height: EditorialMetrics.minTapTarget)
+                    ZStack {
+                        Capsule()
+                            .fill(barColor)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 6)
+                            .scaleEffect(x: 1.0, y: isCurrent ? 1.18 : 0.72, anchor: .center)
+
+                        if isCurrent {
+                            Capsule()
+                                .strokeBorder(barColor.opacity(0.35), lineWidth: 1.5)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 11)
+                                .matchedGeometryEffect(id: "scrubberActivePulse", in: scrubberNamespace)
+                        }
+                    }
+                    .frame(height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             onJump(step.index)
@@ -2304,7 +2334,7 @@ private struct ReductionProgressScrubber: View, Equatable {
                         )
                 }
             }
-            .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: currentIndex)
+            .animation(EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion), value: currentIndex)
             .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: predictedIndices)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 max(proxy.size.width, 1)
@@ -2610,12 +2640,12 @@ private struct ReductionStepInsightPanel: View, Equatable {
                         .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
                 )
             } else {
-                // Current step insight plate (calm tonal surface — no heavy box border)
-                VStack(alignment: .leading, spacing: 12) {
+                // Current step insight plate (calm tonal surface — textbook-grade clarity)
+                VStack(alignment: .leading, spacing: 14) {
                     HStack(alignment: .center, spacing: 8) {
                         Circle()
                             .fill(style.accentColor(in: palette))
-                            .frame(width: 7, height: 7)
+                            .frame(width: 6.5, height: 6.5)
                             .accessibilityHidden(true)
 
                         EditorialInlineText(
@@ -2632,7 +2662,9 @@ private struct ReductionStepInsightPanel: View, Equatable {
                             showCodeBackground: false
                         )
 
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 6)
+
+                        EditorialBadge(style.semanticBadgeTitle, tone: style.badgeTone)
                     }
 
                     EditorialInlineText(
@@ -2640,7 +2672,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
                         font: EditorialFonts.bodyProse,
                         color: palette.secondaryInk,
                         codePointSize: 14.5,
-                        lineSpacing: 6
+                        lineSpacing: 6.5
                     )
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -2651,10 +2683,10 @@ private struct ReductionStepInsightPanel: View, Equatable {
                         HStack(alignment: .top, spacing: 0) {
                             Rectangle()
                                 .fill(accent)
-                                .frame(width: 3)
+                                .frame(width: 2.5)
                                 .accessibilityHidden(true)
 
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: 5) {
                                     Image(systemName: "memorychip")
                                         .font(.caption2.weight(.semibold))
@@ -2670,7 +2702,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
                                     font: EditorialFonts.scaledCode(13, scale: fontScale),
                                     color: palette.ink,
                                     codePointSize: 13,
-                                    lineSpacing: 3.5,
+                                    lineSpacing: 4,
                                     showCodeBackground: false
                                 )
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2681,10 +2713,15 @@ private struct ReductionStepInsightPanel: View, Equatable {
                         }
                         .background(tint)
                         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("堆与求值状态：\(heapNote)")
                     }
                 }
+                .studioArchitecturalSettle("\(step.index)-\(hideSpoiler)", offsetY: 5, animation: EditorialMotion.heroMorph)
                 .padding(compact ? 14 : 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
@@ -2863,8 +2900,9 @@ private struct ReductionLedgerRow: View, Equatable {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 2)
+                    .transition(.opacity)
                 } else {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 3.5) {
                         composedExpressionText
                             .font(EditorialFonts.scaledCode(13, scale: fontScale))
                             .multilineTextAlignment(.leading)
@@ -2876,6 +2914,7 @@ private struct ReductionLedgerRow: View, Equatable {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
 
                     if isPredicted {
                         Image(systemName: "checkmark.circle.fill")
@@ -2888,6 +2927,10 @@ private struct ReductionLedgerRow: View, Equatable {
                     }
                 }
             }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                value: isMasked
+            )
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
@@ -2912,14 +2955,18 @@ private struct ReductionLedgerRow: View, Equatable {
 
     private var composedExpressionText: Text {
         let baseColor = isCurrent ? palette.ink : palette.secondaryInk
-        let highlightColor = step.isFinalStep ? palette.verified : palette.accent
+        let highlightColor: Color = {
+            if step.isFinalStep { return palette.jade }
+            if isCurrent { return palette.vermilion }
+            return palette.ink
+        }()
         return Text(step.before).foregroundStyle(baseColor)
             + Text(step.redex).foregroundStyle(highlightColor).bold()
             + Text(step.after).foregroundStyle(baseColor)
     }
 }
 
-// MARK: - Rule Kind Semantic Presentation
+// MARK: - Rule Kind Semantic Presentation (Strict 2+1 Studio Palette)
 
 private struct RuleKindPresentation: Equatable {
     let semanticBadgeTitle: String
@@ -2932,6 +2979,7 @@ private struct RuleKindPresentation: Equatable {
         self.normalizedKind = kind.lowercased()
         self.isFinalStep = isFinalStep
 
+        // Final Normal Form strictly uses Muted Sage (.verified)
         if isFinalStep && (self.normalizedKind == "normal" || self.normalizedKind == "nf" || self.normalizedKind == "share") {
             self.semanticBadgeTitle = "已达范式"
             self.badgeTone = .verified
@@ -2940,50 +2988,58 @@ private struct RuleKindPresentation: Equatable {
         }
 
         switch self.normalizedKind {
+        // Muted Rose-Terracotta strictly for Thunk / space-leak allocation warnings
         case "thunk":
             self.semanticBadgeTitle = "Thunk 挂起"
             self.badgeTone = .warn
             self.systemImage = "tray.full"
+
+        // Signature Indigo strictly for key algebraic & strictness rules
         case "whnf", "strict":
             self.semanticBadgeTitle = "弱头范式"
-            self.badgeTone = .warn
+            self.badgeTone = .accent
             self.systemImage = "bolt.fill"
-        case "share":
-            self.semanticBadgeTitle = "共享覆写"
-            self.badgeTone = .verified
-            self.systemImage = "arrow.triangle.merge"
-        case "beta":
-            self.semanticBadgeTitle = "β-归约"
-            self.badgeTone = .accent
-            self.systemImage = "function"
-        case "eta":
-            self.semanticBadgeTitle = "η-归约"
-            self.badgeTone = .accent
-            self.systemImage = "equal"
-        case "pattern":
-            self.semanticBadgeTitle = "模式匹配"
-            self.badgeTone = .accent
-            self.systemImage = "square.grid.2x2"
         case "shortcircuit":
             self.semanticBadgeTitle = "短路求值"
-            self.badgeTone = .verified
+            self.badgeTone = .accent
             self.systemImage = "scissors"
         case "law":
             self.semanticBadgeTitle = "代数定律"
-            self.badgeTone = .neutral
+            self.badgeTone = .accent
             self.systemImage = "equal.circle"
+
+        // Calm Neutral Ink/Slate for standard structural reduction steps
+        case "share":
+            self.semanticBadgeTitle = "共享覆写"
+            self.badgeTone = .neutral
+            self.systemImage = "arrow.triangle.merge"
+        case "beta":
+            self.semanticBadgeTitle = "β-归约"
+            self.badgeTone = .neutral
+            self.systemImage = "function"
+        case "eta":
+            self.semanticBadgeTitle = "η-归约"
+            self.badgeTone = .neutral
+            self.systemImage = "equal"
+        case "pattern":
+            self.semanticBadgeTitle = "模式匹配"
+            self.badgeTone = .neutral
+            self.systemImage = "square.grid.2x2"
         case "desugar":
             self.semanticBadgeTitle = "语法去糖"
             self.badgeTone = .neutral
             self.systemImage = "wand.and.stars"
         case "fix", "corecursion":
             self.semanticBadgeTitle = "不动点展开"
-            self.badgeTone = .accent
+            self.badgeTone = .neutral
             self.systemImage = "infinity"
+
+        // Muted Sage strictly for Normal Form
         case "normal", "nf":
             self.semanticBadgeTitle = "已达范式"
             self.badgeTone = .verified
             self.systemImage = "checkmark.seal"
+
         default:
             self.semanticBadgeTitle = isFinalStep ? "已达范式" : "等式归约"
             self.badgeTone = isFinalStep ? .verified : .neutral
@@ -2991,11 +3047,19 @@ private struct RuleKindPresentation: Equatable {
         }
     }
 
+    /// Strict 2+1 redex underline color: Muted Rose-Terracotta for active redex, Muted Sage for Normal Form.
+    func redexColor(in palette: EditorialPalette) -> Color {
+        isFinalStep ? palette.jade : palette.vermilion
+    }
+
+    /// Strict 2+1 semantic rule color: Neutral slate for structural rules, Indigo for algebraic focus,
+    /// Rose-Terracotta for thunk allocation warnings, and Sage for Normal Form.
     func accentColor(in palette: EditorialPalette) -> Color {
         switch badgeTone {
         case .warn, .fault: return palette.vermilion
         case .verified: return palette.jade
-        default: return palette.accent
+        case .accent: return palette.accent
+        case .neutral: return palette.secondaryInk
         }
     }
 
@@ -3003,7 +3067,8 @@ private struct RuleKindPresentation: Equatable {
         switch badgeTone {
         case .warn, .fault: return palette.vermilionTint
         case .verified: return palette.jadeTint
-        default: return palette.accentTint
+        case .accent: return palette.accentTint
+        case .neutral: return palette.linen
         }
     }
 }

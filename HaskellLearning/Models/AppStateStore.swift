@@ -75,6 +75,131 @@ public enum TypeclassSubmode: String, CaseIterable, Identifiable, Hashable, Send
     }
 }
 
+public enum ReductionSubmode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case equational = "等式归约"
+    case playgrounds = "交互工坊"
+
+    public var id: String { rawValue }
+    public var title: String { rawValue }
+
+    public var systemImage: String {
+        switch self {
+        case .equational: return "arrow.triangle.branch"
+        case .playgrounds: return "slider.horizontal.3"
+        }
+    }
+
+    public static func fromLaunchArgument(_ raw: String) -> ReductionSubmode? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "equational", "reduction", "steps":
+            return .equational
+        case "playgrounds", "playground", "labs", "studio":
+            return .playgrounds
+        default:
+            return nil
+        }
+    }
+}
+
+public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case cubeComposer = "cube"
+    case ensoDataflow = "enso"
+    case strudelRhythm = "strudel"
+
+    public var id: String { rawValue }
+
+    public var indexNumber: String {
+        switch self {
+        case .cubeComposer: return "01"
+        case .ensoDataflow: return "02"
+        case .strudelRhythm: return "03"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .cubeComposer: return "Cube Composer"
+        case .ensoDataflow: return "Enso Dataflow"
+        case .strudelRhythm: return "Strudel Rhythm"
+        }
+    }
+
+    public var subtitle: String {
+        switch self {
+        case .cubeComposer: return "高阶函数流水线拼装与中间状态"
+        case .ensoDataflow: return "Maybe / Either 短路数据流管道"
+        case .strudelRhythm: return "纯函数循环变换与节奏工坊"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .cubeComposer: return "流水线"
+        case .ensoDataflow: return "数据流"
+        case .strudelRhythm: return "节拍环"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .cubeComposer: return "square.grid.3x1.below.line.grid.1x2"
+        case .ensoDataflow: return "point.topleft.down.to.point.bottomright.curvepath"
+        case .strudelRhythm: return "metronome"
+        }
+    }
+
+    public var relatedChapterId: Int {
+        switch self {
+        case .cubeComposer: return 6
+        case .ensoDataflow: return 12
+        case .strudelRhythm: return 7
+        }
+    }
+
+    public static func fromLaunchArgument(_ raw: String) -> InteractivePlaygroundKind? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "cube", "cubecomposer", "pipeline":
+            return .cubeComposer
+        case "enso", "ensodataflow", "dataflow", "luna":
+            return .ensoDataflow
+        case "strudel", "strudelrhythm", "rhythm", "tidal":
+            return .strudelRhythm
+        default:
+            return nil
+        }
+    }
+}
+
+public enum ReductFadingLevel: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case visual = "图形块"
+    case hybrid = "混合"
+    case code = "纯代码"
+
+    public var id: String { rawValue }
+    public var title: String { rawValue }
+
+    public var systemImage: String {
+        switch self {
+        case .visual: return "square.on.square"
+        case .hybrid: return "square.split.2x1"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        }
+    }
+
+    public static func fromLaunchArgument(_ raw: String) -> ReductFadingLevel? {
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "visual", "blocks", "block":
+            return .visual
+        case "hybrid", "mixed":
+            return .hybrid
+        case "code", "text", "haskell":
+            return .code
+        default:
+            return nil
+        }
+    }
+}
+
 public enum HackageBrowseScope: String, CaseIterable, Identifiable, Hashable, Sendable {
     case curated
     case indexSignatures
@@ -186,6 +311,7 @@ public final class AppStateStore {
         static let awardedXPKeys = "haskell.awardedXPKeys"
         static let solvedCheckpointIds = "haskell.solvedCheckpointIds"
         static let predictedReductionStepKeys = "haskell.predictedReductionStepKeys"
+        static let solvedPlaygroundPuzzleIds = "haskell.solvedPlaygroundPuzzleIds"
         static let savedHighlightKeys = "haskell.savedHighlightKeys"
         static let flashcardPreset = "haskell.flashcardPreset"
         static let legacyFlashcardStyle = "haskell.flashcardStyle"
@@ -229,8 +355,11 @@ public final class AppStateStore {
 
     public var showScratchpad: Bool = false
 
-    // MARK: Reduction State
+    // MARK: Reduction & Interactive Playgrounds State
     public var selectedReductionId: String? = "lazy-sharing"
+    public var reductionSubmode: ReductionSubmode = .equational
+    public var selectedPlayground: InteractivePlaygroundKind = .cubeComposer
+    public var reductFadingLevel: ReductFadingLevel = .code
 
     // MARK: Typeclass & Typed Holes State
     public var typeclassSubmode: TypeclassSubmode = .graph
@@ -323,6 +452,7 @@ public final class AppStateStore {
     public private(set) var masteredFlashcardCount: Int = 0
     public private(set) var solvedCheckpointCount: Int = 0
     public private(set) var predictedReductionStepCount: Int = 0
+    public private(set) var solvedPlaygroundPuzzleCount: Int = 0
     public private(set) var savedHighlightCount: Int = 0
 
     // MARK: Brilliant Learning Momentum & Apple Books Reading State (Persisted)
@@ -343,6 +473,13 @@ public final class AppStateStore {
         didSet {
             predictedReductionStepCount = predictedReductionStepKeys.count
             scheduleSaveJSON(Array(predictedReductionStepKeys).sorted(), forKey: StorageKey.predictedReductionStepKeys)
+        }
+    }
+
+    public var solvedPlaygroundPuzzleIds: Set<String> = [] {
+        didSet {
+            solvedPlaygroundPuzzleCount = solvedPlaygroundPuzzleIds.count
+            scheduleSaveJSON(Array(solvedPlaygroundPuzzleIds).sorted(), forKey: StorageKey.solvedPlaygroundPuzzleIds)
         }
     }
 
@@ -435,6 +572,11 @@ public final class AppStateStore {
             self.predictedReductionStepKeys = set
             self.predictedReductionStepCount = set.count
         }
+        if let solvedPlaygrounds: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.solvedPlaygroundPuzzleIds) {
+            let set = Set(solvedPlaygrounds)
+            self.solvedPlaygroundPuzzleIds = set
+            self.solvedPlaygroundPuzzleCount = set.count
+        }
         if let highlights: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.savedHighlightKeys) {
             let set = Set(highlights)
             self.savedHighlightKeys = set
@@ -452,7 +594,14 @@ public final class AppStateStore {
     // MARK: - Deep-Link Navigation Helpers
 
     public func jumpToReduction(_ id: String) {
+        reductionSubmode = .equational
         selectedReductionId = id
+        activeMode = .reduction
+    }
+
+    public func jumpToPlayground(_ kind: InteractivePlaygroundKind) {
+        reductionSubmode = .playgrounds
+        selectedPlayground = kind
         activeMode = .reduction
     }
 
@@ -520,6 +669,7 @@ public final class AppStateStore {
         if let scenarioId {
             selectedReductionId = scenarioId
         }
+        reductionSubmode = .equational
         prefersReductionPredictMode = true
         activeMode = .reduction
     }
@@ -618,6 +768,10 @@ public final class AppStateStore {
         predictedReductionStepKeys.contains(key)
     }
 
+    public func isPlaygroundSolved(_ id: String) -> Bool {
+        solvedPlaygroundPuzzleIds.contains(id)
+    }
+
     public func toggleChapterCompleted(_ chapterId: Int, chapterTitle: String? = nil) {
         if completedChapterIds.contains(chapterId) {
             completedChapterIds.remove(chapterId)
@@ -696,6 +850,19 @@ public final class AppStateStore {
         )
         if inserted && !awarded {
             showHud(icon: "checkmark.circle.fill", message: "规约步预测正确", tone: .jade)
+        }
+    }
+
+    public func markPlaygroundSolved(_ id: String, xp: Int = 25) {
+        let inserted = solvedPlaygroundPuzzleIds.insert(id).inserted
+        let awarded = awardXP(
+            xp,
+            reason: "交互工坊挑战达成",
+            awardKey: "playground::\(id)",
+            showHudToast: true
+        )
+        if inserted && !awarded {
+            showHud(icon: "checkmark.seal.fill", message: "交互工坊挑战达成", tone: .jade)
         }
     }
 

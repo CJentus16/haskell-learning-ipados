@@ -12,7 +12,9 @@ public struct ReductionSidebarView: View {
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var segmentedSubmode: ReductionSubmode = .equational
     @State private var searchQuery: String = ""
+    @State private var playgroundSearchQuery: String = ""
     @State private var selectedCategoryId: String = ReductionScenarioCategory.all.id
 
     // Cached index rebuilt ONLY when repository dataset count changes (never inside `body`)
@@ -26,6 +28,40 @@ public struct ReductionSidebarView: View {
 
     private var activeScenarioId: String? {
         store.selectedReductionId ?? repository.reductionScenarios.first?.id
+    }
+
+    private var activeSearchBinding: Binding<String> {
+        Binding(
+            get: { store.reductionSubmode == .equational ? searchQuery : playgroundSearchQuery },
+            set: { newValue in
+                if store.reductionSubmode == .equational {
+                    searchQuery = newValue
+                } else {
+                    playgroundSearchQuery = newValue
+                }
+            }
+        )
+    }
+
+    /// Syncs `segmentedSubmode` (whose `StudioSlidingSegmentedControl` thumb glides at 120fps via
+    /// `matchedGeometryEffect`) with `store.reductionSubmode` inside a non-animated transaction so
+    /// the sidebar `List` swaps rows instantaneously with zero structural-diff lag.
+    private func commitSubmodeChange(_ newMode: ReductionSubmode) {
+        guard store.reductionSubmode != newMode else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            store.reductionSubmode = newMode
+        }
+    }
+
+    private var filteredPlaygrounds: [InteractivePlaygroundKind] {
+        let query = playgroundSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return InteractivePlaygroundKind.allCases }
+        return InteractivePlaygroundKind.allCases.filter { kind in
+            let haystack = "\(kind.indexNumber) \(kind.title) \(kind.subtitle) \(kind.shortLabel) \(kind.rawValue)".lowercased()
+            return haystack.contains(query)
+        }
     }
 
     private var filterOptions: [StudioSidebarFilterOption] {
@@ -81,89 +117,194 @@ public struct ReductionSidebarView: View {
     // MARK: - Body
 
     public var body: some View {
-        let groups = filteredGroups
-
         List {
             Section {
-                StudioSidebarHeader(
-                    subtitle: "\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体",
-                    controls: {
-                        StudioSidebarFilterStrip(
-                            options: filterOptions,
-                            selection: $selectedCategoryId
+                VStack(alignment: .leading, spacing: 10) {
+                    StudioSlidingSegmentedControl(
+                        options: ReductionSubmode.allCases,
+                        selection: $segmentedSubmode,
+                        style: .fullWidth,
+                        accessibilityTitle: "切换等式归约与交互工坊",
+                        title: \.title
+                    )
+
+                    if store.reductionSubmode == .equational {
+                        StudioSidebarHeader(
+                            subtitle: "\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体",
+                            controls: {
+                                StudioSidebarFilterStrip(
+                                    options: filterOptions,
+                                    selection: $selectedCategoryId
+                                )
+                            }
+                        )
+                    } else {
+                        StudioSidebarHeader(
+                            subtitle: "纯函数交互工坊",
+                            accessory: {
+                                EditorialBadge("\(InteractivePlaygroundKind.allCases.count) 工坊", tone: .neutral)
+                            }
                         )
                     }
-                )
-                .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 10))
+                }
+                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
 
-            if repository.reductionScenarios.isEmpty {
-                StudioSidebarEmptyState(
-                    systemImage: "arrow.triangle.branch",
-                    title: "正在载入归约场景",
-                    message: "Call-by-Need、Fold、Monad 与不动点模型即将就绪。",
-                    resetLabel: nil,
-                    onReset: nil
-                )
-            } else if groups.isEmpty {
-                StudioSidebarEmptyState(
-                    systemImage: "magnifyingglass",
-                    title: "未找到匹配的归约场景",
-                    message: "尝试搜索 foldl、thunk、monad、zipper 或重置筛选。",
-                    resetLabel: "重置筛选"
-                ) {
-                    searchQuery = ""
-                    selectedCategoryId = ReductionScenarioCategory.all.id
-                }
+            if store.reductionSubmode == .equational {
+                equationalDirectorySections
             } else {
-                ForEach(groups) { group in
-                    Section {
-                        ForEach(group.items) { entry in
-                            let item = entry.scenario
-                            let isSelected = activeScenarioId == item.id
-
-                            StudioSidebarRow(
-                                title: item.shortTitle,
-                                subtitle: item.enTitle,
-                                isSelected: isSelected,
-                                action: {
-                                    selectScenario(item)
-                                },
-                                leading: {
-                                    StudioSidebarIndexBadge(item.num, isSelected: isSelected)
-                                },
-                                trailing: {
-                                    Text("\(item.variants.count) 变体")
-                                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                        .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                        .fixedSize()
-                                }
-                            )
-                        }
-                    } header: {
-                        StudioSidebarSectionHeader(
-                            group.category.title,
-                            countText: "\(group.items.count)"
-                        )
-                    }
-                }
+                playgroundsDirectorySections
             }
         }
         .studioSidebarStyle(title: "归约步进")
         .searchable(
-            text: $searchQuery,
+            text: activeSearchBinding,
             placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "搜索场景、表达式或规则"
+            prompt: store.reductionSubmode == .equational
+                ? "搜索场景、表达式或规则"
+                : "搜索 Cube、Enso、Strudel…"
         )
         .onAppear {
+            segmentedSubmode = store.reductionSubmode
             rebuildCacheIfNeeded()
             ensureValidSelection()
+        }
+        .onChange(of: segmentedSubmode) { _, newMode in
+            commitSubmodeChange(newMode)
+        }
+        .onChange(of: store.reductionSubmode) { _, newMode in
+            guard segmentedSubmode != newMode else { return }
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                segmentedSubmode = newMode
+            }
         }
         .onChange(of: repository.reductionScenarios.count) { _, _ in
             rebuildCacheIfNeeded()
             ensureValidSelection()
+        }
+    }
+
+    @ViewBuilder
+    private var equationalDirectorySections: some View {
+        let groups = filteredGroups
+
+        if repository.reductionScenarios.isEmpty {
+            StudioSidebarEmptyState(
+                systemImage: "arrow.triangle.branch",
+                title: "正在载入归约场景",
+                message: "Call-by-Need、Fold、Monad 与不动点模型即将就绪。",
+                resetLabel: nil,
+                onReset: nil
+            )
+        } else if groups.isEmpty {
+            StudioSidebarEmptyState(
+                systemImage: "magnifyingglass",
+                title: "未找到匹配的归约场景",
+                message: "尝试搜索 foldl、thunk、monad、zipper 或重置筛选。",
+                resetLabel: "重置筛选"
+            ) {
+                searchQuery = ""
+                selectedCategoryId = ReductionScenarioCategory.all.id
+            }
+        } else {
+            ForEach(groups) { group in
+                Section {
+                    ForEach(group.items) { entry in
+                        let item = entry.scenario
+                        let isSelected = activeScenarioId == item.id
+
+                        StudioSidebarRow(
+                            title: item.shortTitle,
+                            subtitle: item.enTitle,
+                            isSelected: isSelected,
+                            action: {
+                                selectScenario(item)
+                            },
+                            leading: {
+                                StudioSidebarIndexBadge(item.num, isSelected: isSelected)
+                            },
+                            trailing: {
+                                Text("\(item.variants.count) 变体")
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                                    .fixedSize()
+                            }
+                        )
+                    }
+                } header: {
+                    StudioSidebarSectionHeader(
+                        group.category.title,
+                        countText: "\(group.items.count)"
+                    )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var playgroundsDirectorySections: some View {
+        let trimmed = playgroundSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmed.isEmpty {
+            Section {
+                InteractivePlaygroundSidebarRows()
+            } header: {
+                StudioSidebarSectionHeader(
+                    "交互式纯函数仪器",
+                    countText: "\(InteractivePlaygroundKind.allCases.count)"
+                )
+            }
+        } else {
+            let matched = filteredPlaygrounds
+            if matched.isEmpty {
+                StudioSidebarEmptyState(
+                    systemImage: "magnifyingglass",
+                    title: "未找到匹配的交互工坊",
+                    message: "尝试搜索 Cube Composer、Enso Dataflow 或 Strudel Rhythm。",
+                    resetLabel: "清空搜索"
+                ) {
+                    playgroundSearchQuery = ""
+                }
+            } else {
+                Section {
+                    ForEach(matched) { kind in
+                        let isSelected = store.selectedPlayground == kind
+                        StudioSidebarRow(
+                            title: kind.title,
+                            subtitle: kind.subtitle,
+                            isSelected: isSelected,
+                            action: {
+                                selectPlayground(kind)
+                            },
+                            leading: {
+                                StudioSidebarIndexBadge(kind.indexNumber, isSelected: isSelected)
+                            },
+                            trailing: {
+                                Text(kind.shortLabel)
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                                    .fixedSize()
+                            }
+                        )
+                    }
+                } header: {
+                    StudioSidebarSectionHeader(
+                        "交互式纯函数仪器",
+                        countText: "\(matched.count)"
+                    )
+                }
+            }
+        }
+    }
+
+    private func selectPlayground(_ kind: InteractivePlaygroundKind) {
+        guard store.selectedPlayground != kind || store.reductionSubmode != .playgrounds else { return }
+        StudioHaptics.selection()
+        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+            store.reductionSubmode = .playgrounds
+            store.selectedPlayground = kind
         }
     }
 
@@ -261,7 +402,60 @@ public struct ReductionDetailView: View {
         )
     }
 
+    private var reductFadingBinding: Binding<ReductFadingLevel> {
+        Binding(
+            get: { store.reductFadingLevel },
+            set: { newLevel in
+                guard store.reductFadingLevel != newLevel else { return }
+                EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                    store.reductFadingLevel = newLevel
+                }
+            }
+        )
+    }
+
     public var body: some View {
+        Group {
+            if store.reductionSubmode == .playgrounds {
+                InteractivePlaygroundsDetailView()
+            } else {
+                equationalDetailContent
+            }
+        }
+        .studioArchitecturalSettle(store.reductionSubmode)
+        .toolbar {
+            if store.reductionSubmode == .equational {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        StudioHaptics.tap()
+                        resetNonce &+= 1
+                    } label: {
+                        Label {
+                            Text("重置")
+                        } icon: {
+                            Image(systemName: "arrow.counterclockwise")
+                                .symbolEffect(.bounce, value: resetNonce)
+                                .symbolEffectsRemoved(reduceMotion)
+                        }
+                    }
+                    .disabled(activeScenario == nil || !canReset)
+                    .accessibilityLabel("重置当前归约步骤")
+                }
+            }
+        }
+        .onAppear {
+            applyDebugPredictModeIfNeeded()
+        }
+        .onChange(of: store.debugReductionPredictMode) { _, _ in
+            applyDebugPredictModeIfNeeded()
+        }
+        .onChange(of: store.selectedReductionId) { _, _ in
+            canReset = false
+            isConceptMediaExpanded = false
+        }
+    }
+
+    private var equationalDetailContent: some View {
         ZStack {
             // Static Metal 柔白 / 墨夜 studio micro-grain backdrop (applied once behind ScrollView)
             StudioCanvasBackdrop()
@@ -289,6 +483,7 @@ public struct ReductionDetailView: View {
                             relatedTypeclassId: relatedTypeclass?.id,
                             relatedTypeclassKind: relatedTypeclass?.kindShort,
                             isPredictMode: predictModeBinding,
+                            reductFadingLevel: reductFadingBinding,
                             predictedStepKeys: store.predictedReductionStepKeys,
                             onActiveVariantChange: nil,
                             onCanResetChange: { resettable in
@@ -326,34 +521,6 @@ public struct ReductionDetailView: View {
                     emptyDetailPlaceholder
                 }
             }
-        }
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    StudioHaptics.tap()
-                    resetNonce &+= 1
-                } label: {
-                    Label {
-                        Text("重置")
-                    } icon: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .symbolEffect(.bounce, value: resetNonce)
-                            .symbolEffectsRemoved(reduceMotion)
-                    }
-                }
-                .disabled(activeScenario == nil || !canReset)
-                .accessibilityLabel("重置当前归约步骤")
-            }
-        }
-        .onAppear {
-            applyDebugPredictModeIfNeeded()
-        }
-        .onChange(of: store.debugReductionPredictMode) { _, _ in
-            applyDebugPredictModeIfNeeded()
-        }
-        .onChange(of: store.selectedReductionId) { _, _ in
-            canReset = false
-            isConceptMediaExpanded = false
         }
     }
 

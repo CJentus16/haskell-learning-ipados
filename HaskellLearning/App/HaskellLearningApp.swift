@@ -40,6 +40,9 @@ struct HaskellLearningApp: App {
     ///   -appearance <light|dark> (legacy "paper" / "system" cleanly map to .light)
     ///   -fontScale <compact|standard|large>
     ///   -typeclassSubmode <graph|typedHoles>
+    ///   -reductionSubmode <equational|playgrounds>
+    ///   -playground <cube|enso|strudel>
+    ///   -reductFading <visual|hybrid|code>
     ///   -hideSidebar
     ///   -landscape
     ///   -chapter <1..18>
@@ -84,6 +87,21 @@ struct HaskellLearningApp: App {
             default:
                 break
             }
+        }
+
+        if let reductionSubIndex = args.firstIndex(of: "-reductionSubmode"), reductionSubIndex + 1 < args.count,
+           let parsed = ReductionSubmode.fromLaunchArgument(args[reductionSubIndex + 1]) {
+            store.reductionSubmode = parsed
+        }
+
+        if let playgroundIndex = args.firstIndex(of: "-playground"), playgroundIndex + 1 < args.count,
+           let parsed = InteractivePlaygroundKind.fromLaunchArgument(args[playgroundIndex + 1]) {
+            store.selectedPlayground = parsed
+        }
+
+        if let fadingIndex = args.firstIndex(of: "-reductFading"), fadingIndex + 1 < args.count,
+           let parsed = ReductFadingLevel.fromLaunchArgument(args[fadingIndex + 1]) {
+            store.reductFadingLevel = parsed
         }
 
         if args.contains("-hideSidebar") {

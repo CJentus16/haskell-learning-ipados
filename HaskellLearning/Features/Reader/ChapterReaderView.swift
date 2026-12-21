@@ -240,6 +240,17 @@ private struct PreparedReductionHandoff: Equatable, Sendable {
     let highlightedExpression: AttributedString?
 }
 
+private struct PreparedPlaygroundBridge: Equatable, Sendable {
+    let kind: InteractivePlaygroundKind
+    let badgeText: String
+    let subtitleTag: String
+    let title: String
+    let description: String
+    let highlightedSample: AttributedString
+    let ctaLabel: String
+    let iconName: String
+}
+
 private struct PreparedCrossLinkItem: Identifiable, Equatable, Sendable {
     let id: String
     let label: String
@@ -364,6 +375,7 @@ private enum PreparedReaderBlockKind: Equatable, Sendable {
     case pitfall(PreparedPitfall)
     case codePlate(PreparedCodePlate)
     case reductionHandoff(PreparedReductionHandoff)
+    case playgroundBridge(PreparedPlaygroundBridge)
     case monographDivision(anchorId: String, indexLabel: String, title: String, subtitle: String?)
     case crossLinks(PreparedCrossLinks)
     case minorSubheading(String)
@@ -588,6 +600,61 @@ private enum PreparedChapterBuilder {
                 )
             )
         )
+
+        // 1.25 Quiet Museum-Grade Interactive Playground Deep-Link Bridge (Ch. 06 / 07 / 11 / 12 / 13)
+        let playgroundBridge: PreparedPlaygroundBridge? = {
+            switch chapter.id {
+            case 6:
+                let kind: InteractivePlaygroundKind = .cubeComposer
+                return PreparedPlaygroundBridge(
+                    kind: kind,
+                    badgeText: "交互工坊 · \(kind.indexNumber)",
+                    subtitleTag: "伴读实验 · \(kind.shortLabel)",
+                    title: "Cube Composer · 高阶函数流水线",
+                    description: "亲手拼接 map / filter / reverse 流水线，直观观察每步中间状态",
+                    highlightedSample: highlight("reverse . filter even . map (+1) $ [1..5]"),
+                    ctaLabel: "进入交互工坊",
+                    iconName: kind.iconName
+                )
+            case 11, 12:
+                let kind: InteractivePlaygroundKind = .ensoDataflow
+                return PreparedPlaygroundBridge(
+                    kind: kind,
+                    badgeText: "交互工坊 · \(kind.indexNumber)",
+                    subtitleTag: "伴读实验 · \(kind.shortLabel)",
+                    title: "Enso · 类型自适应数据流",
+                    description: "调节 Maybe / Either 输入，观察短路效应沿连线实时传播",
+                    highlightedSample: highlight("Just 12 >>= pure . (* 2) >>= safeDiv 2"),
+                    ctaLabel: "进入交互工坊",
+                    iconName: kind.iconName
+                )
+            case 7, 13:
+                let kind: InteractivePlaygroundKind = .strudelRhythm
+                return PreparedPlaygroundBridge(
+                    kind: kind,
+                    badgeText: "交互工坊 · \(kind.indexNumber)",
+                    subtitleTag: "伴读实验 · \(kind.shortLabel)",
+                    title: "Strudel · 纯函数节奏工坊",
+                    description: "用 fast / rev / every 2 纯函数变换实时编排循环节拍",
+                    highlightedSample: highlight("every 2 rev . fast 2 $ sound \"bd ~ sn ~\""),
+                    ctaLabel: "进入交互工坊",
+                    iconName: kind.iconName
+                )
+            default:
+                return nil
+            }
+        }()
+
+        if let playgroundBridge {
+            blocks.append(
+                PreparedReaderBlock(
+                    id: "ch\(chapter.id)-playground-bridge-\(playgroundBridge.kind.rawValue)",
+                    topSpacing: 22,
+                    scrollAnchorId: "chapter-\(chapter.id)-playground-bridge",
+                    kind: .playgroundBridge(playgroundBridge)
+                )
+            )
+        }
 
         // 1.5 Restored Inline Concept Media Plate (Paused-by-default Manim HD Video & Interactive Lottie Figures)
         if !snapshot.conceptMediaItems.isEmpty {
@@ -1883,6 +1950,9 @@ private struct ReaderFlatBlockRow: View {
 
         case .reductionHandoff(let handoff):
             MonographReductionBridgeView(handoff: handoff, fontScale: fontScale)
+
+        case .playgroundBridge(let bridge):
+            MonographPlaygroundBridgeView(bridge: bridge, fontScale: fontScale)
 
         case .monographDivision(_, let indexLabel, let title, let subtitle):
             MonographDivisionHeaderLeaf(
@@ -3821,6 +3891,146 @@ private struct MonographReductionBridgeView: View {
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
+    }
+}
+
+private struct MonographPlaygroundBridgeView: View {
+    let bridge: PreparedPlaygroundBridge
+    let fontScale: ReaderFontScale
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    var body: some View {
+        Button {
+            StudioHaptics.impact()
+            EditorialMotion.perform(EditorialMotion.smooth, reduceMotion: reduceMotion) {
+                store.jumpToPlayground(bridge.kind)
+            }
+        } label: {
+            HStack(alignment: .top, spacing: 0) {
+                Rectangle()
+                    .fill(palette.accent)
+                    .frame(width: 2.5)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(spacing: 5) {
+                            Image(systemName: bridge.iconName)
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text(bridge.badgeText)
+                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                        }
+                        .foregroundStyle(palette.accent)
+
+                        Spacer(minLength: 8)
+
+                        Text(bridge.subtitleTag)
+                            .font(EditorialFonts.scaledCode(11.5, scale: fontScale))
+                            .foregroundStyle(palette.mutedInk)
+                            .lineLimit(1)
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(bridge.title)
+                            .font(EditorialFonts.scaledCardTitle(fontScale))
+                            .foregroundStyle(palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text(bridge.description)
+                            .font(EditorialFonts.scaledCaption(fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineSpacing(4.5 * fontScale.scaleMultiplier)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 12) {
+                            expressionPreviewPlate(allowWrap: false)
+                            ctaCapsuleLabel
+                        }
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            expressionPreviewPlate(allowWrap: true)
+                            HStack {
+                                Spacer(minLength: 0)
+                                ctaCapsuleLabel
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(palette.folio)
+            .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        }
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.92))
+        .hoverEffect(.highlight)
+        .accessibilityLabel("\(bridge.title)。\(bridge.description)。\(bridge.ctaLabel)")
+    }
+
+    @ViewBuilder
+    private func expressionPreviewPlate(allowWrap: Bool) -> some View {
+        Group {
+            if allowWrap {
+                Text(bridge.highlightedSample)
+                    .font(EditorialFonts.scaledCode(12.5, scale: fontScale))
+                    .foregroundStyle(palette.codeInk)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(bridge.highlightedSample)
+                    .font(EditorialFonts.scaledCode(12.5, scale: fontScale))
+                    .foregroundStyle(palette.codeInk)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(palette.codeWell)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 0.5)
+        )
+    }
+
+    private var ctaCapsuleLabel: some View {
+        HStack(spacing: 6) {
+            Text(bridge.ctaLabel)
+                .font(
+                    EditorialFonts.scaled(
+                        13,
+                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                        scale: fontScale
+                    )
+                )
+                .lineLimit(1)
+            Image(systemName: "arrow.right")
+                .font(.caption.weight(.semibold))
+                .accessibilityHidden(true)
+        }
+        .foregroundStyle(palette.accentForeground)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .frame(minHeight: 38)
+        .background(Capsule().fill(palette.accent))
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 

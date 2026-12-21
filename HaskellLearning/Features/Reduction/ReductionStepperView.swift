@@ -23,6 +23,7 @@ public struct ReductionStepperView: View {
     private let relatedTypeclassId: String?
     private let relatedTypeclassKind: String?
     private let externalPredictMode: Binding<Bool>?
+    private let externalFadingLevel: Binding<ReductFadingLevel>?
     private let predictedStepKeys: Set<String>
     private let onActiveVariantChange: ((Int) -> Void)?
     private let onCanResetChange: ((Bool) -> Void)?
@@ -50,6 +51,7 @@ public struct ReductionStepperView: View {
 
     // Brilliant.org "Predict Next Step" interaction state (100% touch-first)
     @State private var localPredictMode: Bool = false
+    @State private var localFadingLevel: ReductFadingLevel = .code
     @State private var wrongOptionIdsForCurrentStep: Set<String> = []
     @State private var shakeTriggerByOptionId: [String: Int] = [:]
     @State private var activeMisconceptionHint: String? = nil
@@ -67,6 +69,7 @@ public struct ReductionStepperView: View {
         self.relatedTypeclassId = nil
         self.relatedTypeclassKind = nil
         self.externalPredictMode = nil
+        self.externalFadingLevel = nil
         self.predictedStepKeys = []
         self.onActiveVariantChange = nil
         self.onCanResetChange = nil
@@ -85,6 +88,7 @@ public struct ReductionStepperView: View {
         relatedTypeclassId: String?,
         relatedTypeclassKind: String?,
         isPredictMode: Binding<Bool>? = nil,
+        reductFadingLevel: Binding<ReductFadingLevel>? = nil,
         predictedStepKeys: Set<String> = [],
         onActiveVariantChange: ((Int) -> Void)?,
         onCanResetChange: ((Bool) -> Void)?,
@@ -100,6 +104,7 @@ public struct ReductionStepperView: View {
         self.relatedTypeclassId = relatedTypeclassId
         self.relatedTypeclassKind = relatedTypeclassKind
         self.externalPredictMode = isPredictMode
+        self.externalFadingLevel = reductFadingLevel
         self.predictedStepKeys = predictedStepKeys
         self.onActiveVariantChange = onActiveVariantChange
         self.onCanResetChange = onCanResetChange
@@ -147,6 +152,22 @@ public struct ReductionStepperView: View {
     private var isPredictModeActive: Bool {
         guard !compact else { return false }
         return externalPredictMode?.wrappedValue ?? localPredictMode
+    }
+
+    private var activeFadingLevel: ReductFadingLevel {
+        guard !compact else { return .code }
+        return externalFadingLevel?.wrappedValue ?? localFadingLevel
+    }
+
+    private func selectFadingLevel(_ newLevel: ReductFadingLevel) {
+        guard activeFadingLevel != newLevel else { return }
+        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+            if let externalFadingLevel {
+                externalFadingLevel.wrappedValue = newLevel
+            } else {
+                localFadingLevel = newLevel
+            }
+        }
     }
 
     private var interactionModeBinding: Binding<ReductionInteractionMode> {
@@ -216,7 +237,7 @@ public struct ReductionStepperView: View {
                     )
                 }
 
-                // Tier 1 — Hero Equational Stage (Clean Architectural Recessed Tonal Stage)
+                // Tier 1 — Hero Equational Stage (Clean Architectural Recessed Tonal Stage + Reduct Fading)
                 ReductionHeroStage(
                     variantId: variant.id,
                     step: step,
@@ -224,9 +245,17 @@ public struct ReductionStepperView: View {
                     stepDirection: stepDirection,
                     compact: compact,
                     hideContractumSpoiler: hideContractumSpoiler,
+                    isPredictMode: isPredictModeActive,
+                    fadingLevel: activeFadingLevel,
                     palette: palette,
                     fontScale: fontScale,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    onSelectFadingLevel: compact ? nil : { level in
+                        selectFadingLevel(level)
+                    },
+                    onTapRedex: (!isPredictModeActive && !step.isFinalStep && !step.redex.isEmpty)
+                        ? { stepForwardFromRedexTap() }
+                        : nil
                 )
                 .equatable()
 
@@ -830,6 +859,24 @@ public struct ReductionStepperView: View {
         cancelAutoAdvance()
         guard safeStepIndex < steps.count - 1 else { return }
         StudioHaptics.selection()
+        stepDirection = 1
+        if reduceMotion {
+            currentStepIndex = safeStepIndex + 1
+            resetPredictionStateForStep()
+        } else {
+            withAnimation(stepAnimation) {
+                currentStepIndex = safeStepIndex + 1
+                resetPredictionStateForStep()
+            }
+        }
+    }
+
+    private func stepForwardFromRedexTap() {
+        guard !isPredictModeActive else { return }
+        stopAutoPlay()
+        cancelAutoAdvance()
+        guard safeStepIndex < steps.count - 1 else { return }
+        StudioHaptics.impact()
         stepDirection = 1
         if reduceMotion {
             currentStepIndex = safeStepIndex + 1
@@ -1454,6 +1501,9 @@ private struct PreparedReductionStep: Equatable, Identifiable {
     let beforeDark: AttributedString
     let afterDark: AttributedString
 
+    // Precomputed deterministic Reduct / Alligator-Eggs AST (zero parsing in `body`)
+    let reductTree: ReductVisualNode
+
     var id: Int { index }
 
     init(
@@ -1485,6 +1535,12 @@ private struct PreparedReductionStep: Equatable, Identifiable {
         self.afterLight = HaskellExpressionHighlighter.highlight(raw.after, isDark: false)
         self.beforeDark = HaskellExpressionHighlighter.highlight(raw.before, isDark: true)
         self.afterDark = HaskellExpressionHighlighter.highlight(raw.after, isDark: true)
+        self.reductTree = ReductExpressionParser.parse(
+            before: raw.before,
+            redex: raw.redex,
+            after: raw.after,
+            ruleKind: raw.ruleKind
+        )
     }
 
     func beforeAttributed(isDark: Bool) -> AttributedString {
@@ -1614,7 +1670,7 @@ private enum HaskellExpressionHighlighter {
     }
 }
 
-// MARK: - Tier 1: Hero Equational Stage (Clean Architectural Recessed Tonal Plate)
+// MARK: - Tier 1: Hero Equational Stage (Clean Architectural Recessed Tonal Plate + Reduct Fading)
 
 private struct ReductionHeroStage: View, Equatable {
     let variantId: String
@@ -1623,9 +1679,13 @@ private struct ReductionHeroStage: View, Equatable {
     let stepDirection: Int
     let compact: Bool
     let hideContractumSpoiler: Bool
+    let isPredictMode: Bool
+    let fadingLevel: ReductFadingLevel
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
+    let onSelectFadingLevel: ((ReductFadingLevel) -> Void)?
+    let onTapRedex: (() -> Void)?
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.variantId == rhs.variantId
@@ -1634,6 +1694,8 @@ private struct ReductionHeroStage: View, Equatable {
             && lhs.stepDirection == rhs.stepDirection
             && lhs.compact == rhs.compact
             && lhs.hideContractumSpoiler == rhs.hideContractumSpoiler
+            && lhs.isPredictMode == rhs.isPredictMode
+            && lhs.fadingLevel == rhs.fadingLevel
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.reduceMotion == rhs.reduceMotion
@@ -1664,6 +1726,19 @@ private struct ReductionHeroStage: View, Equatable {
         .system(size: expressionPointSize, weight: .semibold, design: .monospaced)
     }
 
+    private var fadingLevelBinding: Binding<ReductFadingLevel> {
+        Binding(
+            get: { fadingLevel },
+            set: { newValue in
+                onSelectFadingLevel?(newValue)
+            }
+        )
+    }
+
+    private var showTopBar: Bool {
+        previousStep != nil || (!compact && onSelectFadingLevel != nil)
+    }
+
     var body: some View {
         let style = step.presentation
         let redexAccent = style.redexColor(in: palette)
@@ -1674,74 +1749,96 @@ private struct ReductionHeroStage: View, Equatable {
             return palette.accent.opacity(palette.isDark ? 0.68 : 0.56)
         }()
         let cornerRadius = EditorialMetrics.plateCornerRadius + 4
+        let canTapRedex = onTapRedex != nil && !isPredictMode && !step.isFinalStep && !step.redex.isEmpty
 
         VStack(alignment: .leading, spacing: 0) {
-            // Subtle previous-step equational continuity line
-            if let prev = previousStep {
-                HStack(spacing: 8) {
-                    Text("=")
-                        .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.codeMuted)
-                        .accessibilityHidden(true)
+            // Top continuity line + compact 3-stage Reduct Progressive Fading control (Studio mode only)
+            if showTopBar {
+                HStack(alignment: .center, spacing: 12) {
+                    if let prev = previousStep {
+                        HStack(spacing: 8) {
+                            Text("=")
+                                .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale))
+                                .foregroundStyle(palette.codeMuted)
+                                .accessibilityHidden(true)
 
-                    Text(prev.fullExpression)
-                        .font(EditorialFonts.scaledCodeCaption(fontScale))
-                        .foregroundStyle(palette.codeMuted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    Spacer(minLength: 4)
-                }
-                .id("\(variantId)-prev-\(prev.index)")
-                .transition(.opacity)
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
-                    value: prev.index
-                )
-                .padding(.horizontal, compact ? 16 : 24)
-                .padding(.top, compact ? 14 : 20)
-                .padding(.bottom, 2)
-                .accessibilityLabel("上一步表达式：\(prev.fullExpression)")
-            }
-
-            // Hero active expression (crisp monospace, directional step morph, auto-centering on active redex)
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .center, spacing: 0) {
-                        if !step.before.isEmpty {
-                            Text(step.beforeAttributed(isDark: palette.isDark))
-                                .font(expressionFont)
-                                .fixedSize(horizontal: true, vertical: false)
+                            Text(prev.fullExpression)
+                                .font(EditorialFonts.scaledCodeCaption(fontScale))
+                                .foregroundStyle(palette.codeMuted)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
+                        .id("\(variantId)-prev-\(prev.index)")
+                        .transition(.opacity)
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                            value: prev.index
+                        )
+                        .accessibilityLabel("上一步表达式：\(prev.fullExpression)")
+                    } else if !compact {
+                        HStack(spacing: 6) {
+                            Image(systemName: fadingLevel.systemImage)
+                                .font(EditorialFonts.scaled(11.5, weight: .semibold, scale: fontScale))
+                                .foregroundStyle(fadingLevel == .code ? palette.codeMuted : palette.accent)
+                                .accessibilityHidden(true)
 
-                        if !step.redex.isEmpty {
-                            Text(step.redex)
-                                .font(redexFont)
-                                .foregroundStyle(palette.isDark ? Color.white : palette.ink)
-                                .padding(.horizontal, compact ? 7 : 9)
-                                .padding(.vertical, compact ? 3.5 : 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(redexAccent.opacity(palette.isDark ? 0.18 : 0.10))
-                                )
-                                .overlay(alignment: .bottom) {
-                                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                        .fill(redexAccent)
-                                        .frame(height: 2.25)
-                                        .padding(.horizontal, 4)
-                                }
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, (step.before.isEmpty && step.after.isEmpty) ? 0 : 2)
-                                .id("activeRedexAnchor")
-                        }
-
-                        if !step.after.isEmpty {
-                            Text(step.afterAttributed(isDark: palette.isDark))
-                                .font(expressionFont)
-                                .fixedSize(horizontal: true, vertical: false)
+                            Text(
+                                fadingLevel == .visual
+                                    ? "图形作用域"
+                                    : (fadingLevel == .hybrid ? "混合渐隐" : "纯代码推演")
+                            )
+                            .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.codeMuted)
+                            .lineLimit(1)
                         }
                     }
-                    .textSelection(.enabled)
+
+                    Spacer(minLength: 8)
+
+                    if !compact && onSelectFadingLevel != nil {
+                        StudioSlidingSegmentedControl(
+                            options: ReductFadingLevel.allCases,
+                            selection: fadingLevelBinding,
+                            style: .compact,
+                            accessibilityTitle: "切换 Reduct 表达式抽象层级",
+                            title: \.title
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .padding(.horizontal, compact ? 16 : 24)
+                .padding(.top, compact ? 14 : 16)
+                .padding(.bottom, previousStep == nil && fadingLevel != .code ? 6 : 2)
+            }
+
+            // Hero active expression (Reduct Visual Blocks ⇄ Hybrid Hairline Frames ⇄ Authentic Haskell Code)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Group {
+                        if !compact && fadingLevel != .code {
+                            ReductVisualExpressionView(
+                                rootNode: step.reductTree,
+                                fadingLevel: fadingLevel,
+                                isFinalStep: step.isFinalStep,
+                                canTapRedex: canTapRedex,
+                                redexText: step.redex,
+                                palette: palette,
+                                fontScale: fontScale,
+                                reduceMotion: reduceMotion,
+                                onTapRedex: onTapRedex
+                            )
+                            .equatable()
+                        } else {
+                            pureCodeExpressionRow(
+                                redexAccent: redexAccent,
+                                canTapRedex: canTapRedex
+                            )
+                        }
+                    }
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: fadingLevel
+                    )
                     .studioDirectionalSlide(
                         "\(variantId)-step-\(step.index)",
                         direction: stepDirection,
@@ -1749,10 +1846,10 @@ private struct ReductionHeroStage: View, Equatable {
                         animation: EditorialMotion.heroMorph
                     )
                     .padding(.horizontal, compact ? 16 : 24)
-                    .padding(.top, previousStep == nil ? (compact ? 24 : 36) : (compact ? 14 : 22))
-                    .padding(.bottom, compact ? 24 : 36)
+                    .padding(.top, showTopBar ? (compact ? 14 : (fadingLevel == .code ? 22 : 18)) : (compact ? 24 : 36))
+                    .padding(.bottom, compact ? 24 : (fadingLevel == .code ? 34 : 26))
                 }
-                .frame(maxWidth: .infinity, minHeight: compact ? 76 : 114, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: compact ? 76 : (fadingLevel == .code ? 114 : 126), alignment: .leading)
                 .onChange(of: step.index) { _, _ in
                     guard !step.redex.isEmpty else { return }
                     if reduceMotion {
@@ -1897,6 +1994,1894 @@ private struct ReductionHeroStage: View, Equatable {
         )
         .draggable(step.fullExpression)
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func pureCodeExpressionRow(redexAccent: Color, canTapRedex: Bool) -> some View {
+        HStack(alignment: .center, spacing: 0) {
+            if !step.before.isEmpty {
+                Text(step.beforeAttributed(isDark: palette.isDark))
+                    .font(expressionFont)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+
+            if !step.redex.isEmpty {
+                let redexPill = Text(step.redex)
+                    .font(redexFont)
+                    .foregroundStyle(palette.isDark ? Color.white : palette.ink)
+                    .padding(.horizontal, compact ? 7 : 9)
+                    .padding(.vertical, compact ? 3.5 : 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(redexAccent.opacity(palette.isDark ? 0.18 : 0.10))
+                    )
+                    .overlay(alignment: .bottom) {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(redexAccent)
+                            .frame(height: 2.25)
+                            .padding(.horizontal, 4)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+
+                if canTapRedex, let onTapRedex {
+                    Button(action: onTapRedex) {
+                        redexPill
+                    }
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                    .hoverEffect(.highlight)
+                    .padding(.horizontal, (step.before.isEmpty && step.after.isEmpty) ? 0 : 2)
+                    .id("activeRedexAnchor")
+                    .accessibilityLabel("轻点直接归约：\(step.redex)")
+                } else {
+                    redexPill
+                        .padding(.horizontal, (step.before.isEmpty && step.after.isEmpty) ? 0 : 2)
+                        .id("activeRedexAnchor")
+                }
+            }
+
+            if !step.after.isEmpty {
+                Text(step.afterAttributed(isDark: palette.isDark))
+                    .font(expressionFont)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .textSelection(.enabled)
+    }
+}
+
+// MARK: - Reduct Progressive Abstraction Fading & Alligator-Eggs Visual Reduction Engine
+
+/// Geometric identity markers assigned deterministically to bound variables inside `let` / `λ` scopes
+/// (Bret Victor's Alligator Eggs binding correspondence, using crisp non-circular polygons — zero bullseyes).
+private enum ReductVarGlyph: Int, Equatable, Hashable, Sendable {
+    case diamond
+    case square
+    case triangle
+    case hexagon
+
+    static func forSlot(_ index: Int) -> ReductVarGlyph {
+        let all: [ReductVarGlyph] = [.diamond, .square, .triangle, .hexagon]
+        return all[abs(index) % all.count]
+    }
+}
+
+private struct ReductBoundParam: Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let glyph: ReductVarGlyph
+}
+
+private enum ReductTokenKind: Equatable, Sendable {
+    case keyword
+    case constructor
+    case ident
+    case literal
+    case operatorToken
+    case comment
+}
+
+private indirect enum ReductVisualNode: Equatable, Identifiable, Sendable {
+    case letScope(
+        id: String,
+        binderDisplay: String,
+        boundParams: [ReductBoundParam],
+        rhs: ReductVisualNode,
+        body: ReductVisualNode,
+        bindingHeaderIsRedex: Bool,
+        isThunkSuspended: Bool
+    )
+    case lambdaScope(
+        id: String,
+        params: [ReductBoundParam],
+        body: ReductVisualNode
+    )
+    case thunkCapsule(
+        id: String,
+        inner: ReductVisualNode
+    )
+    case doBlock(
+        id: String,
+        statements: [ReductVisualNode]
+    )
+    case listLiteral(
+        id: String,
+        elements: [ReductVisualNode],
+        isRange: Bool,
+        isComprehension: Bool
+    )
+    case consChain(
+        id: String,
+        items: [ReductVisualNode]
+    )
+    case group(
+        id: String,
+        children: [ReductVisualNode],
+        isTuple: Bool,
+        isOperatorSection: Bool
+    )
+    case redex(
+        id: String,
+        inner: ReductVisualNode,
+        isWholeExpression: Bool
+    )
+    case sequence(
+        id: String,
+        items: [ReductVisualNode]
+    )
+    case token(
+        id: String,
+        text: String,
+        kind: ReductTokenKind,
+        boundGlyph: ReductVarGlyph?
+    )
+
+    var id: String {
+        switch self {
+        case let .letScope(id, _, _, _, _, _, _): return id
+        case let .lambdaScope(id, _, _): return id
+        case let .thunkCapsule(id, _): return id
+        case let .doBlock(id, _): return id
+        case let .listLiteral(id, _, _, _): return id
+        case let .consChain(id, _): return id
+        case let .group(id, _, _, _): return id
+        case let .redex(id, _, _): return id
+        case let .sequence(id, _): return id
+        case let .token(id, _, _, _): return id
+        }
+    }
+}
+
+/// Deterministic, single-pass, zero-regex Haskell expression-to-Reduct-AST parser.
+/// Precomputed once per scenario load inside `PreparedReductionStep.init` (never runs in SwiftUI `body`).
+private enum ReductExpressionParser {
+    private enum LexKind: Equatable {
+        case keyword
+        case constructor
+        case ident
+        case literal
+        case lambdaSlash
+        case arrow
+        case bindArrow
+        case consOp
+        case equalsOp
+        case rangeDots
+        case operatorToken
+        case delimiter
+        case comment
+    }
+
+    private struct LexToken {
+        let text: String
+        let kind: LexKind
+        let range: Range<Int>
+    }
+
+    private struct ParserState {
+        var nextNodeId: Int = 0
+        var nextGlyphSlot: Int = 0
+        let ruleKindLower: String
+
+        mutating func makeId(_ prefix: String) -> String {
+            nextNodeId += 1
+            return "\(prefix)-\(nextNodeId)"
+        }
+
+        mutating func nextGlyph() -> ReductVarGlyph {
+            let g = ReductVarGlyph.forSlot(nextGlyphSlot)
+            nextGlyphSlot += 1
+            return g
+        }
+    }
+
+    private static let keywords: Set<String> = [
+        "let", "in", "case", "of", "where", "do", "if", "then", "else"
+    ]
+
+    private static let operatorChars: Set<Character> = [
+        "=", ">", "<", "+", "-", "*", "/", ":", "$", ".", "|", "&", "!", "?", "~", "^", "@"
+    ]
+
+    private static let delimiterChars: Set<Character> = [
+        "(", ")", "[", "]", "{", "}", ",", ";"
+    ]
+
+    static func parse(
+        before: String,
+        redex: String,
+        after: String,
+        ruleKind: String
+    ) -> ReductVisualNode {
+        let full = before + redex + after
+        let chars = Array(full)
+        var state = ParserState(ruleKindLower: ruleKind.lowercased())
+
+        let redexRange = trimmedRedexRange(
+            chars: chars,
+            rawStart: before.count,
+            rawEnd: before.count + redex.count
+        )
+
+        let tokens = tokenize(chars)
+        guard !tokens.isEmpty else {
+            return .token(id: state.makeId("empty"), text: full, kind: .ident, boundGlyph: nil)
+        }
+
+        let (root, caughtRedex) = parseSlice(
+            tokens[...],
+            boundEnv: [:],
+            redexRange: redexRange,
+            isTopLevel: true,
+            state: &state
+        )
+
+        // Guaranteed safety net: if the redex span split across an asymmetric boundary and wasn't
+        // caught as a single AST subtree, render a clean 3-part sequence so the active redex is
+        // 100% guaranteed to be highlighted and directly tappable.
+        if let _ = redexRange, !caughtRedex {
+            let beforeTrimmed = before.trimmingCharacters(in: .whitespacesAndNewlines)
+            let redexTrimmed = redex.trimmingCharacters(in: .whitespacesAndNewlines)
+            let afterTrimmed = after.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var env: [String: ReductVarGlyph] = [:]
+            var parts: [ReductVisualNode] = []
+
+            if !beforeTrimmed.isEmpty {
+                let bTokens = tokenize(Array(beforeTrimmed))
+                collectHintedBinders(from: bTokens, into: &env, state: &state)
+                let (bNode, _) = parseSlice(bTokens[...], boundEnv: env, redexRange: nil, isTopLevel: false, state: &state)
+                parts.append(bNode)
+            }
+
+            if !redexTrimmed.isEmpty {
+                let rTokens = tokenize(Array(redexTrimmed))
+                let (rNode, _) = parseSlice(rTokens[...], boundEnv: env, redexRange: nil, isTopLevel: false, state: &state)
+                parts.append(
+                    .redex(
+                        id: state.makeId("redex"),
+                        inner: rNode,
+                        isWholeExpression: beforeTrimmed.isEmpty && afterTrimmed.isEmpty
+                    )
+                )
+            }
+
+            if !afterTrimmed.isEmpty {
+                let aTokens = tokenize(Array(afterTrimmed))
+                let (aNode, _) = parseSlice(aTokens[...], boundEnv: env, redexRange: nil, isTopLevel: false, state: &state)
+                parts.append(aNode)
+            }
+
+            if parts.count == 1, let only = parts.first {
+                return only
+            }
+            return .sequence(id: state.makeId("seq"), items: parts)
+        }
+
+        return root
+    }
+
+    private static func trimmedRedexRange(chars: [Character], rawStart: Int, rawEnd: Int) -> Range<Int>? {
+        var lo = max(0, min(rawStart, chars.count))
+        var hi = max(lo, min(rawEnd, chars.count))
+        while lo < hi && chars[lo].isWhitespace { lo += 1 }
+        while hi > lo && chars[hi - 1].isWhitespace { hi -= 1 }
+        return lo < hi ? (lo..<hi) : nil
+    }
+
+    private static func collectHintedBinders(
+        from tokens: [LexToken],
+        into env: inout [String: ReductVarGlyph],
+        state: inout ParserState
+    ) {
+        var idx = 0
+        while idx < tokens.count {
+            let tok = tokens[idx]
+            if tok.kind == .keyword && tok.text == "let" {
+                var j = idx + 1
+                while j < tokens.count && tokens[j].kind != .equalsOp {
+                    if tokens[j].kind == .ident && tokens[j].text != "_" {
+                        if env[tokens[j].text] == nil {
+                            env[tokens[j].text] = state.nextGlyph()
+                        }
+                    }
+                    j += 1
+                }
+            } else if tok.kind == .lambdaSlash {
+                var j = idx + 1
+                while j < tokens.count && tokens[j].kind != .arrow {
+                    if tokens[j].kind == .ident && tokens[j].text != "_" {
+                        if env[tokens[j].text] == nil {
+                            env[tokens[j].text] = state.nextGlyph()
+                        }
+                    }
+                    j += 1
+                }
+            }
+            idx += 1
+        }
+    }
+
+    private static func tokenize(_ chars: [Character]) -> [LexToken] {
+        var tokens: [LexToken] = []
+        let n = chars.count
+        var i = 0
+
+        while i < n {
+            let ch = chars[i]
+            if ch.isWhitespace {
+                i += 1
+                continue
+            }
+
+            // Line comment `-- ...`
+            if ch == "-" && i + 1 < n && chars[i + 1] == "-" {
+                let start = i
+                i = n
+                tokens.append(LexToken(text: String(chars[start..<i]), kind: .comment, range: start..<i))
+                continue
+            }
+
+            // String literal `"..."`
+            if ch == "\"" {
+                let start = i
+                i += 1
+                while i < n {
+                    if chars[i] == "\\" && i + 1 < n {
+                        i += 2
+                        continue
+                    }
+                    let c = chars[i]
+                    i += 1
+                    if c == "\"" { break }
+                }
+                tokens.append(LexToken(text: String(chars[start..<i]), kind: .literal, range: start..<i))
+                continue
+            }
+
+            // Backtick infix operator `` `seq` ``
+            if ch == "`" {
+                let start = i
+                i += 1
+                while i < n && chars[i] != "`" { i += 1 }
+                if i < n && chars[i] == "`" { i += 1 }
+                tokens.append(LexToken(text: String(chars[start..<i]), kind: .operatorToken, range: start..<i))
+                continue
+            }
+
+            // Lambda backslash `\`
+            if ch == "\\" {
+                tokens.append(LexToken(text: "\\", kind: .lambdaSlash, range: i..<(i + 1)))
+                i += 1
+                continue
+            }
+
+            // Number literal (carefully avoids consuming `..` in `[1..]`)
+            if ch.isNumber {
+                let start = i
+                while i < n {
+                    if chars[i].isNumber {
+                        i += 1
+                    } else if chars[i] == "." && i + 1 < n && chars[i + 1].isNumber {
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                tokens.append(LexToken(text: String(chars[start..<i]), kind: .literal, range: start..<i))
+                continue
+            }
+
+            // Identifiers, constructors, keywords (supports subscripts like z₀, z₁)
+            if ch.isLetter || ch == "_" {
+                let start = i
+                while i < n && isIdentContinuation(chars[i]) {
+                    i += 1
+                }
+                let word = String(chars[start..<i])
+                let kind: LexKind
+                if keywords.contains(word) {
+                    kind = .keyword
+                } else if ch.isUppercase {
+                    kind = .constructor
+                } else {
+                    kind = .ident
+                }
+                tokens.append(LexToken(text: word, kind: kind, range: start..<i))
+                continue
+            }
+
+            // Delimiters
+            if delimiterChars.contains(ch) {
+                tokens.append(LexToken(text: String(ch), kind: .delimiter, range: i..<(i + 1)))
+                i += 1
+                continue
+            }
+
+            // Operators
+            if operatorChars.contains(ch) {
+                let start = i
+                while i < n && operatorChars.contains(chars[i]) {
+                    i += 1
+                }
+                let op = String(chars[start..<i])
+                let kind: LexKind
+                switch op {
+                case "->": kind = .arrow
+                case "<-": kind = .bindArrow
+                case ":": kind = .consOp
+                case "=": kind = .equalsOp
+                case "..": kind = .rangeDots
+                default: kind = .operatorToken
+                }
+                tokens.append(LexToken(text: op, kind: kind, range: start..<i))
+                continue
+            }
+
+            // Fallback single char
+            tokens.append(LexToken(text: String(ch), kind: .ident, range: i..<(i + 1)))
+            i += 1
+        }
+
+        return tokens
+    }
+
+    private static func isIdentContinuation(_ ch: Character) -> Bool {
+        if ch.isLetter || ch.isNumber || ch == "_" || ch == "'" {
+            return true
+        }
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else { return false }
+        // Subscript digits ₀..₉ (U+2080..U+2089)
+        return (0x2080...0x2089).contains(scalar.value)
+    }
+
+    private static func sliceRange(_ slice: ArraySlice<LexToken>) -> Range<Int>? {
+        guard let first = slice.first, let last = slice.last else { return nil }
+        return first.range.lowerBound..<last.range.upperBound
+    }
+
+    private static func matchesRedex(_ nodeRange: Range<Int>?, _ redexRange: Range<Int>?) -> Bool {
+        guard let nodeRange, let redexRange else { return false }
+        return nodeRange.lowerBound == redexRange.lowerBound && nodeRange.upperBound == redexRange.upperBound
+    }
+
+    private static func parseSlice(
+        _ slice: ArraySlice<LexToken>,
+        boundEnv: [String: ReductVarGlyph],
+        redexRange: Range<Int>?,
+        isTopLevel: Bool,
+        state: inout ParserState
+    ) -> (ReductVisualNode, Bool) {
+        guard !slice.isEmpty else {
+            return (.token(id: state.makeId("tok"), text: "", kind: .ident, boundGlyph: nil), false)
+        }
+
+        let overallRange = sliceRange(slice)
+
+        // 1. Check `let <binder> = <rhs> in <body>` at slice start
+        if let first = slice.first, first.kind == .keyword && first.text == "let" {
+            if let letResult = tryParseLetScope(
+                slice,
+                boundEnv: boundEnv,
+                redexRange: redexRange,
+                isTopLevel: isTopLevel,
+                state: &state
+            ) {
+                return letResult
+            }
+        }
+
+        // 2. Check `\ <params> -> <body>` at slice start
+        if let first = slice.first, first.kind == .lambdaSlash {
+            if let lamResult = tryParseLambdaScope(
+                slice,
+                boundEnv: boundEnv,
+                redexRange: redexRange,
+                isTopLevel: isTopLevel,
+                state: &state
+            ) {
+                return lamResult
+            }
+        }
+
+        // 3. Check `do { stmt1; stmt2; ... }` spanning the slice
+        if let first = slice.first, first.kind == .keyword && first.text == "do" {
+            if let doResult = tryParseDoBlock(
+                slice,
+                boundEnv: boundEnv,
+                redexRange: redexRange,
+                isTopLevel: isTopLevel,
+                state: &state
+            ) {
+                return doResult
+            }
+        }
+
+        // 4. Check top-level Cons chain (`a : b : c : []`) when there are >= 2 non-empty segments
+        let consParts = splitTopLevel(slice, where: { $0.kind == .consOp })
+        if consParts.count >= 2 && consParts.allSatisfy({ !$0.isEmpty }) {
+            var itemNodes: [ReductVisualNode] = []
+            var itemRanges: [Range<Int>] = []
+            var caught = false
+            for part in consParts {
+                let (node, didCatch) = parseSlice(
+                    part,
+                    boundEnv: boundEnv,
+                    redexRange: redexRange,
+                    isTopLevel: false,
+                    state: &state
+                )
+                itemNodes.append(node)
+                if let r = sliceRange(part) { itemRanges.append(r) }
+                if didCatch { caught = true }
+            }
+            let chainNode = ReductVisualNode.consChain(id: state.makeId("cons"), items: itemNodes)
+            if !caught && matchesRedex(overallRange, redexRange) {
+                return (.redex(id: state.makeId("redex"), inner: chainNode, isWholeExpression: isTopLevel), true)
+            }
+            return (chainNode, caught)
+        }
+
+        // 5. Parse flat sequence of atoms / balanced groups / embedded lambdas / THUNK(...) / do { ... }
+        var items: [ReductVisualNode] = []
+        var itemRanges: [Range<Int>] = []
+        var caughtAny = false
+
+        var idx = slice.startIndex
+        while idx < slice.endIndex {
+            let tok = slice[idx]
+
+            // Embedded `\` lambda continuing to end of current slice
+            if tok.kind == .lambdaSlash && idx > slice.startIndex {
+                let tailSlice = slice[idx..<slice.endIndex]
+                if let (lamNode, didCatch) = tryParseLambdaScope(
+                    tailSlice,
+                    boundEnv: boundEnv,
+                    redexRange: redexRange,
+                    isTopLevel: false,
+                    state: &state
+                ) {
+                    items.append(lamNode)
+                    if let r = sliceRange(tailSlice) { itemRanges.append(r) }
+                    if didCatch { caughtAny = true }
+                    break
+                }
+            }
+
+            // Embedded `do { ... }`
+            if tok.kind == .keyword && tok.text == "do" {
+                let nextIdx = slice.index(after: idx)
+                if nextIdx < slice.endIndex && slice[nextIdx].text == "{",
+                   let closeIdx = findMatchingDelimiter(in: slice, from: nextIdx, open: "{", close: "}") {
+                    let doSlice = slice[idx...closeIdx]
+                    if let (doNode, didCatch) = tryParseDoBlock(
+                        doSlice,
+                        boundEnv: boundEnv,
+                        redexRange: redexRange,
+                        isTopLevel: false,
+                        state: &state
+                    ) {
+                        items.append(doNode)
+                        if let r = sliceRange(doSlice) { itemRanges.append(r) }
+                        if didCatch { caughtAny = true }
+                        idx = slice.index(after: closeIdx)
+                        continue
+                    }
+                }
+            }
+
+            // `THUNK(...)` suspension capsule
+            if tok.kind == .constructor && tok.text == "THUNK" {
+                let nextIdx = slice.index(after: idx)
+                if nextIdx < slice.endIndex && slice[nextIdx].text == "(",
+                   let closeIdx = findMatchingDelimiter(in: slice, from: nextIdx, open: "(", close: ")") {
+                    let innerStart = slice.index(after: nextIdx)
+                    let innerSlice = slice[innerStart..<closeIdx]
+                    let (innerNode, didCatch) = parseSlice(
+                        innerSlice,
+                        boundEnv: boundEnv,
+                        redexRange: redexRange,
+                        isTopLevel: false,
+                        state: &state
+                    )
+                    let fullRange = tok.range.lowerBound..<slice[closeIdx].range.upperBound
+                    var thunkNode: ReductVisualNode = .thunkCapsule(id: state.makeId("thunk"), inner: innerNode)
+                    var localCaught = didCatch
+                    if !localCaught && matchesRedex(fullRange, redexRange) {
+                        thunkNode = .redex(id: state.makeId("redex"), inner: thunkNode, isWholeExpression: isTopLevel && items.isEmpty && slice.index(after: closeIdx) == slice.endIndex)
+                        localCaught = true
+                    }
+                    items.append(thunkNode)
+                    itemRanges.append(fullRange)
+                    if localCaught { caughtAny = true }
+                    idx = slice.index(after: closeIdx)
+                    continue
+                }
+            }
+
+            // Balanced `( ... )` group / tuple / operator section
+            if tok.kind == .delimiter && tok.text == "(",
+               let closeIdx = findMatchingDelimiter(in: slice, from: idx, open: "(", close: ")") {
+                let fullRange = tok.range.lowerBound..<slice[closeIdx].range.upperBound
+                let innerStart = slice.index(after: idx)
+                let innerSlice = slice[innerStart..<closeIdx]
+                let isOnlyInSlice = isTopLevel && items.isEmpty && slice.index(after: closeIdx) == slice.endIndex
+
+                var groupNode: ReductVisualNode
+                var localCaught = false
+
+                if innerSlice.isEmpty {
+                    // Unit `()`
+                    groupNode = .token(id: state.makeId("unit"), text: "()", kind: .constructor, boundGlyph: nil)
+                } else if isOperatorSection(innerSlice) {
+                    let compactText = compactOperatorSectionText(innerSlice)
+                    groupNode = .group(
+                        id: state.makeId("opsec"),
+                        children: [.token(id: state.makeId("tok"), text: compactText, kind: .operatorToken, boundGlyph: nil)],
+                        isTuple: false,
+                        isOperatorSection: true
+                    )
+                } else {
+                    let tupleParts = splitTopLevel(innerSlice, where: { $0.kind == .delimiter && $0.text == "," })
+                    if tupleParts.count >= 2 && tupleParts.allSatisfy({ !$0.isEmpty }) {
+                        var tupleNodes: [ReductVisualNode] = []
+                        for part in tupleParts {
+                            let (pNode, pCaught) = parseSlice(
+                                part,
+                                boundEnv: boundEnv,
+                                redexRange: redexRange,
+                                isTopLevel: false,
+                                state: &state
+                            )
+                            tupleNodes.append(pNode)
+                            if pCaught { localCaught = true }
+                        }
+                        groupNode = .group(
+                            id: state.makeId("tuple"),
+                            children: tupleNodes,
+                            isTuple: true,
+                            isOperatorSection: false
+                        )
+                    } else {
+                        let (innerNode, innerCaught) = parseSlice(
+                            innerSlice,
+                            boundEnv: boundEnv,
+                            redexRange: redexRange,
+                            isTopLevel: false,
+                            state: &state
+                        )
+                        if innerCaught { localCaught = true }
+                        groupNode = .group(
+                            id: state.makeId("grp"),
+                            children: [innerNode],
+                            isTuple: false,
+                            isOperatorSection: false
+                        )
+                    }
+                }
+
+                if !localCaught && matchesRedex(fullRange, redexRange) {
+                    groupNode = .redex(id: state.makeId("redex"), inner: groupNode, isWholeExpression: isOnlyInSlice)
+                    localCaught = true
+                }
+                items.append(groupNode)
+                itemRanges.append(fullRange)
+                if localCaught { caughtAny = true }
+                idx = slice.index(after: closeIdx)
+                continue
+            }
+
+            // Balanced `[ ... ]` list literal / range / comprehension
+            if tok.kind == .delimiter && tok.text == "[",
+               let closeIdx = findMatchingDelimiter(in: slice, from: idx, open: "[", close: "]") {
+                let fullRange = tok.range.lowerBound..<slice[closeIdx].range.upperBound
+                let innerStart = slice.index(after: idx)
+                let innerSlice = slice[innerStart..<closeIdx]
+                let isOnlyInSlice = isTopLevel && items.isEmpty && slice.index(after: closeIdx) == slice.endIndex
+
+                var listNode: ReductVisualNode
+                var localCaught = false
+
+                if innerSlice.isEmpty {
+                    listNode = .listLiteral(id: state.makeId("list"), elements: [], isRange: false, isComprehension: false)
+                } else if innerSlice.contains(where: { $0.kind == .rangeDots }) {
+                    let (innerNode, innerCaught) = parseSlice(
+                        innerSlice,
+                        boundEnv: boundEnv,
+                        redexRange: redexRange,
+                        isTopLevel: false,
+                        state: &state
+                    )
+                    if innerCaught { localCaught = true }
+                    listNode = .listLiteral(id: state.makeId("list"), elements: [innerNode], isRange: true, isComprehension: false)
+                } else if containsTopLevelBar(innerSlice) {
+                    let (innerNode, innerCaught) = parseSlice(
+                        innerSlice,
+                        boundEnv: boundEnv,
+                        redexRange: redexRange,
+                        isTopLevel: false,
+                        state: &state
+                    )
+                    if innerCaught { localCaught = true }
+                    listNode = .listLiteral(id: state.makeId("list"), elements: [innerNode], isRange: false, isComprehension: true)
+                } else {
+                    let elemParts = splitTopLevel(innerSlice, where: { $0.kind == .delimiter && $0.text == "," })
+                    var elemNodes: [ReductVisualNode] = []
+                    for part in elemParts where !part.isEmpty {
+                        let (eNode, eCaught) = parseSlice(
+                            part,
+                            boundEnv: boundEnv,
+                            redexRange: redexRange,
+                            isTopLevel: false,
+                            state: &state
+                        )
+                        elemNodes.append(eNode)
+                        if eCaught { localCaught = true }
+                    }
+                    listNode = .listLiteral(id: state.makeId("list"), elements: elemNodes, isRange: false, isComprehension: false)
+                }
+
+                if !localCaught && matchesRedex(fullRange, redexRange) {
+                    listNode = .redex(id: state.makeId("redex"), inner: listNode, isWholeExpression: isOnlyInSlice)
+                    localCaught = true
+                }
+                items.append(listNode)
+                itemRanges.append(fullRange)
+                if localCaught { caughtAny = true }
+                idx = slice.index(after: closeIdx)
+                continue
+            }
+
+            // Leaf token
+            let leafKind: ReductTokenKind
+            let boundGlyph: ReductVarGlyph?
+            switch tok.kind {
+            case .keyword:
+                leafKind = .keyword
+                boundGlyph = nil
+            case .constructor:
+                leafKind = .constructor
+                boundGlyph = nil
+            case .ident:
+                leafKind = .ident
+                boundGlyph = boundEnv[tok.text]
+            case .literal:
+                leafKind = .literal
+                boundGlyph = nil
+            case .comment:
+                leafKind = .comment
+                boundGlyph = nil
+            default:
+                leafKind = .operatorToken
+                boundGlyph = nil
+            }
+
+            var leafNode: ReductVisualNode = .token(
+                id: state.makeId("tok"),
+                text: tok.text,
+                kind: leafKind,
+                boundGlyph: boundGlyph
+            )
+            var localCaught = false
+            let isOnlyInSlice = isTopLevel && items.isEmpty && slice.index(after: idx) == slice.endIndex
+            if matchesRedex(tok.range, redexRange) {
+                leafNode = .redex(id: state.makeId("redex"), inner: leafNode, isWholeExpression: isOnlyInSlice)
+                localCaught = true
+            }
+            items.append(leafNode)
+            itemRanges.append(tok.range)
+            if localCaught { caughtAny = true }
+            idx = slice.index(after: idx)
+        }
+
+        // Check if `redexRange` matches a contiguous subsequence of sibling items!
+        if !caughtAny, let redexRange, items.count >= 2 && items.count == itemRanges.count {
+            if let startPos = itemRanges.firstIndex(where: { $0.lowerBound == redexRange.lowerBound }),
+               let endPos = itemRanges.lastIndex(where: { $0.upperBound == redexRange.upperBound }),
+               startPos <= endPos {
+                let subItems = Array(items[startPos...endPos])
+                let inner: ReductVisualNode = subItems.count == 1
+                    ? subItems[0]
+                    : .sequence(id: state.makeId("subseq"), items: subItems)
+                let isWhole = isTopLevel && startPos == 0 && endPos == items.count - 1
+                let wrapped: ReductVisualNode = .redex(
+                    id: state.makeId("redex"),
+                    inner: inner,
+                    isWholeExpression: isWhole
+                )
+                items.replaceSubrange(startPos...endPos, with: [wrapped])
+                caughtAny = true
+            }
+        }
+
+        let combined: ReductVisualNode = items.count == 1
+            ? items[0]
+            : .sequence(id: state.makeId("seq"), items: items)
+
+        if !caughtAny && matchesRedex(overallRange, redexRange) {
+            return (.redex(id: state.makeId("redex"), inner: combined, isWholeExpression: isTopLevel), true)
+        }
+        return (combined, caughtAny)
+    }
+
+    private static func tryParseLetScope(
+        _ slice: ArraySlice<LexToken>,
+        boundEnv: [String: ReductVarGlyph],
+        redexRange: Range<Int>?,
+        isTopLevel: Bool,
+        state: inout ParserState
+    ) -> (ReductVisualNode, Bool)? {
+        guard let firstIdx = slice.indices.first,
+              let eqIdx = findTopLevelIndex(in: slice, from: slice.index(after: firstIdx), where: { $0.kind == .equalsOp }),
+              let inIdx = findTopLevelIndex(in: slice, from: slice.index(after: eqIdx), where: { $0.kind == .keyword && $0.text == "in" }) else {
+            return nil
+        }
+
+        let binderSlice = slice[slice.index(after: firstIdx)..<eqIdx]
+        let rhsSlice = slice[slice.index(after: eqIdx)..<inIdx]
+        let bodySlice = slice[slice.index(after: inIdx)..<slice.endIndex]
+        guard !binderSlice.isEmpty, !rhsSlice.isEmpty, !bodySlice.isEmpty else { return nil }
+
+        var extendedEnv = boundEnv
+        var boundParams: [ReductBoundParam] = []
+        for tok in binderSlice where tok.kind == .ident && tok.text != "_" {
+            let glyph = state.nextGlyph()
+            extendedEnv[tok.text] = glyph
+            boundParams.append(ReductBoundParam(id: state.makeId("param"), name: tok.text, glyph: glyph))
+        }
+
+        let binderDisplay = binderSlice.map(\.text).joined(separator: " ")
+            .replacingOccurrences(of: "( ", with: "(")
+            .replacingOccurrences(of: " )", with: ")")
+            .replacingOccurrences(of: " ,", with: ",")
+
+        let bindingHeaderRange = slice[firstIdx].range.lowerBound..<slice[slice.index(before: inIdx)].range.upperBound
+        let bindingHeaderIsRedex = matchesRedex(bindingHeaderRange, redexRange)
+        let isThunkSuspended = (state.ruleKindLower == "thunk") && (bindingHeaderIsRedex || matchesRedex(sliceRange(rhsSlice), redexRange))
+
+        // For recursive bindings like `let fibs = 0 : 1 : zipWith (+) fibs ...`, pass `extendedEnv` into RHS too!
+        let (rhsNode, rhsCaught) = parseSlice(
+            rhsSlice,
+            boundEnv: extendedEnv,
+            redexRange: bindingHeaderIsRedex ? nil : redexRange,
+            isTopLevel: false,
+            state: &state
+        )
+
+        let (bodyNode, bodyCaught) = parseSlice(
+            bodySlice,
+            boundEnv: extendedEnv,
+            redexRange: bindingHeaderIsRedex ? nil : redexRange,
+            isTopLevel: false,
+            state: &state
+        )
+
+        var caught = bindingHeaderIsRedex || rhsCaught || bodyCaught
+        var letNode: ReductVisualNode = .letScope(
+            id: state.makeId("let"),
+            binderDisplay: binderDisplay,
+            boundParams: boundParams,
+            rhs: rhsNode,
+            body: bodyNode,
+            bindingHeaderIsRedex: bindingHeaderIsRedex,
+            isThunkSuspended: isThunkSuspended
+        )
+
+        if !caught && matchesRedex(sliceRange(slice), redexRange) {
+            letNode = .redex(id: state.makeId("redex"), inner: letNode, isWholeExpression: isTopLevel)
+            caught = true
+        }
+        return (letNode, caught)
+    }
+
+    private static func tryParseLambdaScope(
+        _ slice: ArraySlice<LexToken>,
+        boundEnv: [String: ReductVarGlyph],
+        redexRange: Range<Int>?,
+        isTopLevel: Bool,
+        state: inout ParserState
+    ) -> (ReductVisualNode, Bool)? {
+        guard let firstIdx = slice.indices.first,
+              let arrowIdx = findTopLevelIndex(in: slice, from: slice.index(after: firstIdx), where: { $0.kind == .arrow }) else {
+            return nil
+        }
+
+        let paramSlice = slice[slice.index(after: firstIdx)..<arrowIdx]
+        let bodySlice = slice[slice.index(after: arrowIdx)..<slice.endIndex]
+        guard !paramSlice.isEmpty, !bodySlice.isEmpty else { return nil }
+
+        var extendedEnv = boundEnv
+        var params: [ReductBoundParam] = []
+        for tok in paramSlice where tok.kind == .ident || tok.text == "_" {
+            let glyph = state.nextGlyph()
+            if tok.text != "_" {
+                extendedEnv[tok.text] = glyph
+            }
+            params.append(ReductBoundParam(id: state.makeId("lparam"), name: tok.text, glyph: glyph))
+        }
+        guard !params.isEmpty else { return nil }
+
+        let (bodyNode, bodyCaught) = parseSlice(
+            bodySlice,
+            boundEnv: extendedEnv,
+            redexRange: redexRange,
+            isTopLevel: false,
+            state: &state
+        )
+
+        var caught = bodyCaught
+        var lamNode: ReductVisualNode = .lambdaScope(
+            id: state.makeId("lam"),
+            params: params,
+            body: bodyNode
+        )
+
+        if !caught && matchesRedex(sliceRange(slice), redexRange) {
+            lamNode = .redex(id: state.makeId("redex"), inner: lamNode, isWholeExpression: isTopLevel)
+            caught = true
+        }
+        return (lamNode, caught)
+    }
+
+    private static func tryParseDoBlock(
+        _ slice: ArraySlice<LexToken>,
+        boundEnv: [String: ReductVarGlyph],
+        redexRange: Range<Int>?,
+        isTopLevel: Bool,
+        state: inout ParserState
+    ) -> (ReductVisualNode, Bool)? {
+        guard let firstIdx = slice.indices.first else { return nil }
+        let braceIdx = slice.index(after: firstIdx)
+        guard braceIdx < slice.endIndex,
+              slice[braceIdx].text == "{",
+              let closeIdx = findMatchingDelimiter(in: slice, from: braceIdx, open: "{", close: "}"),
+              slice.index(after: closeIdx) == slice.endIndex else {
+            return nil
+        }
+
+        let innerSlice = slice[slice.index(after: braceIdx)..<closeIdx]
+        let rawStatements = splitTopLevel(innerSlice, where: { $0.kind == .delimiter && $0.text == ";" })
+
+        var env = boundEnv
+        var stmtNodes: [ReductVisualNode] = []
+        var caught = false
+
+        for stmt in rawStatements where !stmt.isEmpty {
+            // Check if redex covers this statement (with or without its trailing semicolon)
+            let stmtRange = sliceRange(stmt)
+            let matchesWithSemi: Bool = {
+                guard let stmtRange, let redexRange else { return false }
+                if stmtRange == redexRange { return true }
+                // Allow matching trailing semicolon (e.g. `x <- Just 4;`)
+                return stmtRange.lowerBound == redexRange.lowerBound
+                    && redexRange.upperBound >= stmtRange.upperBound
+                    && redexRange.upperBound <= stmtRange.upperBound + 2
+            }()
+
+            // Discover `x <- ...` binders for subsequent statements in the do block
+            var nextEnv = env
+            if let arrowIdx = findTopLevelIndex(in: stmt, from: stmt.startIndex, where: { $0.kind == .bindArrow }) {
+                for tok in stmt[stmt.startIndex..<arrowIdx] where tok.kind == .ident && tok.text != "_" {
+                    if nextEnv[tok.text] == nil {
+                        nextEnv[tok.text] = state.nextGlyph()
+                    }
+                }
+            }
+
+            let (node, didCatch) = parseSlice(
+                stmt,
+                boundEnv: nextEnv,
+                redexRange: matchesWithSemi ? nil : redexRange,
+                isTopLevel: false,
+                state: &state
+            )
+
+            if matchesWithSemi && !didCatch {
+                stmtNodes.append(.redex(id: state.makeId("redex"), inner: node, isWholeExpression: false))
+                caught = true
+            } else {
+                stmtNodes.append(node)
+                if didCatch { caught = true }
+            }
+            env = nextEnv
+        }
+
+        var doNode: ReductVisualNode = .doBlock(id: state.makeId("do"), statements: stmtNodes)
+        if !caught && matchesRedex(sliceRange(slice), redexRange) {
+            doNode = .redex(id: state.makeId("redex"), inner: doNode, isWholeExpression: isTopLevel)
+            caught = true
+        }
+        return (doNode, caught)
+    }
+
+    private static func isOperatorSection(_ inner: ArraySlice<LexToken>) -> Bool {
+        guard !inner.isEmpty, inner.count <= 2 else { return false }
+        if inner.count == 1 {
+            let k = inner[inner.startIndex].kind
+            return k == .operatorToken || k == .consOp || k == .equalsOp || inner[inner.startIndex].text == ","
+        }
+        let first = inner[inner.startIndex]
+        let second = inner[inner.index(after: inner.startIndex)]
+        let firstIsOp = (first.kind == .operatorToken || first.kind == .consOp)
+        let secondIsOp = (second.kind == .operatorToken || second.kind == .consOp)
+        let firstIsAtom = (first.kind == .literal || first.kind == .ident)
+        let secondIsAtom = (second.kind == .literal || second.kind == .ident)
+        return (firstIsOp && secondIsAtom) || (firstIsAtom && secondIsOp)
+    }
+
+    private static func compactOperatorSectionText(_ inner: ArraySlice<LexToken>) -> String {
+        if inner.count == 1 {
+            return "(\(inner[inner.startIndex].text))"
+        }
+        let first = inner[inner.startIndex]
+        let second = inner[inner.index(after: inner.startIndex)]
+        if first.text == ">" || first.text == "<" || second.kind == .consOp {
+            return "(\(first.text) \(second.text))"
+        }
+        return "(\(first.text)\(second.text))"
+    }
+
+    private static func containsTopLevelBar(_ slice: ArraySlice<LexToken>) -> Bool {
+        findTopLevelIndex(in: slice, from: slice.startIndex, where: { $0.text == "|" }) != nil
+    }
+
+    private static func findMatchingDelimiter(
+        in slice: ArraySlice<LexToken>,
+        from openIdx: ArraySlice<LexToken>.Index,
+        open: String,
+        close: String
+    ) -> ArraySlice<LexToken>.Index? {
+        var depth = 0
+        var idx = openIdx
+        while idx < slice.endIndex {
+            let t = slice[idx].text
+            if t == open {
+                depth += 1
+            } else if t == close {
+                depth -= 1
+                if depth == 0 {
+                    return idx
+                }
+            }
+            idx = slice.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func findTopLevelIndex(
+        in slice: ArraySlice<LexToken>,
+        from startIdx: ArraySlice<LexToken>.Index,
+        where predicate: (LexToken) -> Bool
+    ) -> ArraySlice<LexToken>.Index? {
+        var paren = 0
+        var bracket = 0
+        var brace = 0
+        var idx = startIdx
+        while idx < slice.endIndex {
+            let tok = slice[idx]
+            if paren == 0 && bracket == 0 && brace == 0 && predicate(tok) {
+                return idx
+            }
+            switch tok.text {
+            case "(": paren += 1
+            case ")": paren = max(0, paren - 1)
+            case "[": bracket += 1
+            case "]": bracket = max(0, bracket - 1)
+            case "{": brace += 1
+            case "}": brace = max(0, brace - 1)
+            default: break
+            }
+            idx = slice.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func splitTopLevel(
+        _ slice: ArraySlice<LexToken>,
+        where isSeparator: (LexToken) -> Bool
+    ) -> [ArraySlice<LexToken>] {
+        var parts: [ArraySlice<LexToken>] = []
+        var paren = 0
+        var bracket = 0
+        var brace = 0
+        var segStart = slice.startIndex
+        var idx = slice.startIndex
+
+        while idx < slice.endIndex {
+            let tok = slice[idx]
+            if paren == 0 && bracket == 0 && brace == 0 && isSeparator(tok) {
+                parts.append(slice[segStart..<idx])
+                segStart = slice.index(after: idx)
+            } else {
+                switch tok.text {
+                case "(": paren += 1
+                case ")": paren = max(0, paren - 1)
+                case "[": bracket += 1
+                case "]": bracket = max(0, bracket - 1)
+                case "{": brace += 1
+                case "}": brace = max(0, brace - 1)
+                default: break
+                }
+            }
+            idx = slice.index(after: idx)
+        }
+        parts.append(slice[segStart..<slice.endIndex])
+        return parts
+    }
+}
+
+// MARK: - Geometric Binding Glyphs (Alligator-Eggs Identity Markers — Zero Circular Bullseyes)
+
+private struct ReductDiamondShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct ReductTriangleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct ReductHexagonShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let cx = rect.midX
+        let cy = rect.midY
+        let r = min(rect.width, rect.height) * 0.5
+        var p = Path()
+        for i in 0..<6 {
+            let angle = CGFloat(i) * (.pi / 3.0) - (.pi / 6.0)
+            let pt = CGPoint(x: cx + cos(angle) * r, y: cy + sin(angle) * r)
+            if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+        }
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct ReductGlyphView: View {
+    let glyph: ReductVarGlyph
+    let color: Color
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            switch glyph {
+            case .diamond:
+                ReductDiamondShape().fill(color)
+            case .square:
+                RoundedRectangle(cornerRadius: 1.4, style: .continuous).fill(color)
+            case .triangle:
+                ReductTriangleShape().fill(color)
+            case .hexagon:
+                ReductHexagonShape().fill(color)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Reduct Visual Expression Renderer (`图形块` ⇄ `混合`)
+
+private struct ReductVisualExpressionView: View, Equatable {
+    let rootNode: ReductVisualNode
+    let fadingLevel: ReductFadingLevel
+    let isFinalStep: Bool
+    let canTapRedex: Bool
+    let redexText: String
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let reduceMotion: Bool
+    let onTapRedex: (() -> Void)?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rootNode == rhs.rootNode
+            && lhs.fadingLevel == rhs.fadingLevel
+            && lhs.isFinalStep == rhs.isFinalStep
+            && lhs.canTapRedex == rhs.canTapRedex
+            && lhs.redexText == rhs.redexText
+            && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
+            && lhs.reduceMotion == rhs.reduceMotion
+    }
+
+    private var isHybrid: Bool {
+        fadingLevel == .hybrid
+    }
+
+    private var syntax: EditorialSyntaxPalette {
+        ReductionSyntaxColors.resolved(isDark: palette.isDark)
+    }
+
+    private var codeSize: CGFloat {
+        switch fontScale {
+        case .compact: return isHybrid ? 16.5 : 15.5
+        case .standard: return isHybrid ? 18.0 : 17.0
+        case .large: return isHybrid ? 20.5 : 19.5
+        }
+    }
+
+    private var microTagSize: CGFloat {
+        fontScale.scaledCodePoints(10.5)
+    }
+
+    private var glyphSize: CGFloat {
+        let base: CGFloat = isHybrid ? 6.0 : 7.5
+        return (base * fontScale.scaleMultiplier * 2.0).rounded() / 2.0
+    }
+
+    var body: some View {
+        renderNode(rootNode, depth: 0)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    // MARK: - Recursive Structural Renderer
+
+    private func renderNode(_ node: ReductVisualNode, depth: Int) -> AnyView {
+        switch node {
+        case let .letScope(_, binderDisplay, boundParams, rhs, body, bindingHeaderIsRedex, isThunkSuspended):
+            return AnyView(
+                renderLetScope(
+                    binderDisplay: binderDisplay,
+                    boundParams: boundParams,
+                    rhs: rhs,
+                    body: body,
+                    bindingHeaderIsRedex: bindingHeaderIsRedex,
+                    isThunkSuspended: isThunkSuspended,
+                    depth: depth
+                )
+            )
+
+        case let .lambdaScope(_, params, body):
+            return AnyView(renderLambdaScope(params: params, body: body, depth: depth))
+
+        case let .thunkCapsule(_, inner):
+            return AnyView(renderThunkCapsule(inner: inner, depth: depth))
+
+        case let .doBlock(_, statements):
+            return AnyView(renderDoBlock(statements: statements, depth: depth))
+
+        case let .listLiteral(_, elements, isRange, isComprehension):
+            return AnyView(renderListLiteral(elements: elements, isRange: isRange, isComprehension: isComprehension, depth: depth))
+
+        case let .consChain(_, items):
+            return AnyView(renderConsChain(items: items, depth: depth))
+
+        case let .group(_, children, isTuple, isOperatorSection):
+            return AnyView(renderGroup(children: children, isTuple: isTuple, isOperatorSection: isOperatorSection, depth: depth))
+
+        case let .redex(_, inner, _):
+            return AnyView(renderRedexCapsule(inner: inner, depth: depth))
+
+        case let .sequence(_, items):
+            return AnyView(
+                HStack(alignment: .center, spacing: isHybrid ? 6 : 7) {
+                    ForEach(items) { item in
+                        renderNode(item, depth: depth)
+                    }
+                }
+            )
+
+        case let .token(_, text, kind, boundGlyph):
+            return AnyView(renderToken(text: text, kind: kind, boundGlyph: boundGlyph))
+        }
+    }
+
+    // MARK: - 1. Alligator-Eggs `let ... in ...` Guardian Scope Frame
+
+    private func renderLetScope(
+        binderDisplay: String,
+        boundParams: [ReductBoundParam],
+        rhs: ReductVisualNode,
+        body: ReductVisualNode,
+        bindingHeaderIsRedex: Bool,
+        isThunkSuspended: Bool,
+        depth: Int
+    ) -> some View {
+        let headerRow = HStack(alignment: .center, spacing: isHybrid ? 7 : 8) {
+            // `let` keyword cap
+            Text("let")
+                .font(.system(size: isHybrid ? codeSize : fontScale.scaledCodePoints(12.5), weight: .semibold, design: .monospaced))
+                .foregroundStyle(isHybrid ? syntax.keyword : palette.accent)
+                .padding(.horizontal, isHybrid ? 2 : 7)
+                .padding(.vertical, isHybrid ? 0 : 3)
+                .background {
+                    if !isHybrid {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(palette.accentTint)
+                    }
+                }
+
+            // Bound variable chip(s) with Alligator-Eggs geometric identity marker
+            if boundParams.count == 1, let param = boundParams.first, binderDisplay == param.name {
+                boundVariableChip(name: param.name, glyph: param.glyph, isDefinition: true)
+            } else {
+                HStack(spacing: 5) {
+                    ForEach(boundParams) { param in
+                        ReductGlyphView(glyph: param.glyph, color: palette.accent, size: glyphSize)
+                    }
+                    Text(binderDisplay)
+                        .font(.system(size: codeSize, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.accent)
+                }
+                .padding(.horizontal, isHybrid ? 4 : 8)
+                .padding(.vertical, isHybrid ? 1.5 : 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isHybrid ? Color.clear : palette.accentTint)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(palette.accent.opacity(isHybrid ? 0.35 : 0.45), lineWidth: isHybrid ? 0.65 : 0.9)
+                )
+            }
+
+            Text("=")
+                .font(.system(size: codeSize, weight: .medium, design: .monospaced))
+                .foregroundStyle(syntax.operator)
+
+            if isThunkSuspended && !isHybrid {
+                renderThunkCapsule(inner: rhs, depth: depth + 1)
+            } else {
+                renderNode(rhs, depth: depth + 1)
+            }
+        }
+
+        let frameFill: Color = isHybrid
+            ? Color.clear
+            : (palette.isDark ? palette.elevatedSurface : palette.folio)
+        let frameBorder: Color = isHybrid
+            ? palette.hairline
+            : (palette.isHighContrast ? palette.structuralRule : palette.hairline)
+
+        return VStack(alignment: .leading, spacing: isHybrid ? 8 : 10) {
+            if bindingHeaderIsRedex {
+                wrapAsTappableRedexCapsule {
+                    headerRow
+                }
+            } else {
+                headerRow
+            }
+
+            // Body region (`in`)
+            HStack(alignment: .center, spacing: isHybrid ? 8 : 10) {
+                Text("in")
+                    .font(.system(size: isHybrid ? codeSize : fontScale.scaledCodePoints(12.5), weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isHybrid ? syntax.keyword : palette.mutedInk)
+                    .padding(.horizontal, isHybrid ? 2 : 7)
+                    .padding(.vertical, isHybrid ? 0 : 2.5)
+                    .background {
+                        if !isHybrid {
+                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                                .fill(palette.linen)
+                        }
+                    }
+
+                renderNode(body, depth: depth + 1)
+            }
+            .padding(.leading, isHybrid ? 4 : 6)
+        }
+        .padding(.horizontal, isHybrid ? 12 : 14)
+        .padding(.vertical, isHybrid ? 10 : 12)
+        .padding(.leading, isHybrid ? 0 : 3)
+        .background(
+            RoundedRectangle(cornerRadius: isHybrid ? 10 : 13, style: .continuous)
+                .fill(frameFill)
+        )
+        .overlay(alignment: .leading) {
+            if !isHybrid {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(palette.accent.opacity(palette.isDark ? 0.72 : 0.62))
+                    .frame(width: 2.75)
+                    .padding(.vertical, 8)
+                    .padding(.leading, 4)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: isHybrid ? 10 : 13, style: .continuous)
+                .strokeBorder(
+                    frameBorder,
+                    style: StrokeStyle(lineWidth: isHybrid ? 0.65 : (palette.isHighContrast ? 1.2 : 0.75))
+                )
+        )
+    }
+
+    // MARK: - 2. Alligator-Eggs `λx → body` Guardian Frame
+
+    private func renderLambdaScope(
+        params: [ReductBoundParam],
+        body: ReductVisualNode,
+        depth: Int
+    ) -> some View {
+        let fillSurface: Color = isHybrid
+            ? Color.clear
+            : (depth % 2 == 0 ? (palette.isDark ? palette.elevatedSurface : palette.folio) : palette.linen)
+
+        return HStack(alignment: .center, spacing: isHybrid ? 7 : 9) {
+            // Architectural Lambda Guardian Cap (`λ ◆x →`)
+            HStack(alignment: .center, spacing: 5) {
+                Text(isHybrid ? "\\" : "λ")
+                    .font(.system(size: isHybrid ? codeSize : fontScale.scaledCodePoints(15.5), weight: .bold, design: .monospaced))
+                    .foregroundStyle(palette.accent)
+
+                ForEach(params) { param in
+                    boundVariableChip(name: param.name, glyph: param.glyph, isDefinition: true)
+                }
+
+                Text(isHybrid ? "->" : "→")
+                    .font(.system(size: codeSize - 1, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(palette.mutedInk)
+            }
+            .padding(.horizontal, isHybrid ? 4 : 8)
+            .padding(.vertical, isHybrid ? 2 : 4.5)
+            .background {
+                if !isHybrid {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(palette.accentTint.opacity(palette.isDark ? 0.75 : 0.85))
+                }
+            }
+
+            renderNode(body, depth: depth + 1)
+        }
+        .padding(.horizontal, isHybrid ? 9 : 11)
+        .padding(.vertical, isHybrid ? 6 : 8)
+        .background(
+            RoundedRectangle(cornerRadius: isHybrid ? 9 : 12, style: .continuous)
+                .fill(fillSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: isHybrid ? 9 : 12, style: .continuous)
+                .strokeBorder(
+                    isHybrid ? palette.accent.opacity(0.28) : palette.accent.opacity(palette.isDark ? 0.42 : 0.32),
+                    lineWidth: isHybrid ? 0.6 : 0.9
+                )
+        )
+    }
+
+    // MARK: - 3. Dashed `THUNK` Suspension Capsule
+
+    private func renderThunkCapsule(inner: ReductVisualNode, depth: Int) -> some View {
+        HStack(alignment: .center, spacing: 7) {
+            HStack(spacing: 4) {
+                Image(systemName: "hourglass")
+                    .font(.system(size: max(9, microTagSize - 1), weight: .semibold))
+                    .accessibilityHidden(true)
+                Text("THUNK")
+                    .font(.system(size: microTagSize, weight: .bold, design: .monospaced))
+            }
+            .foregroundStyle(palette.vermilion)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(
+                Capsule()
+                    .fill(palette.vermilionTint)
+            )
+
+            renderNode(inner, depth: depth + 1)
+        }
+        .padding(.horizontal, isHybrid ? 8 : 10)
+        .padding(.vertical, isHybrid ? 4.5 : 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isHybrid ? Color.clear : palette.vermilionTint.opacity(palette.isDark ? 0.55 : 0.48))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                    palette.vermilion.opacity(isHybrid ? 0.55 : 0.70),
+                    style: StrokeStyle(lineWidth: isHybrid ? 0.8 : 1.0, dash: [4.5, 3.0])
+                )
+        )
+    }
+
+    // MARK: - 4. Monadic `do { ... }` Architectural Block
+
+    private func renderDoBlock(statements: [ReductVisualNode], depth: Int) -> some View {
+        HStack(alignment: .center, spacing: isHybrid ? 6 : 8) {
+            Text("do")
+                .font(.system(size: isHybrid ? codeSize : fontScale.scaledCodePoints(13.5), weight: .semibold, design: .monospaced))
+                .foregroundStyle(isHybrid ? syntax.keyword : palette.accent)
+                .padding(.horizontal, isHybrid ? 2 : 7)
+                .padding(.vertical, isHybrid ? 0 : 3)
+                .background {
+                    if !isHybrid {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(palette.accentTint)
+                    }
+                }
+
+            if isHybrid {
+                Text("{")
+                    .font(.system(size: codeSize, weight: .regular, design: .monospaced))
+                    .foregroundStyle(syntax.comment)
+            }
+
+            HStack(alignment: .center, spacing: 6) {
+                ForEach(Array(statements.enumerated()), id: \.element.id) { idx, stmt in
+                    renderNode(stmt, depth: depth + 1)
+                    if idx < statements.count - 1 {
+                        Text(";")
+                            .font(.system(size: codeSize - 1, weight: .medium, design: .monospaced))
+                            .foregroundStyle(palette.codeMuted)
+                    }
+                }
+            }
+
+            if isHybrid {
+                Text("}")
+                    .font(.system(size: codeSize, weight: .regular, design: .monospaced))
+                    .foregroundStyle(syntax.comment)
+            }
+        }
+        .padding(.horizontal, isHybrid ? 9 : 11)
+        .padding(.vertical, isHybrid ? 6 : 8)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isHybrid ? Color.clear : (palette.isDark ? palette.elevatedSurface : palette.folio))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: isHybrid ? 0.6 : 0.8)
+        )
+    }
+
+    // MARK: - 5. Geometric List Tray (`[1, 2, 3]`, `[1..]`, `[]`)
+
+    private func renderListLiteral(
+        elements: [ReductVisualNode],
+        isRange: Bool,
+        isComprehension: Bool,
+        depth: Int
+    ) -> some View {
+        HStack(alignment: .center, spacing: isHybrid ? 4 : 5) {
+            Text("[")
+                .font(.system(size: codeSize, weight: .semibold, design: .monospaced))
+                .foregroundStyle(isHybrid ? syntax.comment : palette.mutedInk)
+
+            if elements.isEmpty {
+                Text(isHybrid ? "" : "∅")
+                    .font(.system(size: fontScale.scaledCodePoints(12), weight: .medium, design: .monospaced))
+                    .foregroundStyle(palette.codeMuted)
+            } else if isRange || isComprehension {
+                ForEach(elements) { elem in
+                    renderNode(elem, depth: depth + 1)
+                }
+            } else {
+                ForEach(Array(elements.enumerated()), id: \.element.id) { idx, elem in
+                    renderNode(elem, depth: depth + 1)
+                    if idx < elements.count - 1 {
+                        Text(isHybrid ? "," : "·")
+                            .font(.system(size: codeSize - 1, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(palette.codeMuted)
+                    }
+                }
+            }
+
+            Text("]")
+                .font(.system(size: codeSize, weight: .semibold, design: .monospaced))
+                .foregroundStyle(isHybrid ? syntax.comment : palette.mutedInk)
+        }
+        .padding(.horizontal, isHybrid ? 7 : 9)
+        .padding(.vertical, isHybrid ? 3.5 : 5)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isHybrid ? Color.clear : palette.linen)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: isHybrid ? 0.55 : 0.75)
+        )
+    }
+
+    // MARK: - 6. Structural Cons Chain (`1 : 2 : 3 : []`)
+
+    private func renderConsChain(items: [ReductVisualNode], depth: Int) -> some View {
+        HStack(alignment: .center, spacing: isHybrid ? 5 : 6) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                renderNode(item, depth: depth + 1)
+                if idx < items.count - 1 {
+                    Text(":")
+                        .font(.system(size: isHybrid ? codeSize : fontScale.scaledCodePoints(13.5), weight: .bold, design: .monospaced))
+                        .foregroundStyle(isHybrid ? syntax.operator : palette.secondaryInk)
+                        .padding(.horizontal, isHybrid ? 1 : 5.5)
+                        .padding(.vertical, isHybrid ? 0 : 2)
+                        .background {
+                            if !isHybrid {
+                                Capsule()
+                                    .fill(palette.linen)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    // MARK: - 7. Architectural Parenthesized Group / Tuple / Operator Section
+
+    private func renderGroup(
+        children: [ReductVisualNode],
+        isTuple: Bool,
+        isOperatorSection: Bool,
+        depth: Int
+    ) -> some View {
+        if isOperatorSection, let first = children.first {
+            return AnyView(
+                renderNode(first, depth: depth)
+                    .padding(.horizontal, isHybrid ? 3 : 7)
+                    .padding(.vertical, isHybrid ? 1 : 3.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                            .fill(isHybrid ? Color.clear : palette.linen)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                            .strokeBorder(palette.hairline, lineWidth: isHybrid ? 0.5 : 0.65)
+                    )
+            )
+        }
+
+        let fillSurface: Color = isHybrid
+            ? Color.clear
+            : (depth % 2 == 0 ? palette.folio : palette.linen)
+
+        return AnyView(
+            HStack(alignment: .center, spacing: isHybrid ? 4 : 6) {
+                if isHybrid || isTuple {
+                    Text("(")
+                        .font(.system(size: codeSize, weight: .regular, design: .monospaced))
+                        .foregroundStyle(syntax.comment)
+                }
+
+                ForEach(Array(children.enumerated()), id: \.element.id) { idx, child in
+                    renderNode(child, depth: depth + 1)
+                    if isTuple && idx < children.count - 1 {
+                        Text(",")
+                            .font(.system(size: codeSize - 1, weight: .medium, design: .monospaced))
+                            .foregroundStyle(palette.codeMuted)
+                    }
+                }
+
+                if isHybrid || isTuple {
+                    Text(")")
+                        .font(.system(size: codeSize, weight: .regular, design: .monospaced))
+                        .foregroundStyle(syntax.comment)
+                }
+            }
+            .padding(.horizontal, isHybrid ? 7 : 10)
+            .padding(.vertical, isHybrid ? 4 : 6)
+            .background(
+                RoundedRectangle(cornerRadius: isHybrid ? 8 : 10, style: .continuous)
+                    .fill(fillSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: isHybrid ? 8 : 10, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: isHybrid ? 0.55 : 0.75)
+            )
+        )
+    }
+
+    // MARK: - 8. Directly-Tappable Elevated Active Redex Capsule
+
+    private func renderRedexCapsule(inner: ReductVisualNode, depth: Int) -> some View {
+        wrapAsTappableRedexCapsule {
+            renderNode(inner, depth: depth + 1)
+        }
+    }
+
+    @ViewBuilder
+    private func wrapAsTappableRedexCapsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let accentColor = isFinalStep ? palette.jade : palette.vermilion
+        let fillColor = isFinalStep
+            ? palette.jadeTint
+            : palette.vermilionTint.opacity(isHybrid ? (palette.isDark ? 0.80 : 0.72) : 1.0)
+
+        let capsuleBody = VStack(alignment: .leading, spacing: isHybrid ? 4 : 6) {
+            // Crisp architectural micro-header (`REDEX` + tactile `轻点归约` cue in Observe mode)
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    ReductDiamondShape()
+                        .fill(accentColor)
+                        .frame(width: 5.5, height: 5.5)
+                        .accessibilityHidden(true)
+
+                    Text(isFinalStep ? "范式 NF" : "REDEX")
+                        .font(.system(size: microTagSize, weight: .bold, design: .monospaced))
+                        .foregroundStyle(accentColor)
+                }
+
+                if canTapRedex {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "hand.tap")
+                            .font(.system(size: max(9, microTagSize - 0.5), weight: .semibold))
+                            .accessibilityHidden(true)
+                        Text("轻点归约")
+                            .font(EditorialFonts.scaled(10.5, weight: .semibold, scale: fontScale))
+                    }
+                    .foregroundStyle(accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule()
+                            .fill(accentColor.opacity(palette.isDark ? 0.16 : 0.10))
+                    )
+                }
+            }
+
+            content()
+        }
+        .padding(.horizontal, isHybrid ? 11 : 13)
+        .padding(.vertical, isHybrid ? 7.5 : 9.5)
+        .background(
+            RoundedRectangle(cornerRadius: isHybrid ? 10 : 12, style: .continuous)
+                .fill(fillColor)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: isHybrid ? 10 : 12, style: .continuous)
+                .strokeBorder(
+                    accentColor.opacity(isHybrid ? 0.72 : 0.85),
+                    lineWidth: palette.isHighContrast ? 1.65 : (isHybrid ? 1.15 : 1.35)
+                )
+        )
+
+        if canTapRedex, let onTapRedex {
+            Button(action: onTapRedex) {
+                capsuleBody
+            }
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.968, pressedOpacity: 0.90))
+            .hoverEffect(.highlight)
+            .id("activeRedexAnchor")
+            .accessibilityLabel("当前可归约红框：\(redexText)，轻点执行下一步归约")
+        } else {
+            capsuleBody
+                .id("activeRedexAnchor")
+        }
+    }
+
+    // MARK: - 9. Leaf Tokens & Bound Variable Identity Chips
+
+    private func boundVariableChip(name: String, glyph: ReductVarGlyph, isDefinition: Bool) -> some View {
+        HStack(spacing: isHybrid ? 4 : 5) {
+            ReductGlyphView(glyph: glyph, color: palette.accent, size: glyphSize)
+
+            Text(name)
+                .font(.system(size: codeSize, weight: .semibold, design: .monospaced))
+                .foregroundStyle(isHybrid ? syntax.ink : palette.accent)
+        }
+        .padding(.horizontal, isHybrid ? 5.5 : 8)
+        .padding(.vertical, isHybrid ? 2 : 3.5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHybrid ? palette.accentTint.opacity(0.45) : palette.accentTint)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(
+                    palette.accent.opacity(isDefinition ? 0.55 : (isHybrid ? 0.30 : 0.42)),
+                    lineWidth: isDefinition ? 0.95 : 0.65
+                )
+        )
+    }
+
+    @ViewBuilder
+    private func renderToken(text: String, kind: ReductTokenKind, boundGlyph: ReductVarGlyph?) -> some View {
+        if let glyph = boundGlyph {
+            boundVariableChip(name: text, glyph: glyph, isDefinition: false)
+        } else {
+            switch kind {
+            case .keyword:
+                Text(text)
+                    .font(.system(size: codeSize, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isHybrid ? syntax.keyword : palette.accent)
+                    .padding(.horizontal, isHybrid ? 1 : 6)
+                    .padding(.vertical, isHybrid ? 0 : 2.5)
+                    .background {
+                        if !isHybrid {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(palette.accentTint)
+                        }
+                    }
+
+            case .constructor:
+                Text(text)
+                    .font(.system(size: codeSize, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isHybrid ? syntax.typeName : palette.ink)
+                    .padding(.horizontal, isHybrid ? 2 : 7.5)
+                    .padding(.vertical, isHybrid ? 0 : 3.5)
+                    .background {
+                        if !isHybrid {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(palette.isDark ? palette.elevatedSurface : palette.folio)
+                        }
+                    }
+                    .overlay {
+                        if !isHybrid {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(palette.structuralRule, lineWidth: 0.75)
+                        }
+                    }
+
+            case .literal:
+                Text(text)
+                    .font(.system(size: codeSize, weight: .medium, design: .monospaced))
+                    .foregroundStyle(isHybrid ? syntax.literal : palette.ink)
+                    .padding(.horizontal, isHybrid ? 2 : 7)
+                    .padding(.vertical, isHybrid ? 0 : 3)
+                    .background {
+                        if !isHybrid {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(palette.linen)
+                        }
+                    }
+                    .overlay {
+                        if !isHybrid {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(palette.hairline, lineWidth: 0.55)
+                        }
+                    }
+
+            case .operatorToken:
+                Text(text)
+                    .font(.system(size: codeSize, weight: .medium, design: .monospaced))
+                    .foregroundStyle(syntax.operator)
+                    .padding(.horizontal, isHybrid ? 1 : 3.5)
+
+            case .comment:
+                Text(text)
+                    .font(EditorialFonts.scaledCodeCaption(fontScale))
+                    .foregroundStyle(palette.codeMuted)
+
+            case .ident:
+                Text(text)
+                    .font(.system(size: codeSize, weight: .regular, design: .monospaced))
+                    .foregroundStyle(syntax.ink)
+                    .padding(.horizontal, isHybrid ? 1 : 6)
+                    .padding(.vertical, isHybrid ? 0 : 3)
+                    .background {
+                        if !isHybrid {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(palette.isDark ? palette.elevatedSurface.opacity(0.85) : palette.folio)
+                        }
+                    }
+                    .overlay {
+                        if !isHybrid {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(palette.hairline, lineWidth: 0.55)
+                        }
+                    }
+            }
+        }
     }
 }
 

@@ -7,15 +7,87 @@ import SwiftUI
 private final class ReaderScrollState {
     var progress: Double = 0
     var activeSectionIndex: Int = 0
+    var isReadingChromeVisible: Bool = true
 
     @ObservationIgnored private var lastProgress: Double = 0
+    @ObservationIgnored private var lastScrollOffsetY: CGFloat = 0
+    @ObservationIgnored private var accumulatedDeltaY: CGFloat = 0
+    @ObservationIgnored private var hasRecordedInitialOffset: Bool = false
     @ObservationIgnored private var visibleSectionIndices: Set<Int> = []
 
     func reset() {
         if progress != 0 { progress = 0 }
         if activeSectionIndex != 0 { activeSectionIndex = 0 }
+        if !isReadingChromeVisible { isReadingChromeVisible = true }
         lastProgress = 0
+        lastScrollOffsetY = 0
+        accumulatedDeltaY = 0
+        hasRecordedInitialOffset = false
         visibleSectionIndices.removeAll()
+    }
+
+    func prepareForProgrammaticScroll() {
+        accumulatedDeltaY = 0
+        hasRecordedInitialOffset = false
+        if !isReadingChromeVisible {
+            isReadingChromeVisible = true
+        }
+    }
+
+    func toggleReadingChrome() {
+        accumulatedDeltaY = 0
+        isReadingChromeVisible.toggle()
+    }
+
+    func updateScroll(
+        offsetY: CGFloat,
+        progress next: Double,
+        totalSections: Int,
+        sectionFractions: [Double]
+    ) {
+        let clamped = min(max(next, 0.0), 1.0)
+        updateProgress(clamped, totalSections: totalSections, sectionFractions: sectionFractions)
+
+        if !hasRecordedInitialOffset {
+            lastScrollOffsetY = offsetY
+            hasRecordedInitialOffset = true
+            accumulatedDeltaY = 0
+            if clamped < 0.02 || clamped > 0.96 {
+                if !isReadingChromeVisible { isReadingChromeVisible = true }
+            }
+            return
+        }
+
+        let stepDelta = offsetY - lastScrollOffsetY
+        lastScrollOffsetY = offsetY
+
+        if clamped < 0.02 || clamped > 0.96 {
+            accumulatedDeltaY = 0
+            if !isReadingChromeVisible {
+                isReadingChromeVisible = true
+            }
+            return
+        }
+
+        if stepDelta > 0 {
+            if accumulatedDeltaY < 0 { accumulatedDeltaY = 0 }
+            accumulatedDeltaY += stepDelta
+            if accumulatedDeltaY > 18 && offsetY > 24 {
+                if isReadingChromeVisible {
+                    isReadingChromeVisible = false
+                }
+                accumulatedDeltaY = 0
+            }
+        } else if stepDelta < 0 {
+            if accumulatedDeltaY > 0 { accumulatedDeltaY = 0 }
+            accumulatedDeltaY += stepDelta
+            if accumulatedDeltaY < -14 {
+                if !isReadingChromeVisible {
+                    isReadingChromeVisible = true
+                }
+                accumulatedDeltaY = 0
+            }
+        }
     }
 
     func updateProgress(_ next: Double, totalSections: Int, sectionFractions: [Double]) {
@@ -95,6 +167,7 @@ private final class ReaderScrollState {
         if activeSectionIndex != clampedIdx {
             activeSectionIndex = clampedIdx
         }
+        prepareForProgrammaticScroll()
     }
 }
 
@@ -481,8 +554,8 @@ private enum PreparedChapterBuilder {
         let fontScale = snapshot.fontScale
         let isDark = palette.isDark
 
-        let bodyCodeSize = max(12.5, fontScale.codePointSize - 0.5)
-        let smallCodeSize = max(12.0, bodyCodeSize - 0.5)
+        let bodyCodeSize = fontScale.codePointSize
+        let smallCodeSize = max(12.5, bodyCodeSize - 1.0)
         let headingCodeSize = round(18 * fontScale.scaleFactor)
         let titleCodeSize = round(24 * fontScale.scaleFactor)
         let cardTitleCodeSize = fontScale.scaledCodePoints(14)
@@ -1422,7 +1495,7 @@ public struct ChapterReaderView: View {
 
             // Whisper-quiet Apple Books Floating Bottom Reading Folio Pill — observes ONLY isolated `ReaderScrollState`
             if let prepared = resolvedPreparedContent, !prepared.sectionsMeta.isEmpty {
-                VStack {
+                VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     AppleBooksReadingFolioPill(
                         prepared: prepared,
@@ -1435,8 +1508,6 @@ public struct ChapterReaderView: View {
                             triggerScrollToAnchor(anchorId)
                         }
                     )
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 16)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -1799,6 +1870,10 @@ private struct ReaderScrollCanvasView: View {
                 .padding(.top, isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18))
                 .padding(.bottom, 120)
                 .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    scrollState.toggleReadingChrome()
+                }
                 .animation(
                     EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
                     value: isFocusReadingMode
@@ -1814,6 +1889,7 @@ private struct ReaderScrollCanvasView: View {
             .modifier(ReaderSoftScrollEdgeModifier())
             .onChange(of: scrollTargetSectionId) { _, targetId in
                 guard let targetId, !targetId.isEmpty else { return }
+                scrollState.prepareForProgrammaticScroll()
                 scrollToTarget(targetId, using: proxy)
             }
             .onChange(of: prepared.chapterId) { _, newChapterId in
@@ -2067,6 +2143,7 @@ private struct AppleBooksReadingFolioPill: View {
         let clampedProgress = min(max(scrollState.progress, 0.0), 1.0)
         let currentSectionNumber = min(max(scrollState.activeSectionIndex + 1, 1), totalSections)
         let remainingMinutes = max(1, Int(ceil(Double(prepared.readingMinutes) * max(0.05, 1.0 - clampedProgress))))
+        let isChromeVisible = scrollState.isReadingChromeVisible || isScrubberPresented
 
         let pillSurface = HStack(spacing: 10) {
             // Whisper-quiet inline reading progress rail
@@ -2127,61 +2204,94 @@ private struct AppleBooksReadingFolioPill: View {
         .padding(.horizontal, 15)
         .frame(height: 38)
 
-        Button {
-            StudioHaptics.selection()
-            isScrubberPresented.toggle()
-        } label: {
-            Group {
-                if #available(iOS 26.0, *) {
-                    pillSurface
-                        .background(
-                            palette.elevatedSurface.opacity(palette.isDark ? 0.56 : 0.68),
-                            in: Capsule()
-                        )
-                        .glassEffect(.regular.interactive(), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(palette.hairline, lineWidth: 0.5)
-                        )
-                } else {
-                    pillSurface
-                        .background(.regularMaterial, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(palette.hairline, lineWidth: 0.5)
-                        )
-                }
+        ZStack(alignment: .bottom) {
+            // Whisper-soft bottom edge gradient fade strictly while visible so no prose line is visually chopped behind the pill
+            LinearGradient(
+                colors: [
+                    palette.canvas.opacity(0),
+                    palette.canvas.opacity(0.92)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .overlay(alignment: .bottom) {
+                palette.canvas.opacity(0.92)
+                    .frame(height: 36)
+                    .offset(y: 36)
+                    .allowsHitTesting(false)
             }
-            .shadow(
-                color: Color.black.opacity(palette.isDark ? 0.36 : 0.10),
-                radius: 12,
-                x: 0,
-                y: 5
-            )
-            .frame(minHeight: EditorialMetrics.minTapTarget)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.965, pressedOpacity: 0.90))
-        .hoverEffect(.highlight)
-        .accessibilityLabel("阅读进度：第 \(currentSectionNumber) 节，共 \(totalSections) 节，剩余约 \(remainingMinutes) 分钟")
-        .accessibilityHint("轻点打开 Apple Books 章节进度条与快捷工具")
-        .popover(isPresented: $isScrubberPresented, arrowEdge: .bottom) {
-            AppleBooksSectionScrubberPopover(
-                prepared: prepared,
-                activeSectionIndex: scrollState.activeSectionIndex,
-                progress: clampedProgress,
-                fontScale: fontScale,
-                onJumpToAnchor: { anchorId, sectionIdx in
-                    isScrubberPresented = false
-                    onJumpToAnchor(anchorId, sectionIdx)
+            .opacity(isChromeVisible ? 1 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            Button {
+                StudioHaptics.selection()
+                isScrubberPresented.toggle()
+            } label: {
+                Group {
+                    if #available(iOS 26.0, *) {
+                        pillSurface
+                            .background(
+                                palette.elevatedSurface.opacity(palette.isDark ? 0.56 : 0.68),
+                                in: Capsule()
+                            )
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(palette.hairline, lineWidth: 0.5)
+                            )
+                    } else {
+                        pillSurface
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(palette.hairline, lineWidth: 0.5)
+                            )
+                    }
                 }
-            )
-            .environment(store)
-            .environment(\.editorialPalette, palette)
-            .environment(\.studioFontScale, fontScale)
-            .preferredColorScheme(store.readerAppearance.preferredColorScheme)
-            .presentationCompactAdaptation(.popover)
+                .shadow(
+                    color: Color.black.opacity(palette.isDark ? 0.36 : 0.10),
+                    radius: 12,
+                    x: 0,
+                    y: 5
+                )
+                .frame(minHeight: EditorialMetrics.minTapTarget)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.965, pressedOpacity: 0.90))
+            .hoverEffect(.highlight)
+            .accessibilityLabel("阅读进度：第 \(currentSectionNumber) 节，共 \(totalSections) 节，剩余约 \(remainingMinutes) 分钟")
+            .accessibilityHint("轻点打开 Apple Books 章节进度条与快捷工具")
+            .popover(isPresented: $isScrubberPresented, arrowEdge: .bottom) {
+                AppleBooksSectionScrubberPopover(
+                    prepared: prepared,
+                    activeSectionIndex: scrollState.activeSectionIndex,
+                    progress: clampedProgress,
+                    fontScale: fontScale,
+                    onJumpToAnchor: { anchorId, sectionIdx in
+                        isScrubberPresented = false
+                        onJumpToAnchor(anchorId, sectionIdx)
+                    }
+                )
+                .environment(store)
+                .environment(\.editorialPalette, palette)
+                .environment(\.studioFontScale, fontScale)
+                .preferredColorScheme(store.readerAppearance.preferredColorScheme)
+                .presentationCompactAdaptation(.popover)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
+            .opacity(isChromeVisible ? 1 : 0)
+            .offset(y: isChromeVisible ? 0 : (reduceMotion ? 0 : 18))
+            .allowsHitTesting(isChromeVisible)
+            .accessibilityHidden(!isChromeVisible)
         }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
+            value: isChromeVisible
+        )
     }
 }
 
@@ -2324,7 +2434,8 @@ private struct AppleBooksSectionScrubberPopover: View {
                                         )
                                     )
                                     .foregroundStyle(isCurrent ? palette.accent : palette.ink)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
 
                                 Spacer(minLength: 6)
 
@@ -2472,6 +2583,11 @@ private struct AppleBooksSectionScrubberPopover: View {
 
 // MARK: - Isolated Scroll Progress Modifier (NEVER Mutates Parent @State)
 
+private struct ReaderScrollSample: Equatable {
+    let progressBucket: Int
+    let offsetBucket: Int
+}
+
 private struct ReaderScrollProgressModifier: ViewModifier {
     let scrollState: ReaderScrollState
     let totalSections: Int
@@ -2479,15 +2595,21 @@ private struct ReaderScrollProgressModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: Int.self) { geo in
+            content.onScrollGeometryChange(for: ReaderScrollSample.self) { geo in
                 let maxOffset = max(1, geo.contentSize.height - geo.containerSize.height)
-                let raw = (geo.contentOffset.y + geo.contentInsets.top) / maxOffset
-                let clamped = min(max(raw, 0.0), 1.0)
-                return Int((clamped * 200).rounded())
-            } action: { _, bucket in
-                let next = Double(bucket) / 200.0
-                scrollState.updateProgress(
-                    next,
+                let rawOffset = max(0, geo.contentOffset.y + geo.contentInsets.top)
+                let clampedOffset = min(rawOffset, maxOffset)
+                let clampedProgress = min(max(clampedOffset / maxOffset, 0.0), 1.0)
+                return ReaderScrollSample(
+                    progressBucket: Int((clampedProgress * 200).rounded()),
+                    offsetBucket: Int((clampedOffset / 4.0).rounded())
+                )
+            } action: { _, sample in
+                let nextProgress = Double(sample.progressBucket) / 200.0
+                let nextOffsetY = CGFloat(sample.offsetBucket) * 4.0
+                scrollState.updateScroll(
+                    offsetY: nextOffsetY,
+                    progress: nextProgress,
                     totalSections: totalSections,
                     sectionFractions: sectionFractions
                 )

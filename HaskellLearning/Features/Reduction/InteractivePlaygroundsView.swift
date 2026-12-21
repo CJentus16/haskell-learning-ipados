@@ -1,6 +1,19 @@
 import AVFoundation
 import SwiftUI
 
+// MARK: - Playground Viewport Width Environment
+
+private struct StudioPlaygroundWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+private extension EnvironmentValues {
+    var studioPlaygroundWidth: CGFloat {
+        get { self[StudioPlaygroundWidthKey.self] }
+        set { self[StudioPlaygroundWidthKey.self] = newValue }
+    }
+}
+
 // MARK: - Interactive Playgrounds Entry & Sidebar Components
 
 /// Spacious iPadOS detail workspace hosting the 3 tactile FP Instruments:
@@ -19,28 +32,36 @@ public struct InteractivePlaygroundsDetailView: View {
         ZStack {
             StudioCanvasBackdrop()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    playgroundMasthead
+            GeometryReader { proxy in
+                let detailWidth = proxy.size.width
+                let horizontalInset: CGFloat = horizontalSizeClass == .regular ? 28 : 16
 
-                    Group {
-                        switch store.selectedPlayground {
-                        case .cubeComposer:
-                            CubeComposerLabView()
-                        case .ensoDataflow:
-                            EnsoDataflowLabView()
-                        case .strudelRhythm:
-                            StrudelRhythmLabView()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        playgroundMasthead
+
+                        HairlineDivider()
+
+                        Group {
+                            switch store.selectedPlayground {
+                            case .cubeComposer:
+                                CubeComposerLabView()
+                            case .ensoDataflow:
+                                EnsoDataflowLabView()
+                            case .strudelRhythm:
+                                StrudelRhythmLabView()
+                            }
                         }
+                        .id(store.selectedPlayground)
                     }
-                    .id(store.selectedPlayground)
+                    .frame(maxWidth: 1120, alignment: .leading)
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.top, 18)
+                    .padding(.bottom, 48)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .studioArchitecturalSettle(store.selectedPlayground)
                 }
-                .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
-                .padding(.horizontal, horizontalSizeClass == .regular ? 28 : 16)
-                .padding(.top, 18)
-                .padding(.bottom, 44)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .studioArchitecturalSettle(store.selectedPlayground)
+                .environment(\.studioPlaygroundWidth, detailWidth)
             }
         }
     }
@@ -111,7 +132,7 @@ public struct InteractivePlaygroundSidebarRows: View {
             let isSelected = store.selectedPlayground == kind
             StudioSidebarRow(
                 title: kind.title,
-                subtitle: kind.subtitle,
+                subtitle: sidebarSubtitle(for: kind),
                 isSelected: isSelected,
                 action: {
                     guard store.selectedPlayground != kind || store.reductionSubmode != .playgrounds else { return }
@@ -128,6 +149,17 @@ public struct InteractivePlaygroundSidebarRows: View {
                     trailingStatus(for: kind, isSelected: isSelected)
                 }
             )
+        }
+    }
+
+    private func sidebarSubtitle(for kind: InteractivePlaygroundKind) -> String {
+        switch kind {
+        case .cubeComposer:
+            return "高阶函数流水线"
+        case .ensoDataflow:
+            return "类型自适应数据流"
+        case .strudelRhythm:
+            return "纯函数循环节拍"
         }
     }
 
@@ -154,9 +186,203 @@ public struct InteractivePlaygroundSidebarRows: View {
     }
 }
 
+// MARK: - Shared Hardware-Grade Tactile Ruler Scrubber
+
+/// Teenage Engineering / Apple Darkroom / Flighty inspired precision hardware ruler scrubber.
+/// Features precision hairline tick marks, sculpted active fill bar, tactile pill thumb,
+/// 1:1 DragGesture scrubbing with integer detent haptics, >=44pt touch target, and full VoiceOver support.
+private struct StudioPrecisionScrubber: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let label: String
+    let valueText: String
+    @Binding var value: Int
+    let range: ClosedRange<Int>
+    let accentColor: Color
+    var isDisabled: Bool = false
+    let accessibilityLabel: String
+    var onValueStep: ((Int) -> Void)? = nil
+
+    @State private var isDragging: Bool = false
+
+    private var span: Int {
+        max(1, range.upperBound - range.lowerBound)
+    }
+
+    private var normalizedFraction: CGFloat {
+        let clamped = min(max(value, range.lowerBound), range.upperBound)
+        return CGFloat(clamped - range.lowerBound) / CGFloat(span)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(label)
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                    .foregroundStyle(palette.mutedInk)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(valueText)
+                    .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(isDisabled ? palette.mutedInk : accentColor)
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+            }
+
+            GeometryReader { proxy in
+                let width = max(proxy.size.width, 40)
+                let thumbHalfWidth: CGFloat = 9
+                let trackLeft = thumbHalfWidth
+                let trackWidth = max(1, width - thumbHalfWidth * 2)
+                let thumbX = trackLeft + normalizedFraction * trackWidth
+                let centerY = proxy.size.height * 0.5
+
+                ZStack(alignment: .leading) {
+                    // Precision hairline ruler ticks + sculpted rail + active fill bar
+                    Canvas { context, size in
+                        let midY = size.height * 0.5
+                        let totalSteps = span
+
+                        // Precision ruler tick marks
+                        for stepOffset in 0...totalSteps {
+                            let stepValue = range.lowerBound + stepOffset
+                            let fraction = CGFloat(stepOffset) / CGFloat(totalSteps)
+                            let x = trackLeft + fraction * trackWidth
+                            let isEndpoint = stepOffset == 0 || stepOffset == totalSteps
+                            let isZeroDatum = stepValue == 0 && range.lowerBound < 0 && range.upperBound > 0
+                            let isMajor = isEndpoint || isZeroDatum || (totalSteps <= 8) || (stepValue % 4 == 0)
+
+                            let tickHalfH: CGFloat = isZeroDatum ? 9.0 : (isMajor ? 7.5 : 4.2)
+                            var tick = Path()
+                            tick.move(to: CGPoint(x: x, y: midY - tickHalfH))
+                            tick.addLine(to: CGPoint(x: x, y: midY + tickHalfH))
+
+                            let isCovered = stepValue <= value && !isDisabled
+                            let tickColor: Color = {
+                                if isZeroDatum {
+                                    return palette.ink.opacity(isDisabled ? 0.25 : 0.65)
+                                }
+                                if isCovered {
+                                    return accentColor.opacity(isMajor ? 0.55 : 0.30)
+                                }
+                                return isMajor
+                                    ? palette.structuralRule.opacity(0.65)
+                                    : palette.hairline.opacity(0.85)
+                            }()
+
+                            context.stroke(
+                                tick,
+                                with: .color(tickColor),
+                                style: StrokeStyle(lineWidth: isZeroDatum ? 1.25 : (isMajor ? 1.0 : 0.65), lineCap: .round)
+                            )
+
+                            if isZeroDatum {
+                                let dotR: CGFloat = 1.6
+                                let dotRect = CGRect(x: x - dotR, y: midY + tickHalfH + 2.5, width: dotR * 2, height: dotR * 2)
+                                context.fill(Path(ellipseIn: dotRect), with: .color(palette.mutedInk.opacity(0.75)))
+                            }
+                        }
+
+                        // Base architectural rail
+                        let railH: CGFloat = 4.0
+                        let railRect = CGRect(x: trackLeft, y: midY - railH * 0.5, width: trackWidth, height: railH)
+                        context.fill(
+                            Path(roundedRect: railRect, cornerRadius: railH * 0.5),
+                            with: .color(palette.linen)
+                        )
+
+                        // Sculpted active fill bar
+                        let activeW = max(railH, normalizedFraction * trackWidth)
+                        let activeRect = CGRect(x: trackLeft, y: midY - railH * 0.5, width: activeW, height: railH)
+                        context.fill(
+                            Path(roundedRect: activeRect, cornerRadius: railH * 0.5),
+                            with: .color(isDisabled ? palette.mutedInk.opacity(0.35) : accentColor)
+                        )
+                    }
+                    .allowsHitTesting(false)
+
+                    // Sculpted hardware pill thumb
+                    let thumbW: CGFloat = isDragging ? 20 : 18
+                    let thumbH: CGFloat = isDragging ? 26 : 24
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(palette.elevatedSurface)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                isDisabled ? palette.hairline : accentColor,
+                                lineWidth: isDragging ? 1.8 : 1.35
+                            )
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(isDisabled ? palette.mutedInk.opacity(0.35) : accentColor)
+                            .frame(width: 1.5, height: 10)
+                    }
+                    .frame(width: thumbW, height: thumbH)
+                    .shadow(
+                        color: Color.black.opacity(palette.isDark ? 0.34 : 0.12),
+                        radius: isDragging ? 3.5 : 2.0,
+                        y: 1
+                    )
+                    .position(x: thumbX, y: centerY)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                        value: isDragging
+                    )
+                    .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { gesture in
+                            guard !isDisabled else { return }
+                            if !isDragging {
+                                isDragging = true
+                            }
+                            let clampedX = min(max(gesture.location.x - trackLeft, 0), trackWidth)
+                            let ratio = clampedX / trackWidth
+                            let rawStep = range.lowerBound + Int((Double(ratio) * Double(span)).rounded())
+                            let bounded = min(max(rawStep, range.lowerBound), range.upperBound)
+                            if bounded != value {
+                                value = bounded
+                                StudioHaptics.selection()
+                                onValueStep?(bounded)
+                            }
+                        }
+                        .onEnded { _ in
+                            isDragging = false
+                        }
+                )
+            }
+            .frame(height: EditorialMetrics.minTapTarget)
+            .opacity(isDisabled ? 0.42 : 1.0)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(valueText)
+        .accessibilityAdjustableAction { direction in
+            guard !isDisabled else { return }
+            let delta = direction == .increment ? 1 : -1
+            let next = min(max(value + delta, range.lowerBound), range.upperBound)
+            if next != value {
+                value = next
+                StudioHaptics.selection()
+                onValueStep?(next)
+            }
+        }
+    }
+}
+
 // MARK: - ====================================================================
 // MARK: - INSTRUMENT 1: CUBE COMPOSER (Pure-Haskell Higher-Order Pipeline)
 // MARK: - ====================================================================
+
+private struct CubeToken: Identifiable, Equatable, Hashable {
+    let id: String
+    let value: Int
+}
 
 private enum CubeOperation: String, CaseIterable, Identifiable, Hashable, Sendable {
     case mapAdd1
@@ -218,18 +444,19 @@ private enum CubeOperation: String, CaseIterable, Identifiable, Hashable, Sendab
         }
     }
 
-    func apply(to input: [Int]) -> [Int] {
+    /// Transforms token sequences while preserving semantic token IDs for spatial choreography.
+    func apply(to input: [CubeToken]) -> [CubeToken] {
         switch self {
         case .mapAdd1:
-            return input.map { $0 + 1 }
+            return input.map { CubeToken(id: $0.id, value: $0.value + 1) }
         case .mapMul2:
-            return input.map { $0 * 2 }
+            return input.map { CubeToken(id: $0.id, value: $0.value * 2) }
         case .mapSub1:
-            return input.map { $0 - 1 }
+            return input.map { CubeToken(id: $0.id, value: $0.value - 1) }
         case .filterEven:
-            return input.filter { $0 % 2 == 0 }
+            return input.filter { $0.value % 2 == 0 }
         case .filterGt3:
-            return input.filter { $0 > 3 }
+            return input.filter { $0.value > 3 }
         case .reverse:
             return Array(input.reversed())
         case .take3:
@@ -237,13 +464,27 @@ private enum CubeOperation: String, CaseIterable, Identifiable, Hashable, Sendab
         case .drop1:
             return Array(input.dropFirst(1))
         case .concatStep:
-            return input.flatMap { [$0, $0 + 1] }
+            return input.flatMap { token in
+                [
+                    CubeToken(id: "\(token.id).0", value: token.value),
+                    CubeToken(id: "\(token.id).1", value: token.value + 1)
+                ]
+            }
         case .concatDup:
-            return input.flatMap { [$0, $0] }
+            return input.flatMap { token in
+                [
+                    CubeToken(id: "\(token.id).0", value: token.value),
+                    CubeToken(id: "\(token.id).1", value: token.value)
+                ]
+            }
         case .zipWithAddIdx:
-            return input.enumerated().map { $0.element + ($0.offset + 1) }
+            return input.enumerated().map { idx, token in
+                CubeToken(id: token.id, value: token.value + (idx + 1))
+            }
         case .zipWithMulIdx:
-            return input.enumerated().map { $0.element * ($0.offset + 1) }
+            return input.enumerated().map { idx, token in
+                CubeToken(id: token.id, value: token.value * (idx + 1))
+            }
         }
     }
 }
@@ -268,6 +509,18 @@ private struct CubeComposerPuzzle: Identifiable, Equatable {
     let initialOperations: [CubeOperation]
     let availableOperations: [CubeOperation]
     let hint: String
+
+    var initialTokens: [CubeToken] {
+        input.enumerated().map { idx, val in
+            CubeToken(id: "\(id)-in-\(idx)", value: val)
+        }
+    }
+
+    var targetTokens: [CubeToken] {
+        target.enumerated().map { idx, val in
+            CubeToken(id: "\(id)-goal-\(idx)", value: val)
+        }
+    }
 
     static let all: [CubeComposerPuzzle] = [
         CubeComposerPuzzle(
@@ -332,24 +585,32 @@ public struct CubeComposerLabView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.studioPlaygroundWidth) private var playgroundWidth
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
+
+    @Namespace private var liveOutputNamespace
 
     @State private var puzzleIndex: Int = 0
     @State private var stages: [CubeStageItem] = CubeComposerPuzzle.all[0].initialOperations.map { CubeStageItem(operation: $0) }
     @State private var showHint: Bool = false
+    @State private var completionBloomProgress: CGFloat = 0
 
     private let maxStages = 6
 
     public init() {}
 
+    private var isWideLandscape: Bool {
+        playgroundWidth >= 900
+    }
+
     private var puzzle: CubeComposerPuzzle {
         CubeComposerPuzzle.all[min(max(puzzleIndex, 0), CubeComposerPuzzle.all.count - 1)]
     }
 
-    private var intermediateSnapshots: [(stage: CubeStageItem, output: [Int])] {
-        var current = puzzle.input
-        var result: [(CubeStageItem, [Int])] = []
+    private var intermediateSnapshots: [(stage: CubeStageItem, tokens: [CubeToken])] {
+        var current = puzzle.initialTokens
+        var result: [(CubeStageItem, [CubeToken])] = []
         result.reserveCapacity(stages.count)
         for stage in stages {
             current = stage.operation.apply(to: current)
@@ -358,8 +619,12 @@ public struct CubeComposerLabView: View {
         return result
     }
 
+    private var finalTokens: [CubeToken] {
+        intermediateSnapshots.last?.tokens ?? puzzle.initialTokens
+    }
+
     private var finalOutput: [Int] {
-        intermediateSnapshots.last?.output ?? puzzle.input
+        finalTokens.map(\.value)
     }
 
     private var isMatched: Bool {
@@ -376,17 +641,55 @@ public struct CubeComposerLabView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 18) {
             puzzleSelectorStrip
-            pipelineStageCard
-            functionDockCard
-            haskellExpressionCard
+            puzzleHeaderSection
+            HairlineDivider()
+
+            if isWideLandscape {
+                HStack(alignment: .top, spacing: 24) {
+                    pipelineFlowColumn
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                    Rectangle()
+                        .fill(palette.hairline)
+                        .frame(width: 0.5)
+
+                    VStack(alignment: .leading, spacing: 18) {
+                        targetComparisonSection
+                        HairlineDivider()
+                        functionPaletteSection
+                        HairlineDivider()
+                        haskellExpressionSection
+                    }
+                    .frame(width: min(max(playgroundWidth * 0.39, 344), 424), alignment: .topLeading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    pipelineFlowColumn
+                    HairlineDivider()
+                    targetComparisonSection
+                    HairlineDivider()
+                    functionPaletteSection
+                    HairlineDivider()
+                    haskellExpressionSection
+                }
+            }
         }
         .onChange(of: finalOutput) { _, newValue in
             if newValue == puzzle.target {
                 StudioHaptics.success()
                 store.markPlaygroundSolved(puzzle.id, xp: 25)
+                triggerCompletionBloom()
             }
+        }
+    }
+
+    private func triggerCompletionBloom() {
+        guard !reduceMotion else { return }
+        let next = floor(completionBloomProgress) + 1.0
+        withAnimation(.easeOut(duration: 0.72)) {
+            completionBloomProgress = next
         }
     }
 
@@ -441,13 +744,10 @@ public struct CubeComposerLabView: View {
         }
     }
 
-    // MARK: Live Intermediate State Pipeline Plate
+    // MARK: Open Architectural Puzzle Header
 
-    private var pipelineStageCard: some View {
-        let snapshots = intermediateSnapshots
-
-        return VStack(alignment: .leading, spacing: 14) {
-            // Header row
+    private var puzzleHeaderSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
@@ -488,7 +788,7 @@ public struct CubeComposerLabView: View {
 
                     Button {
                         StudioHaptics.tap()
-                        EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
                             stages.removeAll()
                         }
                     } label: {
@@ -514,16 +814,49 @@ public struct CubeComposerLabView: View {
                 .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    // MARK: Left Column — Open Live Pipeline Stages with Spatial Token Choreography
+
+    private var pipelineFlowColumn: some View {
+        let snapshots = intermediateSnapshots
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("实时转换流水线")
+                    .font(EditorialFonts.scaledCardTitle(fontScale))
+                    .foregroundStyle(palette.ink)
+                Spacer()
+                Text("输入 → \(stages.count) 阶函数 → 输出")
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.mutedInk)
             }
 
-            HairlineDivider()
-
-            // Input sequence row
-            sequenceRow(
-                badge: "输入序列",
-                badgeTone: .neutral,
-                values: puzzle.input,
-                highlightAsVerified: false
+            // Input sequence floating cleanly on open canvas
+            HStack(alignment: .center, spacing: 12) {
+                EditorialBadge("输入序列", tone: .neutral)
+                CubeTokenStripView(
+                    tokens: puzzle.initialTokens,
+                    verified: false
+                )
+                Spacer(minLength: 4)
+                Text("[\(puzzle.input.map(String.init).joined(separator: ", "))]")
+                    .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.mutedInk)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(palette.folio)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.65)
             )
 
             // User-composed intermediate stages
@@ -532,54 +865,49 @@ public struct CubeComposerLabView: View {
                     Image(systemName: "arrow.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.mutedInk)
-                    Text("轻点下方高阶函数积木，在此构建纯函数转换流水线")
+                    Text("轻点高阶函数积木，在此构建纯函数转换流水线")
                         .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.mutedInk)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+                .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                         .foregroundStyle(palette.hairline)
                 )
             } else {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     ForEach(Array(snapshots.enumerated()), id: \.element.stage.id) { idx, entry in
                         let isLast = idx == snapshots.count - 1
                         cubeStageRow(
                             index: idx,
                             stage: entry.stage,
-                            intermediateValues: entry.output,
+                            intermediateTokens: entry.tokens,
                             isLast: isLast,
                             isVerifiedEnd: isLast && isMatched
                         )
+                        .transition(
+                            .asymmetric(
+                                insertion: .move(edge: .top).combined(with: .opacity),
+                                removal: .scale(scale: 0.94).combined(with: .opacity)
+                            )
+                        )
                     }
                 }
-            }
-
-            // Target comparison banner
-            targetComparisonBlock
-        }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(
-                    isMatched ? palette.verified.opacity(0.45) : palette.hairline,
-                    lineWidth: isMatched ? 1.25 : (palette.isHighContrast ? 1.0 : 0.5)
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                    value: stages
                 )
-        )
+            }
+        }
     }
 
     private func cubeStageRow(
         index: Int,
         stage: CubeStageItem,
-        intermediateValues: [Int],
+        intermediateTokens: [CubeToken],
         isLast: Bool,
         isVerifiedEnd: Bool
     ) -> some View {
@@ -587,7 +915,7 @@ public struct CubeComposerLabView: View {
             // Subtle vertical architectural stem
             HStack(spacing: 6) {
                 Rectangle()
-                    .fill(isVerifiedEnd ? palette.verified.opacity(0.6) : palette.accent.opacity(0.45))
+                    .fill(isVerifiedEnd ? palette.verified.opacity(0.65) : palette.accent.opacity(0.45))
                     .frame(width: 1.5, height: 12)
                     .padding(.leading, 18)
 
@@ -656,26 +984,26 @@ public struct CubeComposerLabView: View {
                     }
                 }
 
-                // Live intermediate geometric sequence rendered directly beneath stage
+                // Live intermediate geometric tokens with semantic identity choreography
                 HStack(alignment: .center, spacing: 10) {
                     Text("→")
                         .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale))
                         .foregroundStyle(isVerifiedEnd ? palette.verified : palette.accent)
 
-                    if intermediateValues.isEmpty {
+                    if intermediateTokens.isEmpty {
                         Text("[]  (空序列)")
                             .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
                             .foregroundStyle(palette.mutedInk)
                     } else {
                         CubeTokenStripView(
-                            values: intermediateValues,
+                            tokens: intermediateTokens,
                             verified: isVerifiedEnd
                         )
                     }
 
                     Spacer(minLength: 4)
 
-                    Text("\(intermediateValues.count) 项")
+                    Text("\(intermediateTokens.count) 项")
                         .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.mutedInk)
                 }
@@ -684,40 +1012,80 @@ public struct CubeComposerLabView: View {
             .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isVerifiedEnd ? palette.idiomaticSurface : palette.codeWell)
+                    .fill(isVerifiedEnd ? palette.idiomaticSurface : palette.folio)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
-                        isVerifiedEnd ? palette.verified.opacity(0.45) : palette.hairline,
-                        lineWidth: isVerifiedEnd ? 1.0 : 0.6
+                        isVerifiedEnd ? palette.verified.opacity(0.55) : palette.hairline,
+                        lineWidth: isVerifiedEnd ? 1.15 : 0.65
                     )
             )
         }
     }
 
-    private var targetComparisonBlock: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HairlineDivider()
+    // MARK: Right Column Top — Target Comparison + Muted Sage Completion Bloom
 
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
-                        EditorialBadge(
-                            "目标序列",
-                            tone: isMatched ? .verified : .accent,
-                            systemImage: isMatched ? "checkmark.circle.fill" : "flag.checkered"
-                        )
+    private var targetComparisonSection: some View {
+        ZStack {
+            // One-shot Muted Sage celebratory completion bloom (zero idle loop)
+            CubeCompletionBloomCanvas(
+                progress: completionBloomProgress,
+                color: palette.verified
+            )
+            .allowsHitTesting(false)
 
-                        Text(isMatched ? "输出完全一致，纯函数组合验证通过" : "调整上方函数组合以匹配目标序列")
-                            .font(EditorialFonts.scaledFootnote(fontScale))
-                            .foregroundStyle(isMatched ? palette.verified : palette.secondaryInk)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    EditorialBadge(
+                        "目标序列",
+                        tone: isMatched ? .verified : .accent,
+                        systemImage: isMatched ? "checkmark.circle.fill" : "flag.checkered"
+                    )
+
+                    Spacer(minLength: 4)
+
+                    if isMatched {
+                        EditorialBadge("+25 XP", tone: .verified, systemImage: "sparkles")
+                            .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
-
-                    CubeTokenStripView(values: puzzle.target, verified: isMatched)
                 }
 
-                Spacer(minLength: 8)
+                Text(isMatched ? "输出完全一致，纯函数组合验证通过" : "调整流水线函数顺序，使终态输出匹配目标序列")
+                    .font(EditorialFonts.scaledFootnote(fontScale))
+                    .foregroundStyle(isMatched ? palette.verified : palette.secondaryInk)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text("目标")
+                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.mutedInk)
+                            .frame(width: 32, alignment: .leading)
+                        CubeTokenStripView(
+                            tokens: puzzle.targetTokens,
+                            verified: isMatched
+                        )
+                    }
+
+                    HStack(spacing: 8) {
+                        Text("当前")
+                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(isMatched ? palette.verified : palette.accent)
+                            .frame(width: 32, alignment: .leading)
+
+                        if finalTokens.isEmpty {
+                            Text("[]")
+                                .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.mutedInk)
+                        } else {
+                            CubeTokenStripView(
+                                tokens: finalTokens,
+                                verified: isMatched,
+                                matchedNamespace: liveOutputNamespace
+                            )
+                        }
+                    }
+                }
 
                 if isMatched {
                     let hasNext = puzzleIndex + 1 < CubeComposerPuzzle.all.count
@@ -733,31 +1101,29 @@ public struct CubeComposerLabView: View {
                     }
                     .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
                     .accessibilityLabel(hasNext ? "前往下一关" : "返回第一关")
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isMatched ? palette.idiomaticSurface : palette.folio)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(
+                        isMatched ? palette.verified.opacity(0.60) : palette.hairline,
+                        lineWidth: isMatched ? 1.25 : 0.65
+                    )
+            )
         }
+        .animation(EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion), value: isMatched)
     }
 
-    private func sequenceRow(
-        badge: String,
-        badgeTone: EditorialBadgeTone,
-        values: [Int],
-        highlightAsVerified: Bool
-    ) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            EditorialBadge(badge, tone: badgeTone)
-            CubeTokenStripView(values: values, verified: highlightAsVerified)
-            Spacer(minLength: 4)
-            Text("[\(values.map(String.init).joined(separator: ", "))]")
-                .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
-                .foregroundStyle(palette.mutedInk)
-                .lineLimit(1)
-        }
-    }
+    // MARK: Right Column Mid — Open Function Block Palette (No Nested Outer Card)
 
-    // MARK: Function Palette Dock
-
-    private var functionDockCard: some View {
+    private var functionPaletteSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("高阶函数积木")
@@ -766,8 +1132,8 @@ public struct CubeComposerLabView: View {
 
                 Spacer()
 
-                Text("轻点追加至流水线 · 最多 \(maxStages) 阶")
-                    .font(EditorialFonts.scaledFootnote(fontScale))
+                Text("最多 \(maxStages) 阶")
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.mutedInk)
             }
 
@@ -782,14 +1148,14 @@ public struct CubeComposerLabView: View {
                                 .foregroundStyle(palette.accent)
 
                             Text(op.shortLabel)
-                                .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale))
+                                .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
                                 .foregroundStyle(palette.ink)
 
                             Text(op.categoryNote)
                                 .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.mutedInk)
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 11)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -807,20 +1173,11 @@ public struct CubeComposerLabView: View {
                 }
             }
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.linen.opacity(palette.isDark ? 0.48 : 0.55))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.5)
-        )
     }
 
-    // MARK: Live Composed Haskell Expression
+    // MARK: Right Column Bottom — Live Composed Haskell Formula
 
-    private var haskellExpressionCard: some View {
+    private var haskellExpressionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("等价 Haskell 函数组合")
@@ -833,48 +1190,33 @@ public struct CubeComposerLabView: View {
 
                 Spacer()
 
-                Text("右向左组合 (f . g) x = f (g x)")
+                Text("(f . g) x = f (g x)")
                     .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.mutedInk)
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    Text(HaskellSyntaxHighlighter.highlight(composedHaskellExpression, onDarkWell: palette.isDark))
-                        .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
-                        .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(HaskellSyntaxHighlighter.highlight(composedHaskellExpression, onDarkWell: palette.isDark))
+                    .font(EditorialFonts.scaledCode(13, weight: .medium, scale: fontScale))
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    Text("-- => [\(finalOutput.map(String.init).joined(separator: ", "))]")
-                        .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isMatched ? palette.verified : palette.mutedInk)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .padding(.vertical, 2)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(HaskellSyntaxHighlighter.highlight(composedHaskellExpression, onDarkWell: palette.isDark))
-                        .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("-- => [\(finalOutput.map(String.init).joined(separator: ", "))]")
-                        .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isMatched ? palette.verified : palette.mutedInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
+                Text("-- => [\(finalOutput.map(String.init).joined(separator: ", "))]")
+                    .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(isMatched ? palette.verified : palette.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(palette.codeWell)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.75)
+            )
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.codeWell)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.75)
-        )
     }
 
     // MARK: Actions
@@ -892,7 +1234,7 @@ public struct CubeComposerLabView: View {
     private func appendStage(_ op: CubeOperation) {
         guard stages.count < maxStages else { return }
         StudioHaptics.tap()
-        EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
             stages.append(CubeStageItem(operation: op))
         }
     }
@@ -900,7 +1242,7 @@ public struct CubeComposerLabView: View {
     private func removeStage(at index: Int) {
         guard stages.indices.contains(index) else { return }
         StudioHaptics.tap()
-        EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
             stages.remove(at: index)
         }
     }
@@ -909,26 +1251,76 @@ public struct CubeComposerLabView: View {
         let target = index + delta
         guard stages.indices.contains(index), stages.indices.contains(target) else { return }
         StudioHaptics.selection()
-        EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
             stages.swapAt(index, target)
         }
     }
 }
 
-// MARK: Cube Sculptural Geometric Tiles (2+1 Monochrome-to-Indigo)
+/// One-shot Muted Sage celebratory architectural bloom ring (strictly zero idle loop).
+private struct CubeCompletionBloomCanvas: View, Animatable {
+    var progress: CGFloat
+    let color: Color
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let frac = progress - floor(progress)
+            guard frac > 0.002 && frac < 0.998 else { return }
+
+            let inset = -14.0 * frac
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+            let fade = Double(1.0 - frac)
+            let path = Path(roundedRect: rect, cornerRadius: 14 + 6 * frac)
+            context.stroke(
+                path,
+                with: .color(color.opacity(0.42 * fade)),
+                style: StrokeStyle(lineWidth: 2.2 * CGFloat(fade) + 0.5)
+            )
+        }
+    }
+}
+
+// MARK: Cube Sculptural Geometric Tiles (2+1 Monochrome-to-Indigo, Semantic Token IDs)
 
 private struct CubeTokenStripView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let values: [Int]
+    let tokens: [CubeToken]
     let verified: Bool
+    var matchedNamespace: Namespace.ID? = nil
 
     var body: some View {
         EditorialFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
-            ForEach(Array(values.enumerated()), id: \.offset) { _, value in
-                CubeGeometricTile(value: value, verified: verified)
+            ForEach(tokens) { token in
+                tileView(for: token)
+                    .transition(
+                        .asymmetric(
+                            insertion: .scale(scale: 0.72).combined(with: .opacity),
+                            removal: .scale(scale: 0.65).combined(with: .opacity)
+                        )
+                    )
             }
+        }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+            value: tokens
+        )
+    }
+
+    @ViewBuilder
+    private func tileView(for token: CubeToken) -> some View {
+        if let ns = matchedNamespace {
+            CubeGeometricTile(value: token.value, verified: verified)
+                .matchedGeometryEffect(id: token.id, in: ns)
+        } else {
+            CubeGeometricTile(value: token.value, verified: verified)
         }
     }
 }
@@ -974,6 +1366,7 @@ private struct CubeGeometricTile: View {
             Text("\(value)")
                 .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
                 .foregroundStyle(textColor)
+                .contentTransition(.numericText())
                 .minimumScaleFactor(0.75)
                 .lineLimit(1)
         }
@@ -1108,6 +1501,7 @@ public struct EnsoDataflowLabView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.studioPlaygroundWidth) private var playgroundWidth
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
@@ -1117,7 +1511,14 @@ public struct EnsoDataflowLabView: View {
     @State private var selectedMap: EnsoPureMap = .times2
     @State private var divisor: Int = 2
 
+    /// Monotonic one-shot animation counter for living signal beads along Bézier wires (ZERO idle loop).
+    @State private var signalProgress: CGFloat = 0
+
     public init() {}
+
+    private var isWideLandscape: Bool {
+        playgroundWidth >= 900
+    }
 
     // MARK: Pure Monadic Pipeline Evaluation
 
@@ -1156,15 +1557,28 @@ public struct EnsoDataflowLabView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 18) {
             modeHeaderBar
-            dataflowStageCard
-            monadicCodeCard
+            HairlineDivider()
+            openDataflowStage
+            HairlineDivider()
+            monadicCodeSection
+        }
+        .onChange(of: mode) { _, _ in
+            triggerSignalPulse()
         }
         .onChange(of: node3Value) { _, newValue in
             if !newValue.isValid {
                 store.markPlaygroundSolved("enso-shortcircuit", xp: 25)
             }
+        }
+    }
+
+    private func triggerSignalPulse() {
+        guard !reduceMotion else { return }
+        let next = floor(signalProgress) + 1.0
+        withAnimation(.easeOut(duration: 0.65)) {
+            signalProgress = next
         }
     }
 
@@ -1211,6 +1625,7 @@ public struct EnsoDataflowLabView: View {
                     divisor = 0
                 }
             }
+            triggerSignalPulse()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: isShortCircuited ? "arrow.counterclockwise" : "bolt.slash")
@@ -1222,10 +1637,10 @@ public struct EnsoDataflowLabView: View {
         .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: isShortCircuited ? palette.verified : palette.fault))
     }
 
-    // MARK: 4-Node Visual Dataflow Stage with Single-Canvas Cubic Bézier Wires
+    // MARK: Open 4-Node Visual Dataflow Stage (Zero Outer Nested Card)
 
-    private var dataflowStageCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var openDataflowStage: some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Text("4 节点实时数据流")
                     .font(EditorialFonts.scaledCardTitle(fontScale))
@@ -1242,30 +1657,20 @@ public struct EnsoDataflowLabView: View {
                 }
             }
 
-            ViewThatFits(in: .horizontal) {
+            if isWideLandscape {
                 ensoFourColumnGraph
-                    .frame(minWidth: 740)
-
+            } else {
                 ensoTwoByTwoGraph
             }
         }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
-        )
     }
 
     private var ensoNodeHeight: CGFloat {
-        fontScale == .large ? 252 : 236
+        fontScale == .large ? 276 : 254
     }
 
     private var ensoFourColumnGraph: some View {
-        let nodeGap: CGFloat = 22
+        let nodeGap: CGFloat = 24
         let h = ensoNodeHeight
         return HStack(alignment: .top, spacing: nodeGap) {
             ensoNode1.frame(maxWidth: .infinity, minHeight: h, maxHeight: h)
@@ -1285,7 +1690,8 @@ public struct EnsoDataflowLabView: View {
                     wire1Valid: node1Value.isValid,
                     wire2Valid: node2Value.isValid,
                     wire3Valid: node3Value.isValid,
-                    palette: palette
+                    palette: palette,
+                    signalProgress: signalProgress
                 )
             }
             .allowsHitTesting(false)
@@ -1293,8 +1699,8 @@ public struct EnsoDataflowLabView: View {
     }
 
     private var ensoTwoByTwoGraph: some View {
-        let nodeGap: CGFloat = 20
-        let rowGap: CGFloat = 40
+        let nodeGap: CGFloat = 22
+        let rowGap: CGFloat = 42
         let h = ensoNodeHeight
         return VStack(alignment: .leading, spacing: rowGap) {
             HStack(alignment: .top, spacing: nodeGap) {
@@ -1318,7 +1724,8 @@ public struct EnsoDataflowLabView: View {
                     wire1Valid: node1Value.isValid,
                     wire2Valid: node2Value.isValid,
                     wire3Valid: node3Value.isValid,
-                    palette: palette
+                    palette: palette,
+                    signalProgress: signalProgress
                 )
             }
             .allowsHitTesting(false)
@@ -1331,57 +1738,40 @@ public struct EnsoDataflowLabView: View {
 
         return ensoNodeShell(
             index: "01",
-            title: "输入值",
+            title: "输入",
             isShortCircuited: !node1Value.isValid,
             isTerminalSuccess: false,
             preview: node1Value.formatted(mode: mode),
             previewTone: node1Value.isValid ? .accent : .fault
         ) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 4) {
                     ensoMiniToggle(title: validTitle, active: inputIsPresent, tone: .accent) {
                         StudioHaptics.selection()
                         EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
                             inputIsPresent = true
                         }
+                        triggerSignalPulse()
                     }
                     ensoMiniToggle(title: failTitle, active: !inputIsPresent, tone: .fault) {
                         StudioHaptics.selection()
                         EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
                             inputIsPresent = false
                         }
+                        triggerSignalPulse()
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Int")
-                            .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.mutedInk)
-                        Spacer()
-                        Text("\(inputInt)")
-                            .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(inputIsPresent ? palette.ink : palette.mutedInk)
-                    }
-
-                    Slider(
-                        value: Binding(
-                            get: { Double(inputInt) },
-                            set: { newVal in
-                                let rounded = Int(newVal.rounded())
-                                if rounded != inputInt {
-                                    inputInt = rounded
-                                    StudioHaptics.selection()
-                                }
-                            }
-                        ),
-                        in: -6...18,
-                        step: 1
-                    )
-                    .tint(palette.accent)
-                    .disabled(!inputIsPresent)
-                    .opacity(inputIsPresent ? 1.0 : 0.38)
-                    .accessibilityLabel("输入整数值")
+                StudioPrecisionScrubber(
+                    label: "Int",
+                    valueText: "\(inputInt)",
+                    value: $inputInt,
+                    range: -6...18,
+                    accentColor: palette.accent,
+                    isDisabled: !inputIsPresent,
+                    accessibilityLabel: "输入整数值"
+                ) { _ in
+                    triggerSignalPulse()
                 }
             }
         }
@@ -1405,6 +1795,7 @@ public struct EnsoDataflowLabView: View {
                         EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
                             selectedMap = fn
                         }
+                        triggerSignalPulse()
                     } label: {
                         Text(fn.haskellCode)
                             .font(EditorialFonts.scaledCode(12, weight: selected ? .bold : .medium, scale: fontScale))
@@ -1412,7 +1803,7 @@ public struct EnsoDataflowLabView: View {
                             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                             .background(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(selected ? palette.accent : palette.folio)
+                                    .fill(selected ? palette.accent : palette.codeWell)
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1439,34 +1830,18 @@ public struct EnsoDataflowLabView: View {
             preview: node3Value.formatted(mode: mode),
             previewTone: node3Value.isValid ? .accent : .fault
         ) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("safeDiv")
-                        .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                    Spacer()
-                    Text(divisor == 0 ? "d = 0 !" : "d = \(divisor)")
-                        .font(EditorialFonts.scaledCode(12.5, weight: .bold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(divisor == 0 ? palette.fault : palette.ink)
+            VStack(alignment: .leading, spacing: 8) {
+                StudioPrecisionScrubber(
+                    label: "safeDiv",
+                    valueText: divisor == 0 ? "d = 0 !" : "d = \(divisor)",
+                    value: $divisor,
+                    range: 0...6,
+                    accentColor: divisor == 0 ? palette.fault : palette.accent,
+                    isDisabled: upstreamFailed,
+                    accessibilityLabel: "除数参数"
+                ) { _ in
+                    triggerSignalPulse()
                 }
-
-                Slider(
-                    value: Binding(
-                        get: { Double(divisor) },
-                        set: { newVal in
-                            let rounded = Int(newVal.rounded())
-                            if rounded != divisor {
-                                divisor = rounded
-                                StudioHaptics.selection()
-                            }
-                        }
-                    ),
-                    in: 0...6,
-                    step: 1
-                )
-                .tint(divisor == 0 ? palette.fault : palette.accent)
-                .opacity(upstreamFailed ? 0.42 : 1.0)
-                .accessibilityLabel("除数参数")
 
                 Text(upstreamFailed ? "上游已短路，自动跳过" : (divisor == 0 ? "除数为 0 → 触发短路" : "整除安全返回"))
                     .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
@@ -1480,18 +1855,19 @@ public struct EnsoDataflowLabView: View {
         let isValid = node3Value.isValid
         return ensoNodeShell(
             index: "04",
-            title: "终态输出",
+            title: "输出",
             isShortCircuited: !isValid,
             isTerminalSuccess: isValid,
             preview: mode.typeSignature,
             previewTone: .neutral
         ) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(node3Value.formatted(mode: mode))
-                    .font(EditorialFonts.scaledCode(16.5, weight: .bold, scale: fontScale).monospacedDigit())
+                    .font(EditorialFonts.scaledCode(17, weight: .bold, scale: fontScale).monospacedDigit())
                     .foregroundStyle(isValid ? palette.verified : palette.fault)
+                    .contentTransition(.numericText())
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.72)
 
                 Text(isValid ? "管道求值成功，结果安全封装在容器内。" : "错误值沿 >>= 短路传递，无需异常捕获。")
                     .font(EditorialFonts.scaled(11.5, weight: .regular, scale: fontScale))
@@ -1513,8 +1889,8 @@ public struct EnsoDataflowLabView: View {
         @ViewBuilder content: () -> Content
     ) -> some View {
         let borderColor: Color = {
-            if isShortCircuited { return palette.fault.opacity(0.45) }
-            if isTerminalSuccess { return palette.verified.opacity(0.50) }
+            if isShortCircuited { return palette.fault.opacity(0.48) }
+            if isTerminalSuccess { return palette.verified.opacity(0.55) }
             return palette.hairline
         }()
 
@@ -1539,15 +1915,15 @@ public struct EnsoDataflowLabView: View {
                 content()
                 Spacer(minLength: 0)
             }
-            .padding(12)
+            .padding(13)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isShortCircuited ? palette.antiPatternSurface : (isTerminalSuccess ? palette.idiomaticSurface : palette.codeWell))
+                    .fill(isShortCircuited ? palette.antiPatternSurface : (isTerminalSuccess ? palette.idiomaticSurface : palette.folio))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: isShortCircuited || isTerminalSuccess ? 1.0 : 0.65)
+                    .strokeBorder(borderColor, lineWidth: isShortCircuited || isTerminalSuccess ? 1.05 : 0.7)
             )
 
             // Signature Enso Live Data Preview Pill directly beneath every node
@@ -1560,7 +1936,7 @@ public struct EnsoDataflowLabView: View {
                     .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
                     .foregroundStyle(previewTextColor(for: previewTone))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.78)
+                    .minimumScaleFactor(0.76)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -1571,7 +1947,7 @@ public struct EnsoDataflowLabView: View {
             )
             .overlay(
                 Capsule(style: .continuous)
-                    .strokeBorder(previewBorderColor(for: previewTone), lineWidth: 0.6)
+                    .strokeBorder(previewBorderColor(for: previewTone), lineWidth: 0.65)
             )
         }
     }
@@ -1628,7 +2004,7 @@ public struct EnsoDataflowLabView: View {
                 .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(active ? activeColor : palette.folio)
+                        .fill(active ? activeColor : palette.codeWell)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1638,7 +2014,9 @@ public struct EnsoDataflowLabView: View {
         .buttonStyle(StudioTactileButtonStyle())
     }
 
-    private var monadicCodeCard: some View {
+    // MARK: Open Monadic Expression Section
+
+    private var monadicCodeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("实时单子绑定表达式")
@@ -1677,23 +2055,24 @@ public struct EnsoDataflowLabView: View {
                 }
                 .padding(.vertical, 2)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(palette.codeWell)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.75)
+            )
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.codeWell)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.75)
-        )
     }
 }
 
-/// Adaptive width-aware container wrapper so EnsoDataflow switches smoothly between 4-column and 2×2 without clipping.
-private struct EnsoWireCanvas: View {
+/// Animatable single-canvas cubic Bézier wire layer with living one-shot signal propagation beads.
+/// Strictly zero idle loop: renders luminous beads ONLY while `signalProgress` is animating between integers.
+private struct EnsoWireCanvas: View, Animatable {
     let isFourColumn: Bool
     let nodeWidth: CGFloat
     let nodeHeight: CGFloat
@@ -1703,123 +2082,244 @@ private struct EnsoWireCanvas: View {
     let wire2Valid: Bool
     let wire3Valid: Bool
     let palette: EditorialPalette
+    var signalProgress: CGFloat
+
+    var animatableData: CGFloat {
+        get { signalProgress }
+        set { signalProgress = newValue }
+    }
 
     var body: some View {
         Canvas { context, _ in
-            let portYOffset = (nodeHeight - 34) * 0.5
+            let portYOffset = (nodeHeight - 36) * 0.5
+            let rawFrac = signalProgress - floor(signalProgress)
+            let isPulsing = rawFrac > 0.002 && rawFrac < 0.998
+
+            let wire1Pulse = isPulsing ? segmentProgress(rawFrac, start: 0.00, end: 0.40) : nil
+            let wire2Pulse = isPulsing ? segmentProgress(rawFrac, start: 0.30, end: 0.70) : nil
+            let wire3Pulse = isPulsing ? segmentProgress(rawFrac, start: 0.60, end: 1.00) : nil
 
             if isFourColumn {
                 let y = portYOffset
-                drawWire(
+
+                // Wire 1: Node 1 -> Node 2
+                drawHorizontalWire(
                     in: &context,
                     from: CGPoint(x: nodeWidth, y: y),
                     to: CGPoint(x: nodeWidth + nodeGap, y: y),
-                    color: wire1Valid ? palette.accent : palette.fault,
-                    dashed: !wire1Valid
+                    wireColor: wire1Valid ? palette.accent : palette.fault,
+                    beadColor: wire1Valid ? palette.accent : palette.fault,
+                    dashed: !wire1Valid,
+                    pulseT: wire1Pulse
                 )
+
+                // Wire 2: Node 2 -> Node 3
                 let x2Start = nodeWidth * 2 + nodeGap
-                drawWire(
+                drawHorizontalWire(
                     in: &context,
                     from: CGPoint(x: x2Start, y: y),
                     to: CGPoint(x: x2Start + nodeGap, y: y),
-                    color: wire2Valid ? palette.accent : palette.fault,
-                    dashed: !wire2Valid
+                    wireColor: wire2Valid ? palette.accent : palette.fault,
+                    beadColor: wire2Valid ? palette.accent : palette.fault,
+                    dashed: !wire2Valid,
+                    pulseT: wire2Pulse
                 )
+
+                // Wire 3: Node 3 -> Node 4
                 let x3Start = nodeWidth * 3 + nodeGap * 2
-                drawWire(
+                drawHorizontalWire(
                     in: &context,
                     from: CGPoint(x: x3Start, y: y),
                     to: CGPoint(x: x3Start + nodeGap, y: y),
-                    color: wire3Valid ? palette.verified : palette.fault,
-                    dashed: !wire3Valid
+                    wireColor: wire3Valid ? palette.verified : palette.fault,
+                    beadColor: wire3Valid ? palette.accent : palette.fault,
+                    dashed: !wire3Valid,
+                    pulseT: wire3Pulse
                 )
             } else {
                 let yRow1 = portYOffset
                 let yRow2 = nodeHeight + rowGap + portYOffset
 
                 // Node 1 -> Node 2
-                drawWire(
+                drawHorizontalWire(
                     in: &context,
                     from: CGPoint(x: nodeWidth, y: yRow1),
                     to: CGPoint(x: nodeWidth + nodeGap, y: yRow1),
-                    color: wire1Valid ? palette.accent : palette.fault,
-                    dashed: !wire1Valid
+                    wireColor: wire1Valid ? palette.accent : palette.fault,
+                    beadColor: wire1Valid ? palette.accent : palette.fault,
+                    dashed: !wire1Valid,
+                    pulseT: wire1Pulse
                 )
 
-                // S-Curve: Node 2 bottom-center -> Node 3 top-center (clear air gap outside pill & card border)
+                // S-Curve: Node 2 bottom-center -> Node 3 top-center
                 let sStart = CGPoint(x: nodeWidth * 1.5 + nodeGap, y: nodeHeight + 6)
                 let sEnd = CGPoint(x: nodeWidth * 0.5, y: nodeHeight + rowGap - 6)
                 drawSCurveWire(
                     in: &context,
                     from: sStart,
                     to: sEnd,
-                    color: wire2Valid ? palette.accent : palette.fault,
-                    dashed: !wire2Valid
+                    wireColor: wire2Valid ? palette.accent : palette.fault,
+                    beadColor: wire2Valid ? palette.accent : palette.fault,
+                    dashed: !wire2Valid,
+                    pulseT: wire2Pulse
                 )
 
                 // Node 3 -> Node 4
-                drawWire(
+                drawHorizontalWire(
                     in: &context,
                     from: CGPoint(x: nodeWidth, y: yRow2),
                     to: CGPoint(x: nodeWidth + nodeGap, y: yRow2),
-                    color: wire3Valid ? palette.verified : palette.fault,
-                    dashed: !wire3Valid
+                    wireColor: wire3Valid ? palette.verified : palette.fault,
+                    beadColor: wire3Valid ? palette.accent : palette.fault,
+                    dashed: !wire3Valid,
+                    pulseT: wire3Pulse
                 )
             }
         }
     }
 
-    private func drawWire(
+    private func segmentProgress(_ phase: CGFloat, start: CGFloat, end: CGFloat) -> CGFloat? {
+        guard phase >= start && phase <= end else { return nil }
+        return (phase - start) / max(0.001, end - start)
+    }
+
+    private func drawHorizontalWire(
         in context: inout GraphicsContext,
         from start: CGPoint,
         to end: CGPoint,
-        color: Color,
-        dashed: Bool
+        wireColor: Color,
+        beadColor: Color,
+        dashed: Bool,
+        pulseT: CGFloat?
     ) {
         let midX = (start.x + end.x) * 0.5
-        var path = Path()
-        path.move(to: start)
-        path.addCurve(
-            to: end,
-            control1: CGPoint(x: midX, y: start.y),
-            control2: CGPoint(x: midX, y: end.y)
+        let c1 = CGPoint(x: midX, y: start.y)
+        let c2 = CGPoint(x: midX, y: end.y)
+        drawCubicWire(
+            in: &context,
+            p0: start,
+            c1: c1,
+            c2: c2,
+            p3: end,
+            wireColor: wireColor,
+            beadColor: beadColor,
+            dashed: dashed,
+            pulseT: pulseT
         )
-
-        let style = dashed
-            ? StrokeStyle(lineWidth: 2.0, lineCap: .round, dash: [5, 4])
-            : StrokeStyle(lineWidth: 2.25, lineCap: .round)
-        context.stroke(path, with: .color(color), style: style)
-
-        // Clean socket dots
-        let r: CGFloat = 3.2
-        context.fill(Path(ellipseIn: CGRect(x: start.x - r, y: start.y - r, width: r * 2, height: r * 2)), with: .color(color))
-        context.fill(Path(ellipseIn: CGRect(x: end.x - r, y: end.y - r, width: r * 2, height: r * 2)), with: .color(color))
     }
 
     private func drawSCurveWire(
         in context: inout GraphicsContext,
         from start: CGPoint,
         to end: CGPoint,
-        color: Color,
-        dashed: Bool
+        wireColor: Color,
+        beadColor: Color,
+        dashed: Bool,
+        pulseT: CGFloat?
     ) {
         let midY = (start.y + end.y) * 0.5
-        var path = Path()
-        path.move(to: start)
-        path.addCurve(
-            to: end,
-            control1: CGPoint(x: start.x, y: midY),
-            control2: CGPoint(x: end.x, y: midY)
+        let c1 = CGPoint(x: start.x, y: midY)
+        let c2 = CGPoint(x: end.x, y: midY)
+        drawCubicWire(
+            in: &context,
+            p0: start,
+            c1: c1,
+            c2: c2,
+            p3: end,
+            wireColor: wireColor,
+            beadColor: beadColor,
+            dashed: dashed,
+            pulseT: pulseT
         )
+    }
+
+    private func drawCubicWire(
+        in context: inout GraphicsContext,
+        p0: CGPoint,
+        c1: CGPoint,
+        c2: CGPoint,
+        p3: CGPoint,
+        wireColor: Color,
+        beadColor: Color,
+        dashed: Bool,
+        pulseT: CGFloat?
+    ) {
+        var path = Path()
+        path.move(to: p0)
+        path.addCurve(to: p3, control1: c1, control2: c2)
 
         let style = dashed
             ? StrokeStyle(lineWidth: 2.0, lineCap: .round, dash: [5, 4])
             : StrokeStyle(lineWidth: 2.25, lineCap: .round)
-        context.stroke(path, with: .color(color), style: style)
+        context.stroke(path, with: .color(wireColor.opacity(0.88)), style: style)
 
-        let r: CGFloat = 3.0
-        context.fill(Path(ellipseIn: CGRect(x: start.x - r, y: start.y - r, width: r * 2, height: r * 2)), with: .color(color))
-        context.fill(Path(ellipseIn: CGRect(x: end.x - r, y: end.y - r, width: r * 2, height: r * 2)), with: .color(color))
+        // Clean socket dots
+        let r: CGFloat = 3.2
+        context.fill(Path(ellipseIn: CGRect(x: p0.x - r, y: p0.y - r, width: r * 2, height: r * 2)), with: .color(wireColor))
+        context.fill(Path(ellipseIn: CGRect(x: p3.x - r, y: p3.y - r, width: r * 2, height: r * 2)), with: .color(wireColor))
+
+        // Living luminous signal bead gliding along the exact cubic Bézier trajectory
+        if let t = pulseT {
+            let edgeFade = Double(sin(min(max(t, 0), 1) * .pi))
+
+            // Tapered luminous trail
+            let trailSteps = 7
+            let trailSpan: CGFloat = 0.34
+            for i in 0..<trailSteps {
+                let f0 = max(0, t - trailSpan * CGFloat(trailSteps - i) / CGFloat(trailSteps))
+                let f1 = max(0, t - trailSpan * CGFloat(trailSteps - i - 1) / CGFloat(trailSteps))
+                guard f1 > f0 else { continue }
+                var seg = Path()
+                seg.move(to: cubicBezierPoint(t: f0, p0: p0, c1: c1, c2: c2, p3: p3))
+                seg.addLine(to: cubicBezierPoint(t: f1, p0: p0, c1: c1, c2: c2, p3: p3))
+                let ratio = Double(i + 1) / Double(trailSteps)
+                context.stroke(
+                    seg,
+                    with: .color(beadColor.opacity(0.75 * ratio * max(0.35, edgeFade))),
+                    style: StrokeStyle(lineWidth: 2.6 + CGFloat(ratio) * 1.4, lineCap: .round)
+                )
+            }
+
+            let head = cubicBezierPoint(t: t, p0: p0, c1: c1, c2: c2, p3: p3)
+
+            // Restrained luminous halo (zero harsh glare)
+            let haloR: CGFloat = 7.2
+            context.fill(
+                Path(ellipseIn: CGRect(x: head.x - haloR, y: head.y - haloR, width: haloR * 2, height: haloR * 2)),
+                with: .color(beadColor.opacity(0.22 * max(0.35, edgeFade)))
+            )
+
+            // Crisp solid signal bead
+            let coreR: CGFloat = 3.8
+            context.fill(
+                Path(ellipseIn: CGRect(x: head.x - coreR, y: head.y - coreR, width: coreR * 2, height: coreR * 2)),
+                with: .color(beadColor)
+            )
+
+            // Crisp center pinpoint
+            let pinR: CGFloat = 1.5
+            context.fill(
+                Path(ellipseIn: CGRect(x: head.x - pinR, y: head.y - pinR, width: pinR * 2, height: pinR * 2)),
+                with: .color(palette.accentForeground.opacity(0.92))
+            )
+        }
+    }
+
+    private func cubicBezierPoint(
+        t: CGFloat,
+        p0: CGPoint,
+        c1: CGPoint,
+        c2: CGPoint,
+        p3: CGPoint
+    ) -> CGPoint {
+        let u = 1.0 - t
+        let tt = t * t
+        let uu = u * u
+        let uuu = uu * u
+        let ttt = tt * t
+        let x = uuu * p0.x + 3 * uu * t * c1.x + 3 * u * tt * c2.x + ttt * p3.x
+        let y = uuu * p0.y + 3 * uu * t * c1.y + 3 * u * tt * c2.y + ttt * p3.y
+        return CGPoint(x: x, y: y)
     }
 }
 
@@ -1852,6 +2352,9 @@ private enum RhythmVoice: Int, CaseIterable, Identifiable, Hashable, Sendable {
         case .rim: return "木鱼"
         }
     }
+
+    /// The 3 primary accent brushes for direct radial wheel editing.
+    static let wheelBrushes: [RhythmVoice] = [.kick, .snare, .rim]
 }
 
 private enum StrudelPreset: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -1871,9 +2374,9 @@ private enum StrudelPreset: String, CaseIterable, Identifiable, Hashable, Sendab
 
     var tidalPattern: String {
         switch self {
-        case .classic: return "bd ~ sn ~ hh ~ sn ~"
-        case .syncopated: return "bd hh sn hh"
-        case .minimal: return "bd ~ ~ sn ~ bd hh ~"
+        case .classic: return "bd hh sn hh [bd,hh] hh sn hh"
+        case .syncopated: return "bd ~ hh ~ sn ~ hh bd ~ hh bd ~ sn ~ hh sn"
+        case .minimal: return "bd ~ ~ hh ~ ~ sn ~ ~ hh bd ~ hh ~ sn ~"
         }
     }
 
@@ -2118,20 +2621,34 @@ public struct StrudelRhythmLabView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.studioPlaygroundWidth) private var playgroundWidth
     @Environment(\.isWorkspaceActive) private var isWorkspaceActive
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var preset: StrudelPreset = .classic
+    @State private var baseSteps: [Set<RhythmVoice>] = StrudelPreset.classic.baseSteps
+    @State private var selectedBrushVoice: RhythmVoice = .kick
     @State private var activeTransforms: [StrudelTransform] = [.every2Rev, .euclid5]
     @State private var bpm: Int = 116
     @State private var isPlaying: Bool = false
     @State private var currentStep: Int = 0
     @State private var currentCycle: Int = 0
+    @State private var sweepSteps: CGFloat = 0
+    @State private var tappedStepIndex: Int? = nil
+    @State private var tapPulseProgress: CGFloat = 0
     @State private var stepTask: Task<Void, Never>? = nil
     @State private var audioEngine = StudioRhythmAudioEngine()
 
     public init() {}
+
+    private var isWideLandscape: Bool {
+        playgroundWidth >= 900
+    }
+
+    private var isPatternCustomized: Bool {
+        baseSteps != preset.baseSteps
+    }
 
     private var cycle1Steps: [Set<RhythmVoice>] {
         evaluateCycle(index: 0)
@@ -2145,19 +2662,67 @@ public struct StrudelRhythmLabView: View {
         currentCycle % 2 == 0 ? cycle1Steps : cycle2Steps
     }
 
+    private var formattedBasePattern: String {
+        guard isPatternCustomized else {
+            return preset.tidalPattern
+        }
+        let allOddsEmpty = stride(from: 1, to: 16, by: 2).allSatisfy { baseSteps[$0].isEmpty }
+        let indices = allOddsEmpty ? Array(stride(from: 0, to: 16, by: 2)) : Array(0..<16)
+        return indices.map { idx in
+            let cell = baseSteps[idx]
+            if cell.isEmpty { return "~" }
+            let sorted = cell.sorted { $0.rawValue < $1.rawValue }.map(\.codeLabel)
+            if sorted.count == 1 { return sorted[0] }
+            return "[\(sorted.joined(separator: ","))]"
+        }.joined(separator: " ")
+    }
+
     private var tidalExpression: String {
-        let base = "sound \"\(preset.tidalPattern)\""
+        let base = "sound \"\(formattedBasePattern)\""
         guard !activeTransforms.isEmpty else { return base }
         let chain = activeTransforms.reversed().map(\.haskellCode).joined(separator: " . ")
         return "\(chain) $ \(base)"
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            transportAndPresetBar
-            sequencerInstrumentsGrid
-            transformCombinatorCard
-            tidalExpressionCard
+        VStack(alignment: .leading, spacing: 18) {
+            presetControlHeader
+            HairlineDivider()
+
+            if isWideLandscape {
+                HStack(alignment: .top, spacing: 24) {
+                    wheelInstrumentColumn(wheelDiameter: 274)
+                        .frame(width: 318, alignment: .top)
+
+                    Rectangle()
+                        .fill(palette.hairline)
+                        .frame(width: 0.5)
+
+                    VStack(alignment: .leading, spacing: 18) {
+                        dualCycleMatrixSection
+                        HairlineDivider()
+                        transformCombinatorSection
+                        HairlineDivider()
+                        tidalExpressionSection
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    wheelInstrumentColumn(wheelDiameter: 248)
+                    HairlineDivider()
+                    dualCycleMatrixSection
+                    HairlineDivider()
+                    transformCombinatorSection
+                    HairlineDivider()
+                    tidalExpressionSection
+                }
+            }
+        }
+        .onChange(of: preset) { _, newPreset in
+            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                baseSteps = newPreset.baseSteps
+            }
         }
         .onDisappear {
             stopPlayback()
@@ -2176,9 +2741,9 @@ public struct StrudelRhythmLabView: View {
         }
     }
 
-    // MARK: Transport & Preset Strip
+    // MARK: Preset Header
 
-    private var transportAndPresetBar: some View {
+    private var presetControlHeader: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
                 StudioSlidingSegmentedControl(
@@ -2191,8 +2756,24 @@ public struct StrudelRhythmLabView: View {
 
                 Spacer(minLength: 8)
 
-                tempoStepper
-                playToggleButton
+                if isPatternCustomized {
+                    Button {
+                        StudioHaptics.tap()
+                        EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                            baseSteps = preset.baseSteps
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.caption2.weight(.semibold))
+                            Text("还原预设")
+                                .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
+                        }
+                    }
+                    .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                }
+
+                EditorialBadge(isPlaying ? "C\((currentCycle % 2) + 1) · 播放中" : "已就绪", tone: isPlaying ? .accent : .neutral)
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -2203,17 +2784,140 @@ public struct StrudelRhythmLabView: View {
                     accessibilityTitle: "选择基础节奏型",
                     title: \.title
                 )
-                HStack(spacing: 10) {
-                    tempoStepper
+
+                HStack(spacing: 8) {
+                    EditorialBadge(isPlaying ? "C\((currentCycle % 2) + 1) · 播放中" : "已就绪", tone: isPlaying ? .accent : .neutral)
                     Spacer()
-                    playToggleButton
+                    if isPatternCustomized {
+                        Button {
+                            StudioHaptics.tap()
+                            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                                baseSteps = preset.baseSteps
+                            }
+                        } label: {
+                            Text("还原预设")
+                                .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
+                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                    }
                 }
             }
         }
     }
 
+    // MARK: Left Column — Enlarged Interactive 16-Step Circular Rhythm Wheel + Hardware Transport
+
+    private func wheelInstrumentColumn(wheelDiameter: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("16 步互动周期环")
+                    .font(EditorialFonts.scaledCardTitle(fontScale))
+                    .foregroundStyle(palette.ink)
+                Spacer()
+                Text("轻点辐条编排重音")
+                    .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
+                    .foregroundStyle(palette.mutedInk)
+            }
+
+            ZStack {
+                StrudelCycleWheelCanvas(
+                    steps: activeDisplaySteps,
+                    activeStep: currentStep,
+                    sweepSteps: sweepSteps,
+                    isPlaying: isPlaying,
+                    tappedStep: tappedStepIndex,
+                    tapPulseProgress: tapPulseProgress,
+                    brushVoice: selectedBrushVoice,
+                    palette: palette
+                )
+                .frame(width: wheelDiameter, height: wheelDiameter)
+                .contentShape(Circle())
+                .gesture(
+                    SpatialTapGesture()
+                        .onEnded { value in
+                            handleWheelTap(at: value.location, canvasSize: CGSize(width: wheelDiameter, height: wheelDiameter))
+                        }
+                )
+                .accessibilityLabel("16 步周期环，轻点任意辐条切换节奏重音")
+
+                // Clean open architectural center readout (ZERO concentric bullseyes)
+                VStack(spacing: 2) {
+                    Text(String(format: "%02d", currentStep + 1))
+                        .font(EditorialFonts.scaledCode(28, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(isPlaying ? palette.accent : palette.ink)
+                        .contentTransition(.numericText())
+                    Text("CYCLE \((currentCycle % 2) + 1)")
+                        .font(EditorialFonts.scaledCode(10, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                }
+                .allowsHitTesting(false)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+
+            // Tactile voice accent brush selector (kick / snare / rim)
+            HStack(spacing: 6) {
+                ForEach(RhythmVoice.wheelBrushes) { voice in
+                    let isSelected = selectedBrushVoice == voice
+                    Button {
+                        StudioHaptics.selection()
+                        selectedBrushVoice = voice
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(brushSwatchColor(for: voice, selected: isSelected))
+                                .frame(width: 6, height: 6)
+                            Text(voice.codeLabel)
+                                .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale))
+                            Text(voice.chineseName)
+                                .font(EditorialFonts.scaled(11.5, weight: isSelected ? .semibold : .medium, scale: fontScale))
+                        }
+                        .foregroundStyle(isSelected ? palette.accentForeground : palette.ink)
+                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(isSelected ? brushActiveFill(for: voice) : palette.folio)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(isSelected ? brushActiveFill(for: voice) : palette.hairline, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(StudioTactileButtonStyle())
+                    .accessibilityLabel("画笔音色 \(voice.chineseName) \(voice.codeLabel)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+
+            // Hardware Transport & BPM Strip
+            HStack(spacing: 8) {
+                tempoStepper
+                Spacer(minLength: 4)
+                playToggleButton
+            }
+        }
+    }
+
+    private func brushSwatchColor(for voice: RhythmVoice, selected: Bool) -> Color {
+        if selected { return palette.accentForeground }
+        switch voice {
+        case .kick: return palette.ink
+        case .snare: return palette.accent
+        case .rim: return palette.verified
+        case .hat: return palette.secondaryInk
+        }
+    }
+
+    private func brushActiveFill(for voice: RhythmVoice) -> Color {
+        switch voice {
+        case .kick: return palette.ink
+        case .snare: return palette.accent
+        case .rim: return palette.verified
+        case .hat: return palette.secondaryInk
+        }
+    }
+
     private var tempoStepper: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             ForEach([96, 116, 132], id: \.self) { value in
                 let selected = bpm == value
                 Button {
@@ -2234,12 +2938,12 @@ public struct StrudelRhythmLabView: View {
             }
 
             Text("BPM")
-                .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
+                .font(EditorialFonts.scaledCode(10, weight: .medium, scale: fontScale))
                 .foregroundStyle(palette.mutedInk)
                 .padding(.trailing, 8)
         }
         .background(Capsule(style: .continuous).fill(palette.folio))
-        .overlay(Capsule(style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.6))
+        .overlay(Capsule(style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.65))
     }
 
     private var playToggleButton: some View {
@@ -2255,7 +2959,7 @@ public struct StrudelRhythmLabView: View {
             HStack(spacing: 6) {
                 Image(systemName: isPlaying ? "stop.fill" : "play.fill")
                     .font(.caption.weight(.bold))
-                Text(isPlaying ? "停止试听" : "试听节拍")
+                Text(isPlaying ? "停止" : "试听")
                     .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
             }
         }
@@ -2263,67 +2967,46 @@ public struct StrudelRhythmLabView: View {
         .accessibilityLabel(isPlaying ? "停止节拍试听" : "开始试听节拍")
     }
 
-    // MARK: Dual OP-1 Sequencer Surface (Circular Cycle Wheel + Linear 2-Cycle Matrix)
+    private func handleWheelTap(at location: CGPoint, canvasSize: CGSize) {
+        let center = CGPoint(x: canvasSize.width * 0.5, y: canvasSize.height * 0.5)
+        let radius = min(canvasSize.width, canvasSize.height) * 0.345
+        let dx = location.x - center.x
+        let dy = location.y - center.y
+        let distance = hypot(dx, dy)
 
-    private var sequencerInstrumentsGrid: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 16) {
-                circularCycleWheelCard
-                    .frame(width: 264)
-                linearStepMatrixCard
-                    .frame(maxWidth: .infinity)
-            }
+        // Ignore accidental taps inside the center numeric readout
+        guard distance >= radius * 0.28 && distance <= min(canvasSize.width, canvasSize.height) * 0.54 else {
+            return
+        }
 
-            VStack(alignment: .leading, spacing: 16) {
-                circularCycleWheelCard
-                linearStepMatrixCard
+        var theta = atan2(Double(dy), Double(dx)) + (.pi * 0.5)
+        if theta < 0 {
+            theta += 2.0 * .pi
+        }
+        let stepIndex = Int((theta / (2.0 * .pi) * 16.0).rounded()) % 16
+
+        StudioHaptics.tap()
+        tappedStepIndex = stepIndex
+
+        if baseSteps[stepIndex].contains(selectedBrushVoice) {
+            baseSteps[stepIndex].remove(selectedBrushVoice)
+        } else {
+            baseSteps[stepIndex].insert(selectedBrushVoice)
+        }
+
+        if !reduceMotion {
+            let nextPulse = floor(tapPulseProgress) + 1.0
+            withAnimation(.easeOut(duration: 0.42)) {
+                tapPulseProgress = nextPulse
             }
         }
+
+        store.markPlaygroundSolved("strudel-compose", xp: 25)
     }
 
-    private var circularCycleWheelCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("16 步周期环")
-                    .font(EditorialFonts.scaledCardTitle(fontScale))
-                    .foregroundStyle(palette.ink)
-                Spacer()
-                EditorialBadge(isPlaying ? "C\((currentCycle % 2) + 1) · 播放中" : "已就绪", tone: isPlaying ? .accent : .neutral)
-            }
+    // MARK: Right Column — Open Dual-Cycle Step Matrix (Zero Heavy Outer Box)
 
-            ZStack {
-                StrudelCycleWheelCanvas(
-                    steps: activeDisplaySteps,
-                    activeStep: currentStep,
-                    isPlaying: isPlaying,
-                    palette: palette
-                )
-                .frame(height: 214)
-
-                // Clean open architectural center readout (ZERO concentric bullseyes)
-                VStack(spacing: 2) {
-                    Text(String(format: "%02d", currentStep + 1))
-                        .font(EditorialFonts.scaledCode(24, weight: .semibold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isPlaying ? palette.accent : palette.ink)
-                    Text("CYCLE \((currentCycle % 2) + 1)")
-                        .font(EditorialFonts.scaledCode(10, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.mutedInk)
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.6)
-        )
-    }
-
-    private var linearStepMatrixCard: some View {
+    private var dualCycleMatrixSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("双周期线性步进矩阵")
@@ -2352,16 +3035,6 @@ public struct StrudelRhythmLabView: View {
                 compact: true
             )
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.6)
-        )
     }
 
     private func cycleMatrixSection(
@@ -2435,9 +3108,9 @@ public struct StrudelRhythmLabView: View {
         return isPlayhead ? palette.accentTint : palette.codeWell
     }
 
-    // MARK: Composable Pure Transforms Dock
+    // MARK: Right Column — Open Composable Pure Transforms Dock
 
-    private var transformCombinatorCard: some View {
+    private var transformCombinatorSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("纯函数节奏变换器")
@@ -2496,20 +3169,11 @@ public struct StrudelRhythmLabView: View {
                 }
             }
         }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.linen.opacity(palette.isDark ? 0.48 : 0.55))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.5)
-        )
     }
 
-    // MARK: Live Tidal / Haskell Expression Well
+    // MARK: Right Column — Live Tidal / Haskell Expression Well
 
-    private var tidalExpressionCard: some View {
+    private var tidalExpressionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("实时 TidalCycles / Haskell 表达式")
@@ -2526,25 +3190,24 @@ public struct StrudelRhythmLabView: View {
             Text(HaskellSyntaxHighlighter.highlight(tidalExpression, onDarkWell: palette.isDark))
                 .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 2)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(palette.codeWell)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 0.75)
+                )
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.codeWell)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.75)
-        )
     }
 
     // MARK: Pure Evaluation & Playback Lifecycle
 
     private func evaluateCycle(index: Int) -> [Set<RhythmVoice>] {
-        var steps = preset.baseSteps
+        var steps = baseSteps
         for transform in activeTransforms {
             steps = transform.apply(to: steps, cycleIndex: index)
         }
@@ -2571,25 +3234,33 @@ public struct StrudelRhythmLabView: View {
         isPlaying = true
         currentStep = 0
         currentCycle = 0
+        sweepSteps = 0
 
         stepTask = Task { @MainActor in
-            var step = 0
-            var cycle = 0
+            var totalSteps = 0
             while !Task.isCancelled && isPlaying {
+                let step = totalSteps % 16
+                let cycle = totalSteps / 16
                 currentStep = step
                 currentCycle = cycle
+
                 let steps = evaluateCycle(index: cycle)
                 audioEngine.trigger(steps[step])
 
                 let stepSeconds = 60.0 / Double(max(bpm, 60)) / 4.0
+                if !reduceMotion {
+                    withAnimation(.linear(duration: stepSeconds)) {
+                        sweepSteps = CGFloat(totalSteps + 1)
+                    }
+                } else {
+                    sweepSteps = CGFloat(totalSteps)
+                }
+
                 let sleepNanos = UInt64(stepSeconds * 1_000_000_000)
                 try? await Task.sleep(nanoseconds: sleepNanos)
                 guard !Task.isCancelled else { break }
 
-                step = (step + 1) % 16
-                if step == 0 {
-                    cycle += 1
-                }
+                totalSteps += 1
             }
         }
     }
@@ -2598,23 +3269,38 @@ public struct StrudelRhythmLabView: View {
         stepTask?.cancel()
         stepTask = nil
         isPlaying = false
+        sweepSteps = CGFloat(currentStep)
         audioEngine.stopAndRelease()
     }
 }
 
-/// Minimalist OP-1 inspired 16-step radial sequencer canvas (single crisp perimeter track, ZERO concentric bullseyes).
-private struct StrudelCycleWheelCanvas: View {
+/// Interactive OP-1 inspired 16-step radial sequencer canvas (single crisp perimeter 16-gon rail, ZERO concentric bullseyes).
+/// Smooth continuous rotating sweep hand while playing; strictly stopped and zero idle CPU when paused.
+private struct StrudelCycleWheelCanvas: View, Animatable {
     let steps: [Set<RhythmVoice>]
     let activeStep: Int
+    var sweepSteps: CGFloat
     let isPlaying: Bool
+    let tappedStep: Int?
+    var tapPulseProgress: CGFloat
+    let brushVoice: RhythmVoice
     let palette: EditorialPalette
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(sweepSteps, tapPulseProgress) }
+        set {
+            sweepSteps = newValue.first
+            tapPulseProgress = newValue.second
+        }
+    }
 
     var body: some View {
         Canvas { context, size in
             let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-            let radius = min(size.width, size.height) * 0.42
+            let half = min(size.width, size.height) * 0.5
+            let radius = min(size.width, size.height) * 0.345
 
-            // Single delicate outer architectural 16-gon rail (not concentric bullseye rings)
+            // Single delicate outer architectural 16-gon rail (ZERO concentric bullseye rings)
             var rail = Path()
             for i in 0..<16 {
                 let angle = (Double(i) / 16.0) * 2.0 * .pi - (.pi * 0.5)
@@ -2625,9 +3311,36 @@ private struct StrudelCycleWheelCanvas: View {
                 if i == 0 { rail.move(to: pt) } else { rail.addLine(to: pt) }
             }
             rail.closeSubpath()
-            context.stroke(rail, with: .color(palette.hairline), lineWidth: 1.0)
+            context.stroke(rail, with: .color(palette.hairline), lineWidth: 1.05)
 
-            // 16 discrete radial step ticks & voice blocks
+            // Crisp luminous rotating sweep wedge + hand (ONLY while playing; zero idle motion)
+            let handAngle = (Double(isPlaying ? sweepSteps : CGFloat(activeStep)) / 16.0) * 2.0 * .pi - (.pi * 0.5)
+            if isPlaying {
+                let trailArcRadians = (2.0 * .pi) / 16.0 * 1.45
+                let wedgeSteps = 8
+                for s in 0..<wedgeSteps {
+                    let frac0 = Double(s) / Double(wedgeSteps)
+                    let frac1 = Double(s + 1) / Double(wedgeSteps)
+                    let a0 = handAngle - trailArcRadians * (1.0 - frac0)
+                    let a1 = handAngle - trailArcRadians * (1.0 - frac1)
+
+                    var slice = Path()
+                    let innerStart = radius * 0.48
+                    let outerEnd = radius - 2
+                    slice.move(to: CGPoint(x: center.x + CGFloat(cos(a0)) * innerStart, y: center.y + CGFloat(sin(a0)) * innerStart))
+                    slice.addLine(to: CGPoint(x: center.x + CGFloat(cos(a0)) * outerEnd, y: center.y + CGFloat(sin(a0)) * outerEnd))
+                    slice.addLine(to: CGPoint(x: center.x + CGFloat(cos(a1)) * outerEnd, y: center.y + CGFloat(sin(a1)) * outerEnd))
+                    slice.addLine(to: CGPoint(x: center.x + CGFloat(cos(a1)) * innerStart, y: center.y + CGFloat(sin(a1)) * innerStart))
+                    slice.closeSubpath()
+
+                    context.fill(slice, with: .color(palette.accent.opacity(0.13 * frac1)))
+                }
+            }
+
+            // 16 discrete interactive radial step spokes & voice nodes
+            let tapFrac = tapPulseProgress - floor(tapPulseProgress)
+            let hasTapPulse = tapFrac > 0.002 && tapFrac < 0.998
+
             for i in 0..<16 {
                 let angle = (Double(i) / 16.0) * 2.0 * .pi - (.pi * 0.5)
                 let cosA = CGFloat(cos(angle))
@@ -2636,8 +3349,8 @@ private struct StrudelCycleWheelCanvas: View {
                 let isCurrent = isPlaying && (i == activeStep)
                 let voices = steps[i]
 
-                let innerR = radius - (isQuarter ? 11 : 6)
-                let outerR = radius + (voices.isEmpty ? 3 : 11)
+                let innerR = radius - (isQuarter ? 13 : 7.5)
+                let outerR = radius + (voices.isEmpty ? 5 : 13)
                 let p0 = CGPoint(x: center.x + cosA * innerR, y: center.y + sinA * innerR)
                 let p1 = CGPoint(x: center.x + cosA * outerR, y: center.y + sinA * outerR)
 
@@ -2648,33 +3361,66 @@ private struct StrudelCycleWheelCanvas: View {
                 let strokeColor: Color = {
                     if isCurrent { return palette.accent }
                     if voices.contains(.kick) { return palette.ink }
-                    if voices.contains(.snare) { return palette.accent.opacity(0.82) }
+                    if voices.contains(.snare) { return palette.accent.opacity(0.86) }
                     if voices.contains(.rim) { return palette.verified }
                     if voices.contains(.hat) { return palette.secondaryInk }
-                    return isQuarter ? palette.structuralRule.opacity(0.6) : palette.hairline
+                    return isQuarter ? palette.structuralRule.opacity(0.65) : palette.hairline
                 }()
 
-                let lineWidth: CGFloat = isCurrent ? 3.5 : (voices.isEmpty ? (isQuarter ? 1.4 : 0.9) : 2.8)
+                let lineWidth: CGFloat = isCurrent ? 3.8 : (voices.isEmpty ? (isQuarter ? 1.5 : 1.0) : 3.0)
                 context.stroke(tick, with: .color(strokeColor), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
 
-                // Active step node indicator on perimeter
+                // Perimeter step marker block (larger & more tactile for interactive beats)
+                let nodeCenter = CGPoint(x: center.x + cosA * radius, y: center.y + sinA * radius)
                 if !voices.isEmpty || isCurrent {
-                    let nodeCenter = CGPoint(x: center.x + cosA * radius, y: center.y + sinA * radius)
-                    let nodeR: CGFloat = isCurrent ? 4.5 : 3.0
+                    let nodeR: CGFloat = isCurrent ? 5.2 : 3.6
                     let rect = CGRect(x: nodeCenter.x - nodeR, y: nodeCenter.y - nodeR, width: nodeR * 2, height: nodeR * 2)
-                    context.fill(Path(roundedRect: rect, cornerRadius: 2.0), with: .color(strokeColor))
+                    context.fill(Path(roundedRect: rect, cornerRadius: 2.2), with: .color(strokeColor))
+                } else {
+                    let dotR: CGFloat = isQuarter ? 2.2 : 1.6
+                    let rect = CGRect(x: nodeCenter.x - dotR, y: nodeCenter.y - dotR, width: dotR * 2, height: dotR * 2)
+                    context.fill(Path(ellipseIn: rect), with: .color(palette.structuralRule.opacity(isQuarter ? 0.55 : 0.35)))
+                }
+
+                // Subtle one-shot radial selection pulse on tapped spoke
+                if hasTapPulse, let tapped = tappedStep, tapped == i {
+                    let pulseColor: Color = {
+                        switch brushVoice {
+                        case .kick: return palette.ink
+                        case .snare: return palette.accent
+                        case .rim: return palette.verified
+                        case .hat: return palette.secondaryInk
+                        }
+                    }()
+                    let pulseR = 6.0 + 13.0 * tapFrac
+                    let fade = Double(1.0 - tapFrac)
+                    let pulseRect = CGRect(x: nodeCenter.x - pulseR, y: nodeCenter.y - pulseR, width: pulseR * 2, height: pulseR * 2)
+                    context.stroke(
+                        Path(ellipseIn: pulseRect),
+                        with: .color(pulseColor.opacity(0.55 * fade)),
+                        style: StrokeStyle(lineWidth: 1.8 * CGFloat(fade) + 0.4)
+                    )
+                }
+
+                // Cardinal step labels (01, 05, 09, 13) cleanly inside canvas bounds
+                if isQuarter {
+                    let labelR = min(radius + 23.0, half - 14.0)
+                    let labelPos = CGPoint(x: center.x + cosA * labelR, y: center.y + sinA * labelR)
+                    let labelText = Text(String(format: "%02d", i + 1))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced).monospacedDigit())
+                        .foregroundStyle(isCurrent ? palette.accent : palette.mutedInk)
+                    context.draw(labelText, at: labelPos, anchor: .center)
                 }
             }
 
-            // Crisp single Indigo playhead needle pointing to active step
-            let playAngle = (Double(activeStep) / 16.0) * 2.0 * .pi - (.pi * 0.5)
+            // Crisp single Indigo sweep hand needle pointing to active orbital angle
             let needleStart = CGPoint(
-                x: center.x + CGFloat(cos(playAngle)) * (radius * 0.54),
-                y: center.y + CGFloat(sin(playAngle)) * (radius * 0.54)
+                x: center.x + CGFloat(cos(handAngle)) * (radius * 0.46),
+                y: center.y + CGFloat(sin(handAngle)) * (radius * 0.46)
             )
             let needleEnd = CGPoint(
-                x: center.x + CGFloat(cos(playAngle)) * (radius - 13),
-                y: center.y + CGFloat(sin(playAngle)) * (radius - 13)
+                x: center.x + CGFloat(cos(handAngle)) * (radius + (isPlaying ? 3.0 : -11.0)),
+                y: center.y + CGFloat(sin(handAngle)) * (radius + (isPlaying ? 3.0 : -11.0))
             )
             var needle = Path()
             needle.move(to: needleStart)
@@ -2682,8 +3428,16 @@ private struct StrudelCycleWheelCanvas: View {
             context.stroke(
                 needle,
                 with: .color(isPlaying ? palette.accent : palette.mutedInk.opacity(0.55)),
-                style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                style: StrokeStyle(lineWidth: isPlaying ? 2.4 : 1.8, lineCap: .round)
             )
+
+            if isPlaying {
+                let tipR: CGFloat = 3.6
+                context.fill(
+                    Path(ellipseIn: CGRect(x: needleEnd.x - tipR, y: needleEnd.y - tipR, width: tipR * 2, height: tipR * 2)),
+                    with: .color(palette.accent)
+                )
+            }
         }
     }
 }

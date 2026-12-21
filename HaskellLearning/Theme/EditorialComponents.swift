@@ -110,7 +110,12 @@ public enum EditorialInlineMarkdown {
             plainBuffer.removeAll(keepingCapacity: true)
         }
 
-        func appendCode(_ code: String, bold: Bool = false) {
+        func appendCode(
+            _ code: String,
+            bold: Bool = false,
+            prevChar: Character?,
+            nextChar: Character?
+        ) {
             // Prevent CoreText from splitting short no-space Haskell operators (e.g. `/=`, `!=`, `>>=`, `<*>`) across lines.
             let protectedCode: String
             if code.count >= 2 && code.count <= 6 && !code.contains(" ") {
@@ -118,17 +123,26 @@ public enum EditorialInlineMarkdown {
             } else {
                 protectedCode = code
             }
-            // Use narrow no-breaking space + word joiners so CoreText never orphans a colored space on the previous line.
-            let content = showCodeBackground ? "\u{202F}\u{2060}\(protectedCode)\u{2060}\u{202F}" : protectedCode
+
+            // Stripe Press / Apple Swift Book fine-press inline code:
+            // Crisp monospaced ink with optical hair-space breathing against adjacent CJK/prose characters,
+            // omitting heavy rectangular background boxes unless an explicit non-clear background is provided.
+            let usesBackground = showCodeBackground && inlineCodeBackground != .clear
+            let leadingHair = usesBackground || needsOpticalHairSpace(adjacentTo: prevChar, isLeading: true)
+            let trailingHair = usesBackground || needsOpticalHairSpace(adjacentTo: nextChar, isLeading: false)
+            let prefix = leadingHair ? "\u{200A}\u{2060}" : ""
+            let suffix = trailingHair ? "\u{2060}\u{200A}" : ""
+            let content = "\(prefix)\(protectedCode)\(suffix)"
+
             var run = AttributedString(content)
-            let codeWeight: Font.Weight = bold ? .semibold : (isHighContrast ? .medium : .regular)
+            let codeWeight: Font.Weight = bold ? .semibold : (isHighContrast ? .semibold : .medium)
             run.font = .system(
                 size: codePointSize,
                 weight: codeWeight,
                 design: .monospaced
             )
             run.foregroundColor = inlineCodeInk
-            if showCodeBackground {
+            if usesBackground {
                 run.backgroundColor = inlineCodeBackground
             }
             result.append(run)
@@ -141,8 +155,10 @@ public enum EditorialInlineMarkdown {
             // and single-backtick spans containing Haskell infix operators (`92 `div` 10`, `tx1 `orElse` tx2`).
             if c == "`" {
                 if let span = parseCodeSpan(in: chars, from: i, limit: n) {
+                    let prevChar = i > 0 ? chars[i - 1] : nil
+                    let nextChar = span.nextIndex < n ? chars[span.nextIndex] : nil
                     flushPlain()
-                    appendCode(span.code)
+                    appendCode(span.code, prevChar: prevChar, nextChar: nextChar)
                     i = span.nextIndex
                     continue
                 }
@@ -165,13 +181,17 @@ public enum EditorialInlineMarkdown {
                     var boldPlain = ""
                     while k < j {
                         if chars[k] == "`", let span = parseCodeSpan(in: chars, from: k, limit: j) {
+                            let prevChar: Character? = k > i + 2 ? chars[k - 1] : (i > 0 ? chars[i - 1] : nil)
+                            let nextChar: Character? = span.nextIndex < j
+                                ? chars[span.nextIndex]
+                                : (j + 2 < n ? chars[j + 2] : nil)
                             if !boldPlain.isEmpty {
                                 var bRun = AttributedString(boldPlain)
                                 bRun.inlinePresentationIntent = .stronglyEmphasized
                                 result.append(bRun)
                                 boldPlain.removeAll(keepingCapacity: true)
                             }
-                            appendCode(span.code, bold: true)
+                            appendCode(span.code, bold: true, prevChar: prevChar, nextChar: nextChar)
                             k = span.nextIndex
                             continue
                         }
@@ -290,6 +310,28 @@ public enum EditorialInlineMarkdown {
             return true
         }
         return c == "“" || c == "”" || c == "‘" || c == "’"
+    }
+
+    /// Returns true when a fine-press hair space (`\u{200A}`) improves optical separation between
+    /// inline monospaced code and adjacent CJK/prose characters without adding awkward gaps beside punctuation.
+    private static func needsOpticalHairSpace(adjacentTo char: Character?, isLeading: Bool) -> Bool {
+        guard let c = char else { return false }
+        if c.isWhitespace || c.isNewline { return false }
+        if isLeading {
+            switch c {
+            case "(", "[", "{", "（", "「", "『", "【", "《", "“", "‘", "、", "，", "。", "：", "；", "·", "/", "-":
+                return false
+            default:
+                return true
+            }
+        } else {
+            switch c {
+            case ")", "]", "}", "）", "」", "』", "】", "》", "”", "’", "、", "，", "。", "：", "；", "？", "！", ",", ".", ":", ";", "?", "!", "·", "/":
+                return false
+            default:
+                return true
+            }
+        }
     }
 }
 
@@ -1301,6 +1343,7 @@ public struct StudioSidebarSectionHeader: View {
                 .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
                 .foregroundStyle(palette.mutedInk)
                 .lineLimit(1)
+                .minimumScaleFactor(0.86)
 
             Spacer(minLength: 4)
 
@@ -1327,6 +1370,7 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
     public let subtitle: String?
     public let isSelected: Bool
     public let isMonospacedTitle: Bool
+    public let titleLineLimit: Int?
     public let action: () -> Void
     private let leading: Leading
     private let trailing: Trailing
@@ -1336,6 +1380,7 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
         subtitle: String? = nil,
         isSelected: Bool,
         isMonospacedTitle: Bool = false,
+        titleLineLimit: Int? = 2,
         action: @escaping () -> Void,
         @ViewBuilder leading: () -> Leading,
         @ViewBuilder trailing: () -> Trailing
@@ -1344,6 +1389,7 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
         self.subtitle = subtitle
         self.isSelected = isSelected
         self.isMonospacedTitle = isMonospacedTitle
+        self.titleLineLimit = titleLineLimit
         self.action = action
         self.leading = leading()
         self.trailing = trailing()
@@ -1355,7 +1401,7 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
                 action()
             }
         } label: {
-            HStack(alignment: .center, spacing: 10) {
+            HStack(alignment: .center, spacing: 8) {
                 leading
 
                 VStack(alignment: .leading, spacing: 2.5) {
@@ -1376,7 +1422,7 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
                         EditorialInlineText(
                             title,
                             font: EditorialFonts.scaled(
-                                14.5,
+                                14,
                                 weight: EditorialFonts.weight(
                                     for: legibilityWeight,
                                     regular: isSelected ? .semibold : .medium,
@@ -1385,11 +1431,12 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
                                 scale: fontScale
                             ),
                             color: isSelected ? palette.accent : palette.ink,
-                            codePointSize: 13.0,
+                            codePointSize: 12.5,
                             lineSpacing: 1.5,
-                            lineLimit: 2,
+                            lineLimit: titleLineLimit,
                             showCodeBackground: false
                         )
+                        .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if let subtitle, !subtitle.isEmpty {
@@ -1402,14 +1449,14 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
                             lineLimit: 1,
                             showCodeBackground: false
                         )
+                        .minimumScaleFactor(0.90)
                     }
                 }
-
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 trailing
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 9)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background(
@@ -1450,6 +1497,7 @@ public extension StudioSidebarRow where Leading == EmptyView, Trailing == EmptyV
         subtitle: String? = nil,
         isSelected: Bool,
         isMonospacedTitle: Bool = false,
+        titleLineLimit: Int? = 2,
         action: @escaping () -> Void
     ) {
         self.init(
@@ -1457,6 +1505,7 @@ public extension StudioSidebarRow where Leading == EmptyView, Trailing == EmptyV
             subtitle: subtitle,
             isSelected: isSelected,
             isMonospacedTitle: isMonospacedTitle,
+            titleLineLimit: titleLineLimit,
             action: action,
             leading: { EmptyView() },
             trailing: { EmptyView() }
@@ -1470,6 +1519,7 @@ public extension StudioSidebarRow where Trailing == EmptyView {
         subtitle: String? = nil,
         isSelected: Bool,
         isMonospacedTitle: Bool = false,
+        titleLineLimit: Int? = 2,
         action: @escaping () -> Void,
         @ViewBuilder leading: () -> Leading
     ) {
@@ -1478,6 +1528,7 @@ public extension StudioSidebarRow where Trailing == EmptyView {
             subtitle: subtitle,
             isSelected: isSelected,
             isMonospacedTitle: isMonospacedTitle,
+            titleLineLimit: titleLineLimit,
             action: action,
             leading: leading,
             trailing: { EmptyView() }
@@ -1491,6 +1542,7 @@ public extension StudioSidebarRow where Leading == EmptyView {
         subtitle: String? = nil,
         isSelected: Bool,
         isMonospacedTitle: Bool = false,
+        titleLineLimit: Int? = 2,
         action: @escaping () -> Void,
         @ViewBuilder trailing: () -> Trailing
     ) {
@@ -1499,6 +1551,7 @@ public extension StudioSidebarRow where Leading == EmptyView {
             subtitle: subtitle,
             isSelected: isSelected,
             isMonospacedTitle: isMonospacedTitle,
+            titleLineLimit: titleLineLimit,
             action: action,
             leading: { EmptyView() },
             trailing: trailing

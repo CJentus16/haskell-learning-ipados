@@ -19,7 +19,6 @@ public struct ReductionSidebarView: View {
 
     // Cached index rebuilt ONLY when repository dataset count changes (never inside `body`)
     @State private var indexedScenarios: [IndexedReductionScenario] = []
-    @State private var categoryCounts: [ReductionScenarioCategory: Int] = [:]
     @State private var totalVariantCount: Int = 0
 
     public init() {}
@@ -68,28 +67,23 @@ public struct ReductionSidebarView: View {
         [
             StudioSidebarFilterOption(
                 id: ReductionScenarioCategory.all.id,
-                title: ReductionScenarioCategory.all.title,
-                count: indexedScenarios.count
+                title: ReductionScenarioCategory.all.filterLabel
             ),
             StudioSidebarFilterOption(
                 id: ReductionScenarioCategory.laziness.id,
-                title: ReductionScenarioCategory.laziness.title,
-                count: categoryCounts[.laziness, default: 0]
+                title: ReductionScenarioCategory.laziness.filterLabel
             ),
             StudioSidebarFilterOption(
                 id: ReductionScenarioCategory.folds.id,
-                title: ReductionScenarioCategory.folds.title,
-                count: categoryCounts[.folds, default: 0]
+                title: ReductionScenarioCategory.folds.filterLabel
             ),
             StudioSidebarFilterOption(
                 id: ReductionScenarioCategory.monadic.id,
-                title: ReductionScenarioCategory.monadic.title,
-                count: categoryCounts[.monadic, default: 0]
+                title: ReductionScenarioCategory.monadic.filterLabel
             ),
             StudioSidebarFilterOption(
                 id: ReductionScenarioCategory.structure.id,
-                title: ReductionScenarioCategory.structure.title,
-                count: categoryCounts[.structure, default: 0]
+                title: ReductionScenarioCategory.structure.filterLabel
             ),
         ]
     }
@@ -132,7 +126,7 @@ public struct ReductionSidebarView: View {
                         StudioSidebarHeader(
                             subtitle: "\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体",
                             controls: {
-                                StudioSidebarFilterStrip(
+                                ReductionCategoryFilterStrip(
                                     options: filterOptions,
                                     selection: $selectedCategoryId
                                 )
@@ -217,7 +211,7 @@ public struct ReductionSidebarView: View {
 
                         StudioSidebarRow(
                             title: item.shortTitle,
-                            subtitle: item.enTitle,
+                            subtitle: entry.compactSubtitle,
                             isSelected: isSelected,
                             action: {
                                 selectScenario(item)
@@ -226,7 +220,7 @@ public struct ReductionSidebarView: View {
                                 StudioSidebarIndexBadge(item.num, isSelected: isSelected)
                             },
                             trailing: {
-                                Text("\(item.variants.count) 变体")
+                                Text(entry.trailingMetric)
                                     .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                     .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
                                     .fixedSize()
@@ -273,7 +267,7 @@ public struct ReductionSidebarView: View {
                         let isSelected = store.selectedPlayground == kind
                         StudioSidebarRow(
                             title: kind.title,
-                            subtitle: kind.subtitle,
+                            subtitle: ReductionScenarioClassifier.compactPlaygroundSubtitle(for: kind),
                             isSelected: isSelected,
                             action: {
                                 selectPlayground(kind)
@@ -330,27 +324,30 @@ public struct ReductionSidebarView: View {
 
         var built: [IndexedReductionScenario] = []
         built.reserveCapacity(scenarios.count)
-        var counts: [ReductionScenarioCategory: Int] = [:]
         var variantsSum = 0
 
         for scenario in scenarios {
             variantsSum += scenario.variants.count
             let exprs = scenario.variants.map(\.expression).joined(separator: " ")
             let rules = scenario.variants.flatMap { $0.steps.map(\.rule) }.joined(separator: " ")
-            let searchText = "\(scenario.num) \(scenario.title) \(scenario.shortTitle) \(scenario.enTitle) \(scenario.tagline) \(exprs) \(rules)".lowercased()
+            let compactSub = ReductionScenarioClassifier.compactSubtitle(for: scenario)
+            let trailingText: String = scenario.variants.count > 1
+                ? "\(scenario.variants.count) 变体"
+                : "\(scenario.variants.first?.steps.count ?? 0) 步"
+            let searchText = "\(scenario.num) \(scenario.title) \(scenario.shortTitle) \(scenario.enTitle) \(compactSub) \(scenario.tagline) \(exprs) \(rules)".lowercased()
             let category = ReductionScenarioClassifier.category(for: scenario.id)
-            counts[category, default: 0] += 1
             built.append(
                 IndexedReductionScenario(
                     scenario: scenario,
                     category: category,
+                    compactSubtitle: compactSub,
+                    trailingMetric: trailingText,
                     searchText: searchText
                 )
             )
         }
 
         indexedScenarios = built
-        categoryCounts = counts
         totalVariantCount = variantsSum
     }
 }
@@ -511,9 +508,9 @@ public struct ReductionDetailView: View {
                             )
                         }
                     }
-                    .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
-                    .padding(.horizontal, horizontalSizeClass == .regular ? 32 : 16)
-                    .padding(.top, 20)
+                    .frame(maxWidth: 1240, alignment: .leading)
+                    .padding(.horizontal, horizontalSizeClass == .regular ? 28 : 16)
+                    .padding(.top, 18)
                     .padding(.bottom, 40)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .studioArchitecturalSettle(scenario.id)
@@ -578,62 +575,132 @@ private struct ReductionConceptMediaDrawer: View {
     }
 
     var body: some View {
-        EditorialFluidDisclosure(
-            isExpanded: $isExpanded,
-            showChevron: true,
-            chevronTint: palette.mutedInk,
-            headerPadding: EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16),
-            contentSpacing: 0,
-            showDividerWhenExpanded: true,
-            accessibilityExpandLabel: "展开原理动态演示",
-            accessibilityCollapseLabel: "收起原理动态演示"
-        ) {
-            HStack(spacing: 10) {
-                Image(systemName: isExpanded ? "play.circle.fill" : "play.circle")
-                    .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(isExpanded ? palette.accent : palette.secondaryInk)
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: isExpanded)
-                    .symbolEffectsRemoved(reduceMotion)
-                    .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 0) {
+            HairlineDivider()
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("原理动态演示")
-                        .font(EditorialFonts.scaled(
-                            14.5,
-                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                            scale: fontScale
-                        ))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
+            EditorialFluidDisclosure(
+                isExpanded: $isExpanded,
+                showChevron: true,
+                chevronTint: palette.mutedInk,
+                headerPadding: EdgeInsets(top: 12, leading: 2, bottom: 12, trailing: 2),
+                contentSpacing: 0,
+                showDividerWhenExpanded: false,
+                accessibilityExpandLabel: "展开原理动态演示",
+                accessibilityCollapseLabel: "收起原理动态演示"
+            ) {
+                HStack(spacing: 10) {
+                    Image(systemName: isExpanded ? "play.circle.fill" : "play.circle")
+                        .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(isExpanded ? palette.accent : palette.secondaryInk)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: isExpanded)
+                        .symbolEffectsRemoved(reduceMotion)
+                        .accessibilityHidden(true)
 
-                    Text(summarySubtitle)
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.mutedInk)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("原理动态演示")
+                            .font(EditorialFonts.scaled(
+                                14.5,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            ))
+                            .foregroundStyle(palette.ink)
+                            .lineLimit(1)
+
+                        Text(summarySubtitle)
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.mutedInk)
+                            .lineLimit(1)
+                    }
                 }
-            }
-        } content: {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(animations) { item in
-                    EditorialConceptMediaCard(
-                        item: item,
-                        mediaURL: item.isVideo ? repository.mediaURL(forResource: item.resourceName) : nil,
-                        showDescription: true,
-                        compact: false
-                    )
+            } content: {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(animations) { item in
+                        EditorialConceptMediaCard(
+                            item: item,
+                            mediaURL: item.isVideo ? repository.mediaURL(forResource: item.resourceName) : nil,
+                            showDescription: true,
+                            compact: false
+                        )
+                    }
                 }
+                .padding(.top, 8)
+                .padding(.bottom, 4)
             }
-            .padding(16)
         }
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+    }
+}
+
+// MARK: - Equal-Fit Zero-Clip 5-Category Sidebar Filter Strip
+
+/// Equal-width 5-chip filter strip tailored for the 296pt iPad sidebar so all 5 concise
+/// categories (`全部`, `求值`, `折叠`, `效应`, `结构`) fit cleanly with ZERO right-edge clipping.
+private struct ReductionCategoryFilterStrip: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    @Namespace private var activeFilterNamespace
+
+    let options: [StudioSidebarFilterOption]
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options) { option in
+                let isSelected = selection == option.id
+
+                Button {
+                    if !isSelected {
+                        StudioHaptics.selection()
+                    }
+                    EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                        selection = option.id
+                    }
+                } label: {
+                    Text(option.title)
+                        .font(EditorialFonts.footnote)
+                        .fontWeight(EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isSelected ? .semibold : .medium,
+                            bold: .bold
+                        ))
+                        .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 6)
+                        .background {
+                            ZStack {
+                                Capsule(style: .continuous)
+                                    .fill(palette.linen)
+                                if isSelected {
+                                    Capsule(style: .continuous)
+                                        .fill(palette.accent)
+                                        .matchedGeometryEffect(id: "reductionCategoryActivePill", in: activeFilterNamespace)
+                                }
+                            }
+                        }
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                )
+                        )
+                        .frame(minHeight: EditorialMetrics.minTapTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.90))
+                .hoverEffect(.highlight)
+                .accessibilityLabel("筛选类别：\(option.title)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+            value: selection
         )
     }
 }
@@ -649,13 +716,25 @@ private enum ReductionScenarioCategory: String, CaseIterable, Identifiable, Hash
 
     var id: String { rawValue }
 
+    /// Descriptive section title used in sidebar section headers and detail header eyebrow.
     var title: String {
         switch self {
         case .all: return "全部"
         case .laziness: return "惰性与求值"
-        case .folds: return "折叠与流"
-        case .monadic: return "函子与单子"
+        case .folds: return "折叠与融合"
+        case .monadic: return "函子与效应"
         case .structure: return "组合与结构"
+        }
+    }
+
+    /// Ultra-concise 2-char filter strip label guaranteeing zero right-edge clipping in 296pt sidebar.
+    var filterLabel: String {
+        switch self {
+        case .all: return "全部"
+        case .laziness: return "求值"
+        case .folds: return "折叠"
+        case .monadic: return "效应"
+        case .structure: return "结构"
         }
     }
 }
@@ -663,6 +742,8 @@ private enum ReductionScenarioCategory: String, CaseIterable, Identifiable, Hash
 private struct IndexedReductionScenario: Identifiable {
     let scenario: ReductionScenario
     let category: ReductionScenarioCategory
+    let compactSubtitle: String
+    let trailingMetric: String
     let searchText: String
 
     var id: String { scenario.id }
@@ -678,15 +759,52 @@ private struct ReductionScenarioGroup: Identifiable {
 private enum ReductionScenarioClassifier {
     static func category(for id: String) -> ReductionScenarioCategory {
         switch id {
-        case "lazy-sharing", "whnf-seq-deepseq":
+        case "lazy-sharing", "whnf-seq-deepseq", "cps-tree-sum":
             return .laziness
-        case "fold-comparison", "foldr-infinite-any", "infinite-fibs":
+        case "fold-comparison", "foldr-infinite-any", "infinite-fibs", "foldr-build-fusion":
             return .folds
         case "monad-desugar", "state-monad-threading", "applicative-validation",
-             "list-comprehension-desugar", "applicative-lift":
+             "list-comprehension-desugar", "applicative-lift",
+             "either-railway-bind", "reader-env-threading":
             return .monadic
         default:
             return .structure
+        }
+    }
+
+    /// Concise single-line Chinese/bilingual micro-tags (<= 11 chars) guaranteeing ZERO `...`
+    /// truncation across all 18 scenarios in the 296pt iPad sidebar at every font scale.
+    static func compactSubtitle(for scenario: ReductionScenario) -> String {
+        switch scenario.id {
+        case "lazy-sharing": return "按需共享 · Thunk"
+        case "fold-comparison": return "右折与严格左折"
+        case "monad-desugar": return "do 语法去糖"
+        case "adt-zipper": return "持久结构共享"
+        case "currying-compose": return "偏应用与组合"
+        case "infinite-fibs": return "自引用无穷流"
+        case "state-monad-threading": return "状态线程传递"
+        case "applicative-validation": return "并行错误累积"
+        case "list-comprehension-desugar": return "列表推导去糖"
+        case "fix-combinator": return "不动点打结"
+        case "whnf-seq-deepseq": return "seq 与深层求值"
+        case "foldr-infinite-any": return "无穷流短路"
+        case "applicative-lift": return "函子与施加提升"
+        case "dlist-append": return "O(1) 差分拼接"
+        case "foldr-build-fusion": return "列表融合消除"
+        case "either-railway-bind": return "铁轨短路求值"
+        case "reader-env-threading": return "隐式环境与 local"
+        case "cps-tree-sum": return "续体尾递归求值"
+        default:
+            let steps = scenario.variants.first?.steps.count ?? 0
+            return steps > 0 ? "等式推导 · \(steps) 步" : "等式归约模型"
+        }
+    }
+
+    static func compactPlaygroundSubtitle(for kind: InteractivePlaygroundKind) -> String {
+        switch kind {
+        case .cubeComposer: return "高阶函数流水线"
+        case .ensoDataflow: return "类型自适应数据流"
+        case .strudelRhythm: return "纯函数循环节拍"
         }
     }
 
@@ -694,10 +812,14 @@ private enum ReductionScenarioClassifier {
         switch id {
         case "lazy-sharing", "whnf-seq-deepseq":
             return "Eq"
-        case "fold-comparison", "foldr-infinite-any":
+        case "fold-comparison", "foldr-infinite-any", "foldr-build-fusion":
             return "Foldable"
-        case "monad-desugar":
+        case "monad-desugar", "cps-tree-sum":
             return "Monad"
+        case "either-railway-bind":
+            return "MonadError"
+        case "reader-env-threading":
+            return "MonadReader"
         case "list-comprehension-desugar":
             return "MonadPlus"
         case "state-monad-threading":

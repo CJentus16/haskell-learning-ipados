@@ -2599,6 +2599,296 @@
           "explanation": "纯布尔值 Bool 不是列表 Monad 动作，必须用 guard 提升为 f () 才能参与 (>>)。"
         }
       ]
+    },
+    {
+      "id": "hole-monadstate-modify",
+      "title": "MonadState 严格更新空洞",
+      "conceptTag": "MonadState · modify'",
+      "relatedTypeclass": "MonadState",
+      "exprBefore": "runState (",
+      "exprAfter": " (+ 1)) 0 :: ((), Int)",
+      "holeDisplay": "_",
+      "fullTemplate": "runState (_ (+ 1)) 0 :: ((), Int)",
+      "inferredHoleType": "(Int -> Int) -> State Int ()",
+      "ghcHoleDiagnostic": "• Found hole: _ :: (Int -> Int) -> State Int ()\n• In the expression: _\n• In the first argument of ‘runState’, namely ‘(_ (+ 1))’\n• Relevant bindings include\n    modify' :: MonadState s m => (s -> s) -> m ()",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "runState :: State s a -> s -> (a, s)",
+          "constraint": "s ~ Int,  a ~ (),  _ (+ 1) :: State Int ()",
+          "detail": "外部返回类型标注 `((), Int)` 锁定了状态类型为 `Int`、动作返回值为 `()`，因而 `runState` 的第一个参数必须是 `State Int ()`。"
+        },
+        {
+          "step": 2,
+          "source": "参数 (+ 1) :: Int -> Int",
+          "constraint": "_ :: (Int -> Int) -> State Int ()",
+          "detail": "空洞接收一个状态转移函数 `Int -> Int` 并返回不产出值、仅更新状态的动作 `State Int ()`。"
+        },
+        {
+          "step": 3,
+          "source": "MonadState 严格更新原语",
+          "constraint": "modify' :: MonadState s m => (s -> s) -> m ()",
+          "detail": "`modify'` 与 `modify` 类型签名相同，但会在写入新状态前强制求值到 WHNF，避免循环计数时堆积 `(+1)` Thunk 导致空间泄漏。"
+        }
+      ],
+      "candidates": [
+        {
+          "id": "modify-strict",
+          "code": "modify'",
+          "typeSignature": "MonadState s m => (s -> s) -> m ()",
+          "isValid": true,
+          "evalResult": "((), 1)",
+          "explanation": "完全匹配 `(Int -> Int) -> State Int ()`！且 `modify'` 严格求值新状态，是生产代码更新状态的首选。"
+        },
+        {
+          "id": "gets-wrong",
+          "code": "gets",
+          "typeSignature": "MonadState s m => (s -> a) -> m a",
+          "isValid": false,
+          "ghcError": "Couldn't match type ‘Int’ with ‘()’\nExpected: State Int ()\n  Actual: State Int Int",
+          "explanation": "`gets (+ 1)` 只读取状态并投影出返回值 `Int`（不修改状态），返回类型是 `State Int Int` 而非 `State Int ()`。"
+        },
+        {
+          "id": "put-wrong",
+          "code": "put",
+          "typeSignature": "MonadState s m => s -> m ()",
+          "isValid": false,
+          "ghcError": "Couldn't match expected type ‘Int’ with actual type ‘Int -> Int’",
+          "explanation": "`put` 期望一个全新的状态值 `Int`，而传入的 `(+ 1)` 是函数 `Int -> Int`，二者无法统一。"
+        }
+      ]
+    },
+    {
+      "id": "hole-monaderror-catch",
+      "title": "MonadError 异常恢复空洞",
+      "conceptTag": "MonadError · catchError",
+      "relatedTypeclass": "MonadError",
+      "exprBefore": "(",
+      "exprAfter": " (Left \"timeout\") (\\_ -> Right 200)) :: Either String Int",
+      "holeDisplay": "_",
+      "fullTemplate": "(_ (Left \"timeout\") (\\_ -> Right 200)) :: Either String Int",
+      "inferredHoleType": "Either String Int -> (String -> Either String Int) -> Either String Int",
+      "ghcHoleDiagnostic": "• Found hole:\n    _ :: Either String Int -> (String -> Either String Int) -> Either String Int\n• In the expression: _ (Left \"timeout\") (\\_ -> Right 200)\n• Relevant bindings include\n    catchError :: MonadError e m => m a -> (e -> m a) -> m a",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "第一实参 Left \"timeout\"",
+          "constraint": "arg1 :: Either String Int  (m ~ Either String, e ~ String, a ~ Int)",
+          "detail": "首个参数是一个可能失败的 `Either String Int` 计算，上下文固定为 `MonadError String (Either String)`。"
+        },
+        {
+          "step": 2,
+          "source": "第二实参 \\_ -> Right 200",
+          "constraint": "arg2 :: String -> Either String Int",
+          "detail": "第二个参数接收错误值 `e ~ String`，并返回一个同类型的恢复计算 `m a ~ Either String Int`。"
+        },
+        {
+          "step": 3,
+          "source": "MonadError 捕获组合子",
+          "constraint": "catchError :: MonadError e m => m a -> (e -> m a) -> m a",
+          "detail": "`catchError` 在主计算产出 `Left e` 时把 `e` 交给恢复处理器；若主计算本身是 `Right v` 则直接透传。"
+        }
+      ],
+      "candidates": [
+        {
+          "id": "catchError-valid",
+          "code": "catchError",
+          "typeSignature": "MonadError e m => m a -> (e -> m a) -> m a",
+          "isValid": true,
+          "evalResult": "Right 200",
+          "explanation": "精准匹配！捕获 `Left \"timeout\"` 后执行降级处理器，将错误恢复为 `Right 200`。"
+        },
+        {
+          "id": "throwError-wrong",
+          "code": "throwError",
+          "typeSignature": "MonadError e m => e -> m a",
+          "isValid": false,
+          "ghcError": "Couldn't match expected type ‘String’ with actual type ‘Either String b0’",
+          "explanation": "`throwError` 用于抛出单个错误值 `e`（只需 1 个参数 `String`），无法接收一个 `Either` 动作与恢复回调。"
+        },
+        {
+          "id": "either-wrong",
+          "code": "either",
+          "typeSignature": "(a -> c) -> (b -> c) -> Either a b -> c",
+          "isValid": false,
+          "ghcError": "Couldn't match expected type ‘a0 -> Either String Int’ with actual type ‘Either String b0’",
+          "explanation": "`either` 是纯折构函数，要求先传入两个处理函数、最后才传入 `Either` 值，参数顺序与数量均不匹配。"
+        }
+      ]
+    },
+    {
+      "id": "hole-profunctor-dimap",
+      "title": "Profunctor 双向映射空洞",
+      "conceptTag": "Profunctor · dimap",
+      "relatedTypeclass": "Profunctor",
+      "exprBefore": "(",
+      "exprAfter": " length (* 2) id) \"Haskell\" :: Int",
+      "holeDisplay": "_",
+      "fullTemplate": "(_ length (* 2) id) \"Haskell\" :: Int",
+      "inferredHoleType": "(String -> Int) -> (Int -> Int) -> (Int -> Int) -> String -> Int",
+      "ghcHoleDiagnostic": "• Found hole:\n    _ :: (String -> Int) -> (Int -> Int) -> (Int -> Int) -> String -> Int\n• In the expression: _ length (* 2) id\n• Relevant bindings include\n    dimap :: Profunctor p => (a -> b) -> (c -> d) -> p b c -> p a d",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "整体应用于 \"Haskell\" :: String 返回 Int",
+          "constraint": "(_ length (* 2) id) :: String -> Int  即  p String Int (p ~ (->))",
+          "detail": "结果是一个函数 `String -> Int`，把函数箭头 `(->)` 视为二元类型构造子 `p a d`：输入端逆变、输出端协变。"
+        },
+        {
+          "step": 2,
+          "source": "三枚实参：length、(* 2) 与 id",
+          "constraint": "length :: String -> Int,  (* 2) :: Int -> Int,  id :: Int -> Int",
+          "detail": "前处理 `length` 把输入 `String` 转为 `Int`，中枢 `id` 处理 `Int -> Int`，后处理 `(* 2)` 把输出 `Int` 翻倍。"
+        },
+        {
+          "step": 3,
+          "source": "Profunctor 核心方法 dimap",
+          "constraint": "dimap :: Profunctor p => (a -> b) -> (c -> d) -> p b c -> p a d",
+          "detail": "对函数实例 `(->)`，定义 `dimap pre post f = post . f . pre`——同时在入口预处理、出口后处理！"
+        }
+      ],
+      "candidates": [
+        {
+          "id": "dimap-valid",
+          "code": "dimap",
+          "typeSignature": "Profunctor p => (a -> b) -> (c -> d) -> p b c -> p a d",
+          "isValid": true,
+          "evalResult": "14",
+          "explanation": "完美匹配！`dimap length (* 2) id \"Haskell\"` 先算 `length \"Haskell\" = 7`，经 `id` 再乘 2 得 `14`。"
+        },
+        {
+          "id": "bimap-wrong",
+          "code": "bimap",
+          "typeSignature": "Bifunctor p => (a -> b) -> (c -> d) -> p a c -> p b d",
+          "isValid": false,
+          "ghcError": "No instance for (Bifunctor (->)) arising from a use of ‘bimap’",
+          "explanation": "`Bifunctor` 要求两个类型参数都协变（如 `(,)` 或 `Either`）；函数 `(->)` 第一参数是逆变的，因此是 `Profunctor` 而非 `Bifunctor`！"
+        },
+        {
+          "id": "fmap-wrong",
+          "code": "fmap",
+          "typeSignature": "Functor f => (a -> b) -> f a -> f b",
+          "isValid": false,
+          "ghcError": "Couldn't match expected type ‘(Int -> Int) -> String -> Int’ with actual type ‘Int -> Int’",
+          "explanation": "`fmap` 只能对函数输出端做单向后处理（等价于 `(.)`），无法同时接收输入预处理与输出后处理两个函数。"
+        }
+      ]
+    },
+    {
+      "id": "hole-arrow-fanout",
+      "title": "Arrow 分叉汇聚空洞",
+      "conceptTag": "Arrow · (&&&) / (***)",
+      "relatedTypeclass": "Arrow",
+      "exprBefore": "((sum ",
+      "exprAfter": " length) [10, 20, 30]) :: (Int, Int)",
+      "holeDisplay": "_",
+      "fullTemplate": "((sum _ length) [10, 20, 30]) :: (Int, Int)",
+      "inferredHoleType": "([Int] -> Int) -> ([Int] -> Int) -> [Int] -> (Int, Int)",
+      "ghcHoleDiagnostic": "• Found hole:\n    _ :: ([Int] -> Int) -> ([Int] -> Int) -> [Int] -> (Int, Int)\n• In the expression: sum _ length\n• Relevant bindings include\n    (&&&) :: Arrow a => a b c -> a b c' -> a b (c, c')",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "两侧操作数 sum 与 length",
+          "constraint": "sum :: [Int] -> Int,  length :: [Int] -> Int",
+          "detail": "两个箭头接收完全相同的输入类型 `b ~ [Int]`，各自独立产出一个 `Int` 结果。"
+        },
+        {
+          "step": 2,
+          "source": "整体输入 [10, 20, 30] 与输出 (Int, Int)",
+          "constraint": "(sum _ length) :: [Int] -> (Int, Int)",
+          "detail": "单一输入列表必须被复制分叉（Fan-out），同时送给 `sum` 与 `length`，最后把两路结果汇总为二元组 `(Int, Int)`。"
+        },
+        {
+          "step": 3,
+          "source": "Arrow 分叉算子 (&&&)",
+          "constraint": "(&&&) :: Arrow a => a b c -> a b c' -> a b (c, c')",
+          "detail": "切分清 `(&&&)`（单输入分叉给两路）与 `(***)`（对已有二元组左右分量并行处理）的区别！"
+        }
+      ],
+      "candidates": [
+        {
+          "id": "arrow-fanout-valid",
+          "code": "&&&",
+          "typeSignature": "Arrow a => a b c -> a b c' -> a b (c, c')",
+          "isValid": true,
+          "evalResult": "(60, 3)",
+          "explanation": "完美匹配！`(sum &&& length) [10, 20, 30]` 将同一份列表同时送给求和与求长，返回 `(60, 3)`。"
+        },
+        {
+          "id": "arrow-split-wrong",
+          "code": "***",
+          "typeSignature": "Arrow a => a b c -> a b' c' -> a (b, b') (c, c')",
+          "isValid": false,
+          "ghcError": "Couldn't match expected type ‘([Int], [a0])’ with actual type ‘[Int]’",
+          "explanation": "`(***)` 期望输入本身已经是一个二元组 `([Int], [Int])`，分别处理左右分量；传入单个列表 `[10, 20, 30]` 会报类型不匹配。"
+        },
+        {
+          "id": "arrow-seq-wrong",
+          "code": ">>>",
+          "typeSignature": "Category cat => cat a b -> cat b c -> cat a c",
+          "isValid": false,
+          "ghcError": "Couldn't match expected type ‘[a0]’ with actual type ‘Int’",
+          "explanation": "`(>>>)` 是顺序串联算子，会把 `sum` 产出的 `Int` 塞给期望列表的 `length`，且不会构造二元组。"
+        }
+      ]
+    },
+    {
+      "id": "hole-traversable-either",
+      "title": "Traversable 错误短路空洞",
+      "conceptTag": "Traversable · traverse",
+      "relatedTypeclass": "Traversable",
+      "exprBefore": "(",
+      "exprAfter": " parseInt [\"42\", \"oops\", \"7\"]) :: Either String [Int]",
+      "holeDisplay": "_",
+      "fullTemplate": "(_ parseInt [\"42\", \"oops\", \"7\"]) :: Either String [Int]",
+      "inferredHoleType": "(String -> Either String Int) -> [String] -> Either String [Int]",
+      "ghcHoleDiagnostic": "• Found hole:\n    _ :: (String -> Either String Int) -> [String] -> Either String [Int]\n• In the expression: _ parseInt [\"42\", \"oops\", \"7\"]\n• Relevant bindings include\n    traverse :: (Traversable t, Applicative f) => (a -> f b) -> t a -> f (t b)",
+      "unificationSteps": [
+        {
+          "step": 1,
+          "source": "映射函数 parseInt :: String -> Either String Int",
+          "constraint": "a ~ String,  f ~ Either String,  b ~ Int",
+          "detail": "逐个解析字符串可能成功（`Right Int`）也可能失败（`Left String`），效应上下文为 `Either String`。"
+        },
+        {
+          "step": 2,
+          "source": "输入 [String] 与最终返回 Either String [Int]",
+          "constraint": "t ~ [],  输出容器翻转：t (f b) -> f (t b)",
+          "detail": "如果只是普通映射会得到 `[Either String Int]`；这里要把内层 `Either` 效应翻转到外层，变成 `Either String [Int]`。"
+        },
+        {
+          "step": 3,
+          "source": "Traversable 效应翻转组合子 traverse",
+          "constraint": "traverse :: (Traversable t, Applicative f) => (a -> f b) -> t a -> f (t b)",
+          "detail": "借助 `Either String` 的 `Applicative` 实例，`traverse` 从左到右解析并在遇到首个 `Left \"oops\"` 时立即短路返回。"
+        }
+      ],
+      "candidates": [
+        {
+          "id": "traverse-valid",
+          "code": "traverse",
+          "typeSignature": "(Traversable t, Applicative f) => (a -> f b) -> t a -> f (t b)",
+          "isValid": true,
+          "evalResult": "Left \"oops\"",
+          "explanation": "完全匹配！`traverse` 既映射又把 `[Either String Int]` 翻转为 `Either String [Int]`；若全部合法则返回 `Right [42, 7]`，遇错即短路返回首个 `Left`。"
+        },
+        {
+          "id": "fmap-wrong",
+          "code": "fmap",
+          "typeSignature": "Functor f => (a -> b) -> f a -> f b",
+          "isValid": false,
+          "ghcError": "Couldn't match expected type ‘Either String [Int]’ with actual type ‘[Either String Int]’",
+          "explanation": "`fmap` 只改变列表内部元素类型，产出 `[Either String Int]`，无法把 `Either` 效应提升到列表外层。"
+        },
+        {
+          "id": "mapM-discard-wrong",
+          "code": "mapM_",
+          "typeSignature": "(Foldable t, Monad m) => (a -> m b) -> t a -> m ()",
+          "isValid": false,
+          "ghcError": "Couldn't match type ‘()’ with ‘[Int]’\nExpected: Either String [Int]\n  Actual: Either String ()",
+          "explanation": "`mapM_` 会丢弃所有解析出来的 `Int` 列表并只返回 `Either String ()`，无法满足返回 `[Int]` 的类型要求。"
+        }
+      ]
     }
   ]
 }

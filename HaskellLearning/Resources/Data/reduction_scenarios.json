@@ -1877,5 +1877,484 @@
         ]
       }
     ]
+  },
+  {
+    "id": "foldr-build-fusion",
+    "num": "15",
+    "title": "列表融合：两趟 map 分配 vs foldr/build 单趟融合",
+    "shortTitle": "foldr/build 融合",
+    "enTitle": "List Fusion",
+    "tagline": "对比普通两趟 map 分配中间列表 [2,4,6]，与 GHC 借助 foldr k z (build g) = g k z 将两次遍历坍缩为单趟零中间分配循环。",
+    "relatedChapterId": 20,
+    "relatedChapterLabel": "第 20 章 · GHC 编译管线实战：Core、STG、列表融合与性能剖析",
+    "variants": [
+      {
+        "id": "two-pass-map",
+        "label": "两趟求值 · 分配中间列表 [2,4,6]",
+        "shortLabel": "两趟中间分配",
+        "expression": "map (+1) (map (*2) [1,2,3])",
+        "summary": "不做融合时，内层 map (*2) 先逐个构造中间 Cons 节点 2 : 4 : 6 : []，外层 map (+1) 再消费它们并二次分配 3 : 5 : 7 : []。",
+        "relatedChapterId": 20,
+        "steps": [
+          {
+            "before": "map (+1) (",
+            "redex": "map (*2) [1,2,3]",
+            "after": ")",
+            "rule": "展开内层 map (*2) 产生首节点",
+            "ruleKind": "pattern",
+            "explanation": "外层 map (+1) 需要匹配参数列表的头构造子，迫使内层 map (*2) 分配中间节点 (1*2) : map (*2) [2,3]。",
+            "heapNote": "中间列表 Cons 分配：+1（元素 2）"
+          },
+          {
+            "before": "",
+            "redex": "map (+1) (2 : map (*2) [2,3])",
+            "after": "",
+            "rule": "外层消费中间节点 2 并重建输出节点 3",
+            "ruleKind": "pattern",
+            "explanation": "外层匹配到刚分配的中间节点 2 : _，立刻舍弃该中间节点，再在堆上分配新的结果节点 (2+1) : ...。",
+            "heapNote": "输出列表 Cons 分配：+1；中间节点 2 沦为短命垃圾"
+          },
+          {
+            "before": "3 : map (+1) (",
+            "redex": "map (*2) [2,3]",
+            "after": ")",
+            "rule": "内层再次分配中间节点 4",
+            "ruleKind": "thunk",
+            "explanation": "继续驱动内层 map (*2) 分配第二个中间节点 4 : map (*2) [3]，随后立即被外层消费为 5。",
+            "heapNote": "累计中间分配：2 节点；累计输出分配：2 节点"
+          },
+          {
+            "before": "3 : 5 : map (+1) (",
+            "redex": "map (*2) [3]",
+            "after": ")",
+            "rule": "内层分配第三个中间节点 6 后由外层转为 7",
+            "ruleKind": "pattern",
+            "explanation": "最后一个元素同样经历“构造中间节点 6 -> 匹配销毁 -> 构造结果节点 7”的往返，总计分配 6 个 Cons 节点。",
+            "heapNote": "总 Cons 分配：3（中间）+ 3（结果）= 6 节点"
+          },
+          {
+            "before": "",
+            "redex": "[3, 5, 7]",
+            "after": "",
+            "rule": "范式（分配了 2n 个 Cons 节点）",
+            "ruleKind": "normal",
+            "explanation": "每多叠一层 map/filter 都会多分配一整条中间链表；切换到右侧融合变体看 GHC 如何将中间分配清零！",
+            "heapNote": "中间列表开销 O(k·n)，k 为管道层数"
+          }
+        ]
+      },
+      {
+        "id": "fused-foldr-build",
+        "label": "GHC 融合 · foldr/build 单趟零中间列表",
+        "shortLabel": "foldr/build 融合",
+        "expression": "map (+1) (map (*2) [1,2,3])",
+        "summary": "GHC -O2 触发 Rewrite RULES：两层 map 改写为 foldr 与 build，相撞后按 foldr k z (build g) = g k z 彻底抵消中间列表！",
+        "relatedChapterId": 20,
+        "steps": [
+          {
+            "before": "",
+            "redex": "map (+1) (map (*2) [1,2,3])",
+            "after": "",
+            "rule": "应用 RULES 改写为 build/foldr 形式",
+            "ruleKind": "desugar",
+            "explanation": "GHC 将内外两层 map 分别改写为 Good Consumer（foldr）与 Good Producer（build），为融合铺平道路。",
+            "heapNote": "编译期 Core 变换：零运行时开销"
+          },
+          {
+            "before": "build (\\c n -> ",
+            "redex": "foldr (c . (+1)) n (build (\\c2 n2 -> foldr (c2 . (*2)) n2 [1,2,3]))",
+            "after": ")",
+            "rule": "触发代数定律 foldr k z (build g) = g k z",
+            "ruleKind": "law",
+            "explanation": "外层 foldr 与内层 build 正面相遇！直接把构造子 (c . (+1)) 代入 c2，将两步变换合并为一步函数复合！",
+            "heapNote": "中间列表构造子被代数消除（0 中间节点！）"
+          },
+          {
+            "before": "",
+            "redex": "build (\\c n -> foldr (c . (+1) . (*2)) n [1,2,3])",
+            "after": "",
+            "rule": "实例化 build g = g (:) []",
+            "ruleKind": "beta",
+            "explanation": "把最终构造子 (:) 与空表 [] 填入，得到单趟融合循环 foldr (\\x acc -> (x * 2 + 1) : acc) [] [1,2,3]。",
+            "heapNote": "两层管道坍缩为单一循环体"
+          },
+          {
+            "before": "",
+            "redex": "foldr (\\x acc -> (x * 2 + 1) : acc) [] [1,2,3]",
+            "after": "",
+            "rule": "单趟直接计算 3 : 5 : 7 : []",
+            "ruleKind": "pattern",
+            "explanation": "每个输入元素只需遍历一次，直接算出 x * 2 + 1 并写入输出节点，中间列表 [2,4,6] 从未在堆上存在过！",
+            "heapNote": "总 Cons 分配：仅 3 个结果节点（中间分配 = 0！）"
+          },
+          {
+            "before": "",
+            "redex": "[3, 5, 7]",
+            "after": "",
+            "rule": "范式（单趟零中间分配）",
+            "ruleKind": "normal",
+            "explanation": "若最外层再接上 sum / foldl'，连最后的 3 个结果节点也会被一并消除，整条管道实现 0 堆分配！",
+            "heapNote": "中间列表分配从 O(k·n) 降至严格 0"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "either-railway-bind",
+    "num": "16",
+    "title": "Either 铁路绑定：Left 短路熔断 vs Right 顺畅透传",
+    "shortTitle": "Either 铁路短路",
+    "enTitle": "Either Railway",
+    "tagline": "观察 Either e Monad 如何用 (>>=) 构建铁路导向编程：任一环节产出 Left err 立即熔断跳过后续全部计算，Right v 则沿轨道继续推进。",
+    "relatedChapterId": 13,
+    "relatedChapterLabel": "第 13 章 · 再来看看更多 Monad",
+    "variants": [
+      {
+        "id": "either-left-shortcircuit",
+        "label": "异常轨道 · Right 12 >>= safeDiv 0 >>= pure . (+1)",
+        "shortLabel": "Left 短路熔断",
+        "expression": "Right 12 >>= safeDiv 0 >>= pure . (+1)",
+        "summary": "safeDiv 0 检测到除数为零返回 Left \"DivByZero\"；外层 (>>=) 命中 Left 模式后立即短路，完全不调用后续 (+1)。",
+        "relatedChapterId": 13,
+        "steps": [
+          {
+            "before": "",
+            "redex": "Right 12 >>= safeDiv 0",
+            "after": " >>= pure . (+1)",
+            "rule": "命中 Right x >>= f = f x",
+            "ruleKind": "pattern",
+            "explanation": "(>>=) 左结合，先归约左侧绑定：提取 Right 内的载荷 12 并传给 safeDiv 0。",
+            "heapNote": "仍在正常轨道（Right Track）"
+          },
+          {
+            "before": "",
+            "redex": "safeDiv 0 12",
+            "after": " >>= pure . (+1)",
+            "rule": "除数为 0 切换至错误轨道",
+            "ruleKind": "beta",
+            "explanation": "安全除法检查分母 == 0，不抛运行时除零异常，而是返回携带精确错误信息的 Left \"DivByZero\"。",
+            "heapNote": "轨道切换：Right -> Left"
+          },
+          {
+            "before": "",
+            "redex": "Left \"DivByZero\" >>= pure . (+1)",
+            "after": "",
+            "rule": "命中 Left e >>= _ = Left e 短路律",
+            "ruleKind": "shortcircuit",
+            "explanation": "Either Monad 的核心法则：左侧已是 Left 时直接丢弃右侧回调 (pure . (+1))，错误原样直通终点！",
+            "heapNote": "后续函数 (+1) 从未被调用"
+          },
+          {
+            "before": "",
+            "redex": "Left \"DivByZero\"",
+            "after": "",
+            "rule": "范式（错误值安全抵达终点）",
+            "ruleKind": "normal",
+            "explanation": "全程无 try/catch 样板，类型签名 Either String Int 静态迫使调用方显式处理除零分支。",
+            "heapNote": "零异常崩溃，错误上下文完整保留"
+          }
+        ]
+      },
+      {
+        "id": "either-right-success",
+        "label": "正常轨道 · Right 12 >>= safeDiv 3 >>= pure . (+1)",
+        "shortLabel": "Right 成功透传",
+        "expression": "Right 12 >>= safeDiv 3 >>= pure . (+1)",
+        "summary": "每步校验均通过，载荷沿着 Right 轨道无阻流经 safeDiv 3 与 (+1)，最终打包为 Right 5。",
+        "relatedChapterId": 13,
+        "steps": [
+          {
+            "before": "",
+            "redex": "Right 12 >>= safeDiv 3",
+            "after": " >>= pure . (+1)",
+            "rule": "命中 Right x >>= f = f x",
+            "ruleKind": "pattern",
+            "explanation": "解包 Right 12，将数值 12 交给安全除法函数 safeDiv 3。",
+            "heapNote": "正常轨道第 1 站"
+          },
+          {
+            "before": "",
+            "redex": "safeDiv 3 12",
+            "after": " >>= pure . (+1)",
+            "rule": "合法整除产出 Right 4",
+            "ruleKind": "beta",
+            "explanation": "分母 3 /= 0，计算 12 `div` 3 = 4 并重新装箱为 Right 4。",
+            "heapNote": "保持在 Right 轨道"
+          },
+          {
+            "before": "",
+            "redex": "Right 4 >>= pure . (+1)",
+            "after": "",
+            "rule": "继续解包传给 pure . (+1)",
+            "ruleKind": "pattern",
+            "explanation": "再次命中 Right 分支，将 4 传给组合函数 (pure . (+1))。",
+            "heapNote": "正常轨道第 2 站"
+          },
+          {
+            "before": "",
+            "redex": "pure (4 + 1)",
+            "after": "",
+            "rule": "纯计算并重新包装为 Right",
+            "ruleKind": "beta",
+            "explanation": "对 Either 而言 pure = Right，算得 4 + 1 = 5 后返回 Right 5。",
+            "heapNote": "pure :: a -> Either e a 恒为 Right"
+          },
+          {
+            "before": "",
+            "redex": "Right 5",
+            "after": "",
+            "rule": "范式（正常轨道抵达终点）",
+            "ruleKind": "normal",
+            "explanation": "两条轨道共享同一条 (>>=) 管道：写业务时只关注主线逻辑，失败分支自动沿错误轨道透传。",
+            "heapNote": "铁路导向编程（Railway-Oriented Programming）"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "reader-env-threading",
+    "num": "17",
+    "title": "Reader 环境隐式传递与 local 词法作用域",
+    "shortTitle": "Reader 环境传递",
+    "enTitle": "Reader Scoping",
+    "tagline": "拆解 runReader 如何把同一份不可变配置隐式分发给每个子步骤，并证明 local (+10) 只覆盖局部子计算而绝不污染外层环境。",
+    "relatedChapterId": 19,
+    "relatedChapterLabel": "第 19 章 · Free Monad、Tagless Final 与现代效应架构",
+    "variants": [
+      {
+        "id": "reader-local-scope",
+        "label": "局部覆盖 · 先读原配置再 local (+10)",
+        "shortLabel": "local 局部覆盖",
+        "expression": "runReader (do a <- asks port; b <- local (+10) (asks port); pure (a, b)) cfg",
+        "summary": "其中 port cfg = 8080。Reader 的 (>>=) 自动把同一个 cfg 副本递给前后两步，local 仅在第二段作用域内临时映射配置。",
+        "relatedChapterId": 19,
+        "steps": [
+          {
+            "before": "runReader (",
+            "redex": "do a <- asks port; b <- local (+10) (asks port); pure (a, b)",
+            "after": ") cfg",
+            "rule": "do 语法去糖为嵌套 (>>=)",
+            "ruleKind": "desugar",
+            "explanation": "do 块被机械去糖为 asks port >>= \\a -> local (+10) (asks port) >>= \\b -> pure (a, b)。",
+            "heapNote": "cfg 尚未传入，整段 Reader 仍是一个纯函数 cfg -> (Int, Int)"
+          },
+          {
+            "before": "",
+            "redex": "runReader (asks port >>= \\a -> local (+10) (asks port) >>= \\b -> pure (a, b)) cfg",
+            "after": "",
+            "rule": "展开 Reader (>>=) 分发同一份 cfg",
+            "ruleKind": "beta",
+            "explanation": "Reader 的绑定定义为 runReader (m >>= k) r = runReader (k (runReader m r)) r——把 cfg 同时递给左侧与后续续延！",
+            "heapNote": "不可变环境 cfg 被零拷贝共享给第一步与后续全部步骤"
+          },
+          {
+            "before": "let a = ",
+            "redex": "runReader (asks port) cfg",
+            "after": " in runReader (local (+10) (asks port) >>= \\b -> pure (a, b)) cfg",
+            "rule": "asks port 从 cfg 提取端口 8080",
+            "ruleKind": "beta",
+            "explanation": "asks f 在底层即 Reader f，直接计算 port cfg 得 a = 8080。",
+            "heapNote": "a = 8080 绑定完成"
+          },
+          {
+            "before": "let b = ",
+            "redex": "runReader (local (+10) (asks port)) cfg",
+            "after": " in runReader (pure (8080, b)) cfg",
+            "rule": "展开 local f m：仅对子计算变换环境",
+            "ruleKind": "law",
+            "explanation": "runReader (local f m) r = runReader m (f r)！它把 (+10) 作用于端口视图，得到 b = 8090，完全不修改原始 cfg。",
+            "heapNote": "local 作用域内 port = 8090，外层 cfg 纹丝不动"
+          },
+          {
+            "before": "",
+            "redex": "runReader (pure (8080, 8090)) cfg",
+            "after": "",
+            "rule": "pure 忽略环境直接返回二元组",
+            "ruleKind": "beta",
+            "explanation": "runReader (pure x) _ = x，丢弃已不再需要的 cfg，产出最终结果。",
+            "heapNote": "pure x = Reader (const x)"
+          },
+          {
+            "before": "",
+            "redex": "(8080, 8090)",
+            "after": "",
+            "rule": "范式（只读环境安全收敛）",
+            "ruleKind": "normal",
+            "explanation": "切换到第二个变体，观察把 local 放在前面后，离开 local 作用域时外层读取是否自动恢复为 8080！",
+            "heapNote": "纯词法作用域，零全局可变状态"
+          }
+        ]
+      },
+      {
+        "id": "reader-after-local",
+        "label": "离开作用域 · local 绝不污染后续读取",
+        "shortLabel": "离开 local 自动还原",
+        "expression": "runReader (do a <- local (+10) (asks port); b <- asks port; pure (a, b)) cfg",
+        "summary": "先在 local (+10) 内读取 a = 8090，退出 local 后再执行 b <- asks port，验证外层环境仍原封不动是 8080！",
+        "relatedChapterId": 19,
+        "steps": [
+          {
+            "before": "runReader (",
+            "redex": "do a <- local (+10) (asks port); b <- asks port; pure (a, b)",
+            "after": ") cfg",
+            "rule": "去糖并向两步分发同一原始 cfg",
+            "ruleKind": "desugar",
+            "explanation": "Reader 的 (>>=) 永远把外层原始 cfg 原样交给后续步骤，绝不接收上一步的修改后环境。",
+            "heapNote": "Reader 与 State 的本质分野：无状态回写通道"
+          },
+          {
+            "before": "let a = ",
+            "redex": "runReader (local (+10) (asks port)) cfg",
+            "after": " in runReader (asks port >>= \\b -> pure (a, b)) cfg",
+            "rule": "在 local 作用域内求得 a = 8090",
+            "ruleKind": "law",
+            "explanation": "local (+10) 仅把变换后的环境传入其包裹的 (asks port)，因此 a = 8090。",
+            "heapNote": "临时视图 8090 随 local 结束立刻失效"
+          },
+          {
+            "before": "let b = ",
+            "redex": "runReader (asks port) cfg",
+            "after": " in runReader (pure (8090, b)) cfg",
+            "rule": "后续 asks port 收到原始未改动的 cfg",
+            "ruleKind": "beta",
+            "explanation": "因为传给右侧续延的仍是外层 cfg，所以 b 读取到的依然是原始端口 8080！",
+            "heapNote": "a = 8090, b = 8080（零副作用泄漏）"
+          },
+          {
+            "before": "",
+            "redex": "(8090, 8080)",
+            "after": "",
+            "rule": "范式（环境不可变性得证）",
+            "ruleKind": "normal",
+            "explanation": "正是这种局部覆写绝不污染兄弟分支与并发线程的特性，让 ReaderT Env IO 成为生产级服务架构的基石。",
+            "heapNote": "天然线程安全，适合并发共享只读依赖"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "cps-tree-sum",
+    "num": "18",
+    "title": "二叉树求和：直接递归栈帧 vs CPS 尾递归续延",
+    "shortTitle": "CPS 续延树求和",
+    "enTitle": "CPS Tree Sum",
+    "tagline": "对比朴素递归在调用栈上层层挂起 (1 + ... + ...) 的框架，与 CPS 续延传递风格如何将每次递归调用转化为常数栈尾调用。",
+    "relatedChapterId": 20,
+    "relatedChapterLabel": "第 20 章 · GHC 编译管线实战：Core、STG、列表融合与性能剖析",
+    "variants": [
+      {
+        "id": "tree-sum-naive",
+        "label": "直接递归 · 挂起多层 (+) 调用栈帧",
+        "shortLabel": "直接递归 O(depth) 栈",
+        "expression": "sumT (Node 1 (Leaf 2) (Leaf 3))",
+        "summary": "直接递归先算左子树、再算右子树，期间必须在求值栈上持续保存外层 (1 + ... + sumT (Leaf 3)) 挂起帧。",
+        "relatedChapterId": 20,
+        "steps": [
+          {
+            "before": "",
+            "redex": "sumT (Node 1 (Leaf 2) (Leaf 3))",
+            "after": "",
+            "rule": "匹配 Node 模式展开双分支加法",
+            "ruleKind": "pattern",
+            "explanation": "sumT (Node x l r) = x + sumT l + sumT r，外层加法被迫压栈等待两棵子树返回。",
+            "heapNote": "调用栈深度：1（保存 1 + □ + sumT (Leaf 3)）"
+          },
+          {
+            "before": "1 + ",
+            "redex": "sumT (Leaf 2)",
+            "after": " + sumT (Leaf 3)",
+            "rule": "求值左叶子 Leaf 2",
+            "ruleKind": "pattern",
+            "explanation": "匹配 sumT (Leaf n) = n 返回 2，外层加法仍需继续等待右子树求值。",
+            "heapNote": "左子树返回 2，右子树仍处于挂起 Thunk"
+          },
+          {
+            "before": "1 + 2 + ",
+            "redex": "sumT (Leaf 3)",
+            "after": "",
+            "rule": "求值右叶子 Leaf 3",
+            "ruleKind": "pattern",
+            "explanation": "匹配 sumT (Leaf 3) 返回 3；若是百万层偏斜树，这之前已积压百万个待恢复栈帧！",
+            "heapNote": "偏斜树下栈空间消耗 O(N)"
+          },
+          {
+            "before": "",
+            "redex": "1 + 2 + 3",
+            "after": "",
+            "rule": "归约原语整数加法",
+            "ruleKind": "whnf",
+            "explanation": "依次回溯弹栈完成 1 + 2 = 3，再 3 + 3 = 6。",
+            "heapNote": "栈帧全部弹出清空"
+          },
+          {
+            "before": "",
+            "redex": "6",
+            "after": "",
+            "rule": "范式（受调用栈深度限制）",
+            "ruleKind": "normal",
+            "explanation": "切换到 CPS 变体，看看把“接下来要算什么”打包成续延函数 k 后，所有递归如何变为尾调用！",
+            "heapNote": "栈深度随树高线性增长"
+          }
+        ]
+      },
+      {
+        "id": "tree-sum-cps",
+        "label": "CPS 尾调用 · 显式续延 k 常数调用栈",
+        "shortLabel": "CPS 尾调用",
+        "expression": "sumCPS (Node 1 (Leaf 2) (Leaf 3)) id",
+        "summary": "每次递归都处于尾位置（Tail Position），剩余工作显式编码进续延函数 k，调用栈深度始终保持 O(1)！",
+        "relatedChapterId": 20,
+        "steps": [
+          {
+            "before": "",
+            "redex": "sumCPS (Node 1 (Leaf 2) (Leaf 3)) id",
+            "after": "",
+            "rule": "尾调用左子树并构造剩余续延 k1",
+            "ruleKind": "pattern",
+            "explanation": "sumCPS (Node x l r) k = sumCPS l (\\sl -> sumCPS r (\\sr -> k (x + sl + sr)))。外层不再保留任何待弹出的调用栈帧！",
+            "heapNote": "调用栈深度 O(1)；待办动作转移至堆上续延闭包 k1"
+          },
+          {
+            "before": "",
+            "redex": "sumCPS (Leaf 2) (\\sl -> sumCPS (Leaf 3) (\\sr -> id (1 + sl + sr)))",
+            "after": "",
+            "rule": "左叶子直接把 2 尾调用传给续延 k1",
+            "ruleKind": "beta",
+            "explanation": "sumCPS (Leaf n) k = k n：直接尾调用续延闭包并传入 sl = 2。",
+            "heapNote": "尾调用复用当前栈帧（Tail Call Optimization）"
+          },
+          {
+            "before": "",
+            "redex": "sumCPS (Leaf 3) (\\sr -> id (1 + 2 + sr))",
+            "after": "",
+            "rule": "右叶子把 3 尾调用传给内层续延",
+            "ruleKind": "beta",
+            "explanation": "右子树 Leaf 3 同样处于尾位置，把 sr = 3 直接交给续延 (\\sr -> id (1 + 2 + sr))。",
+            "heapNote": "所有递归调用均在尾位置，绝不爆调用栈"
+          },
+          {
+            "before": "",
+            "redex": "id (1 + 2 + 3)",
+            "after": "",
+            "rule": "顶层续延 id 收到总和 6",
+            "ruleKind": "whnf",
+            "explanation": "算出 1 + 2 + 3 = 6 并交付初始续延 id。",
+            "heapNote": "搭配去函数化可把续延闭包进一步转为显式帧列表"
+          },
+          {
+            "before": "",
+            "redex": "6",
+            "after": "",
+            "rule": "范式（常数调用栈 CPS 完成）",
+            "ruleKind": "normal",
+            "explanation": "CPS 不仅消除调用栈溢出，还赋予算法提前短路（忽略 k）与去函数化（转化为显式状态机栈）的能力！",
+            "heapNote": "调用栈 O(1)，续延托管于堆上"
+          }
+        ]
+      }
+    ]
   }
 ]

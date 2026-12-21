@@ -383,44 +383,17 @@ public struct TypeclassSidebarView: View {
                         let isSelected = selectedNode?.id == node.id
                         let relationLabel = relationLabelText(for: node.id)
 
-                        StudioSidebarRow(
-                            title: node.id,
-                            subtitle: "\(node.module) · \(node.kindShort)",
+                        TypeclassGraphSidebarRow(
+                            node: node,
+                            compactModule: compactModuleDisplay(for: node.module),
+                            relationLabel: relationLabel,
                             isSelected: isSelected,
-                            isMonospacedTitle: true,
                             action: {
                                 StudioHaptics.selection()
                                 withAnimation(EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion)) {
                                     store.selectedTypeclassId = node.id
                                 }
                                 studio.requestFocus(on: node.id, in: repository)
-                            },
-                            leading: {
-                                RoundedRectangle(cornerRadius: 1.25, style: .continuous)
-                                    .fill(
-                                        isSelected
-                                            ? palette.accent
-                                            : (relationLabel != nil ? palette.secondaryInk.opacity(0.60) : palette.structuralRule.opacity(0.65))
-                                    )
-                                    .frame(width: isSelected ? 3.0 : 2.0, height: max(14, round(14 * fontScale.scaleMultiplier)))
-                                    .accessibilityHidden(true)
-                            },
-                            trailing: {
-                                if let relationLabel {
-                                    Text(relationLabel)
-                                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                        .foregroundStyle(palette.secondaryInk)
-                                        .padding(.horizontal, 6.5)
-                                        .padding(.vertical, 2)
-                                        .background(
-                                            Capsule()
-                                                .fill(palette.linen)
-                                        )
-                                        .overlay(
-                                            Capsule()
-                                                .strokeBorder(palette.hairline, lineWidth: 0.5)
-                                        )
-                                }
                             }
                         )
                     }
@@ -457,30 +430,16 @@ public struct TypeclassSidebarView: View {
                     let isSelected = activeHole?.id == entry.hole.id
                     let isSolved = studio.solvedHoleIds.contains(entry.hole.id)
 
-                    StudioSidebarRow(
-                        title: entry.hole.title,
-                        subtitle: "`_ :: \(entry.hole.inferredHoleType)`",
+                    TypedHoleSidebarRow(
+                        indexText: String(format: "%02d", entry.index + 1),
+                        displayTitle: compactHoleSidebarTitle(for: entry.hole.title),
+                        fullTitle: entry.hole.title,
+                        compactSignature: compactHoleSignature(for: entry.hole.inferredHoleType),
                         isSelected: isSelected,
+                        isSolved: isSolved,
                         action: {
                             StudioHaptics.selection()
                             store.selectedTypedHoleId = entry.hole.id
-                        },
-                        leading: {
-                            StudioSidebarIndexBadge(
-                                String(format: "%02d", entry.index + 1),
-                                isSelected: isSelected,
-                                isCompleted: isSolved
-                            )
-                        },
-                        trailing: {
-                            if isSolved {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                                    .foregroundStyle(palette.jade)
-                                    .symbolEffect(.bounce.byLayer, value: isSolved)
-                                    .symbolEffectsRemoved(reduceMotion)
-                                    .accessibilityLabel("已验证")
-                            }
                         }
                     )
                 }
@@ -488,6 +447,37 @@ public struct TypeclassSidebarView: View {
                 StudioSidebarSectionHeader("Hindley-Milner 推导题", countText: "\(items.count)")
             }
         }
+    }
+
+    /// Strips redundant ` / Prelude` and trailing package parentheticals (e.g. `(mtl)`, `(transformers)`)
+    /// so every Haskell module path fits cleanly in the iPad sidebar without mid-token `...` truncation.
+    private func compactModuleDisplay(for rawModule: String) -> String {
+        var result = rawModule.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let slashRange = result.range(of: " / ") {
+            result = String(result[..<slashRange.lowerBound])
+        }
+        if let parenRange = result.range(of: " ("), result.hasSuffix(")") {
+            result = String(result[..<parenRange.lowerBound])
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Trims redundant trailing "空洞" suffix inside the Typed Holes list so concise 1-line titles
+    /// remain completely readable without ellipsis across all 20 challenges and font scales.
+    private func compactHoleSidebarTitle(for rawTitle: String) -> String {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasSuffix("空洞") && trimmed.count > 4 {
+            return String(trimmed.dropLast(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return trimmed
+    }
+
+    /// Normalizes whitespace around the inferred hole type for crisp zero-truncation monospaced display.
+    private func compactHoleSignature(for rawType: String) -> String {
+        let collapsed = rawType
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        return "_ :: \(collapsed)"
     }
 
     private func relationLabelText(for nodeId: String) -> String? {
@@ -502,6 +492,233 @@ public struct TypeclassSidebarView: View {
             return "关联"
         }
         return nil
+    }
+}
+
+// MARK: - Zero-Truncation Sidebar Rows (`TypeclassGraphSidebarRow` & `TypedHoleSidebarRow`)
+
+private struct TypeclassGraphSidebarRow: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let node: TypeclassNode
+    let compactModule: String
+    let relationLabel: String?
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                action()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 9) {
+                RoundedRectangle(cornerRadius: 1.25, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? palette.accent
+                            : (relationLabel != nil ? palette.secondaryInk.opacity(0.60) : palette.structuralRule.opacity(0.65))
+                    )
+                    .frame(width: isSelected ? 3.0 : 2.0, height: max(14, round(14 * fontScale.scaleMultiplier)))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(node.id)
+                            .font(EditorialFonts.scaledCode(
+                                13.5,
+                                weight: EditorialFonts.weight(
+                                    for: legibilityWeight,
+                                    regular: isSelected ? .semibold : .medium,
+                                    bold: .bold
+                                ),
+                                scale: fontScale
+                            ))
+                            .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.80)
+                            .allowsTightening(true)
+                            .layoutPriority(2)
+
+                        Spacer(minLength: 4)
+
+                        if let relationLabel {
+                            Text(relationLabel)
+                                .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(palette.linen))
+                                .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
+                        } else {
+                            Text(node.kindShort)
+                                .font(EditorialFonts.scaledCode(10.5, weight: .regular, scale: fontScale))
+                                .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.72)
+                                .allowsTightening(true)
+                                .layoutPriority(1)
+                        }
+                    }
+
+                    Text(compactModule)
+                        .font(EditorialFonts.scaledCode(10.5, weight: .regular, scale: fontScale))
+                        .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.74)
+                        .allowsTightening(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, 9)
+            .padding(.trailing, 8)
+            .padding(.vertical, 7.5)
+            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                    .fill(isSelected ? palette.accentTint : Color.clear)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: isSelected
+                    )
+            )
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 2.5, height: 18)
+                    .padding(.leading, 2.5)
+                    .scaleEffect(y: isSelected ? 1.0 : 0.25, anchor: .center)
+                    .opacity(isSelected ? 1.0 : 0.0)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: isSelected
+                    )
+                    .accessibilityHidden(true)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+        }
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+        .hoverEffect(.highlight)
+        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .accessibilityLabel("\(node.id)，模块 \(node.module)，种类 \(node.kindShort)\(relationLabel.map { "，\($0)" } ?? "")")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct TypedHoleSidebarRow: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let indexText: String
+    let displayTitle: String
+    let fullTitle: String
+    let compactSignature: String
+    let isSelected: Bool
+    let isSolved: Bool
+    let action: () -> Void
+
+    private var allowsTwoLineSignature: Bool {
+        compactSignature.count > 36
+    }
+
+    var body: some View {
+        Button {
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                action()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 8) {
+                StudioSidebarIndexBadge(
+                    indexText,
+                    isSelected: isSelected,
+                    isCompleted: isSolved
+                )
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    Text(
+                        EditorialInlineMarkdown.render(
+                            displayTitle,
+                            palette: palette,
+                            codePointSize: fontScale.scaledCodePoints(12.5),
+                            showCodeBackground: false
+                        )
+                    )
+                    .font(EditorialFonts.scaled(
+                        13.5,
+                        weight: EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isSelected ? .semibold : .medium,
+                            bold: .bold
+                        ),
+                        scale: fontScale
+                    ))
+                    .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.76)
+                    .allowsTightening(true)
+
+                    Text(compactSignature)
+                        .font(EditorialFonts.scaledCode(11.0, weight: .regular, scale: fontScale))
+                        .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                        .lineLimit(allowsTwoLineSignature ? 2 : 1)
+                        .minimumScaleFactor(allowsTwoLineSignature ? 0.82 : 0.70)
+                        .allowsTightening(true)
+                        .fixedSize(horizontal: false, vertical: allowsTwoLineSignature)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isSolved {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(palette.jade)
+                        .symbolEffect(.bounce.byLayer, value: isSolved)
+                        .symbolEffectsRemoved(reduceMotion)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.leading, 9)
+            .padding(.trailing, 8)
+            .padding(.vertical, 7.5)
+            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                    .fill(isSelected ? palette.accentTint : Color.clear)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: isSelected
+                    )
+            )
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 2.5, height: 18)
+                    .padding(.leading, 2.5)
+                    .scaleEffect(y: isSelected ? 1.0 : 0.25, anchor: .center)
+                    .opacity(isSelected ? 1.0 : 0.0)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: isSelected
+                    )
+                    .accessibilityHidden(true)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+        }
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+        .hoverEffect(.highlight)
+        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .accessibilityLabel("第 \(indexText) 题，\(fullTitle)，推断类型 \(compactSignature)\(isSolved ? "，已验证通过" : "")")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -1385,7 +1602,7 @@ private struct TypedHolesWorkbenchView: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var studio = TypeclassStudioCoordinator.shared
-    @State private var isWideCanvas: Bool = false
+    @State private var isTwoColumnLayout: Bool = false
 
     let hole: TypedHoleChallenge?
     let allHoles: [TypedHoleChallenge]
@@ -1422,41 +1639,55 @@ private struct TypedHolesWorkbenchView: View {
                 StudioCanvasBackdrop()
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 20) {
+                        // Open top mastery telemetry directly on the calm canvas (zero rounded box)
                         if !allHoles.isEmpty {
                             typedHoleMasteryTrackBar(hole: hole)
+                            HairlineDivider()
                         }
+
+                        // Open editorial challenge header directly on canvas
                         typedHoleHeader(prepared: prepared)
                             .studioArchitecturalSettle(hole.id, offsetY: 6)
-                        typedHoleExpressionPlate(
-                            prepared: prepared,
-                            selectedCandidate: selectedPreparedCandidate
-                        )
-                        .studioArchitecturalSettle(hole.id, offsetY: 6)
 
-                        GeckoTypeSignatureDiagram(
-                            title: "类型结构图谱",
-                            methodName: nil,
-                            signature: hole.inferredHoleType,
-                            holeState: geckoHoleState(
-                                for: hole,
-                                selectedCandidate: selectedPreparedCandidate
-                            ),
-                            candidateComparison: geckoCandidateComparison(
-                                for: selectedPreparedCandidate
-                            ),
-                            contextBlueprint: geckoContextBlueprint(for: relatedTypeclassNode),
-                            surfaceStyle: .workbench
-                        )
-                        .studioArchitecturalSettle(hole.id, offsetY: 6)
+                        HairlineDivider()
 
-                        if isWideCanvas {
-                            HStack(alignment: .top, spacing: 26) {
-                                VStack(alignment: .leading, spacing: 20) {
+                        if isTwoColumnLayout {
+                            // True iPad Landscape 2-Column Layout (>= 940pt) with crisp architectural center hairline rule:
+                            // Left: Expression Plate + GeckoGraph 类型结构图谱 + Candidate Choices (+ Verification Feedback)
+                            // Right: GHC 9.10 Diagnostic + Step-by-step Unification Derivation
+                            HStack(alignment: .top, spacing: 56) {
+                                VStack(alignment: .leading, spacing: 22) {
+                                    typedHoleExpressionPlate(
+                                        prepared: prepared,
+                                        selectedCandidate: selectedPreparedCandidate
+                                    )
+                                    .studioArchitecturalSettle(hole.id, offsetY: 6)
+
+                                    GeckoTypeSignatureDiagram(
+                                        title: "类型结构图谱",
+                                        methodName: nil,
+                                        signature: hole.inferredHoleType,
+                                        holeState: geckoHoleState(
+                                            for: hole,
+                                            selectedCandidate: selectedPreparedCandidate
+                                        ),
+                                        candidateComparison: geckoCandidateComparison(
+                                            for: selectedPreparedCandidate
+                                        ),
+                                        contextBlueprint: geckoContextBlueprint(for: relatedTypeclassNode),
+                                        surfaceStyle: .workbench
+                                    )
+                                    .studioArchitecturalSettle(hole.id, offsetY: 6)
+
+                                    HairlineDivider()
+                                        .padding(.top, 2)
+
                                     candidateListSection(
                                         prepared: prepared,
                                         selectedCandidate: selectedPreparedCandidate
                                     )
+
                                     EditorialFluidReveal(isExpanded: selectedPreparedCandidate != nil) {
                                         if let candidate = selectedPreparedCandidate {
                                             candidateVerificationPanel(
@@ -1468,40 +1699,86 @@ private struct TypedHolesWorkbenchView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                                VStack(alignment: .leading, spacing: 20) {
+                                VStack(alignment: .leading, spacing: 24) {
                                     ghcHintDisclosurePanel(prepared: prepared)
+
+                                    HairlineDivider()
+
                                     unificationDerivationSection(prepared: prepared)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                        } else {
-                            candidateListSection(
-                                prepared: prepared,
-                                selectedCandidate: selectedPreparedCandidate
-                            )
-                            EditorialFluidReveal(isExpanded: selectedPreparedCandidate != nil) {
-                                if let candidate = selectedPreparedCandidate {
-                                    candidateVerificationPanel(
-                                        preparedCandidate: candidate,
-                                        hole: hole
-                                    )
-                                }
+                            .background(alignment: .center) {
+                                Rectangle()
+                                    .fill(palette.hairline)
+                                    .frame(width: palette.isHighContrast ? 1.0 : 0.5)
+                                    .accessibilityHidden(true)
                             }
-                            ghcHintDisclosurePanel(prepared: prepared)
-                            unificationDerivationSection(prepared: prepared)
+                        } else {
+                            // Clean single-column vertical flow (< 940pt) with crisp hairline architectural rhythm
+                            VStack(alignment: .leading, spacing: 22) {
+                                typedHoleExpressionPlate(
+                                    prepared: prepared,
+                                    selectedCandidate: selectedPreparedCandidate
+                                )
+                                .studioArchitecturalSettle(hole.id, offsetY: 6)
+
+                                GeckoTypeSignatureDiagram(
+                                    title: "类型结构图谱",
+                                    methodName: nil,
+                                    signature: hole.inferredHoleType,
+                                    holeState: geckoHoleState(
+                                        for: hole,
+                                        selectedCandidate: selectedPreparedCandidate
+                                    ),
+                                    candidateComparison: geckoCandidateComparison(
+                                        for: selectedPreparedCandidate
+                                    ),
+                                    contextBlueprint: geckoContextBlueprint(for: relatedTypeclassNode),
+                                    surfaceStyle: .workbench
+                                )
+                                .studioArchitecturalSettle(hole.id, offsetY: 6)
+
+                                HairlineDivider()
+                                    .padding(.top, 2)
+
+                                candidateListSection(
+                                    prepared: prepared,
+                                    selectedCandidate: selectedPreparedCandidate
+                                )
+
+                                EditorialFluidReveal(isExpanded: selectedPreparedCandidate != nil) {
+                                    if let candidate = selectedPreparedCandidate {
+                                        candidateVerificationPanel(
+                                            preparedCandidate: candidate,
+                                            hole: hole
+                                        )
+                                    }
+                                }
+
+                                HairlineDivider()
+                                    .padding(.top, 2)
+
+                                ghcHintDisclosurePanel(prepared: prepared)
+
+                                HairlineDivider()
+
+                                unificationDerivationSection(prepared: prepared)
+                            }
                         }
                     }
-                    .frame(maxWidth: EditorialMetrics.breakoutMaxWidth, alignment: .leading)
-                    .padding(.horizontal, isWideCanvas ? 32 : 18)
-                    .padding(.vertical, 24)
+                    .frame(maxWidth: isTwoColumnLayout ? 1220 : 840, alignment: .leading)
+                    .padding(.horizontal, isTwoColumnLayout ? 36 : 22)
+                    .padding(.top, 20)
+                    .padding(.bottom, 36)
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
             .onGeometryChange(for: Bool.self) { proxy in
-                proxy.size.width >= 760
-            } action: { wide in
-                if isWideCanvas != wide {
-                    isWideCanvas = wide
+                proxy.size.width >= 940
+            } action: { twoCol in
+                if isTwoColumnLayout != twoCol {
+                    isTwoColumnLayout = twoCol
                 }
             }
         } else {
@@ -1557,7 +1834,7 @@ private struct TypedHolesWorkbenchView: View {
         let activeIdx = currentHoleIndex
         let isCurrentSolved = studio.solvedHoleIds.contains(hole.id)
 
-        return VStack(alignment: .leading, spacing: 9) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 10) {
                 HStack(spacing: 6) {
                     Text("推导掌握进度")
@@ -1604,20 +1881,10 @@ private struct TypedHolesWorkbenchView: View {
                 total: total,
                 completedIndices: solvedSet,
                 activeIndex: activeIdx,
-                compact: false
+                compact: true
             )
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
-        )
     }
 
     private func typedHoleHeader(prepared: PreparedTypedHole) -> some View {
@@ -1952,44 +2219,41 @@ private struct TypedHolesWorkbenchView: View {
     ) -> some View {
         let candidate = preparedCandidate.candidate
         let accent = candidate.isValid ? palette.jade : palette.vermilion
-        let tint = candidate.isValid ? palette.jadeTint : palette.vermilionTint
         let allSolved = !allHoles.isEmpty && studio.solvedHoleIds.count >= allHoles.count
 
-        return HStack(alignment: .top, spacing: 0) {
-            Rectangle()
-                .fill(accent)
-                .frame(width: 3)
-                .accessibilityHidden(true)
+        return VStack(alignment: .leading, spacing: 14) {
+            HairlineDivider()
 
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
-                    Image(systemName: candidate.isValid ? "checkmark.seal.fill" : "lightbulb.max.fill")
-                        .font(EditorialFonts.scaled(16.5, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(accent)
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce.byLayer, value: candidate.isValid)
-                        .symbolEffectsRemoved(reduceMotion)
-                        .accessibilityHidden(true)
+            // Open architectural left-ruled editorial feedback directly on canvas (zero nested rounded boxes)
+            HStack(alignment: .top, spacing: 14) {
+                Capsule()
+                    .fill(accent)
+                    .frame(width: 3)
+                    .accessibilityHidden(true)
 
-                    Text(candidate.isValid ? "Hindley-Milner 类型统一成功" : "类型尚未统一 · 对照线索再试一次")
-                        .font(EditorialFonts.scaledCardTitle(fontScale))
-                        .foregroundStyle(accent)
-
-                    Spacer(minLength: 8)
-
-                    if candidate.isValid {
-                        EditorialBadge("+25 XP", tone: .verified, systemImage: "sparkles")
-                    }
-                }
-
-                // Calm Brilliant Socratic Guiding Cue shown BEFORE GHC 9.10 error on wrong candidate
-                if !candidate.isValid {
-                    HStack(alignment: .top, spacing: 0) {
-                        Rectangle()
-                            .fill(palette.accent)
-                            .frame(width: 2.5)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Image(systemName: candidate.isValid ? "checkmark.seal.fill" : "lightbulb.max.fill")
+                            .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(accent)
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce.byLayer, value: candidate.isValid)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
 
+                        Text(candidate.isValid ? "Hindley-Milner 类型统一成功" : "类型尚未统一 · 对照线索再试一次")
+                            .font(EditorialFonts.scaledCardTitle(fontScale))
+                            .foregroundStyle(accent)
+
+                        Spacer(minLength: 8)
+
+                        if candidate.isValid {
+                            EditorialBadge("+25 XP", tone: .verified, systemImage: "sparkles")
+                        }
+                    }
+
+                    // Calm Socratic Guiding Cue directly on canvas (zero nested box)
+                    if !candidate.isValid {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("苏格拉底引导")
                                 .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
@@ -2000,76 +2264,77 @@ private struct TypedHolesWorkbenchView: View {
                                 font: EditorialFonts.scaledCaption(fontScale),
                                 color: palette.ink,
                                 codePointSize: 12.5,
-                                lineSpacing: 4 * fontScale.scaleMultiplier
+                                lineSpacing: 4 * fontScale.scaleMultiplier,
+                                showCodeBackground: false
                             )
                             .fixedSize(horizontal: false, vertical: true)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .background(palette.folio.opacity(palette.isDark ? 0.72 : 0.90))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
 
-                if candidate.isValid, let evalResult = candidate.evalResult, !evalResult.isEmpty {
-                    HStack(spacing: 8) {
-                        Text("求值结果")
-                            .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
-                            .foregroundStyle(palette.jade)
-                        Text(evalResult)
-                            .font(EditorialFonts.scaledCode(14.5, weight: .semibold, scale: fontScale))
-                            .foregroundStyle(palette.ink)
-                            .textSelection(.enabled)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(palette.elevatedSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
+                    if candidate.isValid, let evalResult = candidate.evalResult, !evalResult.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("求值结果")
+                                .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                                .foregroundStyle(palette.jade)
 
-                if !candidate.isValid, let ghcError = candidate.ghcError, !ghcError.isEmpty {
-                    Text(ghcError)
-                        .font(EditorialFonts.scaledCodeCaption(fontScale))
-                        .foregroundStyle(palette.vermilion)
-                        .multilineTextAlignment(.leading)
-                        .lineSpacing(3.5 * fontScale.scaleMultiplier)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-
-                Text(preparedCandidate.renderedExplanation)
-                    .font(EditorialFonts.scaledBody(fontScale))
-                    .foregroundStyle(palette.ink)
-                    .lineSpacing(5 * fontScale.scaleMultiplier)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if candidate.isValid && allHoles.count > 1 {
-                    HStack(spacing: 10) {
-                        Button {
-                            onAdvanceToNextHole()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(allSolved ? "全部 \(allHoles.count) 题已统一 · 重温下一题" : "下一道空洞")
-                                Image(systemName: "arrow.right")
-                                    .accessibilityHidden(true)
-                            }
+                            Text(evalResult)
+                                .font(EditorialFonts.scaledCode(14.5, weight: .semibold, scale: fontScale))
+                                .foregroundStyle(palette.ink)
+                                .textSelection(.enabled)
                         }
-                        .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-
-                        Spacer(minLength: 0)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(alignment: .top) { HairlineDivider() }
+                        .overlay(alignment: .bottom) { HairlineDivider() }
                     }
-                    .padding(.top, 2)
+
+                    if !candidate.isValid, let ghcError = candidate.ghcError, !ghcError.isEmpty {
+                        HStack(alignment: .top, spacing: 10) {
+                            Rectangle()
+                                .fill(palette.vermilion.opacity(0.55))
+                                .frame(width: 2)
+                                .accessibilityHidden(true)
+
+                            Text(ghcError)
+                                .font(EditorialFonts.scaledCodeCaption(fontScale))
+                                .foregroundStyle(palette.vermilion)
+                                .multilineTextAlignment(.leading)
+                                .lineSpacing(3.5 * fontScale.scaleMultiplier)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.vertical, 4)
+                    }
+
+                    Text(preparedCandidate.renderedExplanation)
+                        .font(EditorialFonts.scaledBody(fontScale))
+                        .foregroundStyle(palette.ink)
+                        .lineSpacing(5 * fontScale.scaleMultiplier)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if candidate.isValid && allHoles.count > 1 {
+                        HStack(spacing: 10) {
+                            Button {
+                                onAdvanceToNextHole()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(allSolved ? "全部 \(allHoles.count) 题已统一 · 重温下一题" : "下一道空洞")
+                                    Image(systemName: "arrow.right")
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.top, 2)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
         }
-        .background(tint)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
     }
 
     private func ghcHintDisclosurePanel(prepared: PreparedTypedHole) -> some View {
@@ -2079,26 +2344,27 @@ private struct TypedHolesWorkbenchView: View {
             set: { studio.showGhcHintByHole[holeId] = $0 }
         )
 
+        // Open architectural disclosure directly on canvas (zero outer card chrome)
         return EditorialFluidDisclosure(
             isExpanded: isRevealedBinding,
             showChevron: true,
             chevronTint: palette.mutedInk,
-            headerPadding: EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
-            contentSpacing: 0,
-            showDividerWhenExpanded: true,
+            headerPadding: EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0),
+            contentSpacing: 10,
+            showDividerWhenExpanded: false,
             accessibilityExpandLabel: "展开 GHC 编译器提示",
             accessibilityCollapseLabel: "收起 GHC 编译器提示"
         ) {
             HStack(spacing: 8) {
                 Image(systemName: "terminal")
-                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.codeAccent)
                     .accessibilityHidden(true)
 
                 Text("GHC 9.10 编译器空洞诊断")
                     .font(
                         EditorialFonts.scaledCode(
-                            12.5,
+                            13.5,
                             weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
                             scale: fontScale
                         )
@@ -2107,23 +2373,23 @@ private struct TypedHolesWorkbenchView: View {
                     .lineLimit(1)
             }
         } content: {
-            Text(prepared.diagnosticText)
-                .font(EditorialFonts.scaledCodeCaption(fontScale))
-                .foregroundStyle(palette.codeInk)
-                .multilineTextAlignment(.leading)
-                .textSelection(.enabled)
-                .lineSpacing(4 * fontScale.scaleMultiplier)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.codeWell)
+            HStack(alignment: .top, spacing: 14) {
+                Rectangle()
+                    .fill(palette.structuralRule)
+                    .frame(width: 2)
+                    .accessibilityHidden(true)
+
+                Text(prepared.diagnosticText)
+                    .font(EditorialFonts.scaledCodeCaption(fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+                    .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
+                    .lineSpacing(4.5 * fontScale.scaleMultiplier)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 4)
         }
-        .background(palette.codeHeader)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.5)
-        )
     }
 
     private func unificationDerivationSection(prepared: PreparedTypedHole) -> some View {
@@ -2132,9 +2398,9 @@ private struct TypedHolesWorkbenchView: View {
         let revealedCount = min(studio.revealedStepsCountByHole[hole.id] ?? total, total)
         let badgeDiameter = max(24, ceil(24 * fontScale.scaleMultiplier))
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 14) {
             EditorialSectionHeader(
-                title: "逐步类型统一推导（\(revealedCount)/\(total)）",
+                title: "类型统一推导（\(revealedCount)/\(total)）",
                 subtitle: "观察 Hindley-Milner 如何从外层上下文逐步收窄 `_` 空洞类型。"
             ) {
                 HStack(spacing: 6) {
@@ -2160,52 +2426,45 @@ private struct TypedHolesWorkbenchView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 10) {
+            // Open architectural derivation timeline directly on canvas (zero per-step card boxes)
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(prepared.unificationSteps.prefix(revealedCount).enumerated()), id: \.element.id) { idx, item in
                     let step = item.step
                     let isLatestStep = idx == revealedCount - 1
-                    HStack(alignment: .top, spacing: 12) {
-                        VStack(spacing: 4) {
-                            Text("\(step.step)")
-                                .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale).monospacedDigit())
-                                .foregroundStyle(isLatestStep ? palette.accentForeground : palette.secondaryInk)
-                                .frame(width: badgeDiameter, height: badgeDiameter)
-                                .background(
-                                    Circle()
-                                        .fill(isLatestStep ? palette.accent : palette.linen)
-                                )
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(
-                                            isLatestStep ? Color.clear : palette.structuralRule,
-                                            lineWidth: 0.75
-                                        )
-                                )
-                                .animation(
-                                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                                    value: isLatestStep
-                                )
+                    let hasNextStep = idx < revealedCount - 1
 
-                            if idx < revealedCount - 1 {
-                                Rectangle()
-                                    .fill(palette.hairline)
-                                    .frame(width: 1)
-                                    .frame(minHeight: 26)
-                                    .accessibilityHidden(true)
-                            }
-                        }
+                    HStack(alignment: .top, spacing: 14) {
+                        Text("\(step.step)")
+                            .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(isLatestStep ? palette.accentForeground : palette.secondaryInk)
+                            .frame(width: badgeDiameter, height: badgeDiameter)
+                            .background(
+                                Circle()
+                                    .fill(isLatestStep ? palette.accent : palette.linen)
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        isLatestStep ? Color.clear : palette.structuralRule,
+                                        lineWidth: 0.75
+                                    )
+                            )
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                value: isLatestStep
+                            )
 
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: 7) {
                             ViewThatFits(in: .horizontal) {
                                 HStack(alignment: .center, spacing: 8) {
-                                    EditorialBadge(step.source, tone: .neutral)
+                                    EditorialBadge(step.source, tone: isLatestStep ? .accent : .neutral)
                                     Text(item.highlightedConstraint)
                                         .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
                                         .fixedSize(horizontal: true, vertical: false)
                                 }
 
                                 VStack(alignment: .leading, spacing: 5) {
-                                    EditorialBadge(step.source, tone: .neutral)
+                                    EditorialBadge(step.source, tone: isLatestStep ? .accent : .neutral)
                                     Text(item.highlightedConstraint)
                                         .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
                                         .multilineTextAlignment(.leading)
@@ -2218,20 +2477,28 @@ private struct TypedHolesWorkbenchView: View {
 
                             Text(item.renderedDetail)
                                 .font(EditorialFonts.scaledCaption(fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .lineSpacing(4 * fontScale.scaleMultiplier)
+                                .foregroundStyle(isLatestStep ? palette.ink : palette.secondaryInk)
+                                .lineSpacing(4.5 * fontScale.scaleMultiplier)
                                 .fixedSize(horizontal: false, vertical: true)
+
+                            if hasNextStep {
+                                HairlineDivider()
+                                    .padding(.top, 8)
+                            }
                         }
-                        .padding(12)
+                        .padding(.bottom, hasNextStep ? 14 : 2)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.folio, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(
-                                    isLatestStep ? palette.accent.opacity(0.35) : palette.hairline,
-                                    lineWidth: isLatestStep ? 0.85 : 0.5
-                                )
-                        )
+                    }
+                    .background(alignment: .leading) {
+                        if hasNextStep {
+                            Rectangle()
+                                .fill(palette.hairline)
+                                .frame(width: 1)
+                                .padding(.leading, badgeDiameter * 0.5 - 0.5)
+                                .padding(.top, badgeDiameter + 4)
+                                .padding(.bottom, 4)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .transition(
                         reduceMotion

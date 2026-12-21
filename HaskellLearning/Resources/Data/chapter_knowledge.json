@@ -880,5 +880,116 @@
       "Contravariant",
       "Traversable"
     ]
+  },
+  {
+    "chapterId": 19,
+    "ghcExtensions": [
+      {
+        "name": "RankNTypes",
+        "pragma": "{-# LANGUAGE RankNTypes #-}",
+        "since": "GHC 6.8.1",
+        "status": "效应与高阶抽象核心",
+        "summary": "允许全称量词 forall 出现在函数参数内部，是编写 Free Monad 自然变换解释器 `foldFree :: (forall x. f x -> m x) -> Free f a -> m a` 与 Bluefin/ST 作用域隔离句柄的基石。",
+        "example": "foldFree :: Monad m => (forall x. f x -> m x) -> Free f a -> m a"
+      },
+      {
+        "name": "TypeOperators & DataKinds",
+        "pragma": "{-# LANGUAGE DataKinds, TypeOperators #-}",
+        "since": "GHC 7.4.1",
+        "status": "现代效应系统标配",
+        "summary": "将效应集合提升为类型级列表（如 `Eff '[State Int, Reader Cfg, IOE] a`），配合中缀成员约束 `(:>)` 实现无顺序耦合、无 O(n²) 样板的现代效应组合。",
+        "example": "runJob :: (Reader Cfg :> es, Error AppErr :> es) => Eff es Result"
+      },
+      {
+        "name": "GeneralizedNewtypeDeriving",
+        "pragma": "{-# LANGUAGE GeneralizedNewtypeDeriving #-}",
+        "since": "GHC 6.8.1",
+        "status": "Tagless Final 标配",
+        "summary": "借助底层 Coercible 机制，为自定义业务单子 `newtype AppM a = AppM (ReaderT Env IO a)` 零样板、零开销地派生 Functor、Applicative、Monad、MonadReader 与 MonadIO。",
+        "example": "newtype AppM a = AppM (ReaderT Env IO a)\n  deriving (Functor, Applicative, Monad, MonadReader Env, MonadIO)"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "Initial vs Final 对偶：AST 审查力与零开销性能的根本权衡",
+        "tag": "架构原理",
+        "source": "Oleg Kiselyov · Typed Tagless Final Interpreters",
+        "body": "Free Monad（Initial Encoding）把操作先物化为一阶树结构再解释，赋予你静态分析、批处理与序列化程序的超能力；Tagless Final（Final Encoding）则通过多态字典直接驱动解释器，零中间树分配且可被 GHC 彻底特化。理解这一对偶，就不会再在团队讨论中陷入盲目站队。"
+      },
+      {
+        "title": "为什么 effectful / Bluefin 能在吞吐上大幅领先早期 Free 效应库？",
+        "tag": "工程实践",
+        "source": "effectful & Bluefin Architecture",
+        "body": "早期基于自由单子的效应库每步都要构造和拆解指令帧；effectful 则回归 GHC 最擅长的单一 `ReaderT (Env es) IO` 运行时，把各层动态处理器存放在紧凑可变数组中实现 O(1) 派发，并天然兼容 `MonadUnliftIO` 异常安全，兼得可读性、可测性与生产级性能。"
+      }
+    ],
+    "relatedReductionIds": [
+      "reader-env-threading",
+      "either-railway-bind",
+      "state-monad-threading"
+    ],
+    "relatedTypeclassIds": [
+      "Monad",
+      "MonadReader",
+      "MonadState",
+      "MonadError",
+      "MonadIO",
+      "MonadTrans"
+    ]
+  },
+  {
+    "chapterId": 20,
+    "ghcExtensions": [
+      {
+        "name": "MagicHash & UnboxedTuples",
+        "pragma": "{-# LANGUAGE MagicHash, UnboxedTuples #-}",
+        "since": "GHC 6.8.1",
+        "status": "底层性能洞察",
+        "summary": "允许直接命名未装箱机器原语类型与运算（如 `Int#`、`Double#`、`+#`）以及零堆分配的多返回值未装箱元组 `(# a, b #)`，正是 GHC Core Worker/Wrapper 自动优化的目标表示。",
+        "example": "addUnboxed :: Int# -> Int# -> Int#\naddUnboxed x# y# = x# +# y#"
+      },
+      {
+        "name": "StrictData & BangPatterns",
+        "pragma": "{-# LANGUAGE StrictData, BangPatterns #-}",
+        "since": "GHC 8.0.1",
+        "status": "高性能工程标配",
+        "summary": "将模块内数据字段默认设为严格（配合 `{-# UNPACK #-}` 消除指针追逐），并用 `!acc` 强制递归累加器至 WHNF，从根源消灭 Thunk 堆叠与空间泄漏。",
+        "example": "data Stat = Stat { count :: {-# UNPACK #-} !Int, total :: {-# UNPACK #-} !Double }"
+      },
+      {
+        "name": "INLINE / INLINABLE / SPECIALIZE & RULES",
+        "pragma": "{-# INLINE fn #-} / {-# RULES ... #-}",
+        "since": "GHC 6.8.1",
+        "status": "编译器协同优化",
+        "summary": "向 GHC Core 优化器传递跨模块内联、字典特化与代数重写提示；`base` 的 `foldr/build` 列表融合与 `vector` 的 Stream Fusion 全部建立在 RULES 机制之上。",
+        "example": "{-# RULES \"map/map\" forall f g xs. map f (map g xs) = map (f . g) xs #-}"
+      }
+    ],
+    "deepInsights": [
+      {
+        "title": "为什么现代 GHC 中的 foldl' 也能参与 foldr/build 列表融合？",
+        "tag": "Core 魔法",
+        "source": "GHC.List Implementation",
+        "body": "表面看 `foldl'` 是左折叠，似乎与右折叠 `foldr` 无缘；但 GHC 巧妙地用差函数把 `foldl' f z0 xs` 写成 `foldr (\\x k !z -> k (f z x)) id xs z0`！这样 `foldl'` 也成为 Good Consumer，可以和 `[1..n]`、`map`、`filter` 无缝融合，再配合 GHC 的 Call Arity 分析把闭包彻底优化成紧凑尾递归循环。"
+      },
+      {
+        "title": "STG 的两句黄金口诀：let 分配堆，case 触发求值",
+        "tag": "运行时直觉",
+        "source": "Simon Peyton Jones · Implementing Functional Languages",
+        "body": "读懂 STG 无需死记汇编：只要记住 `let` 绑定在堆上构造闭包（FUN/THUNK/CON），而 `case` 表达式负责把目标求值到 WHNF 并按构造子分发。看到 Core/STG 循环体内不再出现 `let` 堆分配，就证明这段热循环已经达到 C/Rust 级零分配水准。"
+      }
+    ],
+    "relatedReductionIds": [
+      "foldr-build-fusion",
+      "cps-tree-sum",
+      "whnf-seq-deepseq",
+      "dlist-append"
+    ],
+    "relatedTypeclassIds": [
+      "Foldable",
+      "Functor",
+      "Semigroup",
+      "Monoid"
+    ]
   }
 ]

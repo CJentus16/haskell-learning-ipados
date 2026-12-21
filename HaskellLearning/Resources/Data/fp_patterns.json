@@ -323,5 +323,98 @@
       "transformers 中的 Writer.CPS 与 Codensity Monad 正是借助 CPS 消除左结合嵌套退化的工业级典范。",
       "去函数化后的显式指令/帧 ADT 可以轻松实现 Show、Eq、持久化断点续传与自定义调度。"
     ]
+  },
+  {
+    "id": "tagless-final-algebra",
+    "num": "15",
+    "title": "Tagless Final 无标签终态代数",
+    "enTitle": "Tagless Final Church-Encoded DSL Algebra",
+    "category": "代数抽象",
+    "difficulty": "核心难点",
+    "summary": "用 Typeclass 表达领域 DSL 的语法代数（无中间 AST 构造子标签），既允许无修改扩展新语法与新解释器（化解表达式问题），又能让 GHC 内联特化至零中间堆分配。",
+    "problemStatement": "使用普通 ADT（如 `data Expr = Lit Int | Add Expr Expr`）或朴素 Free Monad 编写嵌入 DSL 时，每新增一条语法构造子都必须修改全部既有解释器的模式匹配，且每次运行都必须先在堆上构建一整棵带标签的 AST 再二次遍历求值。",
+    "solutionExplanation": "Tagless Final 把 DSL 的每一条语法规则提升为 Typeclass 方法（`class ExprSYM repr`），把解释器表示为不同的 `repr` 类型（如 `Eval` 计算结果、`Pretty` 打印公式、`Optimize` 代数化简）。新增语法（如乘法 `class MulSYM repr`）只需新增扩展类，新增解释器只需编写新 `newtype` 实例，完全不破坏既有模块；且 GHC 在具体 `repr` 实例化时能彻底擦除包装实现零堆开销。",
+    "antiPatternCode": "-- ❌ 封闭 ADT 初始编码：新增 Mul 必须修改 eval、pretty 等所有既有函数\ndata Expr = Lit Int | Add Expr Expr\n\neval :: Expr -> Int\neval (Lit n)   = n\neval (Add x y) = eval x + eval y",
+    "idiomaticCode": "-- ✅ Tagless Final 无标签终态代数：语法与解释器双向正交可扩展\nclass ExprSYM repr where\n  lit :: Int -> repr Int\n  add :: repr Int -> repr Int -> repr Int\n\n-- 独立扩展新语法，零修改既有代码：\nclass MulSYM repr where\n  mul :: repr Int -> repr Int -> repr Int\n\n-- 多态 DSL 表达式：不分配任何 AST 节点！\nformula :: (ExprSYM repr, MulSYM repr) => repr Int\nformula = add (lit 10) (mul (lit 2) (lit 16))\n\nnewtype Eval a   = Eval   { runEval   :: a }\nnewtype Pretty a = Pretty { runPretty :: String }\n\ninstance ExprSYM Eval   where lit = Eval; add (Eval a) (Eval b) = Eval (a + b)\ninstance MulSYM  Eval   where mul (Eval a) (Eval b) = Eval (a * b)\ninstance ExprSYM Pretty where lit n = Pretty (show n); add (Pretty a) (Pretty b) = Pretty (\"(\" ++ a ++ \" + \" ++ b ++ \")\")\ninstance MulSYM  Pretty where mul (Pretty a) (Pretty b) = Pretty (\"(\" ++ a ++ \" * \" ++ b ++ \")\")",
+    "relatedChapterIds": [
+      8,
+      18,
+      19
+    ],
+    "keyTakeaways": [
+      "Tagless Final 本质上是 AST 的 Church 编码：直接将求值规则折叠进构造过程，省去带标签中间树。",
+      "完美缓解 Expression Problem：新增语法靠扩展 Typeclass，新增解释器靠新增 `newtype` 实例。",
+      "配合 `{-# INLINABLE #-}` 可让 GHC 将 `Eval` 解释器直接折叠为常量 `42`，达成真正零抽象开销。"
+    ]
+  },
+  {
+    "id": "bracket-resource-safety",
+    "num": "16",
+    "title": "bracket 与 MonadUnliftIO 资源安全",
+    "enTitle": "Exception-Safe Resource Acquisition (bracket)",
+    "category": "并发与流",
+    "difficulty": "核心难点",
+    "summary": "用 `Control.Exception.bracket` 与 `UnliftIO.bracket` 在异步异常屏蔽（mask）保护下配对获取与释放资源，杜绝文件句柄、网络连接与数据库事务泄漏。",
+    "problemStatement": "在 Haskell 并发运行时中，其他线程随时可以通过 `throwTo` 或 `timeout` 向当前线程投递异步异常（如 `ThreadKilled`）。若像脚本那样顺序写 `h <- openFile ...; r <- use h; hClose h`，一旦在 `openFile` 刚返回与 `use h` 之间或 `use h` 内部抛出任何同步/异步异常，`hClose h` 将永远不会执行！",
+    "solutionExplanation": "`bracket acquire release use` 在底层自动调用 `mask`，确保 `acquire` 与 `release` 在屏蔽异步异常的临界区内原子配对执行，仅在 `use` 期间恢复可中断性；无论 `use` 正常返回还是遭遇同步/异步异常，`release` 都会被保证执行一次。而在 `ReaderT Env IO` 或 `effectful` 中，借助 `MonadUnliftIO` 的 `UnliftIO.bracket` 即可直接享有同等级别保护。",
+    "antiPatternCode": "-- ❌ 裸获取+释放：use 抛异常或中途收到 ThreadKilled 都会导致文件描述符永久泄漏！\nreadHeaderBad :: FilePath -> IO String\nreadHeaderBad path = do\n  h   <- openFile path ReadMode\n  hdr <- hGetLine h       -- 若为空文件抛 EOF 异常或收到取消信号...\n  hClose h                -- ...这行永远不会被执行！\n  pure hdr",
+    "idiomaticCode": "-- ✅ 使用 bracket（或在 ReaderT Env IO 中用 UnliftIO.bracket）保证异常安全释放\nimport Control.Exception (bracket)\nimport System.IO\n\nreadHeaderSafe :: FilePath -> IO String\nreadHeaderSafe path =\n  bracket\n    (openFile path ReadMode)  -- 在 mask 保护下获取句柄\n    hClose                    -- 无论正常返回或同步/异步异常均必定执行\n    hGetLine                  -- 业务体可安全响应取消信号\n\n-- 若在自定义 AppM = ReaderT Env IO 中，直接替换为 UnliftIO.bracket / withFile！",
+    "relatedChapterIds": [
+      9,
+      15,
+      17,
+      19
+    ],
+    "keyTakeaways": [
+      "永远不要在生产代码里手写裸的 `acquire` + `release` 配对，务必封装为 `withResource :: (Res -> IO a) -> IO a`（即 `bracket` 模式）。",
+      "`bracket` 不仅防同步异常，更通过 `mask` 堵住了“刚获取资源瞬间收到异步取消异常”的经典竞态窗口。",
+      "这也是生产架构偏爱 `ReaderT Env IO` / `effectful` 的核心原因之一：它们原生实现 `MonadUnliftIO`，与 `bracket` 天作之合。"
+    ]
+  },
+  {
+    "id": "stream-fusion-vector",
+    "num": "17",
+    "title": "Data.Vector 流融合与拆箱零分配",
+    "enTitle": "Unboxed Vector Stream Fusion & Zero Allocation",
+    "category": "性能与内存",
+    "difficulty": "核心难点",
+    "summary": "在数值计算与大批量数据处理热点中，用 `Data.Vector.Unboxed` 替代装箱链表 `[Double]`，借连续内存布局与 Stream Fusion 消除指针追逐与全部中间容器分配。",
+    "problemStatement": "标准列表 `[Double]` 本质是堆上分散的单向链表：每个元素需要 1 个 Cons 节点（3 words）+ 1 个装箱 `D#`（2 words）= 40 字节，体积膨胀 5 倍且遍布缓存未命中；同时当管道包含 `zipWith` 等双输入操作时，列表的 `foldr/build` 融合难以覆盖两侧。",
+    "solutionExplanation": "`Data.Vector.Unboxed` 将同构基本类型（`Int`、`Double`、`Bool` 甚至由它们构成的元组）直接紧凑存放在连续的 `ByteArray#` 内存中（每 `Double` 严格 8 字节，无指针开销）。更重要的是，`vector` 采用基于状态机的 **Stream Fusion**，不仅融合 `map`/`filter`/`foldl'`，连 `zipWith`、`take`、`enumFromN` 也能一起融合为单一无分配紧凑循环。",
+    "antiPatternCode": "-- ❌ 装箱链表做大规模向量点积：海量 Cons + D# 堆分配，且 zipWith 两侧难以完全融合\ndotList :: [Double] -> [Double] -> Double\ndotList xs ys = sum (zipWith (*) (map (+ 1.0) xs) ys)",
+    "idiomaticCode": "-- ✅ Data.Vector.Unboxed + Stream Fusion：连续 8B 拆箱数组 + 单趟零分配点积循环\nimport qualified Data.Vector.Unboxed as VU\n\ndotUnboxed :: VU.Vector Double -> VU.Vector Double -> Double\ndotUnboxed xs ys =\n  VU.sum (VU.zipWith (*) (VU.map (+ 1.0) xs) ys)\n\n-- 开启 -O2 后，map、zipWith 与 sum 融合成一条纯 Double# 寄存器循环：\n-- 0 个中间 Vector 分配，缓存局部性与 C/Rust 数组循环处于同一量级！",
+    "relatedChapterIds": [
+      6,
+      16,
+      20
+    ],
+    "keyTakeaways": [
+      "列表 `[a]` 是优秀的控制流与惰性生成器，但绝不是大规模数值数组；数值热路径首选 `Data.Vector.Unboxed`。",
+      "Stream Fusion 把所有转换统一为无堆分配的 `Step` 状态机，解决了 `foldr/build` 无法同时融合 `zipWith` 双输入的短板。",
+      "对自定义小结构体（如 `Vec2`）还可派生 `Unbox` 实例，享受与原生 `Double` 同等的扁平拆箱数组性能。"
+    ]
+  },
+  {
+    "id": "higher-kinded-data",
+    "num": "18",
+    "title": "HKD 高阶类型数据：表单校验与配置合并",
+    "enTitle": "Higher-Kinded Data (HKD) for Forms & Configs",
+    "category": "类型体操",
+    "difficulty": "进阶",
+    "summary": "用类型族 `HKD f a` 将同一个领域记录参数化于上下文函子 `f`：一份定义同时充当“部分缺失的配置草稿（Last）”、“带错提示的表单（Either）”与“无包装的已校验成品（Identity）”。",
+    "problemStatement": "实际工程中，配置加载与表单校验常被迫维护三份几乎一模一样的记录类型：`PartialConfig`（每个字段都是 `Maybe` 用于多层覆盖合并）、`FormErrors`（每个字段存错误消息）、以及 `FinalConfig`（全部字段必填）。每增删一个配置项都要同步改动三处及大量胶水代码。",
+    "solutionExplanation": "Higher-Kinded Data（HKD，高阶类型数据）给记录类型添加一个 `Type -> Type` 的类型参数 `f`，并借助闭类型族 `type family HKD f a where HKD Identity a = a; HKD f a = f a` 消除最终版本的 `Identity` 包装样板。加载阶段使用 `ConfigF Last` 通过 `Monoid` 一键完成“默认配置 <> 文件配置 <> 环境变量 <> 命令行参数”分层覆盖；边界处用 `validateConfig` 一次性提升为纯洁无 `Maybe` 的 `ConfigF Identity`！",
+    "antiPatternCode": "-- ❌ 为同一份配置维护多份重复结构体，字段一变到处同步修改\ndata PartialCfg = PartialCfg { pHost :: Maybe String, pPort :: Maybe Int }\ndata FinalCfg   = FinalCfg   { fHost :: String,       fPort :: Int }",
+    "idiomaticCode": "{-# LANGUAGE TypeFamilies #-}\nimport Data.Functor.Identity (Identity)\nimport Data.Monoid (Last(..))\n\ntype family HKD f a where\n  HKD Identity a = a\n  HKD f        a = f a\n\n-- 一份定义，身兼三职！\ndata ConfigF f = Config\n  { cfgHost :: HKD f String\n  , cfgPort :: HKD f Int\n  }\n\ntype PartialConfig = ConfigF Last      -- 分层合并：后加载的非空项覆盖前者\ntype FinalConfig   = ConfigF Identity  -- 零 Identity 包装的纯洁业务配置！\n\nmergeCfg :: PartialConfig -> PartialConfig -> PartialConfig\nmergeCfg a b = Config (cfgHost a <> cfgHost b) (cfgPort a <> cfgPort b)\n\nfinalizeCfg :: PartialConfig -> Maybe FinalConfig\nfinalizeCfg p = Config <$> getLast (cfgHost p) <*> getLast (cfgPort p)",
+    "relatedChapterIds": [
+      8,
+      11,
+      18
+    ],
+    "keyTakeaways": [
+      "HKD 是“Parse, Don't Validate”在复杂记录建模上的自然延伸：草稿态与终态共享唯一真理源（Single Source of Truth）。",
+      "`HKD Identity a = a` 类型族彻底消除了读取最终配置时反复调用 `runIdentity` 的噪音。",
+      "在 `barbies` 等生态库配合下，还可自动派生 `bzipWith`、`btraverse` 等高阶记录遍历，彻底消灭手写校验胶水。"
+    ]
   }
 ]

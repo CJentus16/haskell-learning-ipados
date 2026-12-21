@@ -298,19 +298,19 @@
     "slug": "starting-out",
     "partNumber": "第 02 章",
     "lyahTitle": "Starting Out",
-    "title": "从零开始：GHCi、函数、列表、区间与元组",
-    "subtitle": "在 GHCi 中编写首批函数，掌握列表底层结构、区间生成、列表推导与定长元组配对",
+    "title": "从零开始：表达式求值、函数、列表与元组",
+    "subtitle": "通过等式求值与交互工坊编写首批函数，掌握列表底层结构、区间生成、列表推导与定长元组配对",
     "stage": "foundations",
     "stageLabel": "第一阶段 · 纯函数基石",
     "difficulty": "入门",
     "readingMinutes": 22,
-    "summary": "初进 GHCi 时，函数空格调用的优先级、必须带 `else` 的 `if` 表达式，以及 `(:)` 与 `(++)` 的性能差异往往最容易踩坑。学完本章后，你能编写并组合基础函数，合理选用列表操作与区间推导，并用元组和 `zip` 完成常见的数据配对与筛选。",
+    "summary": "初学 Haskell 表达式求值时，函数空格调用的优先级、必须带 `else` 的 `if` 表达式，以及 `(:)` 与 `(++)` 的性能差异往往最容易踩坑。学完本章后，你能编写并组合基础函数，合理选用列表操作与区间推导，并用元组和 `zip` 完成常见的数据配对与筛选。",
     "epigraph": {
       "quote": "在 Haskell 里，函数调用享有最高优先级——甚至不需要用括号把参数圈起来。",
       "source": "Miran Lipovača, Learn You a Haskell for Great Good!"
     },
     "learningGoals": [
-      "熟练使用 GHCi 执行算术、布尔逻辑、前缀/中缀转换及负数括号规范",
+      "理解 GHCi 交互式求值概念，掌握算术、布尔逻辑、前缀/中缀转换及负数括号规范",
       "编写首个自定义函数（doubleMe、doubleUs、doubleSmallNumber），理解 `if` 必须带 `else` 的表达式原则",
       "分清 `(++)` 与 `(:)` 在底层链表结构上的时间复杂度差异，熟练运用 `head/tail/init/last/take/drop/elem` 等基础列表函数",
       "利用 Range 区间、无限流生成函数（cycle/repeat/replicate）与列表推导解决组合筛选问题（如直角三角形）",
@@ -324,10 +324,10 @@
     "sections": [
       {
         "id": "ch02-ghci-basics",
-        "heading": "一、GHCi 交互与基础运算：前缀、中缀与布尔逻辑",
-        "lead": "在写完整脚本之前，先通过 GHCi 熟悉四则运算、布尔比较以及前缀与中缀函数调用规则。",
+        "heading": "一、表达式求值与基础运算：前缀、中缀与布尔逻辑",
+        "lead": "在写完整模块之前，先通过等式求值规则与本应用内置的「归约步进 · 交互工坊」，熟悉四则运算、布尔比较以及前缀与中缀函数调用。",
         "content": [
-          "GHCi（Glasgow Haskell Compiler interactive）是 Haskell 的交互式 REPL 环境，也是学习阶段最好的实验台。在其中敲入任何合法表达式，它都会立刻求值并返回结果。四则运算 `+`、`-`、`*`、`/` 与直觉一致，但有一个初学者极易踩坑的小细节：**负数在参与运算时最好套上括号**。例如 `5 * (-3)` 清晰无误，而写成 `5 * -3` 会让解析器困惑并直接报错。",
+          "GHCi（Glasgow Haskell Compiler interactive）是 GHC 编译器自带的交互式求值概念模型：给定任意合法表达式，编译器都会按等式归约规则化简并返回结果。阅读本章时无需本地终端，你可以直接对照示例的推导输出，并配合本应用内的「归约步进」与「交互工坊」体会求值过程。四则运算 `+`、`-`、`*`、`/` 与直觉一致，但有一个初学者极易踩坑的小细节：**负数在参与运算时最好套上括号**。例如 `5 * (-3)` 清晰无误，而写成 `5 * -3` 会让解析器困惑并直接报错。",
           "布尔代数由 `True` 和 `False` 构成（注意首字母大写）。逻辑与是 `&&`，逻辑或是 `||`，逻辑非是 `not`（而不是 `!`）。判断相等使用 `==`，而判断“不相等”在 Haskell 中写作 **`/=`**（模拟数学符号 ≠），而非 C/JS 风格的 `!=`——这一点几乎每位新人都曾手滑写错过。",
           "在 Haskell 中，普通函数调用完全不需要括号和逗号，而是直接用空格分隔参数：`min 9 10` 返回 `9`，`max 100 101` 返回 `101`，`succ 8` 返回 `9`。更关键的是，**函数调用（空格应用）拥有所有运算中最高的优先级**。所以 `succ 9 + max 5 4 + 1` 等价于 `(succ 9) + (max 5 4) + 1`，而如果你想先算 `9 * 10` 再求后继，就必须显式加括号：`succ (9 * 10)`。",
           "双参数函数还有一项实用的语法规则：默认它们以“前缀（Prefix）”方式调用，比如 `div 92 10`；但只要用反引号（`` ` ``）把函数名包起来，它就变成“中缀（Infix）”运算符：`92 `div` 10`，读起来就是“92 整除 10”。反过来，像 `+`、`*` 这样的中缀运算符套上圆括号 `(+)` 也能变成前缀函数：`(+) 3 4`。"
@@ -340,7 +340,7 @@
         ],
         "pitfall": {
           "title": "直觉陷阱：忘记给负数加括号，或误把 `!=` 当作不等号",
-          "body": "Haskell 的词法规则允许自定义符号组合，`5 * -3` 会触发解析错误 `Precedence parsing error: cannot mix '*' and prefix '-'`；同样 `!=` 并非标准 Prelude 运算符，敲入 `5 != 4` 会报 `Variable not in scope: !=`，请统一使用 `/=`。",
+          "body": "Haskell 的词法规则允许自定义符号组合，`5 * -3` 会触发解析错误 `Precedence parsing error: cannot mix '*' and prefix '-'`；同样 `!=` 并非标准 Prelude 运算符，写作 `5 != 4` 会报 `Variable not in scope: !=`，请统一使用 `/=`。",
           "wrongCode": "5 * -3   -- 解析错误：不能混写 * 与前缀负号\n5 != 4   -- 编译错误：Variable not in scope: !=",
           "rightCode": "5 * (-3) -- -15\n5 /= 4   -- True"
         },
@@ -5294,7 +5294,7 @@
       "async 库以结构化并发消除孤儿线程与静默异常，搭配 bracket 确保异步取消时的确定性资源清理。",
       "区分并发与确定性并行，并时刻警惕跨线程传值前的 force / rdeepseq 强制求值。"
     ],
-    "nextChapterPreview": "收官之章第 18 章，我们将攀登 Haskell 工程与类型系统的巅峰：学习 Parse Don't Validate、GADTs、Type Families、DerivingVia、Optics 与现代生产级测试与 Web 生态。",
+    "nextChapterPreview": "第 18 章，我们将攀登 Haskell 工程与类型系统的巅峰：学习 Parse Don't Validate、GADTs、Type Families、DerivingVia、Optics 与现代生产级测试及 Web 生态。",
     "quizzes": [
       {
         "id": "ch17-q1",
@@ -5496,7 +5496,7 @@
       "善用 newtype + Data.Coerce + DerivingVia 兼得极致类型安全与零运行时成本。",
       "熟悉 Optics、Aeson/Megaparsec、Servant、Hedgehog/QuickCheck 组成的现代生产 Haskell 工具链。"
     ],
-    "nextChapterPreview": "恭喜你完成全部 18 章从纯函数基石到生产级工程架构的完整旅程！建议继续结合「等式归约实验室」、「类型类图谱」、「Hackage 生态索引」与「闪卡与模式手册」反复巩固，并动手用 Cabal 打造你的第一个真实 Haskell 项目。",
+    "nextChapterPreview": "掌握了类型级领域建模后，第 19 章将系统剖析现代 Haskell 效应架构：对比 mtl、Free Monad 的指令 AST 具象化、Tagless Final 零开销代数与新一代 effectful / Bluefin 动态派发。",
     "quizzes": [
       {
         "id": "ch18-q1",
@@ -5553,6 +5553,564 @@
         "prompt": "用 Hedgehog 风格写出一条性质测试，验证 `Data.Map.Strict.lookup k (Data.Map.Strict.insert k v m) === Just v` 对任意随机生成的键值与字典均成立。",
         "hint": "用 forAll 生成 k、v 和 m（Map.fromList <$> Gen.list ...），再用 === 断言。",
         "solution": "prop_insertLookup :: Property\nprop_insertLookup = property $ do\n  k <- forAll $ Gen.int (Range.linear 0 50)\n  v <- forAll $ Gen.text (Range.linear 0 10) Gen.alpha\n  pairs <- forAll $ Gen.list (Range.linear 0 30)\n    ((,) <$> Gen.int (Range.linear 0 50) <*> Gen.text (Range.linear 0 10) Gen.alpha)\n  let m = Map.fromList pairs\n  Map.lookup k (Map.insert k v m) === Just v"
+      }
+    ]
+  },
+  {
+    "id": 19,
+    "slug": "free-tagless-modern-effects",
+    "partNumber": "第 19 章",
+    "lyahTitle": "Free Monads, Tagless Final & Modern Effects",
+    "title": "Free Monad、Tagless Final 与现代效应架构",
+    "subtitle": "从 mtl 的 O(n²) 样板出发，对比 Free Monad 的 AST 具象化、Tagless Final 零开销代数抽象与 effectful / Bluefin 动态派发",
+    "stage": "production-systems",
+    "stageLabel": "第五阶段 · 性能、并发与类型级工程",
+    "difficulty": "核心难点",
+    "readingMinutes": 30,
+    "summary": "当业务代码需要同时编排日志、配置、数据库、缓存与错误恢复时，如何把“业务规则的声明”与“副作用的执行方式”彻底解耦？本章沿着 Haskell 社区十余年的真实演进路线，深度剖析 mtl 堆叠的 O(n²) 样板困局、Free Monad 的指令 AST 具象化、Tagless Final 的无标签终态代数与零开销特化，以及现代工业界主流的 effectful 与 Bluefin 动态效应系统。",
+    "epigraph": {
+      "quote": "不要把程序的含义硬编码进执行动作里；将效应抽象为可组合的代数接口后，同一段核心逻辑既能在生产环境驱动真实 I/O，也能在纯内存解释器中以微秒级完成确定性验证。",
+      "source": "Oleg Kiselyov · Typed Tagless Final Interpreters"
+    },
+    "learningGoals": [
+      "诊断 mtl 风格中 N 个效应类 × M 个 Monad Transformer 导致的 O(n²) 实例爆炸与堆叠顺序耦合",
+      "从零定义 Free f a 代数数据类型与 liftF / foldFree，掌握将程序具象化为可检查、可优化 AST 的方法",
+      "理解 Tagless Final（无标签终态）的 Church 编码本质，以及 GHC 通过 INLINABLE 与 SPECIALIZE 消除字典开销的机制",
+      "对比 effectful（基于 ReaderT IO 的 O(1) 动态派发）与 Bluefin（值级句柄与作用域安全），建立清晰的效应架构选型矩阵"
+    ],
+    "relatedReduction": "reader-env-threading",
+    "relatedLab": "monad",
+    "hackageRefs": [
+      "effectful-core",
+      "mtl-monadreader",
+      "mtl-monadstate",
+      "mtl-monaderror",
+      "trans-monadtrans-io",
+      "exception-bracket"
+    ],
+    "sections": [
+      {
+        "id": "ch19-mtl-quadratic",
+        "heading": "一、效应系统的核心困境：mtl 的 O(n²) 实例爆炸与堆叠耦合",
+        "lead": "在第 15 章我们领略了 Monad Transformer 与 mtl 的威力；但在超过五层效应的中大型服务中，经典 mtl 会暴露出结构性瓶颈。",
+        "content": [
+          "在经典 `mtl` 架构中，我们把每种副作用抽象为一个类型类（如 `MonadReader`、`MonadState`、`MonadError`、`MonadLog`），再为具体的 Transformer（`ReaderT`、`StateT`、`ExceptT`、`LoggingT`）逐一编写穿透提升实例。只要有 N 个效应类型类、M 个具体 Transformer，你就需要维护 N × M 个实例——每新增一个自定义 Transformer，就必须补写全部既有效应类的转发样板，这就是著名的 **O(n²) 实例爆炸问题**。",
+          "更棘手的是组合语义与资源安全问题：`mtl` 对大多数能力类施加了函数依赖（如 `class Monad m => MonadState s m | m -> s`），导致同一个效应栈里无法自然并存两个同类型状态（例如两个独立的 `Int` 计数器）；同时，一旦把 `ExceptT` 或 `StateT` 堆叠在 `IO` 之上，该栈就不再满足 `MonadUnliftIO`，无法安全使用 `bracket`、`withFile` 或 `async` 等异步异常安全原语。",
+          "正因如此，Haskell 社区先后探索了三条超越经典 `mtl` 的架构路线：把效应指令变成一阶数据树的 **Free Monad**、用多态代数直接消除中间树的 **Tagless Final**，以及结合 `ReaderT IO` 零开销运行时与动态处理器表（Handler Array）的现代效应系统 **`effectful` / `Bluefin`**。"
+        ],
+        "imperativeContrast": {
+          "title": "依赖注入接口（TypeScript / Java）vs mtl 约束栈",
+          "imperativeLabel": "TypeScript (DI Container)",
+          "imperative": "interface Logger { info(msg: string): Promise<void>; }\ninterface Store  { get(k: string): Promise<string | null>; }\n\nasync function syncUser(log: Logger, store: Store, uid: string) {\n  const raw = await store.get(uid);\n  await log.info(\"loaded: \" + raw);\n}",
+          "haskell": "-- mtl：通过类型类约束声明最小能力集，但底层栈越深样板越重\nsyncUser :: (MonadLog m, MonadKV m) => Text -> m ()\nsyncUser uid = do\n  raw <- kvGet uid\n  logInfo (\"loaded: \" <> show raw)",
+          "insight": "命令式 DI 把每个依赖显式当作对象参数传递；mtl 则由编译器自动传递类型类字典，但在多层 Transformer 嵌套时既面临 O(n²) 穿透实例维护成本，又受限于函数依赖与异常安全边界。"
+        },
+        "pitfall": {
+          "title": "堆叠陷阱：在 ExceptT 之上直接调用资源清理",
+          "body": "在 `ExceptT AppErr IO` 中使用 `MonadError` 的 `catchError` 只能捕获 `Left` 业务错误，无法拦截底层 `IO` 抛出的异步异常（如线程取消 `ThreadKilled`）；若想同时保护文件句柄或数据库连接，应始终把基础执行层收敛到 `ReaderT Env IO` 或 `effectful` 的 `IOE`。",
+          "wrongCode": "-- ❌ 裸 ExceptT 上层无法直接安全套用标准 IO bracket\nrunTask :: ExceptT Err IO Result\nrunTask = do\n  h <- liftIO (openFile \"data.log\" ReadMode)\n  body h  -- 若抛同步/异步 IO 异常或 throwError，h 极易泄漏！",
+          "rightCode": "-- ✅ 基于 ReaderT / UnliftIO 或 effectful，异常与资源释放统一受 mask 保护\nrunTask :: MonadUnliftIO m => m Result\nrunTask = withFile \"data.log\" ReadMode $ \\h -> body h"
+        },
+        "code": {
+          "id": "ch19-mtl-stack",
+          "title": "经典 mtl 穿透实例的 O(n²) 样板现状",
+          "description": "观察每新增一个自定义 Transformer，都必须为已有效应类手写 lift 转发实例。",
+          "code": "{-# LANGUAGE GeneralizedNewtypeDeriving #-}\nimport Control.Monad.Reader\nimport Control.Monad.State.Strict\n\nclass Monad m => MonadClock m where\n  currentTick :: m Int\n\n-- 每增加一个 Transformer，就必须为 MonadClock 补一条穿透实例：\ninstance MonadClock m => MonadClock (ReaderT r m) where\n  currentTick = lift currentTick\n\ninstance MonadClock m => MonadClock (StateT s m) where\n  currentTick = lift currentTick",
+          "expectedOutput": "-- N 个能力类 × M 个 Transformer = N*M 份机械 lift 样板"
+        },
+        "keyPoints": [
+          "mtl 面对 N 个效应类与 M 个 Transformer 会产生 O(n²) 穿透实例样板。",
+          "函数依赖（`| m -> s`）限制了在同一栈内并存多个相同类型的局部效应。",
+          "除 `ReaderT` 外的大多数 Transformer 无法实现 `MonadUnliftIO`，与 `bracket`/`async` 存在天然张力。"
+        ]
+      },
+      {
+        "id": "ch19-free-monad",
+        "heading": "二、Free Monad：把程序具象化为可检查、可优化的指令 AST",
+        "lead": "如果把每一次副作用操作编码为代数数据类型的一个构造子，整个程序就会变成一棵可以在运行前被检查、改写、批处理甚至序列化的纯语法树。",
+        "content": [
+          "**Free Monad**（自由单子）的核心思想极其纯粹：给定任意一个描述“单步指令集”的函子 `f`，`data Free f a = Pure a | Free (f (Free f a))` 无需你手写任何语义，就能自动白送一个满足全部 Monad 定律的免费单子。其中 `Pure a` 表示计算结束并产出终值，而 `Free (f next)` 则表示“挂起一条指令，以及收到结果后继续执行的后续树”。",
+          "因为 `Free f a` 本质上是一棵普通的一阶不可变树（Initial Encoding，初始编码），你可以为同一段业务程序编写任意多个彼此独立的解释器（Interpreter）：使用自然变换 `foldFree :: Monad m => (forall x. f x -> m x) -> Free f a -> m a`，你可以把它解释成生产环境中的 Redis / PostgreSQL 网络调用、纯 `State (Map Key Val)` 内存单元测试、甚至是在**真正执行前**扫描整棵树以统计调用次数、合并重复查询或生成审计日志的静态分析器！",
+          "但 Free Monad 的强大审查力伴随着显著的性能代价：每一次 `(>>=)` 都会在堆上分配新的 `Free` 节点并重新遍历左侧树结构。如果程序出现左结合嵌套 `((a >>= b) >>= c) >>= d`，朴素 `Free` 的归约会退化为 O(n²)——类似普通列表左结合 `(++)`！工程库（如 `free` 的 `Church-encoded F` 或 `Codensity`、`freer-simple` 的快速类型对齐队列 FTCQueue）正是通过 CPS 续延变换把左结合绑定拉回均摊 O(1)。"
+        ],
+        "derivation": {
+          "title": "Free Monad 的绑定展开与左结合 O(n²) 根源",
+          "steps": [
+            {
+              "expression": "data Free f a = Pure a | Free (f (Free f a))",
+              "note": "自由单子将任意 Functor f 提升为递归指令树，Pure 为叶子，Free 为分支节点。"
+            },
+            {
+              "expression": "Pure a >>= k = k a",
+              "note": "遇到终值叶子时直接把值交给后续计算 k。"
+            },
+            {
+              "expression": "Free fa >>= k = Free (fmap (>>= k) fa)",
+              "note": "遇到指令节点时递归把 (>>= k) 下推到子树——每次外层绑定都要再次穿越全部已构造前缀！"
+            },
+            {
+              "expression": "foldFree nat (Free fa) = nat fa >>= foldFree nat",
+              "note": "解释器只需提供单步自然变换 nat :: forall x. f x -> m x，即可把整棵树折叠进目标 Monad m。"
+            }
+          ]
+        },
+        "pitfall": {
+          "title": "性能陷阱：在高频循环里使用朴素 Free Monad",
+          "body": "朴素 `Free` 每执行一步都会在堆上构造新指令节点与闭包；在每秒数万次迭代的热路径中，堆分配与 GC 压力会比 `ReaderT IO` 或 `Tagless Final` 高出一个数量级。只有在真正需要**静态检查、指令重排、持久化断点恢复或序列化程序树**时，才应选用 Free / Freer。",
+          "wrongCode": "-- ❌ 高频热点循环里逐条构造百万个 Free 堆节点\nreplicateM_ 1000000 (liftF (IncrCounter ()))",
+          "rightCode": "-- ✅ 仅在粗粒度领域指令或需静态分析/批处理时使用 Free；热循环改用 Tagless Final / effectful\nbatchProcess :: [OrderId] -> Free OrderF [Receipt]"
+        },
+        "code": {
+          "id": "ch19-free-kv",
+          "title": "用 Free Monad 构建键值存储 DSL 与双解释器",
+          "description": "同一份程序 `program :: Free KVF (Maybe String)` 既可解释为纯 State 内存测试，也可解释为打印审计轨迹。",
+          "code": "{-# LANGUAGE DeriveFunctor #-}\n{-# LANGUAGE RankNTypes #-}\nimport Control.Monad.State.Strict\nimport qualified Data.Map.Strict as M\n\ndata Free f a = Pure a | Free (f (Free f a))\n\ninstance Functor f => Functor (Free f) where\n  fmap g (Pure a)  = Pure (g a)\n  fmap g (Free fa) = Free (fmap (fmap g) fa)\n\ninstance Functor f => Applicative (Free f) where\n  pure = Pure\n  Pure g  <*> x = fmap g x\n  Free fg <*> x = Free (fmap (<*> x) fg)\n\ninstance Functor f => Monad (Free f) where\n  Pure a  >>= k = k a\n  Free fa >>= k = Free (fmap (>>= k) fa)\n\ndata KVF next\n  = Put String String next\n  | Get String (Maybe String -> next)\n  deriving Functor\n\nliftF :: Functor f => f a -> Free f a\nliftF fa = Free (fmap Pure fa)\n\nfoldFree :: Monad m => (forall x. f x -> m x) -> Free f a -> m a\nfoldFree _   (Pure a)  = pure a\nfoldFree nat (Free fa) = nat fa >>= foldFree nat\n\nkvProgram :: Free KVF (Maybe String)\nkvProgram = do\n  liftF (Put \"lang\" \"Haskell\" ())\n  liftF (Get \"lang\" id)\n\nrunPureKV :: Free KVF a -> (a, M.Map String String)\nrunPureKV prog = runState (foldFree interp prog) M.empty\n  where\n    interp (Put k v next) = modify' (M.insert k v) >> pure next\n    interp (Get k reply)  = reply <$> gets (M.lookup k)",
+          "expectedOutput": "runPureKV kvProgram  ==>  (Just \"Haskell\", fromList [(\"lang\",\"Haskell\")])"
+        },
+        "keyPoints": [
+          "Free Monad 是 Initial Encoding（初始编码）：先把程序构造成一阶指令树，再由 `foldFree` 交由不同解释器执行。",
+          "优势在于可在执行前静态检查、批处理优化或序列化程序；劣势是堆节点分配开销与左结合 O(n²) 退化风险。",
+          "若只需并发批处理而不依赖动态分支，还可考虑更轻量的 Free Applicative（`Ap f a`），它支持完全静态的依赖图分析。"
+        ]
+      },
+      {
+        "id": "ch19-tagless-final",
+        "heading": "三、Tagless Final（无标签终态）：Church 编码代数与零开销特化",
+        "lead": "如果不先构造中间 AST 节点，而是直接用多态 Typeclass 约束代表解释器操作，就能在保留“多解释器切换”能力的同时，让 GHC 把抽象层彻底优化消失。",
+        "content": [
+          "Oleg Kiselyov 提出的 **Tagless Final（无标签终态编码）** 与 Free Monad 构成深刻的对偶关系：Free 把操作定义为数据构造子（Initial），而 Tagless Final 把操作定义为**类型类方法**（Final，等价于对语法树的 Church 编码）。业务代码不构造任何中间节点，而是写成带有最小能力约束的多态函数：`transfer :: (MonadAccount m, MonadLog m) => AccountId -> AccountId -> Int -> m ()`。",
+          "Tagless Final 带来两大工程红利：其一，**性能近乎零开销**——当多态函数在调用点实例化为具体单子（例如 `AppM` 即 `newtype AppM a = AppM (ReaderT Env IO a)`）时，只要配合 `{-# INLINABLE #-}` 或 `{-# SPECIALIZE #-}`，GHC 的特化器（Specialiser）与内联器就能把类型类字典查找完全消除，生成与手写裸 `IO` 几乎一致的紧凑 Core 代码。",
+          "其二，它优雅地缓解了经典的**表达式问题（Expression Problem）**：添加新解释器只需定义新的 `newtype` 实例，添加新业务能力只需新增一个小而内聚的 Typeclass，完全无需修改既有模块。代价则是失去了对“尚未执行的程序树”进行任意静态遍历检查的能力——因为求值语义已经被直接折叠进了目标解释器 `m` 之中。"
+        ],
+        "imperativeContrast": {
+          "title": "Free Monad（初始编码 AST）vs Tagless Final（终态代数）",
+          "imperativeLabel": "Free Monad (Initial AST)",
+          "imperative": "-- 先构造堆上指令树，再通过 foldFree 二次遍历解释\ndata ExprF next = Lit Int next | Log String next\nprog :: Free ExprF Int\nprog = liftF (Log \"calc\" ()) >> pure 42\n-- 可静态检查指令序列，但有 AST 分配开销",
+          "haskell": "-- Tagless Final：无中间 AST，GHC 可特化内联至零抽象开销\nclass Monad m => MonadAudit m where\n  audit :: String -> m ()\n\nprog :: MonadAudit m => m Int\nprog = audit \"calc\" >> pure 42",
+          "insight": "两者互为代数对偶：需要静态检查/重排/序列化程序结构时选 Free；追求生产级吞吐、最小权限类型文档与零中间树分配时选 Tagless Final。"
+        },
+        "pitfall": {
+          "title": "性能陷阱：跨模块多态 Tagless Final 忘记标注 INLINABLE",
+          "body": "如果一个 Tagless Final 业务函数定义在模块 A 中，且类型签名包含 `(MonadLog m, MonadDB m) => ...`，却没有加 `{-# INLINABLE #-}`，那么模块 B 将其应用到具体类型 `AppM` 时，GHC 看不到函数体，无法做字典特化，只能在运行时通过虚表指针间接调用每个方法。",
+          "wrongCode": "-- ❌ 跨模块导出却无 INLINABLE，运行时每步都查字典\ncomputeScore :: (MonadLog m, MonadMetric m) => [Item] -> m Int\ncomputeScore = ...",
+          "rightCode": "-- ✅ 添加 INLINABLE（或针对 AppM 标注 SPECIALIZE），让 GHC 彻底消除字典传递\n{-# INLINABLE computeScore #-}\ncomputeScore :: (MonadLog m, MonadMetric m) => [Item] -> m Int\ncomputeScore = ..."
+        },
+        "code": {
+          "id": "ch19-tagless-kv",
+          "title": "Tagless Final 最小能力代数与零样板双解释器",
+          "description": "业务函数只声明 `MonadKV` 与 `MonadAudit` 两个小约束，分别在纯内存测试单子与生产 AppM 中零修改运行。",
+          "code": "{-# LANGUAGE GeneralizedNewtypeDeriving #-}\nimport Control.Monad.State.Strict\nimport Control.Monad.Writer.Strict\nimport qualified Data.Map.Strict as M\n\nclass Monad m => MonadKV m where\n  kvPut :: String -> String -> m ()\n  kvGet :: String -> m (Maybe String)\n\nclass Monad m => MonadAudit m where\n  audit :: String -> m ()\n\n{-# INLINABLE cacheLookup #-}\ncacheLookup :: (MonadKV m, MonadAudit m) => String -> m String\ncacheLookup key = do\n  mVal <- kvGet key\n  case mVal of\n    Just v  -> audit (\"HIT:\" ++ key) >> pure v\n    Nothing -> do\n      audit (\"MISS:\" ++ key)\n      kvPut key \"computed\"\n      pure \"computed\"\n\nnewtype TestM a = TestM (StateT (M.Map String String) (Writer [String]) a)\n  deriving (Functor, Applicative, Monad)\n\ninstance MonadKV TestM where\n  kvPut k v = TestM (modify' (M.insert k v))\n  kvGet k   = TestM (gets (M.lookup k))\n\ninstance MonadAudit TestM where\n  audit msg = TestM (lift (tell [msg]))",
+          "expectedOutput": "-- TestM 零 IO 毫秒级验证：首次调用产出 \"computed\" 且日志为 [\"MISS:k1\"]"
+        },
+        "keyPoints": [
+          "Tagless Final 本质上是语法树的 Church 编码：直接在构造时调用解释器操作，完全不分配中间 AST。",
+          "跨模块多态函数务必配合 `{-# INLINABLE #-}` 或 `{-# SPECIALIZE #-}`，让 GHC 消除运行时类型类字典查找。",
+          "能力类型类应保持小而正交（通常 2–4 个原语方法），避免退化为包含几十个方法的“上帝类型类”。"
+        ]
+      },
+      {
+        "id": "ch19-effectful-bluefin",
+        "heading": "四、现代 Haskell 效应系统：effectful、Bluefin 与动态派发选型矩阵",
+        "lead": "近五年生产级 Haskell 完成了向新一代效应系统的跃迁：`effectful` 与 `Bluefin` 兼具 ReaderT IO 的极致性能、O(1) 效应派发与完整的异常安全保障。",
+        "content": [
+          "早期代数效应库（如 `freer-simple`、`polysemy`）试图用自由单子统一所有效应，但在实际高并发服务中暴露出两大痛点：一方面高阶效应（如 `local`、`bracket`、`catchError`）难以与自由树语义自洽；另一方面中间帧构造导致显著的性能衰退。**`effectful`** 彻底改变了局面：它的底层实现极其务实——本质上就是一个包裹着 O(1) 可变数组环境的 **`ReaderT (Env es) IO`**！",
+          "在 `effectful` 中，函数类型写作 `Eff es a`，其中 `es :: [Effect]` 是类型级列表，用约束 `State Int :> es`、`Error AppErr :> es`、`IOE :> es` 宣告所需能力。它一次性消除了 `mtl` 的 O(n²) 穿透实例、支持在同一作用域内并存多个局部状态、原生支持 `MonadUnliftIO` 下的异步异常安全 `bracket`，并且基准测试吞吐量直逼手写 `ReaderT IO`。",
+          "另一支备受瞩目的现代方案是 **`Bluefin`**（由 Tom Ellis 设计）：它同样构建于高效的 `IO` 运行时之上，但将效应表示为显式的**值级句柄**（如 `e1 :> es => State Int e1 -> Eff es a`），借助 Rank-2 类型防止局部句柄逃逸出作用域（类似 `ST s` 技巧）。这让你可以同时持有两个同类型 `State Int` 句柄而绝不产生隐式遮蔽，写起来甚至像带有编译期线性边界检查的极简命令式代码。",
+          "回到工程选型：中小型服务若团队熟悉 `ReaderT Env IO` + `Has*` 模式，完全无需过度抽象；需要高频切换纯内存测试解释器与清晰能力边界时，**Tagless Final** 或 **`effectful`** 是当下最稳健的工业标准；只有在需要静态分析、指令序列化或自定义调度器（如工作流引擎）时，才应选用 **Free / Freer Monad**。"
+        ],
+        "derivation": {
+          "title": "effectful 效应栈的逐层剥离（Handler Peeling）",
+          "steps": [
+            {
+              "expression": "action :: (State Int :> es, Reader Config :> es, Error Err :> es) => Eff es Text",
+              "note": "业务函数只宣告所需效应集合，不绑定具体堆叠顺序。"
+            },
+            {
+              "expression": "runErrorNoCallStack action :: (State Int :> es, Reader Config :> es) => Eff es (Either Err Text)",
+              "note": "剥离 Error 效应，把错误通道显式转化为返回值 Either Err Text。"
+            },
+            {
+              "expression": "evalState 0 (runErrorNoCallStack action) :: (Reader Config :> es) => Eff es (Either Err Text)",
+              "note": "用初始状态 0 剥离局部 State Int 效应，内部通过可变 IORef 达成 O(1) 无堆叠更新。"
+            },
+            {
+              "expression": "runPureEff (runReader cfg ...) :: Either Err Text",
+              "note": "当效应列表归零（es ~ '[]）且不含 IOE 时，runPureEff 在编译期保证纯度并安全提取结果！"
+            }
+          ]
+        },
+        "code": {
+          "id": "ch19-effectful-demo",
+          "title": "effectful 风格效应组合与纯解释剥离",
+          "description": "展示无顺序耦合的 `(:>)` 能力约束与按需组合的 `runReader` / `evalState` / `runError` 处理器链。",
+          "code": "{-# LANGUAGE DataKinds #-}\n{-# LANGUAGE TypeOperators #-}\n-- 现代 effectful 架构（核心 API 示意）\nimport Effectful\nimport Effectful.Reader.Static\nimport Effectful.State.Static.Local\nimport Effectful.Error.Static\n\nnewtype Limit = Limit Int\ndata QuotaErr = QuotaExceeded Int deriving Show\n\nconsumeQuota\n  :: (Reader Limit :> es, State Int :> es, Error QuotaErr :> es)\n  => Int -> Eff es Int\nconsumeQuota cost = do\n  Limit cap <- ask\n  used      <- get\n  let !next = used + cost\n  if next > cap\n    then throwError (QuotaExceeded next)\n    else put next >> pure (cap - next)\n\n-- 单元测试：不含 IOE，直接用 runPureEff 证明绝对纯度！\ntestQuota :: Either QuotaErr Int\ntestQuota =\n  runPureEff\n    . runErrorNoCallStack\n    . evalState (0 :: Int)\n    . runReader (Limit 100)\n    $ consumeQuota 40 >> consumeQuota 35",
+          "expectedOutput": "testQuota  ==>  Right 25  （若再消费 30 则短路返回 Left (QuotaExceeded 105)）"
+        },
+        "embedReduction": "reader-env-threading",
+        "keyPoints": [
+          "`effectful` 底层以 `ReaderT (Env es) IO` + 动态处理器数组实现，消除 `mtl` 的 O(n²) 样板同时保持接近原生 IO 的速度。",
+          "`runPureEff :: Eff '[] a -> a` 在类型层保证不含 `IOE` 的效应组合绝对纯洁，可直接作为纯函数调用。",
+          "`Bluefin` 通过显式值级句柄与 Rank-2 作用域隔离彻底避免同名效应遮蔽，适合需要多个同类型局部状态/资源的场景。",
+          "架构黄金法则：90% 服务优先在 `ReaderT Env IO`、Tagless Final 与 `effectful` 间选择；仅当需要审查/改写程序 AST 时使用 Free。"
+        ]
+      }
+    ],
+    "pitfallsSummary": [
+      {
+        "title": "为追求“最酷抽象”在热路径滥用朴素 Free Monad",
+        "detail": "朴素 Free 每次绑定都分配堆节点且左结合退化为 O(n²)；不需要静态审查/序列化程序树时，应优先选用 Tagless Final 或 effectful。"
+      },
+      {
+        "title": "Tagless Final 多态函数跨模块缺少 INLINABLE 导致字典查找开销",
+        "detail": "跨模块调用的多态约束函数若未标注 `{-# INLINABLE #-}`，GHC 无法为其特化具体单子，会在运行时反复做间接方法分派。"
+      },
+      {
+        "title": "在非 UnliftIO Transformer 栈中遗漏异步异常资源保护",
+        "detail": "把 `ExceptT` / `StateT` 直接叠在 `IO` 之上会破坏 `MonadUnliftIO`，使 `bracket` 难以保护底层句柄；应让资源生命周期运行在 `ReaderT Env IO` 或 `effectful` 的 `IOE` 上。"
+      }
+    ],
+    "takeaways": [
+      "你能清晰说明 mtl 的 O(n²) 穿透实例与 MonadUnliftIO 局限，以及为什么现代效应架构纷纷收敛到 ReaderT IO 运行时。",
+      "你能手写 Free f a 与 foldFree，并准确判断何时真正需要 Initial Encoding（静态分析/批处理/持久化 AST）。",
+      "你理解 Tagless Final 的 Church 编码对偶本质，并知道如何用 INLINABLE / SPECIALIZE 配合小而内聚的能力类获得零抽象开销。",
+      "你能在 ReaderT Env IO、Tagless Final、Free Monad、effectful 与 Bluefin 之间做出有理有据的工程选型。"
+    ],
+    "nextChapterPreview": "收官终章第 20 章，我们将掀开 GHC 编译器的引擎盖：沿着 Parser → Core（System FC）→ Rewrite RULES 列表融合 → STG 堆闭包 → 机器码的完整管线，掌握用 -ddump-simpl 与 +RTS -s 打造极致性能 Haskell 程序的实战内功。",
+    "quizzes": [
+      {
+        "id": "ch19-q1",
+        "question": "对比 Free Monad（Initial Encoding）与 Tagless Final（Final Encoding），下列哪项能力是 Free Monad 独有或天然擅长的？",
+        "options": [
+          "零堆分配地把多态函数内联为无字典机器码",
+          "在真正执行副作用之前，像遍历普通 ADT 树一样静态检查、计数、批处理或序列化整个程序指令序列",
+          "天然支持 MonadUnliftIO 与异步异常安全的 bracket 句柄释放",
+          "彻底消除 Functor 约束，使任意非函子类型都能成为 Monad"
+        ],
+        "correctIndex": 1,
+        "hint": "思考 Initial Encoding 把程序表示成了什么具体数据结构。",
+        "explanation": "Free Monad 将程序具象化为一阶不可变语法树（AST），因此可以在执行前做静态审查、优化、合并重复请求甚至序列化；代价则是额外的堆分配开销，而零开销内联特化正是 Tagless Final 的强项。"
+      },
+      {
+        "id": "ch19-q2",
+        "question": "在现代效应库 `effectful` 中，为什么 `Eff es a` 能同时避开 `mtl` 的 O(n²) 样板与朴素 Free Monad 的性能损耗？",
+        "options": [
+          "因为它在编译期把所有 Haskell 代码改写成 C++ 模板",
+          "因为它在运行时禁用垃圾回收器以减少分配开销",
+          "因为其底层本质是围绕 O(1) 处理器数组的 ReaderT (Env es) IO 动态派发，既不堆叠多层 Transformer 也不构造中间 Free AST",
+          "因为它禁止用户在程序中同时使用 Reader 和 State"
+        ],
+        "correctIndex": 2,
+        "hint": "回想第 15 章的 ReaderT Design Pattern 与 effectful 的底层表示。",
+        "explanation": "effectful 将所有动态效应处理器打包进一个扁平的 O(1) 环境数组并运行在单一 `ReaderT (Env es) IO` 之上：无 O(n²) 穿透实例、无深层绑定包装、无 Free AST 分配，同时原生保留 `MonadUnliftIO` 异常安全。"
+      },
+      {
+        "id": "ch19-q3",
+        "question": "为了避免跨模块的 Tagless Final 多态函数在运行时付出类型类字典间接调用开销，最标准的 GHC 编译指导措施是？",
+        "options": [
+          "把所有业务函数全部改成裸 IO 并删除类型类",
+          "在多态函数定义处添加 {-# INLINABLE fn #-}（或针对热点单子标注 {-# SPECIALIZE #-}）以触发 GHC 字典特化",
+          "把所有数据字段改为惰性 Thunk",
+          "关闭 GHC 的 -O2 优化标志"
+        ],
+        "correctIndex": 1,
+        "hint": "GHC 跨模块特化需要看到源函数的完整 Core 展开体。",
+        "explanation": "添加 `{-# INLINABLE fn #-}` 会把函数的未优化 Core 写入 `.hi` 接口文件；当调用模块把 `m` 实例化为具体单子（如 `AppM`）时，GHC 就能生成零字典传递的特化版本。"
+      }
+    ],
+    "exercises": [
+      {
+        "prompt": "定义一个极简的控制台指令函子 `data ConsoleF next = PrintLine String next | ReadLine (String -> next) deriving Functor`，编写辅助函数 `printLine` 与 `readLine`，并实现一个纯内存测试解释器 `runMockConsole :: [String] -> Free ConsoleF a -> (a, [String])`（输入为预设用户输入队列，输出为返回值与收集到的全部打印行）。",
+        "hint": "把纯解释器运行在 `State ([String], [String])` 上：前者消费模拟输入（为空时返回空串），后者记录输出。",
+        "solution": "{-# LANGUAGE DeriveFunctor #-}\nimport Control.Monad.State.Strict\n\ndata ConsoleF next\n  = PrintLine String next\n  | ReadLine (String -> next)\n  deriving Functor\n\nprintLine :: String -> Free ConsoleF ()\nprintLine s = liftF (PrintLine s ())\n\nreadLine :: Free ConsoleF String\nreadLine = liftF (ReadLine id)\n\nrunMockConsole :: [String] -> Free ConsoleF a -> (a, [String])\nrunMockConsole inputs prog =\n  let (res, (_, logs)) = runState (foldFree step prog) (inputs, [])\n  in (res, reverse logs)\n  where\n    step (PrintLine s next) = modify' (\\(ins, outs) -> (ins, s : outs)) >> pure next\n    step (ReadLine reply)   = state $ \\(ins, outs) -> case ins of\n      (x:xs) -> (reply x, (xs, outs))\n      []     -> (reply \"\", ([], outs))"
+      },
+      {
+        "prompt": "将练习 1 的控制台逻辑改写为 Tagless Final 风格：定义 `class Monad m => MonadConsole m`，编写多态问候函数 `greet :: MonadConsole m => m String`，并为其实现一个基于 `IO` 的生产实例与一个基于 `newtype PureConsole a` 的测试实例。",
+        "hint": "记得在 `greet` 上添加 `{-# INLINABLE greet #-}`，并利用 `GeneralizedNewtypeDeriving` 派生 `Functor`/`Applicative`/`Monad`。",
+        "solution": "{-# LANGUAGE GeneralizedNewtypeDeriving #-}\nimport Control.Monad.State.Strict\n\nclass Monad m => MonadConsole m where\n  cPutStrLn :: String -> m ()\n  cGetLine  :: m String\n\n{-# INLINABLE greet #-}\ngreet :: MonadConsole m => m String\ngreet = do\n  cPutStrLn \"What is your name?\"\n  name <- cGetLine\n  let msg = \"Hello, \" ++ name ++ \"!\"\n  cPutStrLn msg\n  pure msg\n\ninstance MonadConsole IO where\n  cPutStrLn = putStrLn\n  cGetLine  = getLine\n\nnewtype PureConsole a = PureConsole (State ([String], [String]) a)\n  deriving (Functor, Applicative, Monad)\n\ninstance MonadConsole PureConsole where\n  cPutStrLn s = PureConsole $ modify' (\\(i, o) -> (i, o ++ [s]))\n  cGetLine    = PureConsole $ state $ \\(i, o) -> case i of\n    (x:xs) -> (x, (xs, o))\n    []     -> (\"\", ([], o))"
+      },
+      {
+        "prompt": "请说明为什么“把 `ExceptT AppErr IO` 替换为 `ReaderT Env IO`（或 `effectful` 的 `Eff '[Error AppErr, IOE]`）并在边界显式处理异常”能同时提升资源安全与吞吐量？列出至少两点核心技术原因。",
+        "hint": "从 `MonadUnliftIO` 异步异常遮罩（mask/bracket）与单层绑定开销两个维度作答。",
+        "solution": "1. 资源与异步异常安全：`ReaderT Env IO` 与 `effectful` 的 `IOE` 均满足 `MonadUnliftIO`，可直接无缝调用底层受 `mask` 保护的 `bracket`、`withFile`、`race` 与 `concurrently`，保证无论发生同步业务错误还是异步 `ThreadKilled` 异常，数据库连接与文件句柄都绝不泄漏。\n2. 零深层绑定开销：避免在每一步 `(>>=)` 中反复拆装 `ExceptT` 的 `Either` 包装闭包；配合 `effectful` 的动态处理器数组还能以 O(1) 定位效应且无需编写 O(n²) 的 mtl 穿透实例。"
+      }
+    ]
+  },
+  {
+    "id": 20,
+    "slug": "ghc-pipeline-core-stg-fusion",
+    "partNumber": "第 20 章",
+    "lyahTitle": "Inside GHC: Core, STG, List Fusion & Profiling",
+    "title": "GHC 编译管线实战：Core、STG、列表融合与性能剖析",
+    "subtitle": "打通从表面语法到机器码的黑盒：读懂 System FC Core、build/foldr 列表融合、STG 堆闭包布局与 +RTS -s 性能剖析",
+    "stage": "production-systems",
+    "stageLabel": "第五阶段 · 性能、并发与类型级工程",
+    "difficulty": "核心难点",
+    "readingMinutes": 32,
+    "summary": "为什么同样优雅的纯函数组合，一段能在 10 毫秒内零分配跑完千万级数据，另一段却可能吃光数 GB 内存？本章作为整部专著的收官终章，带你直入 GHC 编译器内部：沿着 Parser → Core（System FC）→ Rewrite RULES 列表融合 → STG 堆闭包 → 机器码的完整管线，掌握阅读 -ddump-simpl 与 +RTS -s 性能剖析报告的硬核工程能力。",
+    "epigraph": {
+      "quote": "GHC 的全部秘密在于“以变换为核心的编译”：把表面极其丰富的 Haskell 语法去糖为一门仅有十个构造子的极简强类型核心语言 Core，再在其上反复施加保持类型安全的代数重写。",
+      "source": "Simon Peyton Jones · Compiling Haskell by Program Transformation"
+    },
+    "learningGoals": [
+      "绘制 GHC 完整编译管线（Haskell → Core → STG → Cmm → 机器码），读懂类型类字典传参、newtype 擦除与 Worker/Wrapper 拆箱",
+      "精通 build/foldr 列表融合定律（Shortcut Deforestation），辨别 Good Producer、Good Consumer 与 Fusion Breaker",
+      "掌握 STG 抽象机的四大堆闭包（FUN、PAP、THUNK、CON）与 let-分配 / case-求值规则，善用 {-# UNPACK #-} 与 StrictData 消除指针追逐",
+      "熟练运用 -ddump-simpl、+RTS -s（Productivity 与 Max Residency）及堆剖析定位并根治真实性能瓶颈"
+    ],
+    "relatedReduction": "foldr-build-fusion",
+    "relatedLab": "fold",
+    "hackageRefs": [
+      "foldable-foldr",
+      "foldable-foldl-strict",
+      "strict-seq-bang",
+      "vector-unboxed",
+      "coerce-zero-cost",
+      "bytestring-core",
+      "text-core"
+    ],
+    "sections": [
+      {
+        "id": "ch20-pipeline-core",
+        "heading": "一、GHC 编译管线全景与 System FC Core 语言",
+        "lead": "Haskell 表面拥有 do 记法、类型类、列表推导、守卫与 GADT，但经过去糖器后，一切都会收敛到一门仅有约十个构造子的强类型中间语言——Core。",
+        "content": [
+          "从源码到可执行文件，GHC 的编译管线依次经历七个阶段：**Parser（语法解析）→ Renamer（作用域消解）→ Typechecker（类型推导与约束求解）→ Desugarer（去糖为 Core）→ Core-to-Core 优化器（Simplifier / Inliner / Strictness / RULES / Worker-Wrapper）→ STG（无脊无标签图归约机）→ Cmm 与原生代码生成（x86_64 / AArch64 / LLVM）**。",
+          "**Core（形式上称为 System FC）**是理解 GHC 性能的真正窗口。Core 里没有 `do`、没有守卫、没有列表推导、甚至没有 Typeclass 语法糖——每一个 Typeclass 约束都在这里变成显式的**字典记录参数**（如 `$dNum`），每一次 `newtype` 包装都在这里被擦除为零成本的 `cast` 类型强制（Coercion），一切分支与求值顺序都由显式的 `case` 表达。",
+          "GHC 最具魔力的 Core 优化之一是 **Worker / Wrapper 拆箱变换**：当严格性分析器（Demand Analyser）证明函数 `sumTo :: Int -> Int` 一定会严格用到参数里的机器整数时，GHC 会自动将其拆成两半——轻量的外层 Wrapper 负责拆开装箱的 `I# n#`，核心内层 Worker `$wsumTo :: Int# -> Int#` 则全程在 CPU 寄存器中直接运算未装箱原语 `Int#`，循环体内**零堆分配**！"
+        ],
+        "imperativeContrast": {
+          "title": "表面多态 Haskell vs GHC Core 显式字典与拆箱循环",
+          "imperativeLabel": "表面 Haskell 源码",
+          "imperative": "-- 表面看起来每个加法都要经过装箱 Int 与 Num 抽象\nsumUp :: Int -> Int\nsumUp n = go 0 n\n  where\n    go !acc 0 = acc\n    go !acc k = go (acc + k) (k - 1)",
+          "haskell": "-- 经 GHC -O2 优化后的 Core（简化示意）：完全拆箱为寄存器原语 Int#\n$wgo :: Int# -> Int# -> Int#\n$wgo acc# k# = case k# of\n  0# -> acc#\n  _  -> $wgo (+# acc# k#) (-# k# 1#)",
+          "insight": "正因为 Core 上的 Worker/Wrapper 拆箱，写得规范的严格纯函数循环能编译为与 C 语言 `for` 循环同级别的零分配寄存器指令。"
+        },
+        "pitfall": {
+          "title": "观察陷阱：裸用 -ddump-simpl 被噪声淹没",
+          "body": "直接运行 `ghc -O2 -ddump-simpl` 会打印大量内部唯一编号、严格性注释与 Coercion 证明，初学者很难一眼看到关键循环。务必配合抑制标志清理视图，把注意力集中在函数体、`case` 表达式与 `#` 后缀的未装箱原语上。",
+          "wrongCode": "# ❌ 直接输出未经降噪的 Core，满屏 Coercion 与内部 IdInfo\nghc -O2 -ddump-simpl Main.hs",
+          "rightCode": "# ✅ 黄金降噪组合：只保留干净可读的 Core 逻辑与未装箱原语\nghc -O2 -ddump-simpl -dsuppress-idinfo -dsuppress-coercions -dsuppress-uniques -dsuppress-type-applications Main.hs"
+        },
+        "code": {
+          "id": "ch20-core-worker-wrapper",
+          "title": "触发 Worker/Wrapper 自动拆箱的尾递归写法",
+          "description": "使用严格累加器 `!acc` 与具体数值类型 `Int`，让 GHC 严格性分析自动消除循环内全部装箱。",
+          "code": "{-# LANGUAGE BangPatterns #-}\nmodule FastLoop (sumSquares) where\n\n-- GHC -O2 严格性分析会自动生成 Worker：$wsumSquares :: Int# -> Int#\n-- 整个循环仅用 CPU 寄存器，零堆分配、零 GC 压力！\nsumSquares :: Int -> Int\nsumSquares n = go 0 1\n  where\n    go :: Int -> Int -> Int\n    go !acc !i\n      | i > n     = acc\n      | otherwise = go (acc + i * i) (i + 1)",
+          "expectedOutput": "sumSquares 10000  ==>  333383335000  （Core 中循环体 0 bytes allocated）"
+        },
+        "keyPoints": [
+          "Core（System FC）是 GHC 优化的主战场：类型类在此化为显式字典参数，`newtype` 在此擦除为零成本 Coercion。",
+          "Demand Analysis + Worker/Wrapper 变换能把装箱 `Int`/`Double` 递归循环自动拆箱为未装箱 `Int#`/`Double#` 寄存器循环。",
+          "用 `-ddump-simpl` 配合 `-dsuppress-idinfo -dsuppress-coercions -dsuppress-uniques` 是审阅优化结果的专业工作流。"
+        ]
+      },
+      {
+        "id": "ch20-list-fusion",
+        "heading": "二、Rewrite RULES 与 build/foldr 列表融合（Shortcut Deforestation）",
+        "lead": "函数式代码习惯写 `sum . map (+1) . map (*2) $ [1..n]` 这样的多阶段管道——为什么 GHC 开启 `-O2` 后竟不会分配任何中间列表？",
+        "content": [
+          "如果按字面意思求值 `map (+1) (map (*2) [1..n])`，程序似乎得先生成一条长达 `n` 的 `[1..n]` 链表，再扫描构造 `[2,4..2n]`，再扫描构造 `[3,5..2n+1]`，最后才累加求和——白白分配并丢弃数千万个 `(:)` 链表节点。GHC 通过 **Rewrite RULES** 与 **`foldr`/`build` 列表融合**（又称 Shortcut Deforestation，快捷去林化）把这条整段管道合并为**单趟无分配循环**！",
+          "整个机制仅建立在一条惊人的代数恒等式上：`build g` 用抽象构造子 `c` 和空值 `n` 构造列表（`build :: (forall b. (a -> b -> b) -> b -> b) -> [a]`，定义为 `build g = g (:) []`），而 `foldr k z` 正是把列表里的 `(:)` 和 `[]` 分别替换成 `k` 和 `z`。因此，只要一个生产者用 `build` 生成列表、紧接着被 `foldr` 消费，两者相撞就直接抵消：**`foldr k z (build g) = g k z`**！",
+          "按照能否参与融合，`base` 中的列表函数分为三类：**Good Producers**（用 `build` 构造输出，如 `[1..n]`、`map`、`filter`、`concatMap`、`repeat`）、**Good Consumers**（用 `foldr` 消费输入，如 `foldr`、现代 GHC 下的 `foldl'`、`sum`、`length`、`map`、`filter`），以及 **Fusion Breakers**（手写显式模式匹配递归函数或无法写成 `foldr`/`build` 的双输入操作）。值得注意的是，像 `map` 和 `filter` 既是 Good Consumer 又是 Good Producer，能够把整条管道无缝焊成一根管道！"
+        ],
+        "derivation": {
+          "title": "build/foldr 融合推导：两趟 map 坍缩为单趟循环",
+          "steps": [
+            {
+              "expression": "map (+1) (map (*2) xs)",
+              "note": "表面看需要分配一个中间列表 map (*2) xs，再第二次遍历执行 (+1)。"
+            },
+            {
+              "expression": "build (\\c n -> foldr (\\x r -> c (x + 1) r) n (build (\\c2 n2 -> foldr (\\y r2 -> c2 (y * 2) r2) n2 xs)))",
+              "note": "GHC 按 base 内置 RULES 将两层 map 分别改写为 foldr/build 融合形式（mapFB）。"
+            },
+            {
+              "expression": "build (\\c n -> foldr (\\y r2 -> c (y * 2 + 1) r2) n xs)",
+              "note": "触发核心法则 foldr k z (build g) = g k z：内层 build 与外层 foldr 精确抵消！"
+            },
+            {
+              "expression": "foldr (\\y r2 -> (y * 2 + 1) : r2) [] xs",
+              "note": "最终只对 xs 做单趟遍历，中间列表 [2,4,6] 从未在堆上诞生过！"
+            }
+          ]
+        },
+        "pitfall": {
+          "title": "融合断链陷阱：手写显式递归消费函数打断管道",
+          "body": "在 `sum (map (*2) [1..10000000])` 中整条管道会完全融合；但如果你顺手手写了一个 `mySum [] = 0; mySum (x:xs) = x + mySum xs` 替代标准 `foldl'`/`sum`，因为 `mySum` 不是用 `foldr` 定义的 Good Consumer，`foldr/build` 规则无法触发，瞬间退化为分配上千万个列表节点！",
+          "wrongCode": "-- ❌ 手写显式模式匹配循环，打断了与 map/[1..n] 的列表融合\nmySum :: [Int] -> Int\nmySum []     = 0\nmySum (x:xs) = x + mySum xs",
+          "rightCode": "-- ✅ 使用标准库 foldl' / sum（或 Data.Vector.Unboxed 流融合）保持端到端融合\nimport Data.List (foldl')\nfastSum :: Int -> Int\nfastSum n = foldl' (+) 0 (map (+1) (map (*2) [1..n]))"
+        },
+        "code": {
+          "id": "ch20-list-fusion-rules",
+          "title": "GHC 内置 build/foldr 列表融合规则原理",
+          "description": "理解仅凭一条 `RULES \"fold/build\"` 就能消除多阶段列表管道的全部中间分配。",
+          "code": "{-# LANGUAGE RankNTypes #-}\n-- GHC.Base 中驱动列表融合的核心定义与重写规则（教学重现）：\nbuild :: (forall b. (a -> b -> b) -> b -> b) -> [a]\nbuild g = g (:) []\n\n-- {-# RULES \"fold/build\" forall k z (g :: forall b. (a -> b -> b) -> b -> b).\n--     foldr k z (build g) = g k z #-}\n\n-- 端到端融合管道：enumFromTo (Producer) -> map (C+P) -> filter (C+P) -> foldl' (Consumer)\nfusedPipeline :: Int -> Int\nfusedPipeline n =\n  foldr (\\x k !acc -> k (acc + x)) id\n    [ y | x <- [1..n], let y = x * 2 + 1, even (y - 1) ]\n    0",
+          "expectedOutput": "-- 开启 -O2 后，整个管道坍缩为无中间链表分配的紧凑 Int# 循环"
+        },
+        "embedReduction": "foldr-build-fusion",
+        "keyPoints": [
+          "列表融合的核心代数法则只有一条：`foldr k z (build g) = g k z`（借助 `RankNTypes` 保证参数多态自由定理安全）。",
+          "`map`、`filter`、`concatMap` 既是 Good Consumer 又是 Good Producer，串联任意多层仍可融合为单趟。",
+          "对于数值密集型管道，`Data.Vector.Unboxed` 采用更强大的 Stream Fusion（状态机流融合），连 `zipWith` 等双输入操作也能完全融合并拆箱！"
+        ]
+      },
+      {
+        "id": "ch20-stg-closures",
+        "heading": "三、STG 抽象机与堆闭包解剖：FUN、PAP、THUNK、CON 与拆箱",
+        "lead": "Core 优化完成后会进入 STG（Spineless Tagless G-machine）：在这里，你可以精准预测每一行代码在堆上分配几个字（Word）以及何时触发求值。",
+        "content": [
+          "在 **STG** 运行时内存模型里，堆上的每一个 Haskell 值都是一个**闭包（Closure）**：开头一个 8 字节的 **Info Pointer**（指向静态描述表，包含入口代码地址、闭包类型标签与 GC 指针布局），紧随其后是负载字段（Payload：指向其他闭包的指针或未装箱原始值）。所有堆对象归为四大核心类别：",
+          "• **`CON`（构造子闭包）**：已求值到 WHNF 的数据构造子，如 `I# 42#` 或 `(:) x xs`；为了加速分支，GHC 还会把前几个构造子标签直接塞进指针低 3 位（Pointer Tagging），免去一次内存解引用。\n• **`THUNK`（挂起计算闭包）**：尚未求值的延迟表达式，保存代码入口与自由变量；首次求值后，GHC 会把该 Thunk **原地覆写为指向结果的间接节点 `IND`**（实现 Call-by-Need 共享），下一次 GC 时直接把间接指针短路折叠。\n• **`FUN` 与 `PAP`**：`FUN` 是顶层或堆分配的函数闭包；`PAP`（Partial Application）则是柯里化部分应用尚未凑齐全部参数时生成的临时闭包（如 `map (+1)` 中的 `(+1)`）。",
+          "STG 有一条极为直观的操作铁律：**`let` 一定在堆上分配闭包，`case` 一定触发求值并把续延压入栈帧**！因此，要减少堆分配和指针追逐（Pointer Chasing），最有力的武器就是 **`StrictData`** 搭配 **`{-# UNPACK #-}`**：默认 `data Point = Point Int Int` 会在堆上分配 3 个分散对象（1 个 `Point` + 2 个装箱 `Int`），而 `data Point = Point {-# UNPACK #-} !Int {-# UNPACK #-} !Int` 会把两个 64 位整数直接平铺进 `Point` 自身负载中——内存占用立减三分之二，CPU L1 缓存命中率大幅飙升！"
+        ],
+        "imperativeContrast": {
+          "title": "默认惰性装箱结构体 vs StrictData + {-# UNPACK #-} 扁平布局",
+          "imperativeLabel": "默认惰性装箱（3 块分散堆对象）",
+          "imperative": "-- 每个字段都是指向 Thunk 或装箱 I# 的间接指针：\ndata Vec2 = Vec2 Double Double\n-- 堆占用：Vec2(3 words) + D#(2 words) + D#(2 words) = 7 words (56 B)\n-- 读取 x/y 需两次额外指针解引用，容易缓存未命中",
+          "haskell": "{-# LANGUAGE StrictData #-}\n-- 严格 + 拆箱：两个 Double# 直接内联平铺在单一连续闭包内！\ndata Vec2 = Vec2\n  { vx :: {-# UNPACK #-} !Double\n  , vy :: {-# UNPACK #-} !Double\n  }\n-- 堆占用：仅 1 个闭包 = 3 words (24 B)，零指针追逐！",
+          "insight": "对小而固定的值类型（坐标、时间戳、统计计数器）加上 `!` 与 `{-# UNPACK #-}`，即可让 Haskell 拥有与 C struct / Rust 结构体同等的连续内存布局。"
+        },
+        "pitfall": {
+          "title": "常见误区：给非严格字段写 {-# UNPACK #-} 却忘记加 `!`",
+          "body": "在未开启 `StrictData` 时，只写 `{-# UNPACK #-} Int` 而漏掉严格感叹号 `!` 会被 GHC 直接忽略并报警告——因为一个可能是 Thunk 或 `undefined` 的惰性字段无法直接拆箱成原始 `Int#`！",
+          "wrongCode": "-- ❌ 缺少严格标注 `!`，GHC 无法拆箱惰性字段，UNPACK 无效！\ndata Metric = Metric {-# UNPACK #-} Int {-# UNPACK #-} Double",
+          "rightCode": "-- ✅ 必须同时严格（显式 `!` 或开启 StrictData + -funbox-small-strict-fields）\ndata Metric = Metric {-# UNPACK #-} !Int {-# UNPACK #-} !Double"
+        },
+        "code": {
+          "id": "ch20-stg-unpacked",
+          "title": "用 StrictData 与 UNPACK 打造零指针追逐的紧凑记录",
+          "description": "GHC 9.x 在 `-O` 下默认开启 `-funbox-small-strict-fields`，为严格单构造子小字段自动拆箱。",
+          "code": "{-# LANGUAGE StrictData #-}\nmodule CompactRecord (OrderTick(..), midPrice) where\n\n-- 开启 StrictData 后，三个小字段在 -O2 下全部自动拆箱为连续的 Int64#/Double# 字段\ndata OrderTick = OrderTick\n  { tickSeq :: {-# UNPACK #-} !Int\n  , bidPx   :: {-# UNPACK #-} !Double\n  , askPx   :: {-# UNPACK #-} !Double\n  } deriving (Eq, Show)\n\n{-# INLINE midPrice #-}\nmidPrice :: OrderTick -> Double\nmidPrice (OrderTick _ b a) = (b + a) * 0.5",
+          "expectedOutput": "-- 整个 OrderTick 仅占用单一连续闭包（4 words = 32 字节），无任何子堆指针！"
+        },
+        "keyPoints": [
+          "STG 四大堆闭包：CON（已求值构造子）、THUNK（延迟计算，求值后覆写为 IND）、FUN（函数）、PAP（部分应用）。",
+          "STG 操作直觉：`let` 对应堆分配，`case` 对应强制求值；Pointer Tagging 让热点分支省去一次指针解引用。",
+          "`{-# UNPACK #-}` 必须配合严格字段 `!`（或 `StrictData`）才生效；`-O` 下 GHC 默认自动拆箱机器字大小的小型严格字段。"
+        ]
+      },
+      {
+        "id": "ch20-profiling-rts",
+        "heading": "四、用 -ddump-simpl 与 +RTS -s 做科学性能剖析",
+        "lead": "性能优化的铁律永远是“先度量，再改动，最后验证”——GHC 的运行时系统（RTS）内置了业界最精细的 GC 统计与堆剖析仪器。",
+        "content": [
+          "排查 Haskell 性能问题时，第一条永远应该运行的命令是 **`+RTS -s`**（编译时加上 `-rtsopts` 即可启用）。它会输出一份浓缩了程序生命周期全貌的体检表，其中最核心的三个指标是：\n1. **Total bytes allocated in the heap**：总分配字节数——即使对象很快在新生代（Gen 0）回收，过高分配率也会消耗内存带宽；列表融合或 `Vector` 拆箱是否生效，一眼便知。\n2. **Maximum residency**：最大常驻堆内存——若任务规模增长时此值呈线性暴涨，几乎 100% 存在 Thunk 空间泄漏或意外保留了大列表头指针。\n3. **Productivity（MUT time / Total time）**：有效计算占比——健康的低延迟服务通常高于 **85%–95%**；一旦跌破 50%，说明程序一半以上时间都在做垃圾回收（GC Thrashing）！",
+          "当 `+RTS -s` 报警后，下一步就是精准定位罪魁祸首：使用 `-prof -fprof-auto` 编译并运行 `+RTS -p -hc -hy`，`-p` 生成按 Cost Centre 排序的 CPU 与分配热点表（`.prof`），`-hc` 按函数来源、`-hy` 按数据构造子类型绘制堆常驻曲线（配合 `eventlog2html` 可在浏览器中查看交互式时间轴火焰图）。",
+          "对于算法级微基准测试，切忌在交互环境里肉眼掐表——因为惰性求值可能根本没算完结果！务必使用 **`criterion`** 或轻量级 **`tasty-bench`**，并用 `nf`（强制到 Normal Form）测量返回复合结构的函数，用 `whnf` 测量仅返回标量原语的函数。至此，你已经打通了从 λ 演算直觉、代数抽象、并发架构到 GHC 底层机器码的完整知识闭环！"
+        ],
+        "derivation": {
+          "title": "+RTS -s 实战前后对比：修复一处 foldl 空间泄漏",
+          "steps": [
+            {
+              "expression": "优化前（惰性 foldl）：Allocated 1,920 MB | Max Residency 184 MB | Productivity 29.4%",
+              "note": "70% 的 CPU 时间浪费在反复扫描并拷贝深层 (+) Thunk 链的 Gen 1 垃圾回收上！"
+            },
+            {
+              "expression": "定位手段：+RTS -hy 堆类型剖析发现 92% 常驻对象为 THUNK / (+)",
+              "note": "直接锁定未严格累加的折叠函数，确认问题不是业务逻辑而是惰性累加器。"
+            },
+            {
+              "expression": "修复方案：替换为 Data.List.foldl' 并在数据记录上启用 StrictData + UNPACK",
+              "note": "同时验证 -ddump-simpl 确认循环体已拆箱为 Int# Worker。"
+            },
+            {
+              "expression": "优化后（严格拆箱）：Allocated 120 KB | Max Residency 48 KB | Productivity 97.8%",
+              "note": "总分配下降四个数量级，最大常驻压至常数 48 KB，吞吐提升超过 25 倍！"
+            }
+          ]
+        },
+        "code": {
+          "id": "ch20-rts-profiling-cmd",
+          "title": "生产级 GHC 性能剖析与基准测试命令清单",
+          "description": "从零成本 RTS 体检到堆剖析与 tasty-bench 严格微基准测试的标准工作流。",
+          "code": "-- 1) 编译并查看运行时 GC 统计与 Productivity：\n-- $ ghc -O2 -rtsopts Main.hs\n-- $ ./Main +RTS -s\n\n-- 2) 启用事件日志与堆类型剖析（生成交互式 HTML 内存曲线）：\n-- $ ghc -O2 -rtsopts -eventlog -prof -fprof-auto Main.hs\n-- $ ./Main +RTS -l -hy -p\n-- $ eventlog2html Main.eventlog\n\n-- 3) 基准测试切记使用 nf（深度求值）而非误把未求值 Thunk 当成 0ns 结果：\nimport Test.Tasty.Bench\n\nbenchmarks :: Benchmark\nbenchmarks = bgroup \"Pipeline\"\n  [ bench \"list-fused\"   $ whnf (foldl' (+) 0 . map (+1)) [1..100000 :: Int]\n  , bench \"list-to-list\" $ nf   (map (+1))                [1..100000 :: Int]\n  ]",
+          "expectedOutput": "-- whnf 适用于最终标量 Int；返回列表/树等容器必须用 nf 迫使全部元素求值！"
+        },
+        "keyPoints": [
+          "`+RTS -s` 是性能诊断第一步：紧盯总分配量、Maximum Residency（防空间泄漏）与 Productivity（目标 > 85%）。",
+          "`-eventlog` + `+RTS -l -hy` 配合 `eventlog2html` 是现代 GHC 定位堆常驻尖峰的最直观工具。",
+          "微基准测试返回列表、记录或 Map 时必须用 `nf`（依赖 `NFData`），使用 `whnf` 只会测到构造外层第一个构造子的耗时。",
+          "先写清晰、类型安全、符合代数定律的代码，再用 `-ddump-simpl` 与 `+RTS -s` 针对真正的 5% 热点精准拆箱和融合。"
+        ]
+      }
+    ],
+    "pitfallsSummary": [
+      {
+        "title": "未做性能剖析就盲目到处塞满 BangPatterns 与 unsafePerformIO",
+        "detail": "过早优化既破坏惰性短路优势又削弱可读性；永远先用 `+RTS -s` 与 `-p`/`-hy` 找到真实热点，再针对性优化。"
+      },
+      {
+        "title": "在基准测试中对返回列表或 Map 的函数误用 whnf",
+        "detail": "惰性求值下 `whnf (map (+1)) xs` 仅求值第一个 `(:)` 节点，会测出虚假的纳秒级成绩；复合容器结果必须使用 `nf` 强制到 Normal Form。"
+      },
+      {
+        "title": "手写显式列表递归函数无意打断 GHC build/foldr 融合",
+        "detail": "自定义递归消费者无法匹配 `foldr/build` 规则，会迫使上游物化完整中间列表；应优先复用标准 `foldr`/`foldl'` 或 `Data.Vector.Unboxed`。"
+      }
+    ],
+    "takeaways": [
+      "你已经能够沿着 Parser → Core → STG → 机器码的完整管线解释字典传参、newtype 零成本擦除与 Worker/Wrapper 拆箱。",
+      "你能推导 `foldr k z (build g) = g k z` 如何把多阶段列表管道融合为单趟零分配循环，并避开 Fusion Breaker。",
+      "你掌握了 STG 四大堆闭包（CON/THUNK/FUN/PAP）以及如何用 `StrictData` + `{-# UNPACK #-}` 消除指针追逐。",
+      "你具备了用 `-ddump-simpl`、`+RTS -s`、堆剖析与 `nf`/`whnf` 微基准测试打造生产级高性能 Haskell 系统的完整实战能力。"
+    ],
+    "nextChapterPreview": "恭喜你圆满完成全部 20 章从纯函数基石、代数抽象、现代效应架构直抵 GHC 编译管线底层的完整 Haskell 专著旅程！建议继续结合「归约步进实验室」、「类型类图谱与 Typed Holes」、「Hackage 生态索引」与「闪卡与工程模式手册」反复精进，并用 Cabal 打造你的下一座类型安全且极致高效的真实系统。",
+    "quizzes": [
+      {
+        "id": "ch20-q1",
+        "question": "GHC 列表融合（Shortcut Deforestation）赖以消除中间列表分配的核心代数重写规则是？",
+        "options": [
+          "foldl f z (x : xs) = foldl f (f z x) xs",
+          "foldr k z (build g) = g k z",
+          "map f (map g xs) = xs",
+          "build g = reverse (g (:) [])"
+        ],
+        "correctIndex": 1,
+        "hint": "build 用抽象构造子生产列表，foldr 替换列表的构造子，两者相遇直接抵消。",
+        "explanation": "`build g` 将列表构造抽象为接受任意 `(c, n)` 的多态生成器，`foldr k z` 正是用 `(k, z)` 替换 `(:)` 与 `[]`，因此 `foldr k z (build g) = g k z` 直接把消费者塞进生产者内部，完全跳过中间列表构造。"
+      },
+      {
+        "id": "ch20-q2",
+        "question": "在 GHC 的 STG 堆模型中，以下关于 `{-# UNPACK #-}` 与四大闭包的说法哪一项是正确的？",
+        "options": [
+          "UNPACK 可以直接作用于任意惰性字段，不需要 `!` 或 StrictData",
+          "THUNK 在首次求值完成后会被原地覆写为间接节点 IND，从而实现 Call-by-Need 共享",
+          "STG 中 `case` 表达式只负责堆分配，不触发求值",
+          "PAP 表示已经完全求值完毕的构造子闭包"
+        ],
+        "correctIndex": 1,
+        "hint": "回想 Call-by-Need 图归约为何不会重复计算同一个绑定，以及 UNPACK 的严格性前提。",
+        "explanation": "STG 中 THUNK 求值完毕后会被原地覆写为指向结果的 IND 节点实现共享；`UNPACK` 必须配合严格字段 `!` 才生效；`let` 分配、`case` 求值；`CON` 才是已求值构造子，`PAP` 是部分应用。"
+      },
+      {
+        "id": "ch20-q3",
+        "question": "运行 `./App +RTS -s` 时，发现 `Productivity` 仅有 24.5% 且 `Maximum residency` 随输入规模持续飙升，最优先的诊断结论是？",
+        "options": [
+          "程序已经达到极致优化，GC 非常勤奋",
+          "程序存在严重的 GC 抖动或 Thunk 空间泄漏，绝大多数时间消耗在垃圾回收而非有效业务计算上",
+          "这是因为开启了 -O2 导致机器码体积过大",
+          "只需把 whnf 改成 id 即可解决"
+        ],
+        "correctIndex": 1,
+        "hint": "Productivity = MUT 有效计算时间 / 总运行时间，健康服务通常应高于 85%。",
+        "explanation": "Productivity 跌至 24.5% 意味着超过 75% 的时间都花在垃圾回收上，同时最大常驻内存持续飙升是典型的空间泄漏（如惰性累加器 Thunk 堆积或长生命周期保留大结构）信号，应立即用 `+RTS -hy` 堆剖析定位。"
+      }
+    ],
+    "exercises": [
+      {
+        "prompt": "使用 `foldr k z (build g) = g k z` 手工推导 `foldr (+) 0 (build (\\c n -> c 10 (c 20 (c 30 n))))` 的融合过程，说明为何全程无需分配任何 `(:)` 列表节点。",
+        "hint": "把 `k = (+)`、`z = 0` 直接代入生成器 `g` 的参数 `c` 与 `n`。",
+        "solution": "直接触发融合规则 foldr k z (build g) = g k z：\n1. foldr (+) 0 (build (\\c n -> c 10 (c 20 (c 30 n))))\n2. ==> (\\c n -> c 10 (c 20 (c 30 n))) (+) 0\n3. ==> 10 + (20 + (30 + 0))\n4. ==> 60\n全程将抽象构造子 c 直接替换为 (+)，从未在堆上构造过 [10, 20, 30] 链表！"
+      },
+      {
+        "prompt": "重构以下高分配结构体，使其在 64 位 GHC `-O2` 下实现单闭包零指针追逐的扁平内存布局，并给出重写后的严格更新函数 `stepParticle :: Double -> Particle -> Particle`：\n`data Particle = Particle Double Double Double Double`",
+        "hint": "启用 `StrictData` 或为全部 4 个 `Double` 字段添加 `{-# UNPACK #-} !Double`。",
+        "solution": "{-# LANGUAGE StrictData #-}\ndata Particle = Particle\n  { px :: {-# UNPACK #-} !Double\n  , py :: {-# UNPACK #-} !Double\n  , vx :: {-# UNPACK #-} !Double\n  , vy :: {-# UNPACK #-} !Double\n  } deriving (Eq, Show)\n\nstepParticle :: Double -> Particle -> Particle\nstepParticle dt (Particle x y dx dy) =\n  Particle (x + dx * dt) (y + dy * dt) dx dy\n-- 仅 1 个连续堆闭包（1 info ptr + 4 Double# = 40 字节），彻底消除 4 次间接指针解引用！"
+      },
+      {
+        "prompt": "某团队发现服务在运行 `processAll :: [Order] -> Map UserId Int` 时内存持续上涨。请列出完整的三步 GHC 诊断与修复方案（包含具体编译参数、RTS 参数以及如何确认修复有效）。",
+        "hint": "第一步 `+RTS -s` 量化基线，第二步 `-prof` / `-eventlog` + `+RTS -hy` 定位保留对象，第三步核查 `Data.Map.Strict` 与严格折叠并复测。",
+        "solution": "1. 基线测量：使用 `ghc -O2 -rtsopts` 编译并运行 `+RTS -s`，记录总分配量、Maximum residency 与 Productivity。\n2. 精准定位：使用 `ghc -O2 -rtsopts -eventlog -prof -fprof-auto` 编译，运行 `+RTS -l -hy -p` 并用 `eventlog2html` 查看堆常驻类型——若发现大量 `Int` Thunk 或 `Data.Map.Lazy` 节点，即可锁定惰性 Map 值积累。\n3. 修复与验证：切换为 `Data.Map.Strict` 的 `insertWith`（严格对值求 WHNF）配合 `foldl'` 严格折叠，再次运行 `+RTS -s` 验证 Maximum residency 趋于平稳且 Productivity 回升至 85% 以上。"
       }
     ]
   }

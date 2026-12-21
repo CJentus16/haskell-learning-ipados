@@ -161,7 +161,7 @@ public struct ChapterSidebarView: View {
                                             sectionOutlineRow(section, index: index, in: chapter)
                                         }
                                     }
-                                    .padding(.leading, 12)
+                                    .padding(.leading, 8)
                                     .padding(.top, 3)
                                     .padding(.bottom, 4)
                                 }
@@ -221,12 +221,13 @@ public struct ChapterSidebarView: View {
         let isCompleted = store.completedChapterIds.contains(chapter.id)
         let isBookmarked = store.bookmarkedChapterIds.contains(chapter.id)
         let isExpanded = isChapterExpanded(chapter)
-        let subtitle = "\(chapter.difficulty) · \(chapter.readingMinutes) 分钟 · \(chapter.sections.count) 节"
+        let subtitle = "\(chapter.readingMinutes) 分钟 · \(chapter.sections.count) 节"
 
         return StudioSidebarRow(
             title: chapter.title,
             subtitle: subtitle,
             isSelected: isActive,
+            titleLineLimit: 3,
             action: { selectChapter(chapter) }
         ) {
             StudioSidebarIndexBadge(
@@ -235,7 +236,7 @@ public struct ChapterSidebarView: View {
                 isCompleted: isCompleted
             )
         } trailing: {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 if isBookmarked {
                     Image(systemName: "bookmark.fill")
                         .font(.caption2)
@@ -268,7 +269,7 @@ public struct ChapterSidebarView: View {
                                 EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
                                 value: isExpanded
                             )
-                            .frame(minWidth: 36, minHeight: EditorialMetrics.minTapTarget)
+                            .frame(minWidth: 26, minHeight: EditorialMetrics.minTapTarget)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.78))
@@ -327,6 +328,7 @@ public struct ChapterSidebarView: View {
     private func sectionOutlineRow(_ section: ChapterSection, index: Int, in chapter: Chapter) -> some View {
         let isSectionSelected = selectedSectionId == section.id
         let indexText = String(format: "%02d", index + 1)
+        let outlineTitle = cleanedSectionOutlineTitle(section.heading)
 
         return Button {
             StudioHaptics.selection()
@@ -341,7 +343,7 @@ public struct ChapterSidebarView: View {
                 selectedSectionId = section.id
             }
         } label: {
-            HStack(alignment: .center, spacing: 9) {
+            HStack(alignment: .center, spacing: 7) {
                 RoundedRectangle(cornerRadius: 1.25, style: .continuous)
                     .fill(isSectionSelected ? palette.accent : palette.hairline)
                     .frame(width: isSectionSelected ? 2.5 : 1.5, height: 18)
@@ -354,13 +356,13 @@ public struct ChapterSidebarView: View {
                 Text(indexText)
                     .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
                     .foregroundStyle(isSectionSelected ? palette.accent : palette.mutedInk)
-                    .frame(minWidth: 18, alignment: .leading)
+                    .frame(minWidth: 16, alignment: .leading)
                     .accessibilityHidden(true)
 
                 EditorialInlineText(
-                    section.heading,
+                    outlineTitle,
                     font: EditorialFonts.scaled(
-                        13,
+                        12.5,
                         weight: EditorialFonts.weight(
                             for: legibilityWeight,
                             regular: isSectionSelected ? .semibold : .regular,
@@ -369,15 +371,15 @@ public struct ChapterSidebarView: View {
                         scale: fontScale
                     ),
                     color: isSectionSelected ? palette.accent : palette.secondaryInk,
-                    codePointSize: 12,
+                    codePointSize: 11.5,
                     lineSpacing: 2,
-                    lineLimit: 2,
+                    lineLimit: 3,
                     showCodeBackground: false
                 )
-
-                Spacer(minLength: 4)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background(
@@ -392,9 +394,19 @@ public struct ChapterSidebarView: View {
         }
         .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.86))
         .hoverEffect(.highlight)
-        .accessibilityLabel("第 \(index + 1) 节：\(section.heading)")
+        .accessibilityLabel("第 \(index + 1) 节：\(outlineTitle)")
         .accessibilityHint("轻点跳转至正文对应小节")
         .accessibilityAddTraits(isSectionSelected ? .isSelected : [])
+    }
+
+    /// Strips redundant leading Chinese numeral prefixes (e.g. "一、", "二、") when displayed beside our `01`..`06` index badge.
+    private func cleanedSectionOutlineTitle(_ heading: String) -> String {
+        let trimmed = heading.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefixes = ["一、", "二、", "三、", "四、", "五、", "六、", "七、", "八、", "九、", "十、"]
+        for prefix in prefixes where trimmed.hasPrefix(prefix) {
+            return String(trimmed.dropFirst(prefix.count))
+        }
+        return trimmed
     }
 
     // MARK: - Filtering & Actions
@@ -501,7 +513,9 @@ public struct ChapterSidebarView: View {
         var parts: [String] = [
             "第 \(chapter.id) 章",
             chapter.title,
-            "预计阅读 \(chapter.readingMinutes) 分钟"
+            chapter.difficulty,
+            "预计阅读 \(chapter.readingMinutes) 分钟",
+            "共 \(chapter.sections.count) 节"
         ]
         if isCompleted { parts.append("已精读") }
         if isBookmarked { parts.append("已收藏") }
@@ -534,7 +548,14 @@ private struct BrilliantSidebarMomentumStrip: View {
         guard stageGroups.indices.contains(activeStageIndex) else {
             return "基础奠基"
         }
-        return stageGroups[activeStageIndex].stageLabel
+        let raw = stageGroups[activeStageIndex].stageLabel
+        if let separatorRange = raw.range(of: "·") {
+            let suffix = raw[separatorRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !suffix.isEmpty {
+                return suffix
+            }
+        }
+        return raw
     }
 
     private func isStageCompleted(at index: Int) -> Bool {
@@ -674,6 +695,7 @@ private struct BrilliantSidebarMomentumStrip: View {
                             value: activeStageIndex
                         )
                         .lineLimit(1)
+                        .minimumScaleFactor(0.84)
 
                     Spacer(minLength: 4)
 
@@ -733,7 +755,7 @@ private struct BrilliantSidebarMomentumStrip: View {
                         )
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.88)
+                        .minimumScaleFactor(0.82)
                         .layoutPriority(1)
 
                     Spacer(minLength: 4)

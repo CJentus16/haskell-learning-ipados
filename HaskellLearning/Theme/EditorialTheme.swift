@@ -408,9 +408,9 @@ public struct EditorialPalette: Sendable, Equatable {
                 codeInk: Color(hex: 0x16171B),
                 codeMuted: highContrast ? Color(hex: 0x434854) : Color(hex: 0x616773),
                 codeAccent: Color(hex: accentHex),
-                // Quiet neutral-slate editorial inline code (zero loud color blobs inside prose)
-                inlineCodeInk: highContrast ? Color(hex: 0x16171B) : Color(hex: 0x262C3D),
-                inlineCodeBackground: Color(hex: 0x16171B, alpha: highContrast ? 0.105 : 0.062),
+                // Stripe Press / Apple Swift Book fine-press inline code (zero checkerboard gray boxes inside prose)
+                inlineCodeInk: highContrast ? Color(hex: 0x15275E) : Color(hex: 0x1E3578),
+                inlineCodeBackground: Color.clear,
                 warn: Color(hex: vermilionHex),
                 warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
                 fault: Color(hex: vermilionHex),
@@ -473,9 +473,9 @@ public struct EditorialPalette: Sendable, Equatable {
                 codeInk: Color(hex: 0xE6EAF2),
                 codeMuted: highContrast ? Color(hex: 0xA7B0C2) : Color(hex: 0x7D8699),
                 codeAccent: Color(hex: accentHex),
-                // Quiet neutral-alabaster editorial inline code (zero loud glare inside prose)
-                inlineCodeInk: highContrast ? Color(hex: 0xECEDF0) : Color(hex: 0xD5DCEB),
-                inlineCodeBackground: Color(hex: 0xECEDF0, alpha: highContrast ? 0.14 : 0.08),
+                // Stripe Press / Apple Swift Book fine-press inline code (zero checkerboard boxes or glare inside prose)
+                inlineCodeInk: highContrast ? Color(hex: 0xD4E2FF) : Color(hex: 0xB8CCF8),
+                inlineCodeBackground: Color.clear,
                 warn: Color(hex: vermilionHex),
                 warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
                 fault: Color(hex: vermilionHex),
@@ -778,8 +778,8 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     codeWell: Color(hex: 0x0E1117),
                     codeWellBorder: Color(hex: 0xECEDF0, alpha: highContrast ? 0.22 : 0.085),
                     codeInk: Color(hex: 0xE6EAF2),
-                    inlineCodeInk: highContrast ? Color(hex: 0xECEDF0) : Color(hex: 0xD5DCEB),
-                    inlineCodeBackground: Color(hex: 0xECEDF0, alpha: highContrast ? 0.14 : 0.08)
+                    inlineCodeInk: highContrast ? Color(hex: 0xD4E2FF) : Color(hex: 0xB8CCF8),
+                    inlineCodeBackground: Color.clear
                 )
             } else {
                 let accentHex: UInt32 = highContrast ? 0x1E38AD : 0x2B4ACB
@@ -813,8 +813,8 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     codeWell: Color(hex: 0xF2F1EC),
                     codeWellBorder: Color(hex: 0x16171B, alpha: highContrast ? 0.22 : 0.085),
                     codeInk: Color(hex: 0x16171B),
-                    inlineCodeInk: highContrast ? Color(hex: 0x16171B) : Color(hex: 0x262C3D),
-                    inlineCodeBackground: Color(hex: 0x16171B, alpha: highContrast ? 0.105 : 0.062)
+                    inlineCodeInk: highContrast ? Color(hex: 0x15275E) : Color(hex: 0x1E3578),
+                    inlineCodeBackground: Color.clear
                 )
             }
 
@@ -852,7 +852,7 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                 codeWellBorder: Color(hex: goldHex, alpha: highContrast ? 0.32 : 0.16),
                 codeInk: Color(hex: 0xE6EAF2),
                 inlineCodeInk: highContrast ? Color(hex: 0xF7E8C6) : Color(hex: 0xEBD6AA),
-                inlineCodeBackground: Color(hex: goldHex, alpha: highContrast ? 0.17 : 0.11)
+                inlineCodeBackground: Color.clear
             )
 
         case .indigoNocturne:
@@ -889,7 +889,7 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                 codeWellBorder: Color(hex: indigoHex, alpha: highContrast ? 0.34 : 0.16),
                 codeInk: Color(hex: 0xE6EAF2),
                 inlineCodeInk: highContrast ? Color(hex: 0xE6EEFF) : Color(hex: 0xCFDDFB),
-                inlineCodeBackground: Color(hex: indigoHex, alpha: highContrast ? 0.18 : 0.115)
+                inlineCodeBackground: Color.clear
             )
 
         case .terracottaClay:
@@ -927,7 +927,7 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     codeWellBorder: Color(hex: terraHex, alpha: highContrast ? 0.32 : 0.16),
                     codeInk: Color(hex: 0xE6EAF2),
                     inlineCodeInk: highContrast ? Color(hex: 0xFBE0D8) : Color(hex: 0xF2CDC2),
-                    inlineCodeBackground: Color(hex: terraHex, alpha: highContrast ? 0.18 : 0.115)
+                    inlineCodeBackground: Color.clear
                 )
             } else {
                 // Archival warm parchment (#F7F1E8) + muted kiln rose-terracotta (#AD4035)
@@ -963,7 +963,7 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     codeWellBorder: Color(hex: 0x4A3426, alpha: highContrast ? 0.28 : 0.14),
                     codeInk: Color(hex: 0x16171B),
                     inlineCodeInk: highContrast ? Color(hex: 0x522119) : Color(hex: 0x6A2E24),
-                    inlineCodeBackground: Color(hex: 0x8A4A3A, alpha: highContrast ? 0.125 : 0.08)
+                    inlineCodeBackground: Color.clear
                 )
             }
         }

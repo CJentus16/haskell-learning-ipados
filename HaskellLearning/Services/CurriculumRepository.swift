@@ -16,14 +16,13 @@ public struct ChapterStageGroup: Identifiable, Hashable, Sendable {
 @MainActor
 @Observable
 public final class CurriculumRepository {
-    // Core eagerly loaded datasets (8 bundled JSON files including animations_manifest.json)
+    // Core eagerly loaded datasets (7 bundled JSON files; daily flashcards live in WidgetKit extension)
     public private(set) var chapters: [Chapter] = []
     public private(set) var chapterKnowledge: [ChapterKnowledge] = []
     public private(set) var reductionScenarios: [ReductionScenario] = []
     public private(set) var typeclassGraph: TypeclassGraphDataset = .empty
     public private(set) var hackageSignatures: [HackageSignature] = []
     public private(set) var fpPatterns: [FPPatternItem] = []
-    public private(set) var flashcards: [FlashcardItem] = []
     public private(set) var animationsManifest: [AnimationManifestItem] = []
 
     // Pre-derived collections (computed once off the main thread)
@@ -55,7 +54,6 @@ public final class CurriculumRepository {
     @ObservationIgnored private var typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout] = [:]
     @ObservationIgnored private var hackageSignaturesById: [String: HackageSignature] = [:]
     @ObservationIgnored private var fpPatternsById: [String: FPPatternItem] = [:]
-    @ObservationIgnored private var flashcardsByChapterId: [Int: [FlashcardItem]] = [:]
     @ObservationIgnored private var animationsById: [String: AnimationManifestItem] = [:]
     @ObservationIgnored private var animationsByChapterId: [Int: [AnimationManifestItem]] = [:]
     @ObservationIgnored private var conceptAnimationsByChapterId: [Int: [AnimationManifestItem]] = [:]
@@ -128,13 +126,6 @@ public final class CurriculumRepository {
             let fpPatterns: [FPPatternItem] = Self.decodeResource(
                 "fp_patterns",
                 as: [FPPatternItem].self,
-                in: targetBundle,
-                warnings: &warnings
-            ) ?? []
-
-            let flashcards: [FlashcardItem] = Self.decodeResource(
-                "flashcards",
-                as: [FlashcardItem].self,
                 in: targetBundle,
                 warnings: &warnings
             ) ?? []
@@ -223,12 +214,7 @@ public final class CurriculumRepository {
                 fpPatternCategories.append(item.category)
             }
 
-            // Group flashcards & concept animations by chapter
-            var flashcardsByChapterId: [Int: [FlashcardItem]] = [:]
-            for card in flashcards {
-                flashcardsByChapterId[card.chapterId, default: []].append(card)
-            }
-
+            // Group concept animations by chapter
             var animationsByChapterId: [Int: [AnimationManifestItem]] = [:]
             var conceptAnimationsByChapterId: [Int: [AnimationManifestItem]] = [:]
             for anim in animationsManifest {
@@ -247,22 +233,20 @@ public final class CurriculumRepository {
                 }
             }
 
-            // Pre-warm ALL Typed Holes syntax highlighting & inline markdown off-main-thread
-            // across Light/Dark × Compact/Standard/Large so switching to Typed Holes has 0ms lag.
+            // Pre-warm ALL Typed Holes syntax highlighting & inline markdown ONCE off-main-thread
+            // across Compact/Standard/Large using Light/Dark theme-invariant dynamic AttributedStrings.
+            // Toggling 柔白 ↔ 墨夜 requires ZERO cache eviction and ZERO re-prewarming!
             var preparedTypedHolesByCacheKey: [String: [PreparedTypedHole]] = [:]
             var preparedTypedHolesMapByCacheKey: [String: [String: PreparedTypedHole]] = [:]
-            let prewarmPalettes: [EditorialPalette] = [.light, .dark]
-            for pal in prewarmPalettes {
-                for scale in ReaderFontScale.allCases {
-                    let key = PreparedTypedHoleBuilder.cacheKey(paletteKey: pal.cacheKey, fontScale: scale)
-                    let built = PreparedTypedHoleBuilder.buildAll(
-                        holes: typeclassGraph.typedHoles,
-                        palette: pal,
-                        fontScale: scale
-                    )
-                    preparedTypedHolesByCacheKey[key] = built
-                    preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
-                }
+            for scale in ReaderFontScale.allCases {
+                let key = Self.typedHoleCacheKey(isHighContrast: false, fontScale: scale)
+                let built = PreparedTypedHoleBuilder.buildAll(
+                    holes: typeclassGraph.typedHoles,
+                    palette: .light,
+                    fontScale: scale
+                )
+                preparedTypedHolesByCacheKey[key] = built
+                preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
             }
 
             return CoreLoadPayload(
@@ -272,7 +256,6 @@ public final class CurriculumRepository {
                 typeclassGraph: typeclassGraph,
                 hackageSignatures: hackageSignatures,
                 fpPatterns: fpPatterns,
-                flashcards: flashcards,
                 animationsManifest: animationsManifest,
                 chapterStageGroups: chapterStageGroups,
                 hackageCuratedCategories: hackageCuratedCategories,
@@ -290,7 +273,6 @@ public final class CurriculumRepository {
                 precomputedTypeclassLayout: fullLayout,
                 hackageSignaturesById: hackageSignaturesById,
                 fpPatternsById: fpPatternsById,
-                flashcardsByChapterId: flashcardsByChapterId,
                 animationsById: animationsById,
                 animationsByChapterId: animationsByChapterId,
                 conceptAnimationsByChapterId: conceptAnimationsByChapterId,
@@ -306,7 +288,6 @@ public final class CurriculumRepository {
         self.typeclassGraph = loaded.typeclassGraph
         self.hackageSignatures = loaded.hackageSignatures
         self.fpPatterns = loaded.fpPatterns
-        self.flashcards = loaded.flashcards
         self.animationsManifest = loaded.animationsManifest
 
         self.chapterStageGroups = loaded.chapterStageGroups
@@ -326,7 +307,6 @@ public final class CurriculumRepository {
         self.typeclassLayoutsByFilter = loaded.typeclassLayoutsByFilter
         self.hackageSignaturesById = loaded.hackageSignaturesById
         self.fpPatternsById = loaded.fpPatternsById
-        self.flashcardsByChapterId = loaded.flashcardsByChapterId
         self.animationsById = loaded.animationsById
         self.animationsByChapterId = loaded.animationsByChapterId
         self.conceptAnimationsByChapterId = loaded.conceptAnimationsByChapterId
@@ -493,20 +473,25 @@ public final class CurriculumRepository {
         fpPatternsById[id]
     }
 
-    public func flashcards(forChapter chapterId: Int) -> [FlashcardItem] {
-        flashcardsByChapterId[chapterId] ?? []
+    // MARK: - Pre-Warmed Typed Holes Queries (Theme-Invariant 0ms Main-Thread Lookup)
+
+    /// Theme-invariant cache key for `PreparedTypedHole` (identical across Light `柔白` and Dark `墨夜`).
+    public nonisolated static func typedHoleCacheKey(
+        isHighContrast: Bool,
+        fontScale: ReaderFontScale
+    ) -> String {
+        "\(isHighContrast ? "hc" : "std")::\(fontScale.rawValue)"
     }
 
-    // MARK: - Pre-Warmed Typed Holes Queries (0ms Main-Thread Lookup)
-
     public func preparedTypedHoles(
-        palette: EditorialPalette,
+        isHighContrast: Bool = false,
         fontScale: ReaderFontScale
     ) -> [PreparedTypedHole] {
-        let key = PreparedTypedHoleBuilder.cacheKey(paletteKey: palette.cacheKey, fontScale: fontScale)
+        let key = Self.typedHoleCacheKey(isHighContrast: isHighContrast, fontScale: fontScale)
         if let hit = preparedTypedHolesByCacheKey[key] {
             return hit
         }
+        let palette = EditorialPalette.forTheme(.light, highContrast: isHighContrast)
         let built = PreparedTypedHoleBuilder.buildAll(
             holes: typeclassGraph.typedHoles,
             palette: palette,
@@ -517,34 +502,57 @@ public final class CurriculumRepository {
         return built
     }
 
+    public func preparedTypedHoles(
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale
+    ) -> [PreparedTypedHole] {
+        preparedTypedHoles(isHighContrast: palette.isHighContrast, fontScale: fontScale)
+    }
+
+    public func preparedTypedHole(
+        id: String,
+        isHighContrast: Bool = false,
+        fontScale: ReaderFontScale
+    ) -> PreparedTypedHole? {
+        let key = Self.typedHoleCacheKey(isHighContrast: isHighContrast, fontScale: fontScale)
+        if let hit = preparedTypedHolesMapByCacheKey[key]?[id] {
+            return hit
+        }
+        let all = preparedTypedHoles(isHighContrast: isHighContrast, fontScale: fontScale)
+        return all.first { $0.id == id }
+    }
+
     public func preparedTypedHole(
         id: String,
         palette: EditorialPalette,
         fontScale: ReaderFontScale
     ) -> PreparedTypedHole? {
-        let key = PreparedTypedHoleBuilder.cacheKey(paletteKey: palette.cacheKey, fontScale: fontScale)
-        if let hit = preparedTypedHolesMapByCacheKey[key]?[id] {
-            return hit
-        }
-        let all = preparedTypedHoles(palette: palette, fontScale: fontScale)
-        return all.first { $0.id == id }
+        preparedTypedHole(id: id, isHighContrast: palette.isHighContrast, fontScale: fontScale)
     }
 
     public func prewarmTypedHoles(
-        palette: EditorialPalette,
+        isHighContrast: Bool = false,
         fontScale: ReaderFontScale
     ) async {
-        let key = PreparedTypedHoleBuilder.cacheKey(paletteKey: palette.cacheKey, fontScale: fontScale)
+        let key = Self.typedHoleCacheKey(isHighContrast: isHighContrast, fontScale: fontScale)
         guard preparedTypedHolesByCacheKey[key] == nil else { return }
         let holes = typeclassGraph.typedHoles
         guard !holes.isEmpty else { return }
 
+        let palette = EditorialPalette.forTheme(.light, highContrast: isHighContrast)
         let built = await Task.detached(priority: .userInitiated) {
             PreparedTypedHoleBuilder.buildAll(holes: holes, palette: palette, fontScale: fontScale)
         }.value
 
         preparedTypedHolesByCacheKey[key] = built
         preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
+    }
+
+    public func prewarmTypedHoles(
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale
+    ) async {
+        await prewarmTypedHoles(isHighContrast: palette.isHighContrast, fontScale: fontScale)
     }
 
     // MARK: - Concept Animations & Manim Media Queries
@@ -660,7 +668,6 @@ private struct CoreLoadPayload: Sendable {
     let typeclassGraph: TypeclassGraphDataset
     let hackageSignatures: [HackageSignature]
     let fpPatterns: [FPPatternItem]
-    let flashcards: [FlashcardItem]
     let animationsManifest: [AnimationManifestItem]
     let chapterStageGroups: [ChapterStageGroup]
     let hackageCuratedCategories: [String]
@@ -678,7 +685,6 @@ private struct CoreLoadPayload: Sendable {
     let precomputedTypeclassLayout: PrecomputedTypeclassLayout
     let hackageSignaturesById: [String: HackageSignature]
     let fpPatternsById: [String: FPPatternItem]
-    let flashcardsByChapterId: [Int: [FlashcardItem]]
     let animationsById: [String: AnimationManifestItem]
     let animationsByChapterId: [Int: [AnimationManifestItem]]
     let conceptAnimationsByChapterId: [Int: [AnimationManifestItem]]

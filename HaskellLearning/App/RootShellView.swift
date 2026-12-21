@@ -18,27 +18,7 @@ struct RootShellView: View {
     @State private var compactMorePath: [AppMode] = []
     @State private var compactSidebarMode: AppMode? = nil
 
-    private static let referenceModes: [AppMode] = [.hackage, .patterns, .flashcards]
-
-    private var scratchpadPresentedBinding: Binding<Bool> {
-        Binding(
-            get: { store.showScratchpad },
-            set: { store.showScratchpad = $0 }
-        )
-    }
-
-    private var hudBottomInset: CGFloat {
-        switch store.activeMode {
-        case .reader:
-            // Clears the floating AppleBooksReadingFolioPill (~44pt tall at 16pt inset) with a crisp 14pt air gap.
-            return 74
-        case .flashcards:
-            // Clears the bottom Flashcard mastery dock cleanly at all 3 font scales.
-            return 112
-        default:
-            return 26
-        }
-    }
+    private static let referenceModes: [AppMode] = [.hackage, .patterns]
 
     var body: some View {
         Group {
@@ -49,20 +29,15 @@ struct RootShellView: View {
             } else {
                 compactWorkspace
                     .overlay(alignment: .top) {
-                        celebrationOverlay
+                        RootCelebrationOverlayView()
                     }
                     .overlay(alignment: .bottom) {
-                        hudToastOverlay(extraBottom: 52)
+                        RootHudToastOverlayView(extraBottom: 52)
                     }
             }
         }
         .background(palette.canvas.ignoresSafeArea())
-        .environment(\.studioFontScale, store.readerFontScale)
-        .sheet(isPresented: scratchpadPresentedBinding) {
-            PencilScratchpadView(chapterId: store.activeChapterId)
-                .environment(\.studioFontScale, store.readerFontScale)
-                .presentationDetents([.large])
-        }
+        .modifier(RootScratchpadSheetModifier())
         .onChange(of: store.activeMode) { _, newMode in
             syncCompactNavigation(for: newMode)
         }
@@ -110,7 +85,6 @@ struct RootShellView: View {
                 store.showHud(
                     icon: "bookmark.fill",
                     message: "已收藏第 \(num) 章 · 精读进度已同步",
-                    badge: "+20 XP",
                     tone: .jade,
                     durationSeconds: 15.0
                 )
@@ -137,10 +111,10 @@ struct RootShellView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(palette.canvas.ignoresSafeArea())
                 .overlay(alignment: .top) {
-                    celebrationOverlay
+                    RootCelebrationOverlayView()
                 }
                 .overlay(alignment: .bottom) {
-                    hudToastOverlay(extraBottom: 0)
+                    RootHudToastOverlayView(extraBottom: 0)
                 }
                 .environment(\.isWorkspaceActive, true)
                 .navigationTitle(detailNavigationTitle)
@@ -150,48 +124,6 @@ struct RootShellView: View {
                 }
         }
         .navigationSplitViewStyle(.balanced)
-    }
-
-    // MARK: - Active Workspace Floating Overlays (Centered in Detail Canvas)
-
-    @ViewBuilder
-    private var celebrationOverlay: some View {
-        ZStack {
-            if let message = store.celebrationMessage {
-                CelebrationToastBanner(message: message) {
-                    if reduceMotion {
-                        store.dismissCelebration()
-                    } else {
-                        withAnimation(EditorialMotion.quick) {
-                            store.dismissCelebration()
-                        }
-                    }
-                }
-                .padding(.top, 12)
-                .padding(.horizontal, 20)
-            }
-        }
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion),
-            value: store.celebrationMessage
-        )
-    }
-
-    @ViewBuilder
-    private func hudToastOverlay(extraBottom: CGFloat) -> some View {
-        ZStack {
-            if let toast = store.activeHudToast {
-                StudioHudToastView(toast: toast)
-                    .id(toast.id)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, hudBottomInset + extraBottom)
-            }
-        }
-        .allowsHitTesting(false)
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion),
-            value: store.activeHudToast
-        )
     }
 
     @ViewBuilder
@@ -207,8 +139,6 @@ struct RootShellView: View {
             HackageSidebarView()
         case .patterns:
             PatternsSidebarView()
-        case .flashcards:
-            FlashcardsSidebarView()
         }
     }
 
@@ -228,8 +158,6 @@ struct RootShellView: View {
             HackageDetailView()
         case .patterns:
             PatternsDetailView()
-        case .flashcards:
-            FlashcardsDetailView()
         }
     }
 
@@ -252,7 +180,7 @@ struct RootShellView: View {
             }
         }
 
-        // Unified minimal Appearance Popover across all non-reader modes;
+        // Unified minimal Settings Popover across all non-reader modes;
         // ChapterReaderView places the exact same `StudioAppearanceButton()` inline with its reading tools.
         if store.activeMode != .reader {
             ToolbarItem(placement: .topBarTrailing) {
@@ -323,7 +251,7 @@ struct RootShellView: View {
             .tag(CompactRootTab.typeclass)
 
             NavigationStack(path: $compactMorePath) {
-                compactReferenceHubView
+                CompactReferenceHubView(modes: Self.referenceModes)
                     .navigationTitle("速查与精进")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -412,8 +340,6 @@ struct RootShellView: View {
             HackageSidebarView()
         case .patterns:
             PatternsSidebarView()
-        case .flashcards:
-            FlashcardsSidebarView()
         }
     }
 
@@ -430,43 +356,7 @@ struct RootShellView: View {
             HackageDetailView()
         case .patterns:
             PatternsDetailView()
-        case .flashcards:
-            FlashcardsDetailView()
         }
-    }
-
-    private var compactReferenceHubView: some View {
-        List {
-            Section {
-                ForEach(Self.referenceModes) { mode in
-                    NavigationLink(value: mode) {
-                        HStack(spacing: 12) {
-                            Image(systemName: mode.systemImage)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(palette.accent)
-                                .frame(width: 34, height: 34)
-                                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(mode.title)
-                                    .font(EditorialFonts.scaledCardTitle(store.readerFontScale))
-                                    .foregroundStyle(palette.ink)
-
-                                Text(mode.subtitle)
-                                    .font(EditorialFonts.scaledFootnote(store.readerFontScale))
-                                    .foregroundStyle(palette.secondaryInk)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(palette.canvas.ignoresSafeArea())
     }
 
     // MARK: - Helpers
@@ -506,12 +396,160 @@ struct RootShellView: View {
             compactTab = .reduction
         case .typeclass:
             compactTab = .typeclass
-        case .hackage, .patterns, .flashcards:
+        case .hackage, .patterns:
             compactTab = .reference
             if compactMorePath.last != mode {
                 compactMorePath = [mode]
             }
         }
+    }
+}
+
+// MARK: - Isolated Root Overlays & Compact Reference Hub (Zero RootShellView Fan-Out)
+
+private struct RootCelebrationOverlayView: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if let message = store.celebrationMessage {
+                CelebrationToastBanner(message: message) {
+                    if reduceMotion {
+                        store.dismissCelebration()
+                    } else {
+                        withAnimation(EditorialMotion.quick) {
+                            store.dismissCelebration()
+                        }
+                    }
+                }
+                .padding(.top, 12)
+                .padding(.horizontal, 20)
+            }
+        }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion),
+            value: store.celebrationMessage
+        )
+    }
+}
+
+private struct RootHudToastOverlayView: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let extraBottom: CGFloat
+
+    private var hudBottomInset: CGFloat {
+        store.activeMode == .reader ? 74 : 26
+    }
+
+    var body: some View {
+        ZStack {
+            if let toast = store.activeHudToast {
+                StudioHudToastView(toast: toast)
+                    .id(toast.id)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, hudBottomInset + extraBottom)
+            }
+        }
+        .allowsHitTesting(false)
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion),
+            value: store.activeHudToast
+        )
+    }
+}
+
+private struct RootScratchpadSheetModifier: ViewModifier {
+    @Environment(AppStateStore.self) private var store
+
+    private var isPresentedBinding: Binding<Bool> {
+        Binding(
+            get: { store.showScratchpad },
+            set: { store.showScratchpad = $0 }
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: isPresentedBinding) {
+            PencilScratchpadView(chapterId: store.activeChapterId)
+                .environment(\.studioFontScale, store.readerFontScale)
+                .presentationDetents([.large])
+        }
+    }
+}
+
+private struct CompactReferenceHubView: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let modes: [AppMode]
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(modes) { mode in
+                    NavigationLink(value: mode) {
+                        HStack(spacing: 12) {
+                            Image(systemName: mode.systemImage)
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(width: 34, height: 34)
+                                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .accessibilityHidden(true)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(mode.title)
+                                    .font(EditorialFonts.scaledCardTitle(fontScale))
+                                    .foregroundStyle(palette.ink)
+
+                                Text(mode.subtitle)
+                                    .font(EditorialFonts.scaledFootnote(fontScale))
+                                    .foregroundStyle(palette.secondaryInk)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+
+            Section {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "rectangle.on.rectangle.angled")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 34, height: 34)
+                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text("每日概念卡片")
+                                .font(EditorialFonts.scaledCardTitle(fontScale))
+                                .foregroundStyle(palette.ink)
+
+                            EditorialBadge("小 / 中 / 大", tone: .accent)
+                        }
+
+                        Text("现已迁移至 iPad 桌面小组件，每日自动轮换不重样。长按主屏幕空白处即可添加，轻点卡片直达对应章节精读。")
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, 4)
+                .listRowBackground(palette.folio)
+            } header: {
+                Text("iPad 桌面小组件")
+                    .font(EditorialFonts.scaledFootnote(fontScale))
+                    .foregroundStyle(palette.mutedInk)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(palette.canvas.ignoresSafeArea())
     }
 }
 

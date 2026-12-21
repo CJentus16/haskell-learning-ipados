@@ -4,7 +4,7 @@ import SwiftUI
 
 /// Native iPadOS sidebar directory for Equational Reduction Lab.
 /// Renders inside the ONE root `NavigationSplitView` sidebar using shared `StudioSidebar*`
-/// primitives — 100% consistent with Reader, Typeclass, Hackage, Patterns, and Flashcards.
+/// primitives — 100% consistent with Reader, Typeclass, Hackage, and Patterns.
 public struct ReductionSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -17,8 +17,9 @@ public struct ReductionSidebarView: View {
     @State private var playgroundSearchQuery: String = ""
     @State private var selectedCategoryId: String = ReductionScenarioCategory.all.id
 
-    // Cached index rebuilt ONLY when repository dataset count changes (never inside `body`)
+    // Cached index & grouped list rebuilt ONLY when dataset/query/category changes (never inside `body`)
     @State private var indexedScenarios: [IndexedReductionScenario] = []
+    @State private var filteredGroups: [ReductionScenarioGroup] = []
     @State private var totalVariantCount: Int = 0
 
     public init() {}
@@ -63,32 +64,30 @@ public struct ReductionSidebarView: View {
         }
     }
 
-    private var filterOptions: [StudioSidebarFilterOption] {
-        [
-            StudioSidebarFilterOption(
-                id: ReductionScenarioCategory.all.id,
-                title: ReductionScenarioCategory.all.filterLabel
-            ),
-            StudioSidebarFilterOption(
-                id: ReductionScenarioCategory.laziness.id,
-                title: ReductionScenarioCategory.laziness.filterLabel
-            ),
-            StudioSidebarFilterOption(
-                id: ReductionScenarioCategory.folds.id,
-                title: ReductionScenarioCategory.folds.filterLabel
-            ),
-            StudioSidebarFilterOption(
-                id: ReductionScenarioCategory.monadic.id,
-                title: ReductionScenarioCategory.monadic.filterLabel
-            ),
-            StudioSidebarFilterOption(
-                id: ReductionScenarioCategory.structure.id,
-                title: ReductionScenarioCategory.structure.filterLabel
-            ),
-        ]
-    }
+    private static let filterOptions: [StudioSidebarFilterOption] = [
+        StudioSidebarFilterOption(
+            id: ReductionScenarioCategory.all.id,
+            title: ReductionScenarioCategory.all.filterLabel
+        ),
+        StudioSidebarFilterOption(
+            id: ReductionScenarioCategory.laziness.id,
+            title: ReductionScenarioCategory.laziness.filterLabel
+        ),
+        StudioSidebarFilterOption(
+            id: ReductionScenarioCategory.folds.id,
+            title: ReductionScenarioCategory.folds.filterLabel
+        ),
+        StudioSidebarFilterOption(
+            id: ReductionScenarioCategory.monadic.id,
+            title: ReductionScenarioCategory.monadic.filterLabel
+        ),
+        StudioSidebarFilterOption(
+            id: ReductionScenarioCategory.structure.id,
+            title: ReductionScenarioCategory.structure.filterLabel
+        ),
+    ]
 
-    private var filteredGroups: [ReductionScenarioGroup] {
+    private func rebuildFilteredGroups() {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let category = ReductionScenarioCategory(rawValue: selectedCategoryId) ?? .all
 
@@ -101,7 +100,7 @@ public struct ReductionSidebarView: View {
         }
 
         let ordered: [ReductionScenarioCategory] = [.laziness, .folds, .monadic, .structure]
-        return ordered.compactMap { cat in
+        filteredGroups = ordered.compactMap { cat in
             let items = matched.filter { $0.category == cat }
             guard !items.isEmpty else { return nil }
             return ReductionScenarioGroup(category: cat, items: items)
@@ -127,7 +126,7 @@ public struct ReductionSidebarView: View {
                             subtitle: "\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体",
                             controls: {
                                 ReductionCategoryFilterStrip(
-                                    options: filterOptions,
+                                    options: Self.filterOptions,
                                     selection: $selectedCategoryId
                                 )
                             }
@@ -163,6 +162,7 @@ public struct ReductionSidebarView: View {
         .onAppear {
             segmentedSubmode = store.reductionSubmode
             rebuildCacheIfNeeded()
+            rebuildFilteredGroups()
             ensureValidSelection()
         }
         .onChange(of: segmentedSubmode) { _, newMode in
@@ -176,7 +176,14 @@ public struct ReductionSidebarView: View {
         }
         .onChange(of: repository.reductionScenarios.count) { _, _ in
             rebuildCacheIfNeeded()
+            rebuildFilteredGroups()
             ensureValidSelection()
+        }
+        .onChange(of: searchQuery) { _, _ in
+            rebuildFilteredGroups()
+        }
+        .onChange(of: selectedCategoryId) { _, _ in
+            rebuildFilteredGroups()
         }
     }
 
@@ -296,10 +303,8 @@ public struct ReductionSidebarView: View {
     private func selectPlayground(_ kind: InteractivePlaygroundKind) {
         guard store.selectedPlayground != kind || store.reductionSubmode != .playgrounds else { return }
         StudioHaptics.selection()
-        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
-            store.reductionSubmode = .playgrounds
-            store.selectedPlayground = kind
-        }
+        store.reductionSubmode = .playgrounds
+        store.selectedPlayground = kind
     }
 
     // MARK: - Actions & Cache
@@ -307,9 +312,7 @@ public struct ReductionSidebarView: View {
     private func selectScenario(_ scenario: ReductionScenario) {
         guard store.selectedReductionId != scenario.id else { return }
         StudioHaptics.selection()
-        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
-            store.selectedReductionId = scenario.id
-        }
+        store.selectedReductionId = scenario.id
     }
 
     private func ensureValidSelection() {

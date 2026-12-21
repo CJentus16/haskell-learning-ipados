@@ -21,6 +21,9 @@ public struct PatternsSidebarView: View {
     @State private var selectedCategory: String = "ALL"
     @State private var groupedSections: [PatternCategoryGroup] = []
     @State private var filteredCount: Int = 0
+    @State private var cachedCategoryOptions: [StudioSidebarFilterOption] = [
+        StudioSidebarFilterOption(id: "ALL", title: "全部", count: 0)
+    ]
 
     public init() {}
 
@@ -32,7 +35,7 @@ public struct PatternsSidebarView: View {
         store.selectedPatternId ?? groupedSections.first?.items.first?.id ?? allPatterns.first?.id
     }
 
-    private var categoryOptions: [StudioSidebarFilterOption] {
+    private func buildCategoryOptions() -> [StudioSidebarFilterOption] {
         var options: [StudioSidebarFilterOption] = [
             StudioSidebarFilterOption(id: "ALL", title: "全部", count: allPatterns.count)
         ]
@@ -53,7 +56,7 @@ public struct PatternsSidebarView: View {
                     subtitle: "生产级纯函数式范式 · \(filteredCount) / \(allPatterns.count) 篇",
                     controls: {
                         StudioSidebarFilterStrip(
-                            options: categoryOptions,
+                            options: cachedCategoryOptions,
                             selection: $selectedCategory
                         )
                     }
@@ -115,7 +118,11 @@ public struct PatternsSidebarView: View {
             prompt: "搜索模式、反模式或关键词"
         )
         .onAppear {
+            cachedCategoryOptions = buildCategoryOptions()
             rebuildGroups(autoSelectIfMissing: store.selectedPatternId == nil)
+        }
+        .onChange(of: allPatterns.count) { _, _ in
+            cachedCategoryOptions = buildCategoryOptions()
         }
         .task(id: filterTaskKey) {
             let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -228,6 +235,9 @@ private struct PatternEditorialArticleView: View {
     let pattern: FPPatternItem
     private let maxPatternCodeColumns: Int
 
+    @MainActor
+    private static var maxColumnsCache: [String: Int] = [:]
+
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
@@ -239,10 +249,16 @@ private struct PatternEditorialArticleView: View {
 
     init(pattern: FPPatternItem) {
         self.pattern = pattern
-        self.maxPatternCodeColumns = max(
-            Self.maxDisplayColumns(in: pattern.antiPatternCode),
-            Self.maxDisplayColumns(in: pattern.idiomaticCode)
-        )
+        if let cached = Self.maxColumnsCache[pattern.id] {
+            self.maxPatternCodeColumns = cached
+        } else {
+            let computed = max(
+                Self.maxDisplayColumns(in: pattern.antiPatternCode),
+                Self.maxDisplayColumns(in: pattern.idiomaticCode)
+            )
+            Self.maxColumnsCache[pattern.id] = computed
+            self.maxPatternCodeColumns = computed
+        }
     }
 
     private var isWideCanvas: Bool {
@@ -569,12 +585,13 @@ private struct PatternEditorialArticleView: View {
                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                 )
         )
-        .shadow(
-            color: palette.isDark ? Color.black.opacity(0.24) : Color.clear,
-            radius: 10,
-            x: 0,
-            y: 4
-        )
+        .background {
+            if palette.isDark {
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .fill(surface)
+                    .shadow(color: Color.black.opacity(0.24), radius: 10, x: 0, y: 4)
+            }
+        }
     }
 
     // MARK: Sculpted Hairline-Ruled Key Takeaways
@@ -694,20 +711,30 @@ private struct PatternContrastPlate: View {
     let code: String
     let isAntiPattern: Bool
     let isSideBySide: Bool
+    private let lineCount: Int
+    private let lineNumberText: String
+    private let highlightedCode: AttributedString
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
 
-    private var lineCount: Int {
+    init(
+        title: String,
+        code: String,
+        isAntiPattern: Bool,
+        isSideBySide: Bool
+    ) {
+        self.title = title
+        self.code = code
+        self.isAntiPattern = isAntiPattern
+        self.isSideBySide = isSideBySide
         var count = 1
         for scalar in code.unicodeScalars where scalar == "\n" {
             count += 1
         }
-        return count
-    }
-
-    private var lineNumberText: String {
-        (1...lineCount).map(String.init).joined(separator: "\n")
+        self.lineCount = count
+        self.lineNumberText = count >= 2 ? (1...count).map(String.init).joined(separator: "\n") : ""
+        self.highlightedCode = HaskellSyntaxHighlighter.highlight(code)
     }
 
     private var plateCodeFont: Font {
@@ -723,7 +750,6 @@ private struct PatternContrastPlate: View {
         let headerBackground = isAntiPattern ? palette.antiPatternHeader : palette.idiomaticHeader
         let borderColor = isAntiPattern ? palette.antiPatternBorder : palette.idiomaticBorder
         let shouldShowGutter = lineCount >= 2
-        let highlighted = HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark)
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -774,7 +800,7 @@ private struct PatternContrastPlate: View {
                 }
 
                 ScrollView(.horizontal, showsIndicators: true) {
-                    Text(highlighted)
+                    Text(highlightedCode)
                         .font(plateCodeFont)
                         .foregroundStyle(palette.codeInk)
                         .lineSpacing(plateLineSpacing)
@@ -810,12 +836,13 @@ private struct PatternContrastPlate: View {
                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                 )
         )
-        .shadow(
-            color: palette.isDark ? Color.black.opacity(0.32) : Color.clear,
-            radius: 14,
-            x: 0,
-            y: 6
-        )
+        .background {
+            if palette.isDark {
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .fill(palette.codeWell)
+                    .shadow(color: Color.black.opacity(0.32), radius: 14, x: 0, y: 6)
+            }
+        }
         .draggable(code)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title)代码示例")

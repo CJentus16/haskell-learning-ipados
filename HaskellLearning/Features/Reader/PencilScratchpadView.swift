@@ -1,6 +1,1497 @@
 import PencilKit
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
+
+// MARK: - WeChat Read-Style Inline Reader Doodle Model & Atomic Persistence
+
+/// Active tool in the Reader inline doodle overlay.
+public enum ReaderDoodleTool: String, Codable, CaseIterable, Identifiable, Sendable {
+    case pen
+    case highlighter
+    case eraser
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .pen: return "钢笔"
+        case .highlighter: return "荧光笔"
+        case .eraser: return "橡皮"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .pen: return "pencil.tip"
+        case .highlighter: return "highlighter"
+        case .eraser: return "eraser"
+        }
+    }
+
+    public var defaultWidth: CGFloat {
+        switch self {
+        case .pen: return 2.4
+        case .highlighter: return 18.0
+        case .eraser: return 22.0
+        }
+    }
+}
+
+/// Four curated theme-adaptive ink colors that automatically harmonize across Light (柔白) and Dark (墨夜).
+public enum ReaderDoodleInkColor: String, Codable, CaseIterable, Identifiable, Sendable {
+    case ink
+    case indigo
+    case sage
+    case rose
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .ink: return "墨色"
+        case .indigo: return "靛蓝"
+        case .sage: return "竹青"
+        case .rose: return "朱砂"
+        }
+    }
+
+    public func swatchColor(for tool: ReaderDoodleTool, isDark: Bool) -> Color {
+        if tool == .highlighter && self == .ink {
+            return isDark ? Color(hex: 0xE2BA64) : Color(hex: 0xD4A238)
+        }
+        switch self {
+        case .ink:
+            return isDark ? Color(hex: 0xECEDF0) : Color(hex: 0x1C1E26)
+        case .indigo:
+            return isDark ? Color(hex: 0x7C9BFF) : Color(hex: 0x2B4ACB)
+        case .sage:
+            return isDark ? Color(hex: 0x3DC295) : Color(hex: 0x1B7A5E)
+        case .rose:
+            return isDark ? Color(hex: 0xE37079) : Color(hex: 0xBE443D)
+        }
+    }
+
+    public func strokeColor(for tool: ReaderDoodleTool, isDark: Bool) -> Color {
+        switch tool {
+        case .highlighter:
+            switch self {
+            case .ink:
+                return isDark ? Color(hex: 0xE2BA64, alpha: 0.26) : Color(hex: 0xD4A238, alpha: 0.27)
+            case .indigo:
+                return isDark ? Color(hex: 0x7C9BFF, alpha: 0.26) : Color(hex: 0x3A5FE0, alpha: 0.24)
+            case .sage:
+                return isDark ? Color(hex: 0x3DC295, alpha: 0.25) : Color(hex: 0x1E8C6C, alpha: 0.24)
+            case .rose:
+                return isDark ? Color(hex: 0xE37079, alpha: 0.26) : Color(hex: 0xD4524A, alpha: 0.24)
+            }
+        case .pen, .eraser:
+            switch self {
+            case .ink:
+                return isDark ? Color(hex: 0xEDEFF4, alpha: 0.92) : Color(hex: 0x1C1E26, alpha: 0.92)
+            case .indigo:
+                return isDark ? Color(hex: 0x7C9BFF, alpha: 0.95) : Color(hex: 0x2B4ACB, alpha: 0.95)
+            case .sage:
+                return isDark ? Color(hex: 0x3DC295, alpha: 0.95) : Color(hex: 0x1B7A5E, alpha: 0.95)
+            case .rose:
+                return isDark ? Color(hex: 0xE37079, alpha: 0.95) : Color(hex: 0xBE443D, alpha: 0.95)
+            }
+        }
+    }
+
+    public func strokeUIColor(for tool: ReaderDoodleTool, isDark: Bool) -> UIColor {
+        UIColor(strokeColor(for: tool, isDark: isDark))
+    }
+}
+
+/// A single sample point anchored horizontally to the centered prose axis and vertically to chapter scroll content.
+public struct ReaderInkPoint: Codable, Equatable, Hashable, Sendable {
+    public let dxFromCenter: CGFloat
+    public let contentY: CGFloat
+    public let pressure: CGFloat
+
+    public init(dxFromCenter: CGFloat, contentY: CGFloat, pressure: CGFloat) {
+        self.dxFromCenter = dxFromCenter
+        self.contentY = contentY
+        self.pressure = pressure
+    }
+}
+
+/// Persisted vector ink stroke with precomputed bounding box for O(1) viewport culling and fast eraser hit-testing.
+public struct ReaderInkStroke: Codable, Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let tool: ReaderDoodleTool
+    public let colorId: ReaderDoodleInkColor
+    public let baseWidth: CGFloat
+    public let minY: CGFloat
+    public let maxY: CGFloat
+    public let minDX: CGFloat
+    public let maxDX: CGFloat
+    public let points: [ReaderInkPoint]
+
+    public init(
+        id: UUID = UUID(),
+        tool: ReaderDoodleTool,
+        colorId: ReaderDoodleInkColor,
+        baseWidth: CGFloat,
+        points: [ReaderInkPoint]
+    ) {
+        self.id = id
+        self.tool = tool
+        self.colorId = colorId
+        self.baseWidth = baseWidth
+        self.points = points
+
+        var loY = CGFloat.greatestFiniteMagnitude
+        var hiY = -CGFloat.greatestFiniteMagnitude
+        var loDX = CGFloat.greatestFiniteMagnitude
+        var hiDX = -CGFloat.greatestFiniteMagnitude
+
+        for pt in points {
+            if pt.contentY < loY { loY = pt.contentY }
+            if pt.contentY > hiY { hiY = pt.contentY }
+            if pt.dxFromCenter < loDX { loDX = pt.dxFromCenter }
+            if pt.dxFromCenter > hiDX { hiDX = pt.dxFromCenter }
+        }
+
+        let pad = max(baseWidth * 0.5, 2.0)
+        if points.isEmpty {
+            self.minY = 0
+            self.maxY = 0
+            self.minDX = 0
+            self.maxDX = 0
+        } else {
+            self.minY = loY - pad
+            self.maxY = hiY + pad
+            self.minDX = loDX - pad
+            self.maxDX = hiDX + pad
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, tool, colorId, baseWidth, minY, maxY, minDX, maxDX, points
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try c.decode(UUID.self, forKey: .id)
+        let tool = try c.decode(ReaderDoodleTool.self, forKey: .tool)
+        let colorId = try c.decode(ReaderDoodleInkColor.self, forKey: .colorId)
+        let baseWidth = try c.decode(CGFloat.self, forKey: .baseWidth)
+        let points = try c.decode([ReaderInkPoint].self, forKey: .points)
+
+        self.id = id
+        self.tool = tool
+        self.colorId = colorId
+        self.baseWidth = baseWidth
+        self.points = points
+
+        if let minY = try c.decodeIfPresent(CGFloat.self, forKey: .minY),
+           let maxY = try c.decodeIfPresent(CGFloat.self, forKey: .maxY),
+           let minDX = try c.decodeIfPresent(CGFloat.self, forKey: .minDX),
+           let maxDX = try c.decodeIfPresent(CGFloat.self, forKey: .maxDX) {
+            self.minY = minY
+            self.maxY = maxY
+            self.minDX = minDX
+            self.maxDX = maxDX
+        } else if points.isEmpty {
+            self.minY = 0
+            self.maxY = 0
+            self.minDX = 0
+            self.maxDX = 0
+        } else {
+            var loY = CGFloat.greatestFiniteMagnitude
+            var hiY = -CGFloat.greatestFiniteMagnitude
+            var loDX = CGFloat.greatestFiniteMagnitude
+            var hiDX = -CGFloat.greatestFiniteMagnitude
+            for pt in points {
+                if pt.contentY < loY { loY = pt.contentY }
+                if pt.contentY > hiY { hiY = pt.contentY }
+                if pt.dxFromCenter < loDX { loDX = pt.dxFromCenter }
+                if pt.dxFromCenter > hiDX { hiDX = pt.dxFromCenter }
+            }
+            let pad = max(baseWidth * 0.5, 2.0)
+            self.minY = loY - pad
+            self.maxY = hiY + pad
+            self.minDX = loDX - pad
+            self.maxDX = hiDX + pad
+        }
+    }
+}
+
+private struct ReaderDoodleFilePayload: Codable, Sendable {
+    let version: Int
+    let chapterId: Int
+    let strokes: [ReaderInkStroke]
+}
+
+// MARK: - Isolated 120Hz Scroll Bridge (NEVER Read Inside ChapterReaderView.body!)
+
+/// Micro-observable holding continuous scroll coordinates solely for `ReaderPersistedInkLayer`'s Canvas
+/// and imperative UIKit hit-testing in `ReaderLiveDoodleOverlay`.
+@MainActor
+@Observable
+public final class ReaderInkScrollBridge {
+    public var contentOffsetY: CGFloat = 0
+    public var viewportWidth: CGFloat = 960
+    public var viewportHeight: CGFloat = 800
+
+    public init() {}
+
+    public func update(offsetY: CGFloat, viewportWidth: CGFloat, viewportHeight: CGFloat) {
+        let snappedY = (offsetY * 2.0).rounded() / 2.0
+        let snappedW = (viewportWidth * 2.0).rounded() / 2.0
+        let snappedH = (viewportHeight * 2.0).rounded() / 2.0
+        if contentOffsetY != snappedY {
+            contentOffsetY = snappedY
+        }
+        if snappedW > 0 && self.viewportWidth != snappedW {
+            self.viewportWidth = snappedW
+        }
+        if snappedH > 0 && self.viewportHeight != snappedH {
+            self.viewportHeight = snappedH
+        }
+    }
+
+    public func reset() {
+        if contentOffsetY != 0 {
+            contentOffsetY = 0
+        }
+    }
+}
+
+// MARK: - Per-Chapter Inline Doodle Store (Atomic JSON in Application Support/ReaderDoodles/)
+
+@MainActor
+@Observable
+public final class ReaderDoodleStore {
+    public private(set) var chapterId: Int = 0
+    public private(set) var strokes: [ReaderInkStroke] = []
+    public private(set) var renderRevision: Int = 0
+    public private(set) var canUndo: Bool = false
+    public private(set) var canRedo: Bool = false
+
+    public var selectedTool: ReaderDoodleTool = .pen {
+        didSet {
+            if selectedTool == .pen || selectedTool == .highlighter {
+                lastInkingTool = selectedTool
+            }
+        }
+    }
+    public var selectedColor: ReaderDoodleInkColor = .indigo
+    /// When `true` (`手绘`), 1-finger drag and Apple Pencil both draw directly on content.
+    /// When `false` (`翻页`), finger touches scroll natively while Apple Pencil STILL draws!
+    public var allowsFingerDrawing: Bool = true
+    public var isInkHidden: Bool = false
+
+    public var hasStrokes: Bool { !strokes.isEmpty }
+    public var strokeCount: Int { strokes.count }
+
+    @ObservationIgnored public private(set) var lastInkingTool: ReaderDoodleTool = .pen
+    @ObservationIgnored private var undoStack: [[ReaderInkStroke]] = []
+    @ObservationIgnored private var redoStack: [[ReaderInkStroke]] = []
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var isDirty: Bool = false
+    @ObservationIgnored private var hasPushedEraseSnapshot: Bool = false
+    @ObservationIgnored private let maxUndoDepth: Int = 40
+
+    public init() {}
+
+    public func load(chapterId targetId: Int) {
+        guard targetId > 0 else { return }
+        if chapterId == targetId && loadTask == nil {
+            return
+        }
+
+        if chapterId > 0 && chapterId != targetId && isDirty {
+            flushSaveNow()
+        }
+
+        loadTask?.cancel()
+        saveTask?.cancel()
+        saveTask = nil
+
+        chapterId = targetId
+        strokes = []
+        undoStack.removeAll(keepingCapacity: true)
+        redoStack.removeAll(keepingCapacity: true)
+        canUndo = false
+        canRedo = false
+        isDirty = false
+        renderRevision &+= 1
+
+        loadTask = Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                Self.loadStrokesFromDisk(chapterId: targetId)
+            }.value
+            guard !Task.isCancelled, let self, self.chapterId == targetId else { return }
+            self.loadTask = nil
+            if !loaded.isEmpty {
+                if self.strokes.isEmpty {
+                    self.strokes = loaded
+                } else {
+                    self.strokes = loaded + self.strokes
+                }
+                self.renderRevision &+= 1
+            }
+        }
+    }
+
+    public func appendStroke(_ stroke: ReaderInkStroke) {
+        guard !stroke.points.isEmpty else { return }
+        pushUndoSnapshot()
+        strokes.append(stroke)
+        if isInkHidden {
+            isInkHidden = false
+        }
+        isDirty = true
+        renderRevision &+= 1
+        scheduleSave()
+    }
+
+    public func beginEraseGesture() {
+        hasPushedEraseSnapshot = false
+    }
+
+    public func endEraseGesture() {
+        hasPushedEraseSnapshot = false
+    }
+
+    /// Erases any persisted strokes intersecting `(dx, contentY)` within `radius` pt.
+    @discardableResult
+    public func eraseStrokes(nearDx dx: CGFloat, contentY: CGFloat, radius: CGFloat = 16.0) -> Bool {
+        guard !strokes.isEmpty else { return false }
+        var remaining: [ReaderInkStroke] = []
+        remaining.reserveCapacity(strokes.count)
+        var erasedAny = false
+
+        for stroke in strokes {
+            let margin = radius + stroke.baseWidth * 0.55
+            if contentY < stroke.minY - margin || contentY > stroke.maxY + margin ||
+               dx < stroke.minDX - margin || dx > stroke.maxDX + margin {
+                remaining.append(stroke)
+                continue
+            }
+
+            if Self.strokeHitsPoint(stroke, dx: dx, contentY: contentY, threshold: margin) {
+                erasedAny = true
+            } else {
+                remaining.append(stroke)
+            }
+        }
+
+        guard erasedAny else { return false }
+
+        if !hasPushedEraseSnapshot {
+            pushUndoSnapshot()
+            hasPushedEraseSnapshot = true
+        }
+
+        strokes = remaining
+        isDirty = true
+        renderRevision &+= 1
+        scheduleSave()
+        return true
+    }
+
+    public func togglePenAndEraser() {
+        if selectedTool == .eraser {
+            selectedTool = lastInkingTool
+        } else {
+            selectedTool = .eraser
+        }
+    }
+
+    public func selectColor(_ color: ReaderDoodleInkColor) {
+        selectedColor = color
+        if selectedTool == .eraser {
+            selectedTool = lastInkingTool
+        }
+    }
+
+    public func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(strokes)
+        if redoStack.count > maxUndoDepth {
+            redoStack.removeFirst()
+        }
+        strokes = previous
+        isDirty = true
+        syncHistoryFlags()
+        renderRevision &+= 1
+        scheduleSave()
+    }
+
+    public func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(strokes)
+        if undoStack.count > maxUndoDepth {
+            undoStack.removeFirst()
+        }
+        strokes = next
+        isDirty = true
+        syncHistoryFlags()
+        renderRevision &+= 1
+        scheduleSave()
+    }
+
+    public func clearAll() {
+        guard !strokes.isEmpty else { return }
+        pushUndoSnapshot()
+        strokes = []
+        isDirty = true
+        renderRevision &+= 1
+        flushSaveNow()
+    }
+
+    public func flushSaveNow() {
+        saveTask?.cancel()
+        saveTask = nil
+        guard chapterId > 0, isDirty else { return }
+        let targetId = chapterId
+        let snapshot = strokes
+        isDirty = false
+        Task.detached(priority: .utility) {
+            Self.writeStrokesToDisk(snapshot, chapterId: targetId)
+        }
+    }
+
+    public func cancelPendingWork() {
+        loadTask?.cancel()
+        loadTask = nil
+        flushSaveNow()
+    }
+
+    private func pushUndoSnapshot() {
+        undoStack.append(strokes)
+        if undoStack.count > maxUndoDepth {
+            undoStack.removeFirst()
+        }
+        redoStack.removeAll(keepingCapacity: true)
+        syncHistoryFlags()
+    }
+
+    private func syncHistoryFlags() {
+        let nextUndo = !undoStack.isEmpty
+        let nextRedo = !redoStack.isEmpty
+        if canUndo != nextUndo { canUndo = nextUndo }
+        if canRedo != nextRedo { canRedo = nextRedo }
+    }
+
+    private func scheduleSave() {
+        saveTask?.cancel()
+        let targetId = chapterId
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 360_000_000)
+            guard !Task.isCancelled, let self, self.chapterId == targetId else { return }
+            let snapshot = self.strokes
+            self.isDirty = false
+            await Task.detached(priority: .utility) {
+                Self.writeStrokesToDisk(snapshot, chapterId: targetId)
+            }.value
+        }
+    }
+
+    private static func strokeHitsPoint(
+        _ stroke: ReaderInkStroke,
+        dx: CGFloat,
+        contentY: CGFloat,
+        threshold: CGFloat
+    ) -> Bool {
+        let pts = stroke.points
+        guard !pts.isEmpty else { return false }
+        let threshSq = threshold * threshold
+
+        if pts.count == 1 {
+            let ddx = dx - pts[0].dxFromCenter
+            let ddy = contentY - pts[0].contentY
+            return (ddx * ddx + ddy * ddy) <= threshSq
+        }
+
+        for i in 0..<(pts.count - 1) {
+            let a = pts[i]
+            let b = pts[i + 1]
+            let segX = b.dxFromCenter - a.dxFromCenter
+            let segY = b.contentY - a.contentY
+            let lenSq = segX * segX + segY * segY
+            let t: CGFloat
+            if lenSq > 0.0001 {
+                t = min(max(((dx - a.dxFromCenter) * segX + (contentY - a.contentY) * segY) / lenSq, 0), 1)
+            } else {
+                t = 0
+            }
+            let projX = a.dxFromCenter + t * segX
+            let projY = a.contentY + t * segY
+            let distX = dx - projX
+            let distY = contentY - projY
+            if (distX * distX + distY * distY) <= threshSq {
+                return true
+            }
+        }
+        return false
+    }
+
+    nonisolated private static func doodlesDirectoryURL() -> URL? {
+        FileManager.default
+            .urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?
+            .appendingPathComponent("ReaderDoodles", isDirectory: true)
+    }
+
+    nonisolated private static func fileURL(for chapterId: Int) -> URL? {
+        doodlesDirectoryURL()?.appendingPathComponent("chapter_\(chapterId).json")
+    }
+
+    nonisolated private static func loadStrokesFromDisk(chapterId: Int) -> [ReaderInkStroke] {
+        guard let url = fileURL(for: chapterId),
+              FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url),
+              let payload = try? JSONDecoder().decode(ReaderDoodleFilePayload.self, from: data) else {
+            return []
+        }
+        return payload.strokes
+    }
+
+    nonisolated private static func writeStrokesToDisk(_ strokes: [ReaderInkStroke], chapterId: Int) {
+        guard let dir = doodlesDirectoryURL(),
+              let url = fileURL(for: chapterId) else {
+            return
+        }
+        if strokes.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let payload = ReaderDoodleFilePayload(version: 1, chapterId: chapterId, strokes: strokes)
+            let data = try JSONEncoder().encode(payload)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // Best-effort atomic persistence; avoid crashing UI on storage errors
+        }
+    }
+}
+
+// MARK: - 120fps Viewport-Culled Persisted Ink Display Layer (Zero RAM Bloat)
+
+/// Viewport-sized SwiftUI `Canvas` overlaid on the Reader ScrollView with `.allowsHitTesting(false)`.
+/// Observes ONLY `scrollBridge.contentOffsetY` & `doodleStore.renderRevision` (and short-circuits when empty!).
+public struct ReaderPersistedInkLayer: View {
+    public let doodleStore: ReaderDoodleStore
+    public let scrollBridge: ReaderInkScrollBridge
+    public let isDark: Bool
+
+    public init(doodleStore: ReaderDoodleStore, scrollBridge: ReaderInkScrollBridge, isDark: Bool) {
+        self.doodleStore = doodleStore
+        self.scrollBridge = scrollBridge
+        self.isDark = isDark
+    }
+
+    public var body: some View {
+        // Short-circuit BEFORE reading `scrollBridge.contentOffsetY` when chapter has 0 doodles or ink is hidden,
+        // keeping normal prose reading at 0 Canvas redraws per frame!
+        if doodleStore.hasStrokes && !doodleStore.isInkHidden {
+            Canvas(opaque: false, rendersAsynchronously: false) { context, size in
+                let _ = doodleStore.renderRevision
+                let scrollY = scrollBridge.contentOffsetY
+                let minVisibleY = scrollY - 100
+                let maxVisibleY = scrollY + size.height + 100
+                let centerX = size.width * 0.5
+                let strokes = doodleStore.strokes
+
+                // Pass 1: Translucent highlighters underneath prose annotations
+                for stroke in strokes where stroke.tool == .highlighter {
+                    guard stroke.maxY >= minVisibleY && stroke.minY <= maxVisibleY else { continue }
+                    Self.drawStroke(stroke, in: &context, centerX: centerX, scrollY: scrollY, isDark: isDark)
+                }
+
+                // Pass 2: Crisp pen ink on top
+                for stroke in strokes where stroke.tool == .pen {
+                    guard stroke.maxY >= minVisibleY && stroke.minY <= maxVisibleY else { continue }
+                    Self.drawStroke(stroke, in: &context, centerX: centerX, scrollY: scrollY, isDark: isDark)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private static func drawStroke(
+        _ stroke: ReaderInkStroke,
+        in context: inout GraphicsContext,
+        centerX: CGFloat,
+        scrollY: CGFloat,
+        isDark: Bool
+    ) {
+        let pts = stroke.points
+        guard !pts.isEmpty else { return }
+        let color = stroke.colorId.strokeColor(for: stroke.tool, isDark: isDark)
+        let shading = GraphicsContext.Shading.color(color)
+
+        if pts.count == 1 {
+            let p = CGPoint(x: centerX + pts[0].dxFromCenter, y: pts[0].contentY - scrollY)
+            let w = stroke.tool == .pen
+                ? stroke.baseWidth * (0.68 + 0.55 * pts[0].pressure)
+                : stroke.baseWidth
+            let r = max(1.1, w * 0.5)
+            context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: shading)
+            return
+        }
+
+        if stroke.tool == .pen, hasNoticeablePressureRange(pts) {
+            drawPressureModulatedPen(pts, baseWidth: stroke.baseWidth, shading: shading, in: &context, centerX: centerX, scrollY: scrollY)
+            return
+        }
+
+        let path = buildSmoothQuadraticPath(pts, centerX: centerX, scrollY: scrollY)
+        context.stroke(
+            path,
+            with: shading,
+            style: StrokeStyle(lineWidth: stroke.baseWidth, lineCap: .round, lineJoin: .round)
+        )
+    }
+
+    private static func hasNoticeablePressureRange(_ pts: [ReaderInkPoint]) -> Bool {
+        guard pts.count >= 3 else { return false }
+        var lo = pts[0].pressure
+        var hi = pts[0].pressure
+        for pt in pts {
+            if pt.pressure < lo { lo = pt.pressure }
+            if pt.pressure > hi { hi = pt.pressure }
+            if hi - lo > 0.14 { return true }
+        }
+        return false
+    }
+
+    private static func buildSmoothQuadraticPath(
+        _ pts: [ReaderInkPoint],
+        centerX: CGFloat,
+        scrollY: CGFloat
+    ) -> Path {
+        var path = Path()
+        let first = CGPoint(x: centerX + pts[0].dxFromCenter, y: pts[0].contentY - scrollY)
+        path.move(to: first)
+
+        if pts.count == 2 {
+            let second = CGPoint(x: centerX + pts[1].dxFromCenter, y: pts[1].contentY - scrollY)
+            path.addLine(to: second)
+            return path
+        }
+
+        let second = CGPoint(x: centerX + pts[1].dxFromCenter, y: pts[1].contentY - scrollY)
+        path.addLine(to: CGPoint(x: (first.x + second.x) * 0.5, y: (first.y + second.y) * 0.5))
+
+        for i in 1..<(pts.count - 1) {
+            let curr = CGPoint(x: centerX + pts[i].dxFromCenter, y: pts[i].contentY - scrollY)
+            let next = CGPoint(x: centerX + pts[i + 1].dxFromCenter, y: pts[i + 1].contentY - scrollY)
+            let mid = CGPoint(x: (curr.x + next.x) * 0.5, y: (curr.y + next.y) * 0.5)
+            path.addQuadCurve(to: mid, control: curr)
+        }
+
+        let last = CGPoint(x: centerX + pts[pts.count - 1].dxFromCenter, y: pts[pts.count - 1].contentY - scrollY)
+        path.addLine(to: last)
+        return path
+    }
+
+    private static func drawPressureModulatedPen(
+        _ pts: [ReaderInkPoint],
+        baseWidth: CGFloat,
+        shading: GraphicsContext.Shading,
+        in context: inout GraphicsContext,
+        centerX: CGFloat,
+        scrollY: CGFloat
+    ) {
+        let p0 = CGPoint(x: centerX + pts[0].dxFromCenter, y: pts[0].contentY - scrollY)
+        let p1 = CGPoint(x: centerX + pts[1].dxFromCenter, y: pts[1].contentY - scrollY)
+        var prevMid = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
+
+        var startSeg = Path()
+        startSeg.move(to: p0)
+        startSeg.addLine(to: prevMid)
+        context.stroke(
+            startSeg,
+            with: shading,
+            style: StrokeStyle(
+                lineWidth: baseWidth * (0.62 + 0.68 * pts[0].pressure),
+                lineCap: .round,
+                lineJoin: .round
+            )
+        )
+
+        for i in 1..<(pts.count - 1) {
+            let curr = CGPoint(x: centerX + pts[i].dxFromCenter, y: pts[i].contentY - scrollY)
+            let next = CGPoint(x: centerX + pts[i + 1].dxFromCenter, y: pts[i + 1].contentY - scrollY)
+            let mid = CGPoint(x: (curr.x + next.x) * 0.5, y: (curr.y + next.y) * 0.5)
+
+            var seg = Path()
+            seg.move(to: prevMid)
+            seg.addQuadCurve(to: mid, control: curr)
+            context.stroke(
+                seg,
+                with: shading,
+                style: StrokeStyle(
+                    lineWidth: baseWidth * (0.62 + 0.68 * pts[i].pressure),
+                    lineCap: .round,
+                    lineJoin: .round
+                )
+            )
+            prevMid = mid
+        }
+
+        let lastPt = pts[pts.count - 1]
+        let last = CGPoint(x: centerX + lastPt.dxFromCenter, y: lastPt.contentY - scrollY)
+        var endSeg = Path()
+        endSeg.move(to: prevMid)
+        endSeg.addLine(to: last)
+        context.stroke(
+            endSeg,
+            with: shading,
+            style: StrokeStyle(
+                lineWidth: baseWidth * (0.62 + 0.68 * lastPt.pressure),
+                lineCap: .round,
+                lineJoin: .round
+            )
+        )
+    }
+}
+
+// MARK: - 120fps Viewport-Sized Live Inline Drawing Capture Overlay (Apple Pencil + Finger)
+
+/// Mounted ONLY while `isDoodleMode == true`. Strictly viewport-sized (zero giant UIScrollView RAM allocation).
+/// Supports simultaneous Apple Pencil drawing even when finger input is toggled to `翻页` (scroll) mode!
+public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
+    public let doodleStore: ReaderDoodleStore
+    public let scrollBridge: ReaderInkScrollBridge
+    public let isDark: Bool
+    public let tool: ReaderDoodleTool
+    public let colorId: ReaderDoodleInkColor
+    public let allowsFingerDrawing: Bool
+
+    public init(
+        doodleStore: ReaderDoodleStore,
+        scrollBridge: ReaderInkScrollBridge,
+        isDark: Bool,
+        tool: ReaderDoodleTool,
+        colorId: ReaderDoodleInkColor,
+        allowsFingerDrawing: Bool
+    ) {
+        self.doodleStore = doodleStore
+        self.scrollBridge = scrollBridge
+        self.isDark = isDark
+        self.tool = tool
+        self.colorId = colorId
+        self.allowsFingerDrawing = allowsFingerDrawing
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(doodleStore: doodleStore)
+    }
+
+    public func makeUIView(context: Context) -> ReaderLiveDoodleUIView {
+        let view = ReaderLiveDoodleUIView(doodleStore: doodleStore, scrollBridge: scrollBridge)
+        view.isDarkTheme = isDark
+        view.activeTool = tool
+        view.activeColor = colorId
+        view.allowsFingerDrawing = allowsFingerDrawing
+
+        let pencilInteraction = UIPencilInteraction()
+        pencilInteraction.delegate = context.coordinator
+        view.addInteraction(pencilInteraction)
+
+        return view
+    }
+
+    public func updateUIView(_ uiView: ReaderLiveDoodleUIView, context: Context) {
+        context.coordinator.doodleStore = doodleStore
+        if uiView.isDarkTheme != isDark {
+            uiView.isDarkTheme = isDark
+            uiView.setNeedsDisplay()
+        }
+        if uiView.activeTool != tool {
+            uiView.activeTool = tool
+        }
+        if uiView.activeColor != colorId {
+            uiView.activeColor = colorId
+        }
+        if uiView.allowsFingerDrawing != allowsFingerDrawing {
+            uiView.allowsFingerDrawing = allowsFingerDrawing
+        }
+        uiView.syncPencilPassiveGestureAttachment()
+    }
+
+    public static func dismantleUIView(_ uiView: ReaderLiveDoodleUIView, coordinator: Coordinator) {
+        uiView.teardown()
+    }
+
+    public final class Coordinator: NSObject, UIPencilInteractionDelegate {
+        var doodleStore: ReaderDoodleStore
+
+        init(doodleStore: ReaderDoodleStore) {
+            self.doodleStore = doodleStore
+        }
+
+        public func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                StudioHaptics.selection()
+                self.doodleStore.togglePenAndEraser()
+            }
+        }
+    }
+}
+
+/// Pencil-only gesture recognizer attached to the container view ONLY while finger input is in `翻页` scroll mode,
+/// letting fingers scroll SwiftUI's `ScrollView` natively while Apple Pencil immediately writes on the chapter!
+private final class PencilOnlyDoodleGestureRecognizer: UIGestureRecognizer {
+    weak var targetCanvasView: ReaderLiveDoodleUIView?
+    var bottomDockExclusionHeight: CGFloat = 96
+
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        cancelsTouchesInView = true
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first(where: { $0.type == .pencil }),
+              let canvas = targetCanvasView else {
+            state = .failed
+            return
+        }
+        let loc = touch.location(in: canvas)
+        if loc.y >= canvas.bounds.height - bottomDockExclusionHeight {
+            state = .failed
+            return
+        }
+        state = .began
+        canvas.handleExternalTouchBegan(touch, event: event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first(where: { $0.type == .pencil }),
+              let canvas = targetCanvasView else {
+            return
+        }
+        state = .changed
+        canvas.handleExternalTouchMoved(touch, event: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first(where: { $0.type == .pencil }),
+              let canvas = targetCanvasView else {
+            state = .ended
+            return
+        }
+        canvas.handleExternalTouchEnded(touch, event: event)
+        state = .ended
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        targetCanvasView?.handleExternalTouchCancelled()
+        state = .cancelled
+    }
+}
+
+/// Lightweight 120Hz CoreGraphics live-stroke drawing view (renders ONLY the active in-progress stroke).
+public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
+    private let doodleStore: ReaderDoodleStore
+    private let scrollBridge: ReaderInkScrollBridge
+
+    var isDarkTheme: Bool = false
+    var activeTool: ReaderDoodleTool = .pen
+    var activeColor: ReaderDoodleInkColor = .indigo
+    var allowsFingerDrawing: Bool = true {
+        didSet {
+            isUserInteractionEnabled = allowsFingerDrawing
+            syncPencilPassiveGestureAttachment()
+        }
+    }
+
+    private var activeTouch: UITouch?
+    private var activeStrokeTool: ReaderDoodleTool = .pen
+    private var activeStrokeColor: ReaderDoodleInkColor = .indigo
+    private var activeStrokeWidth: CGFloat = 2.4
+    private var activePoints: [ReaderInkPoint] = []
+    private var lastViewportPoint: CGPoint?
+    private var eraserReticlePoint: CGPoint?
+
+    private weak var attachedPencilHostView: UIView?
+    private var passivePencilRecognizer: PencilOnlyDoodleGestureRecognizer?
+
+    init(doodleStore: ReaderDoodleStore, scrollBridge: ReaderInkScrollBridge) {
+        self.doodleStore = doodleStore
+        self.scrollBridge = scrollBridge
+        super.init(frame: .zero)
+        isOpaque = false
+        backgroundColor = .clear
+        isMultipleTouchEnabled = false
+        contentMode = .redraw
+        isUserInteractionEnabled = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            syncPencilPassiveGestureAttachment()
+        } else {
+            detachPassivePencilRecognizer()
+        }
+    }
+
+    public override func willMove(toSuperview newSuperview: UIView?) {
+        super.willMove(toSuperview: newSuperview)
+        if newSuperview == nil {
+            detachPassivePencilRecognizer()
+        }
+    }
+
+    func teardown() {
+        cancelActiveInput()
+        detachPassivePencilRecognizer()
+    }
+
+    func syncPencilPassiveGestureAttachment() {
+        if allowsFingerDrawing {
+            detachPassivePencilRecognizer()
+            return
+        }
+        guard let host = superview else { return }
+        if attachedPencilHostView === host && passivePencilRecognizer != nil {
+            return
+        }
+        detachPassivePencilRecognizer()
+        let recognizer = PencilOnlyDoodleGestureRecognizer(target: nil, action: nil)
+        recognizer.targetCanvasView = self
+        recognizer.delegate = self
+        host.addGestureRecognizer(recognizer)
+        attachedPencilHostView = host
+        passivePencilRecognizer = recognizer
+    }
+
+    private func detachPassivePencilRecognizer() {
+        if let recognizer = passivePencilRecognizer, let host = attachedPencilHostView {
+            host.removeGestureRecognizer(recognizer)
+        }
+        passivePencilRecognizer?.targetCanvasView = nil
+        passivePencilRecognizer = nil
+        attachedPencilHostView = nil
+    }
+
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        false
+    }
+
+    // MARK: - Direct Touch Handling (书写 Mode: Finger + Apple Pencil)
+
+    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard activeTouch == nil else { return }
+        guard let touch = touches.first(where: { $0.type == .pencil || allowsFingerDrawing }) else { return }
+        activeTouch = touch
+        beginInput(with: touch, event: event)
+    }
+
+    public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = activeTouch, touches.contains(touch) else { return }
+        continueInput(with: touch, event: event)
+    }
+
+    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = activeTouch, touches.contains(touch) else { return }
+        continueInput(with: touch, event: event)
+        finishInput()
+        activeTouch = nil
+    }
+
+    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = activeTouch, touches.contains(touch) else { return }
+        cancelActiveInput()
+        activeTouch = nil
+    }
+
+    // MARK: - External Apple Pencil Gesture Forwarding (翻页 Mode: Finger Scrolls + Pencil Draws)
+
+    func handleExternalTouchBegan(_ touch: UITouch, event: UIEvent) {
+        activeTouch = touch
+        beginInput(with: touch, event: event)
+    }
+
+    func handleExternalTouchMoved(_ touch: UITouch, event: UIEvent) {
+        continueInput(with: touch, event: event)
+    }
+
+    func handleExternalTouchEnded(_ touch: UITouch, event: UIEvent) {
+        continueInput(with: touch, event: event)
+        finishInput()
+        activeTouch = nil
+    }
+
+    func handleExternalTouchCancelled() {
+        cancelActiveInput()
+        activeTouch = nil
+    }
+
+    // MARK: - Unified 120Hz Stroke Pipeline
+
+    private func beginInput(with touch: UITouch, event: UIEvent?) {
+        let loc = touch.location(in: self)
+        let centerX = bounds.width * 0.5
+        let scrollY = scrollBridge.contentOffsetY
+
+        activeStrokeTool = activeTool
+        activeStrokeColor = activeColor
+        activeStrokeWidth = activeTool.defaultWidth
+
+        if activeStrokeTool == .eraser {
+            doodleStore.beginEraseGesture()
+            eraserReticlePoint = loc
+            let dx = loc.x - centerX
+            let contentY = loc.y + scrollY
+            if doodleStore.eraseStrokes(nearDx: dx, contentY: contentY, radius: activeStrokeWidth * 0.85) {
+                StudioHaptics.tap()
+            }
+            setNeedsDisplay()
+            return
+        }
+
+        let pressure = normalizedPressure(for: touch)
+        activePoints.removeAll(keepingCapacity: true)
+        activePoints.append(ReaderInkPoint(dxFromCenter: loc.x - centerX, contentY: loc.y + scrollY, pressure: pressure))
+        lastViewportPoint = loc
+        setNeedsDisplay()
+    }
+
+    private func continueInput(with touch: UITouch, event: UIEvent?) {
+        let samples = event?.coalescedTouches(for: touch) ?? [touch]
+        let centerX = bounds.width * 0.5
+        let scrollY = scrollBridge.contentOffsetY
+
+        if activeStrokeTool == .eraser {
+            var didErase = false
+            for sample in samples {
+                let loc = sample.location(in: self)
+                eraserReticlePoint = loc
+                if doodleStore.eraseStrokes(
+                    nearDx: loc.x - centerX,
+                    contentY: loc.y + scrollY,
+                    radius: activeStrokeWidth * 0.85
+                ) {
+                    didErase = true
+                }
+            }
+            if didErase {
+                StudioHaptics.tap()
+            }
+            setNeedsDisplay()
+            return
+        }
+
+        var appended = false
+        for sample in samples {
+            let loc = sample.location(in: self)
+            if let prev = lastViewportPoint {
+                let dx = loc.x - prev.x
+                let dy = loc.y - prev.y
+                if (dx * dx + dy * dy) < 4.0 {
+                    continue
+                }
+            }
+            let pressure = normalizedPressure(for: sample)
+            activePoints.append(ReaderInkPoint(dxFromCenter: loc.x - centerX, contentY: loc.y + scrollY, pressure: pressure))
+            lastViewportPoint = loc
+            appended = true
+        }
+
+        if appended {
+            setNeedsDisplay()
+        }
+    }
+
+    private func finishInput() {
+        if activeStrokeTool == .eraser {
+            doodleStore.endEraseGesture()
+            eraserReticlePoint = nil
+            setNeedsDisplay()
+            return
+        }
+
+        if !activePoints.isEmpty {
+            let committed = ReaderInkStroke(
+                tool: activeStrokeTool,
+                colorId: activeStrokeColor,
+                baseWidth: activeStrokeWidth,
+                points: activePoints
+            )
+            activePoints.removeAll(keepingCapacity: true)
+            lastViewportPoint = nil
+            setNeedsDisplay()
+            doodleStore.appendStroke(committed)
+        } else {
+            lastViewportPoint = nil
+        }
+    }
+
+    private func cancelActiveInput() {
+        if activeStrokeTool == .eraser {
+            doodleStore.endEraseGesture()
+        }
+        activePoints.removeAll(keepingCapacity: true)
+        lastViewportPoint = nil
+        eraserReticlePoint = nil
+        setNeedsDisplay()
+    }
+
+    private func normalizedPressure(for touch: UITouch) -> CGFloat {
+        if touch.type == .pencil && touch.maximumPossibleForce > 0 {
+            let normalized = touch.force / touch.maximumPossibleForce
+            return min(max(normalized, 0.25), 1.0)
+        }
+        return 0.62
+    }
+
+    // MARK: - Zero-Latency CoreGraphics Live Stroke Draw
+
+    public override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+
+        if let reticle = eraserReticlePoint {
+            let r: CGFloat = activeStrokeWidth * 0.72
+            let circleRect = CGRect(x: reticle.x - r, y: reticle.y - r, width: r * 2, height: r * 2)
+            ctx.saveGState()
+            let strokeUIColor = isDarkTheme
+                ? UIColor.white.withAlphaComponent(0.65)
+                : UIColor.black.withAlphaComponent(0.45)
+            let fillUIColor = isDarkTheme
+                ? UIColor.white.withAlphaComponent(0.10)
+                : UIColor.black.withAlphaComponent(0.06)
+            ctx.setFillColor(fillUIColor.cgColor)
+            ctx.fillEllipse(in: circleRect)
+            ctx.setStrokeColor(strokeUIColor.cgColor)
+            ctx.setLineWidth(1.25)
+            ctx.strokeEllipse(in: circleRect)
+            ctx.restoreGState()
+            return
+        }
+
+        guard !activePoints.isEmpty else { return }
+
+        let centerX = bounds.width * 0.5
+        let scrollY = scrollBridge.contentOffsetY
+        let uiColor = activeStrokeColor.strokeUIColor(for: activeStrokeTool, isDark: isDarkTheme)
+
+        ctx.saveGState()
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.setStrokeColor(uiColor.cgColor)
+        ctx.setFillColor(uiColor.cgColor)
+
+        if activePoints.count == 1 {
+            let p = CGPoint(x: centerX + activePoints[0].dxFromCenter, y: activePoints[0].contentY - scrollY)
+            let r = max(1.1, activeStrokeWidth * 0.5)
+            ctx.fillEllipse(in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
+            ctx.restoreGState()
+            return
+        }
+
+        ctx.setLineWidth(activeStrokeWidth)
+        let first = CGPoint(x: centerX + activePoints[0].dxFromCenter, y: activePoints[0].contentY - scrollY)
+        ctx.move(to: first)
+
+        if activePoints.count == 2 {
+            let second = CGPoint(x: centerX + activePoints[1].dxFromCenter, y: activePoints[1].contentY - scrollY)
+            ctx.addLine(to: second)
+            ctx.strokePath()
+            ctx.restoreGState()
+            return
+        }
+
+        let second = CGPoint(x: centerX + activePoints[1].dxFromCenter, y: activePoints[1].contentY - scrollY)
+        ctx.addLine(to: CGPoint(x: (first.x + second.x) * 0.5, y: (first.y + second.y) * 0.5))
+
+        for i in 1..<(activePoints.count - 1) {
+            let curr = CGPoint(x: centerX + activePoints[i].dxFromCenter, y: activePoints[i].contentY - scrollY)
+            let next = CGPoint(x: centerX + activePoints[i + 1].dxFromCenter, y: activePoints[i + 1].contentY - scrollY)
+            let mid = CGPoint(x: (curr.x + next.x) * 0.5, y: (curr.y + next.y) * 0.5)
+            ctx.addQuadCurve(to: mid, control: curr)
+        }
+
+        let last = CGPoint(
+            x: centerX + activePoints[activePoints.count - 1].dxFromCenter,
+            y: activePoints[activePoints.count - 1].contentY - scrollY
+        )
+        ctx.addLine(to: last)
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+}
+
+// MARK: - WeChat Read-Style Minimal Floating Doodle Dock
+
+/// Translucent floating capsule dock displayed at the bottom of the Reader while inline doodle mode is active.
+/// Replaces `AppleBooksReadingFolioPill` cleanly with `[钢笔 | 荧光笔 | 橡皮] · [4色] · [手绘/翻页] · [撤销] · [清空] · [完成]`.
+public struct ReaderDoodleFloatingDock: View {
+    public let doodleStore: ReaderDoodleStore
+    public let chapterNumber: String
+    public let onDone: () -> Void
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var showClearConfirmation: Bool = false
+
+    public init(
+        doodleStore: ReaderDoodleStore,
+        chapterNumber: String,
+        onDone: @escaping () -> Void
+    ) {
+        self.doodleStore = doodleStore
+        self.chapterNumber = chapterNumber
+        self.onDone = onDone
+    }
+
+    private var isCompactWidth: Bool {
+        horizontalSizeClass == .compact
+    }
+
+    public var body: some View {
+        let dockContent = HStack(spacing: isCompactWidth ? 6 : 9) {
+            // 1. Tools: 钢笔 | 荧光笔 | 橡皮
+            HStack(spacing: 3) {
+                ForEach(ReaderDoodleTool.allCases) { tool in
+                    let isSelected = doodleStore.selectedTool == tool
+                    Button {
+                        StudioHaptics.selection()
+                        doodleStore.selectedTool = tool
+                    } label: {
+                        Image(systemName: tool.systemImage)
+                            .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(
+                                isSelected
+                                    ? (tool == .eraser ? palette.vermilion : palette.accent)
+                                    : palette.secondaryInk
+                            )
+                            .frame(width: isCompactWidth ? 34 : 38, height: 34)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(
+                                        isSelected
+                                            ? (tool == .eraser ? palette.vermilionTint : palette.accentTint)
+                                            : Color.clear
+                                    )
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel(tool.label)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+
+            dockDivider
+
+            // 2. 4 Theme-Adaptive Ink Swatch Dots
+            HStack(spacing: isCompactWidth ? 4 : 6) {
+                let effectiveTool = doodleStore.selectedTool == .eraser
+                    ? doodleStore.lastInkingTool
+                    : doodleStore.selectedTool
+                ForEach(ReaderDoodleInkColor.allCases) { color in
+                    let isSelected = doodleStore.selectedTool != .eraser && doodleStore.selectedColor == color
+                    let dotColor = color.swatchColor(for: effectiveTool, isDark: palette.isDark)
+                    Button {
+                        StudioHaptics.selection()
+                        doodleStore.selectColor(color)
+                    } label: {
+                        ZStack {
+                            if isSelected {
+                                Circle()
+                                    .strokeBorder(palette.ink.opacity(0.65), lineWidth: 1.5)
+                                    .frame(width: 24, height: 24)
+                            }
+                            Circle()
+                                .fill(dotColor)
+                                .frame(width: isSelected ? 16 : 18, height: isSelected ? 16 : 18)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                                )
+                        }
+                        .frame(width: isCompactWidth ? 28 : 30, height: 34)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .opacity(doodleStore.selectedTool == .eraser ? 0.45 : 1.0)
+                    .accessibilityLabel("墨色：\(color.label)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+
+            dockDivider
+
+            // 3. Hand Input Toggle: 手绘 <-> 翻页 (Apple Pencil ALWAYS draws!)
+            Button {
+                StudioHaptics.selection()
+                doodleStore.allowsFingerDrawing.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: doodleStore.allowsFingerDrawing ? "hand.draw" : "hand.point.up.left")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .accessibilityHidden(true)
+                    if !isCompactWidth {
+                        Text(doodleStore.allowsFingerDrawing ? "书写" : "翻页")
+                            .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
+                            .lineLimit(1)
+                    }
+                }
+                .foregroundStyle(doodleStore.allowsFingerDrawing ? palette.ink : palette.accent)
+                .padding(.horizontal, isCompactWidth ? 8 : 10)
+                .frame(height: 32)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(doodleStore.allowsFingerDrawing ? palette.linen : palette.accentTint)
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityLabel(doodleStore.allowsFingerDrawing ? "当前手指书写，轻点切换为手指翻页" : "当前手指翻页，Apple Pencil 仍可直接书写")
+
+            dockDivider
+
+            // 4. Undo & Clear
+            HStack(spacing: 2) {
+                Button {
+                    StudioHaptics.tap()
+                    doodleStore.undo()
+                } label: {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(doodleStore.canUndo ? palette.ink : palette.mutedInk.opacity(0.38))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!doodleStore.canUndo)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("撤销上一笔")
+
+                Button {
+                    StudioHaptics.tap()
+                    showClearConfirmation = true
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(doodleStore.hasStrokes ? palette.vermilion : palette.mutedInk.opacity(0.38))
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!doodleStore.hasStrokes)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("清空本章涂鸦")
+            }
+
+            // 5. Primary Finish Pill
+            Button {
+                StudioHaptics.tap()
+                doodleStore.flushSaveNow()
+                onDone()
+            } label: {
+                Text("完成")
+                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.accentForeground)
+                    .padding(.horizontal, isCompactWidth ? 12 : 14)
+                    .frame(height: 32)
+                    .background(palette.accent, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityLabel("完成")
+            .accessibilityHint("保存当前涂鸦并返回正常精读模式")
+        }
+        .padding(.horizontal, isCompactWidth ? 10 : 12)
+        .padding(.vertical, 6)
+
+        ZStack(alignment: .bottom) {
+            LinearGradient(
+                colors: [
+                    palette.canvas.opacity(0),
+                    palette.canvas.opacity(0.92)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 62)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            Group {
+                if #available(iOS 26.0, *) {
+                    dockContent
+                        .background(
+                            palette.elevatedSurface.opacity(palette.isDark ? 0.62 : 0.76),
+                            in: Capsule()
+                        )
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                } else {
+                    dockContent
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                }
+            }
+            .shadow(
+                color: Color.black.opacity(palette.isDark ? 0.36 : 0.10),
+                radius: 12,
+                x: 0,
+                y: 4
+            )
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
+        }
+        .confirmationDialog(
+            "清空第 \(chapterNumber) 章全部涂鸦？",
+            isPresented: $showClearConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("清空全部涂鸦", role: .destructive) {
+                StudioHaptics.tap()
+                doodleStore.clearAll()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("清空后可使用撤销恢复，或直接继续书写。")
+        }
+    }
+
+    private var dockDivider: some View {
+        Rectangle()
+            .fill(palette.hairline)
+            .frame(width: 0.5, height: 18)
+            .accessibilityHidden(true)
+    }
+}
 
 // MARK: - Scratchpad Paper Style
 

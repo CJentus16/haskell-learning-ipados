@@ -135,6 +135,9 @@ public struct TypeclassSidebarView: View {
     @State private var segmentedSubmode: TypeclassSubmode = .graph
     @State private var graphSearchQuery: String = ""
     @State private var holeSearchQuery: String = ""
+    @State private var cachedClusterFilterOptions: [StudioSidebarFilterOption] = [
+        StudioSidebarFilterOption(id: "ALL", title: "全部", count: 0, systemImage: "square.grid.2x2")
+    ]
 
     public init() {}
 
@@ -197,7 +200,7 @@ public struct TypeclassSidebarView: View {
         return dataset.typedHoles.first
     }
 
-    private var clusterFilterOptions: [StudioSidebarFilterOption] {
+    private func rebuildClusterFilterOptions() {
         var counts: [String: Int] = [:]
         for node in dataset.nodes {
             counts[node.cluster, default: 0] += 1
@@ -222,7 +225,7 @@ public struct TypeclassSidebarView: View {
                 )
             )
         }
-        return options
+        cachedClusterFilterOptions = options
     }
 
     private var filteredNodeGroups: [(cluster: TypeclassCluster, nodes: [TypeclassNode])] {
@@ -251,31 +254,10 @@ public struct TypeclassSidebarView: View {
         return groups
     }
 
-    private var visibleGraphNodeCount: Int {
-        filteredNodeGroups.reduce(0) { $0 + $1.nodes.count }
-    }
-
-    private var filteredHoles: [(index: Int, hole: TypedHoleChallenge)] {
-        let trimmed = holeSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filterMode = TypedHoleFilter(rawValue: studio.holeFilterRaw) ?? .all
-
-        return dataset.typedHoles.enumerated().compactMap { idx, hole in
-            let isSolved = studio.solvedHoleIds.contains(hole.id)
-            switch filterMode {
-            case .all: break
-            case .unsolved: if isSolved { return nil }
-            case .solved: if !isSolved { return nil }
-            }
-
-            if !trimmed.isEmpty {
-                let haystack = "\(hole.title) \(hole.conceptTag) \(hole.inferredHoleType) \(hole.relatedTypeclass ?? "") \(hole.fullTemplate)".lowercased()
-                if !haystack.contains(trimmed) { return nil }
-            }
-            return (idx, hole)
-        }
-    }
-
     public var body: some View {
+        let graphGroups = store.typeclassSubmode == .graph ? filteredNodeGroups : []
+        let visibleGraphCount = graphGroups.reduce(0) { $0 + $1.nodes.count }
+
         List {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
@@ -291,10 +273,10 @@ public struct TypeclassSidebarView: View {
                         StudioSidebarHeader(
                             subtitle: "\(dataset.nodes.count) 个类型类 · \(dataset.edges.count) 条关系"
                         ) {
-                            EditorialBadge("\(visibleGraphNodeCount) 项", tone: .neutral)
+                            EditorialBadge("\(visibleGraphCount) 项", tone: .neutral)
                         } controls: {
                             StudioSidebarFilterStrip(
-                                options: clusterFilterOptions,
+                                options: cachedClusterFilterOptions,
                                 selection: $studio.selectedClusterFilter
                             )
                         }
@@ -330,7 +312,7 @@ public struct TypeclassSidebarView: View {
             }
 
             if store.typeclassSubmode == .graph {
-                graphDirectorySections
+                graphDirectorySections(groups: graphGroups)
             } else {
                 typedHolesDirectorySections
             }
@@ -344,9 +326,13 @@ public struct TypeclassSidebarView: View {
                 : "搜索空洞类型、概念标签…"
         )
         .onAppear {
+            rebuildClusterFilterOptions()
             if segmentedSubmode != store.typeclassSubmode {
                 segmentedSubmode = store.typeclassSubmode
             }
+        }
+        .onChange(of: dataset.nodes.count) { _, _ in
+            rebuildClusterFilterOptions()
         }
         .onChange(of: segmentedSubmode) { _, newMode in
             commitSubmodeChange(newMode)
@@ -360,8 +346,12 @@ public struct TypeclassSidebarView: View {
     }
 
     @ViewBuilder
-    private var graphDirectorySections: some View {
-        let groups = filteredNodeGroups
+    private func graphDirectorySections(groups: [(cluster: TypeclassCluster, nodes: [TypeclassNode])]) -> some View {
+        let currentSelectedId = selectedNode?.id
+        let ancestors = activeAncestors
+        let descendants = activeDescendants
+        let companions = activeCompanions
+
         if dataset.nodes.isEmpty {
             Section {
                 StudioSidebarEmptyState(
@@ -387,8 +377,14 @@ public struct TypeclassSidebarView: View {
             ForEach(groups, id: \.cluster.id) { group in
                 Section {
                     ForEach(group.nodes) { node in
-                        let isSelected = selectedNode?.id == node.id
-                        let relationLabel = relationLabelText(for: node.id)
+                        let isSelected = currentSelectedId == node.id
+                        let relationLabel: String? = {
+                            guard let currentSelectedId, node.id != currentSelectedId else { return nil }
+                            if ancestors.contains(node.id) { return "超类" }
+                            if descendants.contains(node.id) { return "子类" }
+                            if companions.contains(node.id) { return "关联" }
+                            return nil
+                        }()
 
                         TypeclassGraphSidebarRow(
                             node: node,
@@ -406,6 +402,26 @@ public struct TypeclassSidebarView: View {
                     StudioSidebarSectionHeader(group.cluster.labelZh, countText: "\(group.nodes.count)")
                 }
             }
+        }
+    }
+
+    private var filteredHoles: [(index: Int, hole: TypedHoleChallenge)] {
+        let trimmed = holeSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filterMode = TypedHoleFilter(rawValue: studio.holeFilterRaw) ?? .all
+
+        return dataset.typedHoles.enumerated().compactMap { idx, hole in
+            let isSolved = studio.solvedHoleIds.contains(hole.id)
+            switch filterMode {
+            case .all: break
+            case .unsolved: if isSolved { return nil }
+            case .solved: if !isSolved { return nil }
+            }
+
+            if !trimmed.isEmpty {
+                let haystack = "\(hole.title) \(hole.conceptTag) \(hole.inferredHoleType) \(hole.relatedTypeclass ?? "") \(hole.fullTemplate)".lowercased()
+                if !haystack.contains(trimmed) { return nil }
+            }
+            return (idx, hole)
         }
     }
 
@@ -488,20 +504,6 @@ public struct TypeclassSidebarView: View {
             .joined(separator: " ")
         return "_ :: \(collapsed)"
     }
-
-    private func relationLabelText(for nodeId: String) -> String? {
-        guard let currentId = selectedNode?.id, nodeId != currentId else { return nil }
-        if activeAncestors.contains(nodeId) {
-            return "超类"
-        }
-        if activeDescendants.contains(nodeId) {
-            return "子类"
-        }
-        if activeCompanions.contains(nodeId) {
-            return "关联"
-        }
-        return nil
-    }
 }
 
 // MARK: - Zero-Truncation Sidebar Rows (`TypeclassGraphSidebarRow` & `TypedHoleSidebarRow`)
@@ -520,9 +522,7 @@ private struct TypeclassGraphSidebarRow: View {
 
     var body: some View {
         Button {
-            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                action()
-            }
+            action()
         } label: {
             HStack(alignment: .center, spacing: 9) {
                 RoundedRectangle(cornerRadius: 1.25, style: .continuous)
@@ -641,9 +641,7 @@ private struct TypedHoleSidebarRow: View {
 
     var body: some View {
         Button {
-            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                action()
-            }
+            action()
         } label: {
             HStack(alignment: .center, spacing: 8) {
                 StudioSidebarIndexBadge(
@@ -778,9 +776,8 @@ public struct TypeclassDetailView: View {
 
     private static let sheetMediumDetent: PresentationDetent = .fraction(0.64)
 
-    // Keep-alive submode mount flags (each submode mounts once on first visit and stays warm with 0ms toggle cost)
+    // Keep-alive graph mount flag (preserves camera pan/zoom across submode toggles; Typed Holes mounts strictly on demand)
     @State private var hasMountedGraph: Bool = false
-    @State private var hasMountedTypedHoles: Bool = false
 
     // Full-bleed graph camera & spatial sheet state
     @State private var showConceptualEdges: Bool = true
@@ -845,7 +842,11 @@ public struct TypeclassDetailView: View {
 
     private var activePreparedHole: PreparedTypedHole? {
         guard let hole = activeHole else { return nil }
-        return repository.preparedTypedHole(id: hole.id, palette: palette, fontScale: fontScale)
+        return repository.preparedTypedHole(
+            id: hole.id,
+            isHighContrast: palette.isHighContrast,
+            fontScale: fontScale
+        )
     }
 
     // MARK: - Body
@@ -854,7 +855,7 @@ public struct TypeclassDetailView: View {
         let isGraphActive = store.typeclassSubmode == .graph
         let isHolesActive = store.typeclassSubmode == .typedHoles
         let shouldMountGraph = hasMountedGraph || isGraphActive
-        let shouldMountHoles = hasMountedTypedHoles || isHolesActive
+        let isHolesPrewarmActive = isWorkspaceActive && isHolesActive
 
         ZStack {
             if shouldMountGraph {
@@ -865,12 +866,13 @@ public struct TypeclassDetailView: View {
                     .zIndex(isGraphActive ? 1 : 0)
             }
 
-            if shouldMountHoles {
+            if isHolesActive {
                 TypedHolesWorkbenchView(
                     hole: activeHole,
                     allHoles: dataset.typedHoles,
                     preparedHole: activePreparedHole,
                     relatedTypeclassNode: activeHole?.relatedTypeclass.flatMap { repository.typeclassNode(id: $0) },
+                    isTwoColumnLayout: stageWidth >= 940,
                     isActive: isHolesActive && isWorkspaceActive,
                     onSelectCandidate: { candidate, hole in
                         testCandidate(candidate, for: hole)
@@ -879,10 +881,7 @@ public struct TypeclassDetailView: View {
                         advanceToNextTypedHole()
                     }
                 )
-                .opacity(isHolesActive ? 1 : 0)
-                .allowsHitTesting(isHolesActive)
-                .accessibilityHidden(!isHolesActive)
-                .zIndex(isHolesActive ? 1 : 0)
+                .zIndex(2)
             }
         }
         .animation(
@@ -890,6 +889,15 @@ public struct TypeclassDetailView: View {
             value: store.typeclassSubmode
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            let w = proxy.size.width
+            guard w.isFinite, w > 0 else { return 900 }
+            return (w / 16.0).rounded() * 16.0
+        } action: { nextWidth in
+            if abs(stageWidth - nextWidth) >= 16 {
+                stageWidth = nextWidth
+            }
+        }
         .background(palette.canvas.ignoresSafeArea())
         .toolbar {
             detailToolbarItems
@@ -930,8 +938,12 @@ public struct TypeclassDetailView: View {
             .presentationCornerRadius(24)
             .presentationBackground(palette.folio)
         }
-        .task(id: "\(palette.cacheKey)::\(fontScale.rawValue)") {
-            await repository.prewarmTypedHoles(palette: palette, fontScale: fontScale)
+        .task(id: "\(isHolesPrewarmActive)::\(CurriculumRepository.typedHoleCacheKey(isHighContrast: palette.isHighContrast, fontScale: fontScale))") {
+            guard isHolesPrewarmActive else { return }
+            await repository.prewarmTypedHoles(
+                isHighContrast: palette.isHighContrast,
+                fontScale: fontScale
+            )
         }
         .onAppear {
             syncInitialSelections()
@@ -1050,15 +1062,6 @@ public struct TypeclassDetailView: View {
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                let w = proxy.size.width
-                guard w.isFinite, w > 0 else { return 900 }
-                return (w / 16.0).rounded() * 16.0
-            } action: { nextWidth in
-                if abs(stageWidth - nextWidth) >= 16 {
-                    stageWidth = nextWidth
-                }
-            }
         }
     }
 
@@ -1466,11 +1469,8 @@ public struct TypeclassDetailView: View {
     // MARK: - Actions & Helpers
 
     private func recordMountedSubmode(_ mode: TypeclassSubmode) {
-        switch mode {
-        case .graph:
-            if !hasMountedGraph { hasMountedGraph = true }
-        case .typedHoles:
-            if !hasMountedTypedHoles { hasMountedTypedHoles = true }
+        if mode == .graph, !hasMountedGraph {
+            hasMountedGraph = true
         }
     }
 
@@ -1557,19 +1557,11 @@ public struct TypeclassDetailView: View {
         if candidate.isValid {
             StudioHaptics.success()
             _ = studio.solvedHoleIds.insert(hole.id)
-            let awarded = store.awardXP(
-                25,
-                reason: "Typed Hole 类型统一通过",
-                awardKey: "typed-hole::\(hole.id)",
-                showHudToast: true
+            store.showHud(
+                icon: "checkmark.seal.fill",
+                message: "类型统一通过 · \(candidate.code)",
+                tone: .jade
             )
-            if !awarded {
-                store.showHud(
-                    icon: "checkmark.seal.fill",
-                    message: "类型统一通过 · \(candidate.code)",
-                    tone: .jade
-                )
-            }
         } else {
             StudioHaptics.softError()
             studio.wrongShakeTriggerByKey["\(hole.id)::\(candidate.id)", default: 0] &+= 1
@@ -1624,12 +1616,12 @@ private struct TypedHolesWorkbenchView: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var studio = TypeclassStudioCoordinator.shared
-    @State private var isTwoColumnLayout: Bool = false
 
     let hole: TypedHoleChallenge?
     let allHoles: [TypedHoleChallenge]
     let preparedHole: PreparedTypedHole?
     let relatedTypeclassNode: TypeclassNode?
+    let isTwoColumnLayout: Bool
     let isActive: Bool
     let onSelectCandidate: (TypedHoleCandidate, TypedHoleChallenge) -> Void
     let onAdvanceToNextHole: () -> Void
@@ -1796,13 +1788,6 @@ private struct TypedHolesWorkbenchView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
-            .onGeometryChange(for: Bool.self) { proxy in
-                proxy.size.width >= 940
-            } action: { twoCol in
-                if isTwoColumnLayout != twoCol {
-                    isTwoColumnLayout = twoCol
-                }
-            }
         } else {
             ContentUnavailableView(
                 "暂无 Typed Holes 挑战",
@@ -1879,23 +1864,16 @@ private struct TypedHolesWorkbenchView: View {
 
                 if isCurrentSolved {
                     EditorialBadge(
-                        "已统一 \(solvedSet.count)/\(total)",
+                        "已通过 \(solvedSet.count)/\(total)",
                         tone: .verified,
                         systemImage: "checkmark.seal.fill"
                     )
                     .transition(.scale(scale: 0.90).combined(with: .opacity))
                 } else {
-                    HStack(spacing: 6) {
-                        Text("\(solvedSet.count)/\(total)")
-                            .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.mutedInk)
-                            .contentTransition(.numericText())
-                            .animation(
-                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                                value: solvedSet.count
-                            )
-                        EditorialBadge("+25 XP", tone: .neutral, systemImage: "sparkles")
-                    }
+                    EditorialBadge(
+                        "已通过 \(solvedSet.count)/\(total)",
+                        tone: .neutral
+                    )
                 }
             }
 
@@ -2270,7 +2248,7 @@ private struct TypedHolesWorkbenchView: View {
                         Spacer(minLength: 8)
 
                         if candidate.isValid {
-                            EditorialBadge("+25 XP", tone: .verified, systemImage: "sparkles")
+                            EditorialBadge("推导完成", tone: .verified, systemImage: "checkmark.seal.fill")
                         }
                     }
 
@@ -2557,6 +2535,9 @@ private struct TypeclassSpecimenSheetView: View {
     let onOpenPattern: (String) -> Void
     let onOpenTypedHole: (String) -> Void
 
+    @State private var relatedHoles: [TypedHoleChallenge] = []
+    @State private var relatedPatterns: [FPPatternItem] = []
+
     private func lineageHeaderSummary(for node: TypeclassNode) -> String? {
         let anc = orderedAncestors.count
         let directSub = node.subclasses.count
@@ -2578,8 +2559,6 @@ private struct TypeclassSpecimenSheetView: View {
     var body: some View {
         Group {
             if let node {
-                let relatedHoles = dataset.typedHoles.filter { $0.relatedTypeclass == node.id }
-                let relatedPatterns = matchingPatterns(for: node)
                 let hasExtendedDescendants = activeDescendantsCount > node.subclasses.count
                 let baseLabelWidth: CGFloat = hasExtendedDescendants ? 58 : 36
                 let lineageLabelWidth: CGFloat = ceil(baseLabelWidth * fontScale.scaleMultiplier)
@@ -2790,7 +2769,7 @@ private struct TypeclassSpecimenSheetView: View {
                                                     .frame(width: 2)
                                                     .accessibilityHidden(true)
 
-                                                Text(HaskellSyntaxHighlighter.highlight(law.equation, onDarkWell: palette.isDark))
+                                                Text(HaskellSyntaxHighlighter.highlight(law.equation))
                                                     .font(EditorialFonts.scaledCodeInline(fontScale))
                                                     .lineSpacing(4.5 * fontScale.scaleMultiplier)
                                                     .multilineTextAlignment(.leading)
@@ -2848,7 +2827,7 @@ private struct TypeclassSpecimenSheetView: View {
                                             .fixedSize(horizontal: false, vertical: true)
 
                                             if let example = inst.example, !example.isEmpty {
-                                                Text(HaskellSyntaxHighlighter.highlight(example, onDarkWell: palette.isDark))
+                                                Text(HaskellSyntaxHighlighter.highlight(example))
                                                     .font(EditorialFonts.scaledCodeCaption(fontScale))
                                                     .lineSpacing(4.5 * fontScale.scaleMultiplier)
                                                     .multilineTextAlignment(.leading)
@@ -2967,6 +2946,15 @@ private struct TypeclassSpecimenSheetView: View {
             }
         }
         .background(palette.folio.ignoresSafeArea())
+        .task(id: node?.id) {
+            if let node {
+                relatedHoles = dataset.typedHoles.filter { $0.relatedTypeclass == node.id }
+                relatedPatterns = matchingPatterns(for: node)
+            } else {
+                relatedHoles = []
+                relatedPatterns = []
+            }
+        }
     }
 
     private func sheetSectionHeader(_ title: String, count: Int?) -> some View {
@@ -3015,7 +3003,7 @@ private struct TypeclassSpecimenSheetView: View {
 
                 HairlineDivider()
 
-                Text(HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark))
+                Text(HaskellSyntaxHighlighter.highlight(code))
                     .font(EditorialFonts.scaledCodeInline(fontScale))
                     .foregroundStyle(palette.codeInk)
                     .lineSpacing(4.5 * fontScale.scaleMultiplier)
@@ -3197,7 +3185,7 @@ private enum GraphCameraRequest: Equatable {
 
 // MARK: - Single-Canvas 120fps Retina Graph Stage (`TypeclassGraphStageView`)
 
-private enum GraphNodeRole: Int {
+private enum GraphNodeRole: Int, CaseIterable {
     case neutral = 0
     case companion = 1
     case descendant = 2
@@ -3531,6 +3519,7 @@ private struct TypeclassGraphStageView: View {
                         descendants: descendants,
                         companions: companions,
                         showConceptualEdges: showConceptualEdges,
+                        isActive: isStageActive,
                         fontScale: fontScale,
                         palette: palette,
                         reduceMotion: reduceMotion
@@ -3930,6 +3919,7 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
     let descendants: Set<String>
     let companions: Set<String>
     let showConceptualEdges: Bool
+    let isActive: Bool
     let fontScale: ReaderFontScale
     let palette: EditorialPalette
     let reduceMotion: Bool
@@ -3973,7 +3963,8 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
 
     var body: some View {
         Canvas(rendersAsynchronously: false) { context, size in
-            guard size.width.isFinite, size.height.isFinite,
+            guard isActive,
+                  size.width.isFinite, size.height.isFinite,
                   size.width > 1, size.height > 1,
                   cameraScale.isFinite, cameraScale > 0.05,
                   offsetX.isFinite, offsetY.isFinite else { return }
@@ -4204,12 +4195,10 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         let to = item.edge.to
 
         if item.isSuperclass {
-            let ancestorSet = ancestors.union([selectedId])
-            if ancestorSet.contains(from) && ancestorSet.contains(to) {
+            if (from == selectedId || ancestors.contains(from)) && (to == selectedId || ancestors.contains(to)) {
                 return .ancestorChain
             }
-            let descendantSet = descendants.union([selectedId])
-            if descendantSet.contains(from) && descendantSet.contains(to) {
+            if (from == selectedId || descendants.contains(from)) && (to == selectedId || descendants.contains(to)) {
                 return .descendantChain
             }
             return .dimmed
@@ -4457,16 +4446,14 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         let hasSelection = selectedNodeId != nil
         let reveal = reduceMotion ? 1.0 : safeLineageReveal
 
-        // Draw peripheral nodes first, active lineage next, and selected node last on top
-        let orderedNodes = layout.nodes.sorted { lhs, rhs in
-            nodeRole(for: lhs.node.id).rawValue < nodeRole(for: rhs.node.id).rawValue
-        }
+        // Draw peripheral nodes first, active lineage next, and selected node last on top (zero-allocation role buckets)
+        for passRole in GraphNodeRole.allCases {
+            for item in layout.nodes {
+                let role = nodeRole(for: item.node.id)
+                guard role == passRole else { continue }
 
-        for item in orderedNodes {
-            let baseScreenRect = toScreen(item.rect)
-            guard isDrawableRect(baseScreenRect), baseScreenRect.intersects(cullBounds) else { continue }
-
-            let role = nodeRole(for: item.node.id)
+                let baseScreenRect = toScreen(item.rect)
+                guard isDrawableRect(baseScreenRect), baseScreenRect.intersects(cullBounds) else { continue }
             let cardScale: CGFloat = (role == .selected && !reduceMotion) ? (1.0 + 0.036 * reveal) : 1.0
             let cardRect: CGRect = {
                 guard cardScale != 1.0 else { return baseScreenRect }
@@ -4701,11 +4688,12 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                 )
             }
 
-            context.draw(
-                resolvedKind,
-                at: CGPoint(x: textLeft, y: kindCenterY),
-                anchor: .leading
-            )
+                context.draw(
+                    resolvedKind,
+                    at: CGPoint(x: textLeft, y: kindCenterY),
+                    anchor: .leading
+                )
+            }
         }
     }
 }
@@ -4855,7 +4843,16 @@ private struct TypeclassPrimaryMethod: Equatable, Sendable {
 }
 
 /// Deterministic, linear-time O(n) lexer and recursive-descent parser for Haskell type signatures.
+/// Thread-safe memoization guarantees O(1) lookups across theme toggles, font-scale changes, and candidate taps.
 private enum GeckoTypeSignatureParser {
+    private final class CacheBox: @unchecked Sendable {
+        let lock = NSLock()
+        var parsedSignatures: [String: ParsedGeckoSignature] = [:]
+        var primaryMethods: [String: TypeclassPrimaryMethod?] = [:]
+    }
+
+    private static let cache = CacheBox()
+
     private enum Token: Equatable {
         case arrow
         case lParen
@@ -4898,6 +4895,22 @@ private enum GeckoTypeSignatureParser {
 
     /// Extracts the primary defining method signature from a `TypeclassNode`'s `coreSignature`.
     static func extractPrimaryMethod(for node: TypeclassNode) -> TypeclassPrimaryMethod? {
+        cache.lock.lock()
+        if let hit = cache.primaryMethods[node.id] {
+            cache.lock.unlock()
+            return hit
+        }
+        cache.lock.unlock()
+
+        let computed = computePrimaryMethod(for: node)
+
+        cache.lock.lock()
+        cache.primaryMethods[node.id] = computed
+        cache.lock.unlock()
+        return computed
+    }
+
+    private static func computePrimaryMethod(for node: TypeclassNode) -> TypeclassPrimaryMethod? {
         let lines = node.coreSignature.split(separator: "\n", omittingEmptySubsequences: true)
         var candidates: [TypeclassPrimaryMethod] = []
 
@@ -4939,6 +4952,25 @@ private enum GeckoTypeSignatureParser {
     }
 
     static func parse(_ rawInput: String) -> ParsedGeckoSignature {
+        cache.lock.lock()
+        if let hit = cache.parsedSignatures[rawInput] {
+            cache.lock.unlock()
+            return hit
+        }
+        cache.lock.unlock()
+
+        let parsed = computeParsedSignature(rawInput)
+
+        cache.lock.lock()
+        if cache.parsedSignatures.count >= 512 {
+            cache.parsedSignatures.removeAll(keepingCapacity: true)
+        }
+        cache.parsedSignatures[rawInput] = parsed
+        cache.lock.unlock()
+        return parsed
+    }
+
+    private static func computeParsedSignature(_ rawInput: String) -> ParsedGeckoSignature {
         let cleaned = stripTrailingProseAnnotation(stripLineComment(rawInput))
             .trimmingCharacters(in: .whitespacesAndNewlines)
 

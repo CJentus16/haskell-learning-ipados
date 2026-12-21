@@ -24,6 +24,9 @@ struct HaskellLearningApp: App {
             EditorialSceneContainer(store: store, repository: repository) {
                 RootShellView()
             }
+            .onOpenURL { url in
+                handleIncomingURL(url)
+            }
         }
 
         // Secondary Multi-Window Scene: Independent Chapter Reader (Side-by-Side Comparison)
@@ -34,9 +37,42 @@ struct HaskellLearningApp: App {
         }
     }
 
+    @MainActor
+    private func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == "haskelllearning" else { return }
+
+        let host = url.host?.lowercased() ?? ""
+        let pathComponents = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+
+        var targetChapterId: Int?
+        if host == "chapter" {
+            if let first = pathComponents.first, let id = Int(first) {
+                targetChapterId = id
+            } else if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                      let idValue = components.queryItems?.first(where: { $0.name == "id" })?.value,
+                      let id = Int(idValue) {
+                targetChapterId = id
+            }
+        } else if pathComponents.count >= 2,
+                  pathComponents[0].lowercased() == "chapter",
+                  let id = Int(pathComponents[1]) {
+            targetChapterId = id
+        }
+
+        if let chapterId = targetChapterId {
+            let maxId = max(repository.chapters.last?.id ?? 20, 20)
+            let clamped = min(max(chapterId, 1), maxId)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                store.jumpToChapter(clamped)
+            }
+        }
+    }
+
     #if DEBUG
     /// Supports deterministic QA & screenshot capture on iPad Simulator:
-    ///   -launchMode <reader|reduction|typeclass|hackage|patterns|flashcards>
+    ///   -launchMode <reader|reduction|typeclass|hackage|patterns>
     ///   -appearance <light|dark> (legacy "paper" / "system" cleanly map to .light)
     ///   -fontScale <compact|standard|large>
     ///   -typeclassSubmode <graph|typedHoles>
@@ -45,17 +81,13 @@ struct HaskellLearningApp: App {
     ///   -reductFading <visual|hybrid|code>
     ///   -hideSidebar
     ///   -landscape
-    ///   -chapter <1..18>
-    ///   -flipCard
-    ///   -selectFlashcard <0-based index>
+    ///   -chapter <1..20>
     ///   -showAppearancePopover
     ///   -openTypeclassSheet
     ///   -focusReading
     ///   -reductionPredictMode
     ///   -scrollToCheckpoint
     ///   -showHudDemo
-    ///   -openCardDesigner
-    ///   -cardPreset <atelierPaper|obsidianGold|indigoNocturne|terracottaClay>
     @MainActor
     private static func applyDebugLaunchArguments(to store: AppStateStore) {
         let args = ProcessInfo.processInfo.arguments
@@ -113,15 +145,6 @@ struct HaskellLearningApp: App {
             store.activeChapterId = chapterId
         }
 
-        if args.contains("-flipCard") {
-            store.debugAutoFlipCard = true
-        }
-
-        if let cardIndexArg = args.firstIndex(of: "-selectFlashcard"), cardIndexArg + 1 < args.count,
-           let cardIndex = Int(args[cardIndexArg + 1]), cardIndex >= 0 {
-            store.debugFlashcardIndex = cardIndex
-        }
-
         if args.contains("-showAppearancePopover") {
             store.debugShowAppearancePopover = true
         }
@@ -146,15 +169,6 @@ struct HaskellLearningApp: App {
 
         if args.contains("-showHudDemo") {
             store.debugShowHudDemo = true
-        }
-
-        if args.contains("-openCardDesigner") {
-            store.debugOpenCardDesigner = true
-        }
-
-        if let presetIndex = args.firstIndex(of: "-cardPreset"), presetIndex + 1 < args.count {
-            let rawPreset = args[presetIndex + 1]
-            store.flashcardPreset = FlashcardSurfacePreset.fromStored(rawPreset)
         }
     }
     #endif

@@ -10,7 +10,6 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
     case typeclass
     case hackage
     case patterns
-    case flashcards
 
     public var id: String { rawValue }
 
@@ -21,7 +20,6 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .typeclass: return "类型类图谱"
         case .hackage: return "Hackage 速查"
         case .patterns: return "实战模式"
-        case .flashcards: return "概念卡片"
         }
     }
 
@@ -32,7 +30,6 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .typeclass: return "图谱"
         case .hackage: return "Hackage"
         case .patterns: return "模式"
-        case .flashcards: return "卡片"
         }
     }
 
@@ -43,7 +40,6 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .typeclass: return "代数层级图谱与 Typed Holes 推导"
         case .hackage: return "base 核心签名与现代生态索引"
         case .patterns: return "生产级纯函数式架构与反模式对比"
-        case .flashcards: return "间隔复习与核心类型签名记忆卡"
         }
     }
 
@@ -54,7 +50,6 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .typeclass: return "point.3.connected.trianglepath.dotted"
         case .hackage: return "books.vertical"
         case .patterns: return "square.stack.3d.up"
-        case .flashcards: return "rectangle.on.rectangle.angled"
         }
     }
 }
@@ -216,23 +211,7 @@ public enum HackageBrowseScope: String, CaseIterable, Identifiable, Hashable, Se
     }
 }
 
-public enum FlashcardFilterMode: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case all
-    case unmastered
-    case mastered
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .all: return "全部"
-        case .unmastered: return "待巩固"
-        case .mastered: return "已掌握"
-        }
-    }
-}
-
-// MARK: - Raycast HUD Toast & Brilliant Momentum Models
+// MARK: - Floating HUD Toast & Guided Next-Step Models
 
 public enum StudioHudTone: String, Hashable, Sendable {
     case neutral
@@ -269,22 +248,19 @@ public struct RecommendedNextAction: Equatable, Sendable {
     public let icon: String
     public let mode: AppMode
     public let targetId: String
-    public let xpHint: Int
 
     public init(
         title: String,
         subtitle: String,
         icon: String,
         mode: AppMode,
-        targetId: String,
-        xpHint: Int
+        targetId: String
     ) {
         self.title = title
         self.subtitle = subtitle
         self.icon = icon
         self.mode = mode
         self.targetId = targetId
-        self.xpHint = xpHint
     }
 }
 
@@ -294,6 +270,7 @@ public struct RecommendedNextAction: Equatable, Sendable {
 @Observable
 public final class AppStateStore {
     // MARK: Persistence Keys
+    // Legacy keys from previous versions (e.g. flashcard/gamification keys) remain untouched in UserDefaults and are safely ignored.
     private enum StorageKey {
         static let readerAppearance = "haskell.readerAppearance"
         static let readerFontScale = "haskell.readerFontScale"
@@ -301,20 +278,12 @@ public final class AppStateStore {
         static let completedChapters = "haskell.completedChapterIds"
         static let chapterNotes = "haskell.chapterNotes"
         static let bookmarkedChapters = "haskell.bookmarkedChapterIds"
-        static let flashcardMastery = "haskell.flashcardMastery"
         static let quizAnswers = "haskell.quizAnswers"
         static let activeChapterId = "haskell.activeChapterId"
-        static let learningXP = "haskell.learningXP"
-        static let dailyStreakDays = "haskell.dailyStreakDays"
-        static let streakFreezeCharges = "haskell.streakFreezeCharges"
-        static let lastActiveDayStamp = "haskell.lastActiveDayStamp"
-        static let awardedXPKeys = "haskell.awardedXPKeys"
         static let solvedCheckpointIds = "haskell.solvedCheckpointIds"
         static let predictedReductionStepKeys = "haskell.predictedReductionStepKeys"
         static let solvedPlaygroundPuzzleIds = "haskell.solvedPlaygroundPuzzleIds"
         static let savedHighlightKeys = "haskell.savedHighlightKeys"
-        static let flashcardPreset = "haskell.flashcardPreset"
-        static let legacyFlashcardStyle = "haskell.flashcardStyle"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -330,14 +299,11 @@ public final class AppStateStore {
     public var prefersReductionPredictMode: Bool = false
 
     // MARK: QA / Simulator Launch Flags (Populated only under #if DEBUG)
-    public var debugAutoFlipCard: Bool = false
-    public var debugFlashcardIndex: Int? = nil
     public var debugShowAppearancePopover: Bool = false
     public var debugOpenTypeclassSheet: Bool = false
     public var debugReductionPredictMode: Bool = false
     public var debugScrollToCheckpoint: Bool = false
     public var debugShowHudDemo: Bool = false
-    public var debugOpenCardDesigner: Bool = false
 
     // MARK: Reader State
     public var activeChapterId: Int = 1 {
@@ -376,11 +342,6 @@ public final class AppStateStore {
     // MARK: FP Patterns State
     public var selectedPatternId: String? = nil
 
-    // MARK: Flashcards State
-    public var selectedFlashcardDeckChapterId: Int? = nil
-    public var selectedFlashcardId: String? = nil
-    public var flashcardFilterMode: FlashcardFilterMode = .all
-
     // MARK: Reader Typography & Surface Preferences (Persisted)
     public var readerAppearance: ReaderAppearance = .light {
         didSet {
@@ -394,14 +355,6 @@ public final class AppStateStore {
         didSet {
             if oldValue != readerFontScale {
                 defaults.set(readerFontScale.rawValue, forKey: StorageKey.readerFontScale)
-            }
-        }
-    }
-
-    public var flashcardPreset: FlashcardSurfacePreset = .atelierPaper {
-        didSet {
-            if oldValue != flashcardPreset {
-                scheduleSaveString(flashcardPreset.rawValue, forKey: StorageKey.flashcardPreset)
             }
         }
     }
@@ -432,14 +385,6 @@ public final class AppStateStore {
         }
     }
 
-    /// Mastery level per flashcard ID: 0 = new, 1 = again, 2 = good, 3 = mastered.
-    public var flashcardMastery: [String: Int] = [:] {
-        didSet {
-            masteredFlashcardCount = flashcardMastery.values.reduce(0) { $0 + ($1 == 3 ? 1 : 0) }
-            scheduleSaveJSON(flashcardMastery, forKey: StorageKey.flashcardMastery)
-        }
-    }
-
     /// Recorded chosen option index per quiz question ID.
     public var quizAnswers: [String: Int] = [:] {
         didSet {
@@ -449,18 +394,10 @@ public final class AppStateStore {
 
     // Precomputed O(1) counts so shell & sidebar badges never scan dictionaries during body evaluation.
     public private(set) var completedChapterCount: Int = 0
-    public private(set) var masteredFlashcardCount: Int = 0
     public private(set) var solvedCheckpointCount: Int = 0
     public private(set) var predictedReductionStepCount: Int = 0
     public private(set) var solvedPlaygroundPuzzleCount: Int = 0
     public private(set) var savedHighlightCount: Int = 0
-
-    // MARK: Brilliant Learning Momentum & Apple Books Reading State (Persisted)
-    public private(set) var learningXP: Int = 0
-    public private(set) var dailyStreakDays: Int = 0
-    public private(set) var streakFreezeCharges: Int = 1
-    public private(set) var lastActiveDayStamp: String? = nil
-    public private(set) var awardedXPKeys: Set<String> = []
 
     public var solvedCheckpointIds: Set<String> = [] {
         didSet {
@@ -490,7 +427,7 @@ public final class AppStateStore {
         }
     }
 
-    // MARK: Celebration & Raycast Floating HUD Toast State
+    // MARK: Celebration & Floating HUD Toast State
     public var celebrationMessage: String? = nil
     public var activeHudToast: StudioHudToast? = nil
 
@@ -538,29 +475,8 @@ public final class AppStateStore {
         if let bookmarks: [Int] = Self.loadJSON([Int].self, from: defaults, forKey: StorageKey.bookmarkedChapters) {
             self.bookmarkedChapterIds = Set(bookmarks)
         }
-        if let mastery: [String: Int] = Self.loadJSON([String: Int].self, from: defaults, forKey: StorageKey.flashcardMastery) {
-            self.flashcardMastery = mastery
-            self.masteredFlashcardCount = mastery.values.reduce(0) { $0 + ($1 == 3 ? 1 : 0) }
-        }
         if let answers: [String: Int] = Self.loadJSON([String: Int].self, from: defaults, forKey: StorageKey.quizAnswers) {
             self.quizAnswers = answers
-        }
-
-        let storedXP = defaults.integer(forKey: StorageKey.learningXP)
-        if storedXP > 0 {
-            self.learningXP = storedXP
-        }
-        let storedStreak = defaults.integer(forKey: StorageKey.dailyStreakDays)
-        if storedStreak > 0 {
-            self.dailyStreakDays = storedStreak
-        }
-        if defaults.object(forKey: StorageKey.streakFreezeCharges) != nil {
-            self.streakFreezeCharges = min(max(defaults.integer(forKey: StorageKey.streakFreezeCharges), 0), 2)
-        }
-        self.lastActiveDayStamp = defaults.string(forKey: StorageKey.lastActiveDayStamp)
-
-        if let xpKeys: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.awardedXPKeys) {
-            self.awardedXPKeys = Set(xpKeys)
         }
         if let checkpoints: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.solvedCheckpointIds) {
             let set = Set(checkpoints)
@@ -581,13 +497,6 @@ public final class AppStateStore {
             let set = Set(highlights)
             self.savedHighlightKeys = set
             self.savedHighlightCount = set.count
-        }
-        if let rawPreset = defaults.string(forKey: StorageKey.flashcardPreset) {
-            self.flashcardPreset = FlashcardSurfacePreset.fromStored(rawPreset)
-        } else if let encodedPreset: String = Self.loadJSON(String.self, from: defaults, forKey: StorageKey.flashcardPreset) {
-            self.flashcardPreset = FlashcardSurfacePreset.fromStored(encodedPreset)
-        } else if let legacyPreset = Self.loadLegacyFlashcardPreset(from: defaults, forKey: StorageKey.legacyFlashcardStyle) {
-            self.flashcardPreset = legacyPreset
         }
     }
 
@@ -653,18 +562,6 @@ public final class AppStateStore {
         activeMode = .patterns
     }
 
-    public func jumpToFlashcards(chapterId: Int? = nil) {
-        selectedFlashcardDeckChapterId = chapterId
-        activeMode = .flashcards
-    }
-
-    public func jumpToFlashcard(id: String, chapterId: Int? = nil) {
-        selectedFlashcardDeckChapterId = chapterId
-        flashcardFilterMode = .all
-        selectedFlashcardId = id
-        activeMode = .flashcards
-    }
-
     public func openReductionPredictChallenge(scenarioId: String? = nil) {
         if let scenarioId {
             selectedReductionId = scenarioId
@@ -674,7 +571,7 @@ public final class AppStateStore {
         activeMode = .reduction
     }
 
-    // MARK: - Brilliant Recommended Next Action
+    // MARK: - Guided Next Reading Action
 
     public var recommendedNextAction: RecommendedNextAction {
         if !completedChapterIds.contains(activeChapterId) {
@@ -684,8 +581,7 @@ public final class AppStateStore {
                 subtitle: "完成本章检查点与核心推导，巩固纯函数式直觉",
                 icon: "book.closed",
                 mode: .reader,
-                targetId: "chapter:\(activeChapterId)",
-                xpHint: 30
+                targetId: "chapter:\(activeChapterId)"
             )
         }
 
@@ -696,8 +592,7 @@ public final class AppStateStore {
                 subtitle: "沿着 5 阶段路线继续推进 Haskell 知识体系",
                 icon: "book.closed",
                 mode: .reader,
-                targetId: "chapter:\(nextUnread)",
-                xpHint: 30
+                targetId: "chapter:\(nextUnread)"
             )
         }
 
@@ -708,22 +603,20 @@ public final class AppStateStore {
                 subtitle: "主动预测 Call-by-Need 下一步规约，检验惰性求值心智模型",
                 icon: "arrow.triangle.branch",
                 mode: .reduction,
-                targetId: "reduction:\(target)",
-                xpHint: 15
+                targetId: "reduction:\(target)"
             )
         }
 
         return RecommendedNextAction(
-            title: "复习概念卡片",
-            subtitle: "用 3 分钟快速巩固核心类型签名与法则直觉",
-            icon: "rectangle.on.rectangle.angled",
-            mode: .flashcards,
-            targetId: "flashcards:all",
-            xpHint: 10
+            title: "Typed Holes 类型推导",
+            subtitle: "通过 GHC 类型约束统一推导巩固代数层级直觉",
+            icon: "point.3.connected.trianglepath.dotted",
+            mode: .typeclass,
+            targetId: "typedholes"
         )
     }
 
-    /// Executes the 1-tap Brilliant "继续精进" guided jump cleanly.
+    /// Executes the 1-tap guided jump cleanly.
     public func executeRecommendedNextAction() {
         let next = recommendedNextAction
         switch next.mode {
@@ -739,14 +632,17 @@ public final class AppStateStore {
                 ? String(next.targetId.dropFirst("reduction:".count))
                 : nil
             openReductionPredictChallenge(scenarioId: scenarioId)
-        case .flashcards:
-            jumpToFlashcards(chapterId: nil)
-        case .typeclass, .hackage, .patterns:
+        case .typeclass:
+            if next.targetId == "typedholes" {
+                typeclassSubmode = .typedHoles
+            }
+            activeMode = .typeclass
+        case .hackage, .patterns:
             activeMode = next.mode
         }
     }
 
-    // MARK: - Study Progress, Apple Books Reading & Brilliant Momentum Helpers
+    // MARK: - Study Progress & Apple Books Reading Helpers
 
     public func isChapterCompleted(_ chapterId: Int) -> Bool {
         completedChapterIds.contains(chapterId)
@@ -784,13 +680,7 @@ public final class AppStateStore {
             completedChapterIds.insert(chapterId)
             let label = chapterTitle.map { "已完成第 \(String(format: "%02d", chapterId)) 章 · \($0)" }
                 ?? "已完成第 \(String(format: "%02d", chapterId)) 章精读"
-            let awarded = awardXP(
-                30,
-                reason: "第 \(String(format: "%02d", chapterId)) 章精读达成",
-                awardKey: "chapter-complete::\(chapterId)",
-                showHudToast: false
-            )
-            triggerCelebration(awarded ? "\(label) (+30 XP)" : label)
+            triggerCelebration(label)
         }
     }
 
@@ -827,141 +717,25 @@ public final class AppStateStore {
         )
     }
 
-    public func markCheckpointSolved(_ id: String, xp: Int = 20) {
+    public func markCheckpointSolved(_ id: String) {
         let inserted = solvedCheckpointIds.insert(id).inserted
-        let awarded = awardXP(
-            xp,
-            reason: "检查点已掌握",
-            awardKey: "checkpoint::\(id)",
-            showHudToast: true
-        )
-        if inserted && !awarded {
+        if inserted {
             showHud(icon: "checkmark.seal.fill", message: "检查点已掌握", tone: .jade)
         }
     }
 
-    public func markReductionStepPredicted(_ key: String, xp: Int = 15) {
+    public func markReductionStepPredicted(_ key: String) {
         let inserted = predictedReductionStepKeys.insert(key).inserted
-        let awarded = awardXP(
-            xp,
-            reason: "规约步预测正确",
-            awardKey: "reduction-predict::\(key)",
-            showHudToast: true
-        )
-        if inserted && !awarded {
+        if inserted {
             showHud(icon: "checkmark.circle.fill", message: "规约步预测正确", tone: .jade)
         }
     }
 
-    public func markPlaygroundSolved(_ id: String, xp: Int = 25) {
+    public func markPlaygroundSolved(_ id: String) {
         let inserted = solvedPlaygroundPuzzleIds.insert(id).inserted
-        let awarded = awardXP(
-            xp,
-            reason: "交互工坊挑战达成",
-            awardKey: "playground::\(id)",
-            showHudToast: true
-        )
-        if inserted && !awarded {
+        if inserted {
             showHud(icon: "checkmark.seal.fill", message: "交互工坊挑战达成", tone: .jade)
         }
-    }
-
-    @discardableResult
-    public func awardXP(
-        _ points: Int,
-        reason: String,
-        awardKey: String? = nil,
-        showHudToast: Bool = true
-    ) -> Bool {
-        let delta = max(0, points)
-        guard delta > 0 else { return false }
-
-        if let awardKey, !awardKey.isEmpty {
-            if awardedXPKeys.contains(awardKey) {
-                return false
-            }
-            awardedXPKeys.insert(awardKey)
-            scheduleSaveJSON(Array(awardedXPKeys).sorted(), forKey: StorageKey.awardedXPKeys)
-        }
-
-        let previousBucket = learningXP / 150
-        learningXP += delta
-        defaults.set(learningXP, forKey: StorageKey.learningXP)
-
-        // Earn a forgiving Streak Freeze charge every 150 XP (capped at 2 charges)
-        let nextBucket = learningXP / 150
-        if nextBucket > previousBucket && streakFreezeCharges < 2 {
-            streakFreezeCharges = min(2, streakFreezeCharges + 1)
-            defaults.set(streakFreezeCharges, forKey: StorageKey.streakFreezeCharges)
-        }
-
-        updateDailyStreakForToday()
-
-        if showHudToast {
-            showHud(
-                icon: "sparkles",
-                message: reason,
-                badge: "+\(delta) XP",
-                tone: .jade
-            )
-        }
-        return true
-    }
-
-    private func updateDailyStreakForToday(now: Date = Date()) {
-        let calendar = Calendar.current
-        let todayStart = calendar.startOfDay(for: now)
-        let todayStamp = Self.dayStampString(for: todayStart, calendar: calendar)
-
-        if lastActiveDayStamp == todayStamp {
-            if dailyStreakDays == 0 {
-                dailyStreakDays = 1
-                defaults.set(dailyStreakDays, forKey: StorageKey.dailyStreakDays)
-            }
-            return
-        }
-
-        if let previousStamp = lastActiveDayStamp,
-           let previousDate = Self.parseDayStamp(previousStamp, calendar: calendar) {
-            let dayDelta = calendar.dateComponents([.day], from: previousDate, to: todayStart).day ?? 0
-            if dayDelta == 1 {
-                dailyStreakDays = max(1, dailyStreakDays + 1)
-            } else if dayDelta == 2 && streakFreezeCharges > 0 {
-                // Forgiving Brilliant-style streak freeze preserves momentum across a 1-day gap
-                streakFreezeCharges -= 1
-                defaults.set(streakFreezeCharges, forKey: StorageKey.streakFreezeCharges)
-                dailyStreakDays = max(1, dailyStreakDays + 1)
-            } else if dayDelta > 1 {
-                dailyStreakDays = 1
-            } else {
-                dailyStreakDays = max(1, dailyStreakDays)
-            }
-        } else {
-            dailyStreakDays = max(1, dailyStreakDays)
-        }
-
-        lastActiveDayStamp = todayStamp
-        defaults.set(dailyStreakDays, forKey: StorageKey.dailyStreakDays)
-        defaults.set(todayStamp, forKey: StorageKey.lastActiveDayStamp)
-    }
-
-    private static func dayStampString(for date: Date, calendar: Calendar) -> String {
-        let comps = calendar.dateComponents([.year, .month, .day], from: date)
-        let y = comps.year ?? 2026
-        let m = comps.month ?? 1
-        let d = comps.day ?? 1
-        return String(format: "%04d-%02d-%02d", y, m, d)
-    }
-
-    private static func parseDayStamp(_ stamp: String, calendar: Calendar) -> Date? {
-        let parts = stamp.split(separator: "-")
-        guard parts.count == 3,
-              let y = Int(parts[0]),
-              let m = Int(parts[1]),
-              let d = Int(parts[2]) else {
-            return nil
-        }
-        return calendar.date(from: DateComponents(year: y, month: m, day: d))
     }
 
     public func saveChapterNote(_ note: String, for chapterId: Int) {
@@ -971,27 +745,6 @@ public final class AppStateStore {
         } else {
             chapterNotes[chapterId] = note
         }
-    }
-
-    public func setFlashcardMastery(_ level: Int, for cardId: String) {
-        let clamped = min(max(level, 0), 3)
-        flashcardMastery[cardId] = clamped
-        if clamped == 3 && masteredFlashcardCount > 0 && masteredFlashcardCount % 6 == 0 {
-            triggerCelebration("已掌握 \(masteredFlashcardCount) 张核心概念卡片")
-        }
-    }
-
-    /// Selects one of the 4 curated matte flashcard presets with tactile haptic and a subtle Raycast HUD toast.
-    public func selectFlashcardPreset(_ preset: FlashcardSurfacePreset) {
-        guard flashcardPreset != preset else { return }
-        flashcardPreset = preset
-        StudioHaptics.selection()
-        showHud(
-            icon: preset.iconName,
-            message: "卡片主题：\(preset.displayName)",
-            tone: .accent,
-            durationSeconds: 1.35
-        )
     }
 
     public func recordQuizAnswer(_ optionIndex: Int, for questionId: String, isCorrect: Bool? = nil) {
@@ -1088,24 +841,5 @@ public final class AppStateStore {
     private static func loadJSON<T: Decodable>(_ type: T.Type, from defaults: UserDefaults, forKey key: String) -> T? {
         guard let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
-    }
-
-    private struct LegacyFlashcardStylePayload: Decodable {
-        let preset: String?
-    }
-
-    private static func loadLegacyFlashcardPreset(from defaults: UserDefaults, forKey key: String) -> FlashcardSurfacePreset? {
-        if let raw = defaults.string(forKey: key) {
-            return FlashcardSurfacePreset.fromStored(raw)
-        }
-        guard let data = defaults.data(forKey: key) else { return nil }
-        if let payload = try? JSONDecoder().decode(LegacyFlashcardStylePayload.self, from: data),
-           let rawPreset = payload.preset {
-            return FlashcardSurfacePreset.fromStored(rawPreset)
-        }
-        if let rawString = try? JSONDecoder().decode(String.self, from: data) {
-            return FlashcardSurfacePreset.fromStored(rawString)
-        }
-        return nil
     }
 }

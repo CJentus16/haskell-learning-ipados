@@ -74,7 +74,7 @@ public struct ReductionStepperView: View {
         self.onStepPredicted = nil
         self.onJumpToChapter = nil
         self.onJumpToTypeclass = nil
-        self._prepared = State(initialValue: PreparedReductionScenario(scenario: scenario))
+        self._prepared = State(initialValue: PreparedReductionScenarioCache.prepared(for: scenario))
     }
 
     /// Studio workspace initializer used by `ReductionDetailView` for full-width 3-tier hierarchy.
@@ -109,7 +109,7 @@ public struct ReductionStepperView: View {
         self.onStepPredicted = onStepPredicted
         self.onJumpToChapter = onJumpToChapter
         self.onJumpToTypeclass = onJumpToTypeclass
-        self._prepared = State(initialValue: PreparedReductionScenario(scenario: scenario))
+        self._prepared = State(initialValue: PreparedReductionScenarioCache.prepared(for: scenario))
     }
 
     // MARK: - Derived Safe State
@@ -293,6 +293,7 @@ public struct ReductionStepperView: View {
                                 .equatable()
 
                                 ReductionProofLedger(
+                                    variantId: variant.id,
                                     steps: steps,
                                     currentIndex: safeStepIndex,
                                     isPredictMode: isPredictModeActive,
@@ -370,10 +371,10 @@ public struct ReductionStepperView: View {
             guard width > 0, abs(canvasWidth - width) >= 2 else { return }
             canvasWidth = width
         }
-        .onChange(of: scenario) { _, newScenario in
+        .onChange(of: scenario.id) { _, _ in
             stopAutoPlay()
             cancelAutoAdvance()
-            prepared = PreparedReductionScenario(scenario: newScenario)
+            prepared = PreparedReductionScenarioCache.prepared(for: scenario)
             selectedVariantIndex = 0
             currentStepIndex = 0
             stepDirection = 1
@@ -722,6 +723,7 @@ public struct ReductionStepperView: View {
 
         let ledgerColumn = VStack(alignment: .leading, spacing: 14) {
             ReductionProofLedger(
+                variantId: variant.id,
                 steps: steps,
                 currentIndex: safeStepIndex,
                 isPredictMode: isPredictModeActive,
@@ -1191,16 +1193,42 @@ private enum PlaybackSpeed: String, CaseIterable, Equatable, Sendable, Identifia
 // MARK: - Adaptive Quiet 3-Tone Editorial Syntax Palette (Synced 1:1 with HaskellSyntaxHighlighter)
 
 private enum ReductionSyntaxColors {
-    static var lightSyntax: EditorialSyntaxPalette {
-        HaskellSyntaxHighlighter.syntaxPalette(onDarkWell: false)
+    static let adaptive: EditorialSyntaxPalette = EditorialSyntaxPalette.adaptive
+
+    static func resolved(isDark _: Bool) -> EditorialSyntaxPalette {
+        adaptive
+    }
+}
+
+// MARK: - Thread-Safe O(1) Scenario Cache (Zero Re-Parse / Re-Highlight on Scenario Switch)
+
+private enum PreparedReductionScenarioCache {
+    private final class Storage: @unchecked Sendable {
+        let lock = NSLock()
+        var byId: [String: PreparedReductionScenario] = [:]
     }
 
-    static var darkSyntax: EditorialSyntaxPalette {
-        HaskellSyntaxHighlighter.syntaxPalette(onDarkWell: true)
-    }
+    private static let storage = Storage()
+    private static let maxEntries = 32
 
-    static func resolved(isDark: Bool) -> EditorialSyntaxPalette {
-        isDark ? darkSyntax : lightSyntax
+    static func prepared(for scenario: ReductionScenario) -> PreparedReductionScenario {
+        storage.lock.lock()
+        if let hit = storage.byId[scenario.id] {
+            storage.lock.unlock()
+            return hit
+        }
+        storage.lock.unlock()
+
+        let built = PreparedReductionScenario(scenario: scenario)
+
+        storage.lock.lock()
+        if storage.byId.count >= maxEntries {
+            storage.byId.removeAll(keepingCapacity: true)
+        }
+        storage.byId[scenario.id] = built
+        storage.lock.unlock()
+
+        return built
     }
 }
 
@@ -1226,6 +1254,7 @@ private struct PreparedReductionScenario: Equatable {
         self.variants = allVariants.map { variant in
             let siblings = allVariants.filter { $0.id != variant.id }
             return PreparedReductionVariant(
+                scenarioId: scenario.id,
                 scenarioTitle: scenario.title,
                 variant: variant,
                 siblingVariants: siblings
@@ -1239,8 +1268,7 @@ private struct PreparedPredictionOption: Equatable, Identifiable {
     let expression: String
     let isCorrect: Bool
     let misconceptionCue: String
-    let highlightedLight: AttributedString
-    let highlightedDark: AttributedString
+    let highlighted: AttributedString
 
     init(
         id: String,
@@ -1252,12 +1280,11 @@ private struct PreparedPredictionOption: Equatable, Identifiable {
         self.expression = expression
         self.isCorrect = isCorrect
         self.misconceptionCue = misconceptionCue
-        self.highlightedLight = HaskellExpressionHighlighter.highlight(expression, isDark: false)
-        self.highlightedDark = HaskellExpressionHighlighter.highlight(expression, isDark: true)
+        self.highlighted = HaskellExpressionHighlighter.highlight(expression)
     }
 
-    func attributed(isDark: Bool) -> AttributedString {
-        isDark ? highlightedDark : highlightedLight
+    func attributed() -> AttributedString {
+        highlighted
     }
 }
 
@@ -1270,6 +1297,7 @@ private struct PreparedReductionVariant: Equatable, Identifiable {
     let steps: [PreparedReductionStep]
 
     init(
+        scenarioId: String,
         scenarioTitle: String,
         variant: ReductionVariant,
         siblingVariants: [ReductionVariant]
@@ -1308,6 +1336,7 @@ private struct PreparedReductionVariant: Equatable, Identifiable {
 
             builtSteps.append(
                 PreparedReductionStep(
+                    identityKey: "\(scenarioId)::\(variant.id)::\(idx)",
                     index: idx,
                     raw: raw,
                     isFinalStep: isFinal,
@@ -1643,6 +1672,7 @@ private struct RedexContractumDiff: Equatable {
 }
 
 private struct PreparedReductionStep: Equatable, Identifiable {
+    let identityKey: String
     let index: Int
     let stepNumberLabel: String
     let before: String
@@ -1658,18 +1688,22 @@ private struct PreparedReductionStep: Equatable, Identifiable {
     let outgoingDiff: RedexContractumDiff?
     let predictionOptions: [PreparedPredictionOption]
 
-    // Pre-highlighted AttributedStrings for 柔白 and 墨夜 wells (zero work in `body`)
-    let beforeLight: AttributedString
-    let afterLight: AttributedString
-    let beforeDark: AttributedString
-    let afterDark: AttributedString
+    // Theme-invariant dynamic AttributedStrings backed by EditorialSyntaxPalette.adaptive (0ms Light ↔ Dark repaint)
+    let beforeHighlighted: AttributedString
+    let afterHighlighted: AttributedString
 
     // Precomputed deterministic Reduct / Alligator-Eggs AST (zero parsing in `body`)
     let reductTree: ReductVisualNode
 
     var id: Int { index }
 
+    /// O(1) value equality: every `PreparedReductionStep` is immutable once built for `(scenarioId, variantId, index)`.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.identityKey == rhs.identityKey
+    }
+
     init(
+        identityKey: String,
         index: Int,
         raw: ReductionStep,
         isFinalStep: Bool,
@@ -1677,6 +1711,7 @@ private struct PreparedReductionStep: Equatable, Identifiable {
         outgoingDiff: RedexContractumDiff?,
         predictionOptions: [PreparedPredictionOption]
     ) {
+        self.identityKey = identityKey
         self.index = index
         self.stepNumberLabel = String(format: "%02d", index + 1)
         self.before = raw.before
@@ -1694,10 +1729,8 @@ private struct PreparedReductionStep: Equatable, Identifiable {
         let trimmed = raw.heapNote?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.trimmedHeapNote = (trimmed?.isEmpty == false) ? trimmed : nil
 
-        self.beforeLight = HaskellExpressionHighlighter.highlight(raw.before, isDark: false)
-        self.afterLight = HaskellExpressionHighlighter.highlight(raw.after, isDark: false)
-        self.beforeDark = HaskellExpressionHighlighter.highlight(raw.before, isDark: true)
-        self.afterDark = HaskellExpressionHighlighter.highlight(raw.after, isDark: true)
+        self.beforeHighlighted = HaskellExpressionHighlighter.highlight(raw.before)
+        self.afterHighlighted = HaskellExpressionHighlighter.highlight(raw.after)
         self.reductTree = ReductExpressionParser.parse(
             before: raw.before,
             redex: raw.redex,
@@ -1706,16 +1739,16 @@ private struct PreparedReductionStep: Equatable, Identifiable {
         )
     }
 
-    func beforeAttributed(isDark: Bool) -> AttributedString {
-        isDark ? beforeDark : beforeLight
+    func beforeAttributed() -> AttributedString {
+        beforeHighlighted
     }
 
-    func afterAttributed(isDark: Bool) -> AttributedString {
-        isDark ? afterDark : afterLight
+    func afterAttributed() -> AttributedString {
+        afterHighlighted
     }
 }
 
-// MARK: - Single-Pass O(n) Haskell Expression Highlighter (No Regex, Adaptive Light/Dark)
+// MARK: - Single-Pass O(n) Haskell Expression Highlighter (No Regex, Dynamic Light/Dark Adaptive)
 
 private enum HaskellExpressionHighlighter {
     private static let keywords: Set<String> = [
@@ -1731,10 +1764,10 @@ private enum HaskellExpressionHighlighter {
         "(", ")", "[", "]", "{", "}", ","
     ]
 
-    static func highlight(_ source: String, isDark: Bool) -> AttributedString {
+    static func highlight(_ source: String) -> AttributedString {
         guard !source.isEmpty else { return AttributedString() }
 
-        let syntax = ReductionSyntaxColors.resolved(isDark: isDark)
+        let syntax = ReductionSyntaxColors.adaptive
         let defaultColor = syntax.ink
         let keywordColor = syntax.keyword
         let constructorColor = syntax.typeName
@@ -2143,7 +2176,7 @@ private struct ReductionHeroStage: View, Equatable {
     private func pureCodeExpressionRow(redexAccent: Color, canTapRedex: Bool) -> some View {
         HStack(alignment: .center, spacing: 0) {
             if !step.before.isEmpty {
-                Text(step.beforeAttributed(isDark: palette.isDark))
+                Text(step.beforeAttributed())
                     .font(expressionFont)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -2183,7 +2216,7 @@ private struct ReductionHeroStage: View, Equatable {
             }
 
             if !step.after.isEmpty {
-                Text(step.afterAttributed(isDark: palette.isDark))
+                Text(step.afterAttributed())
                     .font(expressionFont)
                     .fixedSize(horizontal: true, vertical: false)
             }
@@ -4056,7 +4089,7 @@ private struct ReductionPredictionDeck: View, Equatable {
                 if isAlreadyMastered || isSolved {
                     EditorialBadge("已预测掌握", tone: .verified, systemImage: "checkmark.circle.fill")
                 } else {
-                    EditorialBadge("+15 XP", tone: .neutral, systemImage: "sparkles")
+                    EditorialBadge("预测挑战", tone: .neutral, systemImage: "sparkles")
                 }
             }
 
@@ -4112,7 +4145,7 @@ private struct ReductionPredictionDeck: View, Equatable {
                             )
                             .accessibilityHidden(true)
 
-                            Text(option.attributed(isDark: palette.isDark))
+                            Text(option.attributed())
                                 .font(EditorialFonts.scaledCode(14.5, weight: isCorrectRevealed ? .semibold : .regular, scale: fontScale))
                                 .lineSpacing(4 * fontScale.codeScaleMultiplier)
                                 .multilineTextAlignment(.leading)
@@ -4845,6 +4878,7 @@ private struct ReductionProofLedger: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var ledgerHighlightNamespace
 
+    let variantId: String
     let steps: [PreparedReductionStep]
     let currentIndex: Int
     let isPredictMode: Bool
@@ -4857,7 +4891,9 @@ private struct ReductionProofLedger: View, Equatable {
     let onSelectStep: (Int) -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.currentIndex == rhs.currentIndex
+        lhs.variantId == rhs.variantId
+            && lhs.steps.count == rhs.steps.count
+            && lhs.currentIndex == rhs.currentIndex
             && lhs.isPredictMode == rhs.isPredictMode
             && lhs.revealedMaxIndex == rhs.revealedMaxIndex
             && lhs.predictedIndices == rhs.predictedIndices
@@ -4865,7 +4901,6 @@ private struct ReductionProofLedger: View, Equatable {
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.legibilityWeight == rhs.legibilityWeight
-            && lhs.steps == rhs.steps
     }
 
     var body: some View {

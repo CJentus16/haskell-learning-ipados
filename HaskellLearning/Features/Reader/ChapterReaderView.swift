@@ -148,6 +148,35 @@ private final class ReaderScrollState {
     }
 }
 
+// MARK: - Isolated Section Landing Highlight State (Zero Parent Body Invalidation)
+
+@MainActor
+@Observable
+private final class ReaderSectionHighlightState {
+    var highlightedSectionId: String? = nil
+    @ObservationIgnored private var clearTask: Task<Void, Never>?
+
+    func pulse(_ sectionId: String) {
+        clearTask?.cancel()
+        highlightedSectionId = sectionId
+        clearTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_150_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if self.highlightedSectionId == sectionId {
+                self.highlightedSectionId = nil
+            }
+        }
+    }
+
+    func reset() {
+        clearTask?.cancel()
+        clearTask = nil
+        if highlightedSectionId != nil {
+            highlightedSectionId = nil
+        }
+    }
+}
+
 // MARK: - Subtle Warm-Editorial Archival Highlight Palette (Static Precomputed Tokens)
 
 private struct ArchivalHighlightStyle: Sendable {
@@ -196,9 +225,11 @@ private struct ArchivalHighlightStyle: Sendable {
 
 // MARK: - Off-Main-Thread Pre-Rendered Chapter Model & LRU Cache
 
+/// Theme-invariant (`light`/`dark` share ONE cached entry via dynamic adaptive colors!) so switching
+/// `柔白` ↔ `墨夜` performs ZERO `PreparedChapterBuilder` work, ZERO Lottie flash, and ZERO scroll reset.
 private struct PreparedChapterCacheKey: Hashable, Sendable {
     let chapterId: Int
-    let paletteKey: String
+    let isHighContrast: Bool
     let fontScale: ReaderFontScale
 }
 
@@ -505,12 +536,12 @@ private struct PreparedChapterContent: Equatable, Sendable {
     let blocks: [PreparedReaderBlock]
 }
 
-/// Bounded in-memory LRU cache keeping up to 24 prepared chapters so all 20 chapters fit cleanly in memory.
+/// Bounded in-memory LRU cache keeping up to 32 theme-invariant prepared chapters in memory.
 @MainActor
 private final class ReaderChapterPreparationCache {
     static let shared = ReaderChapterPreparationCache()
 
-    private let maxEntries = 24
+    private let maxEntries = 32
     private var entries: [PreparedChapterCacheKey: PreparedChapterContent] = [:]
     private var order: [PreparedChapterCacheKey] = []
 
@@ -553,15 +584,14 @@ private enum PreparedChapterBuilder {
         let nextChapter: (id: Int, formattedNumber: String, title: String)?
         let reductionsById: [String: ReductionScenario]
         let hackageItems: [HackageSignature]
-        let palette: EditorialPalette
+        let isHighContrast: Bool
         let fontScale: ReaderFontScale
     }
 
     static func build(from snapshot: Snapshot) -> PreparedChapterContent {
         let chapter = snapshot.chapter
-        let palette = snapshot.palette
+        let isHighContrast = snapshot.isHighContrast
         let fontScale = snapshot.fontScale
-        let isDark = palette.isDark
 
         let bodyCodeSize = fontScale.codePointSize
         let smallCodeSize = max(12.5, bodyCodeSize - 1.0)
@@ -574,16 +604,16 @@ private enum PreparedChapterBuilder {
         let navTitleCodeSize = fontScale.scaledCodePoints(13)
 
         func inline(_ text: String, codeSize: CGFloat, showBackground: Bool = true) -> AttributedString {
-            EditorialInlineMarkdown.render(
+            EditorialInlineMarkdown.attributedString(
                 text,
-                palette: palette,
+                isHighContrast: isHighContrast,
                 codePointSize: codeSize,
                 showCodeBackground: showBackground
             )
         }
 
         func highlight(_ code: String) -> AttributedString {
-            HaskellSyntaxHighlighter.highlight(code, onDarkWell: isDark)
+            HaskellSyntaxHighlighter.highlight(code)
         }
 
         func maxVisualColumns(_ text: String) -> Int {
@@ -1397,7 +1427,7 @@ private enum PreparedChapterBuilder {
 
         let cacheKey = PreparedChapterCacheKey(
             chapterId: chapter.id,
-            paletteKey: palette.cacheKey,
+            isHighContrast: isHighContrast,
             fontScale: fontScale
         )
 
@@ -1429,15 +1459,20 @@ public struct ChapterReaderView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var studioFontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var standaloneChapterId: Int?
     @State private var hasSavedScratchpad: Bool = false
     @State private var showLocalScratchpad: Bool = false
 
-    // Isolated scroll model: NEVER read inside `ChapterReaderView.body`!
+    // WeChat Read-style inline doodle mode & isolated 120fps ink/scroll bridges
+    @State private var isDoodleMode: Bool = false
+    @State private var doodleStore = ReaderDoodleStore()
+    @State private var inkScrollBridge = ReaderInkScrollBridge()
+
+    // Isolated scroll & section-landing models: NEVER read inside `ChapterReaderView.body`!
     @State private var scrollState = ReaderScrollState()
+    @State private var sectionHighlightState = ReaderSectionHighlightState()
 
     // Quantized viewport metrics (rounded to 20pt buckets so zero layout churn)
     @State private var quantizedViewportWidth: CGFloat = 960
@@ -1466,7 +1501,7 @@ public struct ChapterReaderView: View {
     private var preparationKey: PreparedChapterCacheKey {
         PreparedChapterCacheKey(
             chapterId: effectiveChapterId,
-            paletteKey: palette.cacheKey,
+            isHighContrast: palette.isHighContrast,
             fontScale: studioFontScale
         )
     }
@@ -1516,7 +1551,11 @@ public struct ChapterReaderView: View {
                     isFocusReadingMode: store.isFocusReadingMode,
                     canShowMediaDiptych: canShowMediaDiptych,
                     hasSavedScratchpad: hasSavedScratchpad,
+                    isDoodleMode: isDoodleMode,
+                    doodleStore: doodleStore,
+                    inkScrollBridge: inkScrollBridge,
                     scrollState: scrollState,
+                    sectionHighlightState: sectionHighlightState,
                     scrollTargetSectionId: $scrollTargetSectionId,
                     onOpenScratchpad: { openScratchpad(for: effectiveChapterId) },
                     onNavigateChapter: navigateToChapter,
@@ -1550,13 +1589,26 @@ public struct ChapterReaderView: View {
             // Dedicated leaf progress hairline — observes ONLY `scrollState.progress`
             ReaderProgressHairlineView(scrollState: scrollState)
 
-            // Whisper-quiet Apple Books Floating Bottom Reading Folio Pill — observes ONLY `isReadingChromeVisible` while hidden
-            if let prepared = activePrepared, !prepared.sectionsMeta.isEmpty {
+            // Bottom Floating Control: WeChat Read Doodle Dock when active, otherwise Apple Books Folio Pill
+            if isDoodleMode {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    ReaderDoodleFloatingDock(
+                        doodleStore: doodleStore,
+                        chapterNumber: activePrepared?.formattedNumber
+                            ?? activeChapter?.formattedNumber
+                            ?? String(format: "%02d", effectiveChapterId),
+                        onDone: { exitDoodleMode() }
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let prepared = activePrepared, !prepared.sectionsMeta.isEmpty {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
                     AppleBooksReadingFolioPill(
                         prepared: prepared,
                         scrollState: scrollState,
+                        doodleStore: doodleStore,
                         fontScale: studioFontScale,
                         onJumpToAnchor: { anchorId, sectionIdx in
                             if let sectionIdx {
@@ -1588,6 +1640,7 @@ public struct ChapterReaderView: View {
         }
         .onAppear {
             refreshScratchpadStatus()
+            doodleStore.load(chapterId: effectiveChapterId)
             // Pre-decode our custom Lottie loader asset off-main-thread so cold chapter switches render on frame 1
             if LottieCache.shared.cachedAnimation(named: "chapter_loading_lambda") == nil {
                 Task.detached(priority: .utility) {
@@ -1598,10 +1651,18 @@ public struct ChapterReaderView: View {
         .onDisappear {
             neighborPrewarmTask?.cancel()
             neighborPrewarmTask = nil
+            doodleStore.cancelPendingWork()
+            sectionHighlightState.reset()
         }
-        .onChange(of: effectiveChapterId) { _, _ in
+        .onChange(of: effectiveChapterId) { _, newChapterId in
             neighborPrewarmTask?.cancel()
+            if isDoodleMode {
+                exitDoodleMode()
+            }
             scrollState.reset()
+            inkScrollBridge.reset()
+            sectionHighlightState.reset()
+            doodleStore.load(chapterId: newChapterId)
             refreshScratchpadStatus()
         }
         .onChange(of: store.showScratchpad) { _, isPresented in
@@ -1631,11 +1692,11 @@ public struct ChapterReaderView: View {
         return nil
     }
 
-    // MARK: - Off-Main-Thread Chapter Preparation (LRU-24 Cache + Neighbor Prewarm)
+    // MARK: - Off-Main-Thread Chapter Preparation (LRU-32 Theme-Invariant Cache + Neighbor Prewarm)
 
     private func makeSnapshot(
         for chapter: Chapter,
-        palette targetPalette: EditorialPalette,
+        isHighContrast: Bool,
         fontScale targetScale: ReaderFontScale
     ) -> PreparedChapterBuilder.Snapshot {
         let knowledge = repository.knowledge(forChapter: chapter.id)
@@ -1682,7 +1743,7 @@ public struct ChapterReaderView: View {
             nextChapter: nextChapter,
             reductionsById: reductionsById,
             hackageItems: hackageItems,
-            palette: targetPalette,
+            isHighContrast: isHighContrast,
             fontScale: targetScale
         )
     }
@@ -1690,9 +1751,13 @@ public struct ChapterReaderView: View {
     private func prepareChapterContent(for key: PreparedChapterCacheKey) async {
         if let hit = ReaderChapterPreparationCache.shared.get(key) {
             if preparedContent?.key != hit.key {
-                preparedContent = hit
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    preparedContent = hit
+                }
             }
-            scheduleNeighborPrewarm(around: key.chapterId, palette: palette, fontScale: key.fontScale)
+            scheduleNeighborPrewarm(around: key.chapterId, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
             return
         }
 
@@ -1703,7 +1768,7 @@ public struct ChapterReaderView: View {
 
         let isShowingLoader = preparedContent?.chapterId != key.chapterId
         let startUptimeNanos = DispatchTime.now().uptimeNanoseconds
-        let snapshot = makeSnapshot(for: chapter, palette: palette, fontScale: key.fontScale)
+        let snapshot = makeSnapshot(for: chapter, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
 
         let built = await Task.detached(priority: .userInitiated) {
             PreparedChapterBuilder.build(from: snapshot)
@@ -1725,13 +1790,17 @@ public struct ChapterReaderView: View {
         ReaderChapterPreparationCache.shared.set(built, for: key)
         if preparationKey == key {
             if reduceMotion || !isShowingLoader {
-                preparedContent = built
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    preparedContent = built
+                }
             } else {
                 withAnimation(.easeOut(duration: 0.16)) {
                     preparedContent = built
                 }
             }
-            scheduleNeighborPrewarm(around: key.chapterId, palette: palette, fontScale: key.fontScale)
+            scheduleNeighborPrewarm(around: key.chapterId, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
         }
     }
 
@@ -1739,7 +1808,7 @@ public struct ChapterReaderView: View {
     /// right after the active chapter settles so adjacent chapter taps are instantaneous.
     private func scheduleNeighborPrewarm(
         around chapterId: Int,
-        palette targetPalette: EditorialPalette,
+        isHighContrast: Bool,
         fontScale targetScale: ReaderFontScale
     ) {
         neighborPrewarmTask?.cancel()
@@ -1749,7 +1818,7 @@ public struct ChapterReaderView: View {
         for neighborId in neighborIds {
             let neighborKey = PreparedChapterCacheKey(
                 chapterId: neighborId,
-                paletteKey: targetPalette.cacheKey,
+                isHighContrast: isHighContrast,
                 fontScale: targetScale
             )
             if ReaderChapterPreparationCache.shared.contains(neighborKey) {
@@ -1758,7 +1827,7 @@ public struct ChapterReaderView: View {
             if let neighborChapter = repository.chapter(id: neighborId) {
                 pendingSnapshots.append((
                     neighborKey,
-                    makeSnapshot(for: neighborChapter, palette: targetPalette, fontScale: targetScale)
+                    makeSnapshot(for: neighborChapter, isHighContrast: isHighContrast, fontScale: targetScale)
                 ))
             }
         }
@@ -1784,47 +1853,70 @@ public struct ChapterReaderView: View {
         }
     }
 
-    // MARK: - Calm Touch-First Apple Books Reader Toolbar (Appearance · Focus Reading · Pencil · More)
+    // MARK: - Minimal 2-Button Reader Top-Right Toolbar (Inline Doodle + Settings)
 
     @ToolbarContentBuilder
     private var readerToolbarContent: some ToolbarContent {
-        if let chapter = activeChapter {
+        if activeChapter != nil {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // 1. Unified 2-theme appearance control (柔白 / 墨夜 + A- / 标准 / A+)
-                StudioAppearanceButton()
-
-                // 2. Immersive Apple Books Focus Reading toggle (regular width)
-                if isRegularWidth && chapterIdOverride == nil {
-                    ReaderFocusToggleButton()
-                }
-
-                // 3. Apple Pencil Scratchpad
+                // 1. WeChat Read-style inline doodle toggle (`涂鸦` <-> active Indigo capsule `涂鸦中`)
                 Button {
-                    StudioHaptics.tap()
-                    openScratchpad(for: chapter.id)
+                    toggleDoodleMode()
                 } label: {
-                    Image(systemName: hasSavedScratchpad ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                        .foregroundStyle(hasSavedScratchpad ? palette.accent : palette.ink)
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: hasSavedScratchpad)
-                        .symbolEffectsRemoved(reduceMotion)
+                    if isDoodleMode {
+                        HStack(spacing: 5) {
+                            Image(systemName: "pencil.tip")
+                                .font(.caption.weight(.bold))
+                                .accessibilityHidden(true)
+                            Text("涂鸦中")
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(palette.accentForeground)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(palette.accent, in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
+                    } else {
+                        HStack(spacing: 5) {
+                            Image(systemName: doodleStore.hasStrokes ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                                .font(.subheadline.weight(.medium))
+                                .accessibilityHidden(true)
+                            Text("涂鸦")
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(doodleStore.hasStrokes ? palette.accent : palette.ink)
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
                 .hoverEffect(.highlight)
-                .accessibilityLabel(hasSavedScratchpad ? "打开本章 Apple Pencil 草稿纸（已有笔记）" : "打开本章 Apple Pencil 草稿纸")
-                .help("Apple Pencil 草稿纸")
+                .accessibilityLabel(isDoodleMode ? "退出涂鸦" : "涂鸦")
+                .accessibilityHint(isDoodleMode ? "保存涂鸦并返回正常精读" : "直接在精读正文上手写或荧光笔涂鸦")
 
-                // 4. More Chapter Actions Menu (NO top-right Outline/TOC button)
-                ReaderMoreActionsMenu(
-                    chapter: chapter,
-                    canToggleFocus: isRegularWidth && chapterIdOverride == nil
-                ) {
-                    openWindow(id: "chapter-window", value: chapter.id)
-                }
+                // 2. Unified Settings Popover ("设置": 柔白/墨夜 · A-/标准/A+ · 专注阅读)
+                StudioAppearanceButton()
             }
         }
     }
 
     // MARK: - Helpers
+
+    private func toggleDoodleMode() {
+        StudioHaptics.selection()
+        if isDoodleMode {
+            exitDoodleMode()
+        } else {
+            doodleStore.load(chapterId: effectiveChapterId)
+            doodleStore.isInkHidden = false
+            isDoodleMode = true
+        }
+    }
+
+    private func exitDoodleMode() {
+        doodleStore.flushSaveNow()
+        isDoodleMode = false
+    }
 
     private func triggerScrollToAnchor(_ anchorId: String) {
         if scrollTargetSectionId == anchorId {
@@ -1863,103 +1955,6 @@ public struct ChapterReaderView: View {
 
     private func refreshScratchpadStatus() {
         hasSavedScratchpad = ScratchpadStorage.hasSavedDrawing(for: effectiveChapterId)
-    }
-}
-
-// MARK: - Isolated Focus Reading & More Menu Controls
-
-private struct ReaderFocusToggleButton: View {
-    @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let isFocused = store.isFocusReadingMode
-        Button {
-            StudioHaptics.impact()
-            EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
-                store.toggleFocusReadingMode()
-            }
-        } label: {
-            Image(systemName: isFocused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .foregroundStyle(isFocused ? palette.accent : palette.ink)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: isFocused)
-                .symbolEffectsRemoved(reduceMotion)
-        }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.80))
-        .hoverEffect(.highlight)
-        .accessibilityLabel(isFocused ? "退出专注阅读模式" : "进入专注阅读模式")
-        .help(isFocused ? "退出专注阅读模式" : "专注阅读模式")
-    }
-}
-
-private struct ReaderMoreActionsMenu: View {
-    let chapter: Chapter
-    let canToggleFocus: Bool
-    let onOpenNewWindow: () -> Void
-
-    @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-
-    var body: some View {
-        let isBookmarked = store.isBookmarked(chapter.id)
-        let isCompleted = store.isChapterCompleted(chapter.id)
-        let isFocused = store.isFocusReadingMode
-
-        Menu {
-            if canToggleFocus {
-                Button {
-                    StudioHaptics.impact()
-                    store.toggleFocusReadingMode()
-                } label: {
-                    Label(
-                        isFocused ? "退出专注阅读模式" : "专注阅读模式",
-                        systemImage: isFocused ? "sidebar.left" : "book.pages"
-                    )
-                }
-            }
-
-            Button {
-                StudioHaptics.tap()
-                let nowBookmarked = store.toggleChapterBookmarked(chapter.id)
-                store.showHud(
-                    icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
-                    message: nowBookmarked ? "已收藏第 \(chapter.formattedNumber) 章" : "已取消收藏第 \(chapter.formattedNumber) 章",
-                    tone: nowBookmarked ? .vermilion : .neutral
-                )
-            } label: {
-                Label(
-                    isBookmarked ? "取消收藏本章" : "收藏本章",
-                    systemImage: isBookmarked ? "bookmark.fill" : "bookmark"
-                )
-            }
-
-            Button {
-                StudioHaptics.tap()
-                store.toggleChapterCompleted(chapter.id, chapterTitle: chapter.title)
-            } label: {
-                Label(
-                    isCompleted ? "取消已精读标记" : "标记本章已精读",
-                    systemImage: isCompleted ? "checkmark.circle.fill" : "checkmark.circle"
-                )
-            }
-
-            Divider()
-
-            Button {
-                StudioHaptics.tap()
-                onOpenNewWindow()
-            } label: {
-                Label("在新窗口中精读", systemImage: "macwindow.badge.plus")
-            }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .foregroundStyle(palette.ink)
-        }
-        .hoverEffect(.highlight)
-        .accessibilityLabel("更多章节操作：专注阅读、收藏、标记已读与新窗口")
-        .help("更多章节操作")
     }
 }
 
@@ -2064,14 +2059,17 @@ private struct ReaderScrollCanvasView: View {
     let isFocusReadingMode: Bool
     let canShowMediaDiptych: Bool
     let hasSavedScratchpad: Bool
+    let isDoodleMode: Bool
+    let doodleStore: ReaderDoodleStore
+    let inkScrollBridge: ReaderInkScrollBridge
     let scrollState: ReaderScrollState
+    let sectionHighlightState: ReaderSectionHighlightState
     @Binding var scrollTargetSectionId: String?
     let onOpenScratchpad: () -> Void
     let onNavigateChapter: (Int) -> Void
     let onScrollToAnchor: (String) -> Void
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var proseHorizontalPadding: CGFloat {
         if isFocusReadingMode && isRegularWidth {
@@ -2100,6 +2098,8 @@ private struct ReaderScrollCanvasView: View {
                             canShowMediaDiptych: canShowMediaDiptych,
                             hasSavedScratchpad: hasSavedScratchpad,
                             scrollState: scrollState,
+                            inkScrollBridge: inkScrollBridge,
+                            sectionHighlightState: sectionHighlightState,
                             onOpenScratchpad: onOpenScratchpad,
                             onNavigateChapter: onNavigateChapter,
                             onScrollToAnchor: onScrollToAnchor
@@ -2119,28 +2119,52 @@ private struct ReaderScrollCanvasView: View {
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    scrollState.toggleReadingChrome()
+                    if !isDoodleMode {
+                        scrollState.toggleReadingChrome()
+                    }
                 }
             }
+            .coordinateSpace(name: "readerScrollViewport")
             .modifier(
                 ReaderScrollProgressModifier(
                     scrollState: scrollState,
+                    inkScrollBridge: inkScrollBridge,
                     totalSections: prepared.sectionsMeta.count,
                     sectionFractions: prepared.sectionFractions
                 )
             )
             .modifier(ReaderSoftScrollEdgeModifier())
+            .overlay {
+                // 120fps viewport-culled persisted inline ink layer (short-circuits to 0 work when empty)
+                ReaderPersistedInkLayer(
+                    doodleStore: doodleStore,
+                    scrollBridge: inkScrollBridge,
+                    isDark: palette.isDark
+                )
+            }
+            .overlay {
+                // Viewport-sized 120fps live capture layer mounted ONLY while inline doodle mode is active
+                if isDoodleMode {
+                    ReaderLiveDoodleOverlay(
+                        doodleStore: doodleStore,
+                        scrollBridge: inkScrollBridge,
+                        isDark: palette.isDark,
+                        tool: doodleStore.selectedTool,
+                        colorId: doodleStore.selectedColor,
+                        allowsFingerDrawing: doodleStore.allowsFingerDrawing
+                    )
+                    .accessibilityLabel("精读正文实时涂鸦层")
+                }
+            }
             .onChange(of: scrollTargetSectionId) { _, targetId in
                 guard let targetId, !targetId.isEmpty else { return }
-                scrollState.prepareForProgrammaticScroll()
                 scrollToTarget(targetId, using: proxy)
             }
             .task(id: prepared.chapterId) {
                 if let pendingTarget = scrollTargetSectionId, !pendingTarget.isEmpty {
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     guard !Task.isCancelled else { return }
-                    scrollState.prepareForProgrammaticScroll()
-                    proxy.scrollTo(pendingTarget, anchor: .top)
+                    scrollToTarget(pendingTarget, using: proxy)
                 }
                 await consumeDebugScrollToCheckpointIfNeeded(using: proxy)
             }
@@ -2159,26 +2183,23 @@ private struct ReaderScrollCanvasView: View {
         store.debugScrollToCheckpoint = false
         try? await Task.sleep(nanoseconds: 220_000_000)
         guard !Task.isCancelled else { return }
-        proxy.scrollTo(anchor, anchor: .top)
-        try? await Task.sleep(nanoseconds: 140_000_000)
-        guard !Task.isCancelled else { return }
-        if reduceMotion {
-            proxy.scrollTo(anchor, anchor: .top)
-        } else {
-            withAnimation(EditorialMotion.smooth) {
-                proxy.scrollTo(anchor, anchor: .top)
-            }
-        }
+        scrollToTarget(anchor, using: proxy)
     }
 
+    /// Executes an instantaneous 1-frame non-animated jump across the `LazyVStack` (zero multi-frame
+    /// block materialization stutter) followed by a subtle one-shot Indigo accent pulse on the landed header.
     private func scrollToTarget(_ targetId: String, using proxy: ScrollViewProxy) {
-        if reduceMotion {
-            proxy.scrollTo(targetId, anchor: .top)
+        if let meta = prepared.sectionsMeta.first(where: { $0.id == targetId }) {
+            scrollState.jumpToSection(index: meta.index, totalSections: prepared.sectionsMeta.count)
         } else {
-            withAnimation(EditorialMotion.smooth) {
-                proxy.scrollTo(targetId, anchor: .top)
-            }
+            scrollState.prepareForProgrammaticScroll()
         }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            proxy.scrollTo(targetId, anchor: .top)
+        }
+        sectionHighlightState.pulse(targetId)
     }
 }
 
@@ -2200,6 +2221,27 @@ private struct LegacySectionAppearTracker: ViewModifier {
     }
 }
 
+/// iOS 17 fallback ink scroll-offset tracker (zero cost on iOS 18+ where `onScrollGeometryChange` runs).
+private struct LegacyInkOffsetTracker: ViewModifier {
+    let inkScrollBridge: ReaderInkScrollBridge
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+        } else {
+            content.onGeometryChange(for: CGFloat.self) { proxy in
+                ((-proxy.frame(in: .named("readerScrollViewport")).minY) * 2.0).rounded() / 2.0
+            } action: { offsetY in
+                inkScrollBridge.update(
+                    offsetY: offsetY,
+                    viewportWidth: inkScrollBridge.viewportWidth,
+                    viewportHeight: inkScrollBridge.viewportHeight
+                )
+            }
+        }
+    }
+}
+
 // MARK: - Flat 1-to-1 Block Dispatcher (Constant Single Row Per ForEach Item)
 
 private struct ReaderFlatBlockRow: View {
@@ -2210,6 +2252,8 @@ private struct ReaderFlatBlockRow: View {
     let canShowMediaDiptych: Bool
     let hasSavedScratchpad: Bool
     let scrollState: ReaderScrollState
+    let inkScrollBridge: ReaderInkScrollBridge
+    let sectionHighlightState: ReaderSectionHighlightState
     let onOpenScratchpad: () -> Void
     let onNavigateChapter: (Int) -> Void
     let onScrollToAnchor: (String) -> Void
@@ -2219,6 +2263,7 @@ private struct ReaderFlatBlockRow: View {
         case .topAnchor:
             Color.clear
                 .frame(height: 1)
+                .modifier(LegacyInkOffsetTracker(inkScrollBridge: inkScrollBridge))
 
         case .opener(let opener):
             MonographOpenerView(opener: opener, fontScale: fontScale, isWideDetail: isWideDetail)
@@ -2231,12 +2276,12 @@ private struct ReaderFlatBlockRow: View {
             )
 
         case .sectionHeading(let heading):
-            MonographSectionHeadingLeaf(
+            MonographSectionHeadingRow(
                 heading: heading,
                 fontScale: fontScale,
-                palette: palette
+                palette: palette,
+                highlightState: sectionHighlightState
             )
-            .equatable()
             .modifier(
                 LegacySectionAppearTracker(
                     sectionIndex: heading.index,
@@ -2415,6 +2460,7 @@ private struct ReaderProgressHairlineView: View {
 private struct AppleBooksReadingFolioPill: View {
     let prepared: PreparedChapterContent
     let scrollState: ReaderScrollState
+    let doodleStore: ReaderDoodleStore
     let fontScale: ReaderFontScale
     let onJumpToAnchor: (String, Int?) -> Void
 
@@ -2434,6 +2480,7 @@ private struct AppleBooksReadingFolioPill: View {
                 AppleBooksReadingFolioLivePill(
                     prepared: prepared,
                     scrollState: scrollState,
+                    doodleStore: doodleStore,
                     fontScale: fontScale,
                     isScrubberPresented: $isScrubberPresented,
                     onJumpToAnchor: onJumpToAnchor
@@ -2455,6 +2502,7 @@ private struct AppleBooksReadingFolioPill: View {
 private struct AppleBooksReadingFolioLivePill: View {
     let prepared: PreparedChapterContent
     let scrollState: ReaderScrollState
+    let doodleStore: ReaderDoodleStore
     let fontScale: ReaderFontScale
     @Binding var isScrubberPresented: Bool
     let onJumpToAnchor: (String, Int?) -> Void
@@ -2580,6 +2628,7 @@ private struct AppleBooksReadingFolioLivePill: View {
                     prepared: prepared,
                     activeSectionIndex: scrollState.activeSectionIndex,
                     progress: clampedProgress,
+                    doodleStore: doodleStore,
                     fontScale: fontScale,
                     onJumpToAnchor: { anchorId, sectionIdx in
                         isScrubberPresented = false
@@ -2604,6 +2653,7 @@ private struct AppleBooksSectionScrubberPopover: View {
     let prepared: PreparedChapterContent
     let activeSectionIndex: Int
     let progress: Double
+    let doodleStore: ReaderDoodleStore
     let fontScale: ReaderFontScale
     let onJumpToAnchor: (String, Int?) -> Void
 
@@ -2782,7 +2832,7 @@ private struct AppleBooksSectionScrubberPopover: View {
 
                                 Spacer(minLength: 6)
 
-                                Text("+20 XP")
+                                Text("自测")
                                     .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
                                     .foregroundStyle(palette.secondaryInk)
                                     .padding(.horizontal, 6)
@@ -2803,35 +2853,75 @@ private struct AppleBooksSectionScrubberPopover: View {
 
             HairlineDivider()
 
-            // 4. Quick Touch Controls (Focus Mode + Bookmark)
-            HStack(spacing: 10) {
-                if horizontalSizeClass == .regular {
-                    Button {
-                        StudioHaptics.impact()
-                        EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
-                            store.toggleFocusReadingMode()
+            // 4. Quick Touch Controls (Focus Mode + Bookmark + Optional Doodle Visibility)
+            VStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    if horizontalSizeClass == .regular {
+                        Button {
+                            StudioHaptics.impact()
+                            EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                                store.toggleFocusReadingMode()
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: isFocused ? "sidebar.left" : "book.pages")
+                                    .font(.caption.weight(.semibold))
+                                    .contentTransition(.symbolEffect(.replace))
+                                    .symbolEffect(.bounce, value: isFocused)
+                                    .symbolEffectsRemoved(reduceMotion)
+                                    .accessibilityHidden(true)
+                                Text(isFocused ? "退出专注" : "专注阅读")
+                                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(isFocused ? palette.accentForeground : palette.ink)
+                            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(isFocused ? palette.accent : palette.linen)
+                            )
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                                value: isFocused
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
+                        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                        .hoverEffect(.highlight)
+                    }
+
+                    Button {
+                        StudioHaptics.tap()
+                        var nowBookmarked = false
+                        EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                            nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
+                        }
+                        store.showHud(
+                            icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
+                            message: nowBookmarked ? "已收藏第 \(prepared.formattedNumber) 章" : "已取消收藏第 \(prepared.formattedNumber) 章",
+                            tone: nowBookmarked ? .vermilion : .neutral
+                        )
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: isFocused ? "sidebar.left" : "book.pages")
+                            Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                                 .font(.caption.weight(.semibold))
                                 .contentTransition(.symbolEffect(.replace))
-                                .symbolEffect(.bounce, value: isFocused)
+                                .symbolEffect(.bounce, value: isBookmarked)
                                 .symbolEffectsRemoved(reduceMotion)
                                 .accessibilityHidden(true)
-                            Text(isFocused ? "退出专注" : "专注阅读")
+                            Text(isBookmarked ? "已收藏" : "收藏本章")
                                 .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(isFocused ? palette.accentForeground : palette.ink)
+                        .foregroundStyle(isBookmarked ? palette.vermilion : palette.ink)
                         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isFocused ? palette.accent : palette.linen)
+                                .fill(isBookmarked ? palette.vermilionTint : palette.linen)
                         )
                         .animation(
                             EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                            value: isFocused
+                            value: isBookmarked
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
@@ -2839,43 +2929,31 @@ private struct AppleBooksSectionScrubberPopover: View {
                     .hoverEffect(.highlight)
                 }
 
-                Button {
-                    StudioHaptics.tap()
-                    var nowBookmarked = false
-                    EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
-                        nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
+                if doodleStore.hasStrokes {
+                    Button {
+                        StudioHaptics.selection()
+                        doodleStore.isInkHidden.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: doodleStore.isInkHidden ? "eye" : "eye.slash")
+                                .font(.caption.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text(doodleStore.isInkHidden ? "显示本章涂鸦（\(doodleStore.strokeCount) 笔）" : "隐藏本章涂鸦（\(doodleStore.strokeCount) 笔）")
+                                .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale).monospacedDigit())
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(palette.secondaryInk)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(palette.linen)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                     }
-                    store.showHud(
-                        icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
-                        message: nowBookmarked ? "已收藏第 \(prepared.formattedNumber) 章" : "已取消收藏第 \(prepared.formattedNumber) 章",
-                        tone: nowBookmarked ? .vermilion : .neutral
-                    )
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                            .font(.caption.weight(.semibold))
-                            .contentTransition(.symbolEffect(.replace))
-                            .symbolEffect(.bounce, value: isBookmarked)
-                            .symbolEffectsRemoved(reduceMotion)
-                            .accessibilityHidden(true)
-                        Text(isBookmarked ? "已收藏" : "收藏本章")
-                            .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isBookmarked ? palette.vermilion : palette.ink)
-                    .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(isBookmarked ? palette.vermilionTint : palette.linen)
-                    )
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                        value: isBookmarked
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel(doodleStore.isInkHidden ? "显示本章手写涂鸦" : "暂时隐藏本章手写涂鸦")
                 }
-                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                .hoverEffect(.highlight)
             }
         }
         .padding(16)
@@ -2884,39 +2962,60 @@ private struct AppleBooksSectionScrubberPopover: View {
     }
 }
 
-// MARK: - Isolated Scroll Progress Modifier (NEVER Mutates Parent @State)
+// MARK: - Isolated Scroll Progress & 120Hz Ink Coordinate Modifier (NEVER Mutates Parent @State)
 
 private struct ReaderScrollSample: Equatable {
     let progressBucket: Int
     let offsetBucket: Int
 }
 
+private struct ReaderInkScrollGeometry: Equatable {
+    let exactOffsetY: CGFloat
+    let viewportWidth: CGFloat
+    let viewportHeight: CGFloat
+}
+
 private struct ReaderScrollProgressModifier: ViewModifier {
     let scrollState: ReaderScrollState
+    let inkScrollBridge: ReaderInkScrollBridge
     let totalSections: Int
     let sectionFractions: [Double]
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: ReaderScrollSample.self) { geo in
-                let maxOffset = max(1, geo.contentSize.height - geo.containerSize.height)
-                let rawOffset = max(0, geo.contentOffset.y + geo.contentInsets.top)
-                let clampedOffset = min(rawOffset, maxOffset)
-                let clampedProgress = min(max(clampedOffset / maxOffset, 0.0), 1.0)
-                return ReaderScrollSample(
-                    progressBucket: Int((clampedProgress * 200).rounded()),
-                    offsetBucket: Int((clampedOffset / 16.0).rounded())
-                )
-            } action: { _, sample in
-                let nextProgress = Double(sample.progressBucket) / 200.0
-                let nextOffsetY = CGFloat(sample.offsetBucket) * 16.0
-                scrollState.updateScroll(
-                    offsetY: nextOffsetY,
-                    progress: nextProgress,
-                    totalSections: totalSections,
-                    sectionFractions: sectionFractions
-                )
-            }
+            content
+                .onScrollGeometryChange(for: ReaderScrollSample.self) { geo in
+                    let maxOffset = max(1, geo.contentSize.height - geo.containerSize.height)
+                    let rawOffset = max(0, geo.contentOffset.y + geo.contentInsets.top)
+                    let clampedOffset = min(rawOffset, maxOffset)
+                    let clampedProgress = min(max(clampedOffset / maxOffset, 0.0), 1.0)
+                    return ReaderScrollSample(
+                        progressBucket: Int((clampedProgress * 200).rounded()),
+                        offsetBucket: Int((clampedOffset / 16.0).rounded())
+                    )
+                } action: { _, sample in
+                    let nextProgress = Double(sample.progressBucket) / 200.0
+                    let nextOffsetY = CGFloat(sample.offsetBucket) * 16.0
+                    scrollState.updateScroll(
+                        offsetY: nextOffsetY,
+                        progress: nextProgress,
+                        totalSections: totalSections,
+                        sectionFractions: sectionFractions
+                    )
+                }
+                .onScrollGeometryChange(for: ReaderInkScrollGeometry.self) { geo in
+                    // Continuous un-clamped Retina-snapped scroll offset so persisted ink tracks rubber-band bounce 1:1
+                    let exactY = ((geo.contentOffset.y + geo.contentInsets.top) * 2.0).rounded() / 2.0
+                    let w = (geo.containerSize.width * 2.0).rounded() / 2.0
+                    let h = (geo.containerSize.height * 2.0).rounded() / 2.0
+                    return ReaderInkScrollGeometry(exactOffsetY: exactY, viewportWidth: w, viewportHeight: h)
+                } action: { _, geom in
+                    inkScrollBridge.update(
+                        offsetY: geom.exactOffsetY,
+                        viewportWidth: geom.viewportWidth,
+                        viewportHeight: geom.viewportHeight
+                    )
+                }
         } else {
             content
         }
@@ -3523,10 +3622,36 @@ private struct MonographChapterCompletionBadge: View {
 
 // MARK: - 2. Equatable Pre-Rendered Monograph Leaves (Zero Parsing Per Frame)
 
+/// Isolated section-heading observer that pulses ONLY the single landed section after an instant 1-frame jump.
+private struct MonographSectionHeadingRow: View {
+    let heading: PreparedSectionHeading
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+    let highlightState: ReaderSectionHighlightState
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let isHighlighted = highlightState.highlightedSectionId == heading.sectionId
+        MonographSectionHeadingLeaf(
+            heading: heading,
+            fontScale: fontScale,
+            palette: palette,
+            isHighlighted: isHighlighted
+        )
+        .equatable()
+        .animation(
+            EditorialMotion.resolve(.easeOut(duration: 0.35), reduceMotion: reduceMotion),
+            value: isHighlighted
+        )
+    }
+}
+
 private struct MonographSectionHeadingLeaf: View, Equatable {
     let heading: PreparedSectionHeading
     let fontScale: ReaderFontScale
     let palette: EditorialPalette
+    let isHighlighted: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -3539,19 +3664,19 @@ private struct MonographSectionHeadingLeaf: View, Equatable {
 
                 HStack(spacing: 0) {
                     Rectangle()
-                        .fill(palette.accent.opacity(palette.isHighContrast ? 0.95 : 0.72))
-                        .frame(width: 22, height: 1.5)
+                        .fill(palette.accent.opacity(isHighlighted ? 1.0 : (palette.isHighContrast ? 0.95 : 0.72)))
+                        .frame(width: isHighlighted ? 68 : 22, height: isHighlighted ? 2.5 : 1.5)
 
                     Rectangle()
-                        .fill(palette.structuralRule)
-                        .frame(height: palette.isHighContrast ? 1.0 : 0.5)
+                        .fill(isHighlighted ? palette.accent.opacity(0.45) : palette.structuralRule)
+                        .frame(height: isHighlighted ? 1.0 : (palette.isHighContrast ? 1.0 : 0.5))
                 }
                 .accessibilityHidden(true)
             }
 
             Text(heading.heading)
                 .font(EditorialFonts.readerHeading(scale: fontScale))
-                .foregroundStyle(palette.ink)
+                .foregroundStyle(isHighlighted ? palette.accent : palette.ink)
                 .lineSpacing(6)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -5057,8 +5182,8 @@ private struct MonographQuizBlockView: View {
                                         .symbolEffect(.bounce.byLayer, value: solved)
                                         .symbolEffectsRemoved(reduceMotion)
                                         .accessibilityHidden(true)
-                                    Text("已掌握 · +20 XP")
-                                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                                    Text("已掌握")
+                                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
                                 }
                                 .foregroundStyle(palette.jade)
                                 .padding(.horizontal, 9)
@@ -5079,8 +5204,8 @@ private struct MonographQuizBlockView: View {
                                 .background(palette.vermilionTint, in: Capsule())
                                 .transition(.opacity)
                             } else {
-                                Text("+20 XP")
-                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                                Text("随堂自测")
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                     .foregroundStyle(palette.secondaryInk)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 3.5)
@@ -5348,8 +5473,8 @@ private struct MonographQuizBlockView: View {
 
                                     Spacer(minLength: 4)
 
-                                    Text("+20 XP")
-                                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                                    Text("验证通过")
+                                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 2.5)
                                         .background(palette.jade.opacity(0.14), in: Capsule())
@@ -5417,7 +5542,7 @@ private struct MonographQuizBlockView: View {
                 lastAttemptWasWrong = false
                 showHint = false
                 store.recordQuizAnswer(option.id, for: quiz.quizId, isCorrect: nil)
-                store.markCheckpointSolved(quiz.quizId, xp: 20)
+                store.markCheckpointSolved(quiz.quizId)
             }
         } else {
             StudioHaptics.softError()

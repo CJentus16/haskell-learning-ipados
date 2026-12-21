@@ -3,26 +3,92 @@ import AVKit
 import SwiftUI
 import UIKit
 
-// MARK: - Cached O(n) Inline Markdown Renderer (Zero Raw Backticks)
+// MARK: - Cached O(n) Theme-Invariant Inline Markdown Renderer (Zero Raw Backticks)
 
-/// Thread-safe, cache-backed O(n) inline Markdown parser supporting `` `inline code` `` and `**bold**`.
+/// Thread-safe, two-tier cached O(n) inline Markdown parser supporting `` `inline code` `` and `**bold**`.
+/// - Tier 1 (`tokenCache`): Parses raw markdown into `[InlineToken]` ONCE per string (independent of theme & font size).
+/// - Tier 2 (`attributedCache`): Emits dynamic `UIColor`-backed adaptive `AttributedString` (theme-invariant across Light `柔白` & Dark `墨夜`!).
 /// Intentionally leaves single `*` untouched so Haskell kind signatures (`* -> *`) and multiplication stay pristine.
 public enum EditorialInlineMarkdown {
+    private enum InlineToken: Sendable {
+        case plain(String)
+        case bold(String)
+        case code(
+            protectedText: String,
+            isBold: Bool,
+            needsLeadingHair: Bool,
+            needsTrailingHair: Bool
+        )
+    }
+
     private struct CacheKey: Hashable, Sendable {
         let text: String
-        let paletteKey: String
+        let isHighContrast: Bool
         let codeSizeBucket: Int
         let showCodeBackground: Bool
     }
 
     private final class CacheBox: @unchecked Sendable {
         let lock = NSLock()
-        var entries: [CacheKey: AttributedString] = [:]
+        var tokenEntries: [String: [InlineToken]] = [:]
+        var attributedEntries: [CacheKey: AttributedString] = [:]
     }
 
     private static let cache = CacheBox()
-    private static let maxEntries = 1024
+    private static let maxTokenEntries = 2048
+    private static let maxAttributedEntries = 2048
 
+    /// Theme-invariant inline markdown renderer using dynamic `UIColor`-backed adaptive inline-code colors.
+    /// Switching Light (`柔白`) ↔ Dark (`墨夜`) requires ZERO re-parsing and ZERO cache eviction.
+    public static func attributedString(
+        _ text: String,
+        isHighContrast: Bool = false,
+        codePointSize: CGFloat = 14.5,
+        showCodeBackground: Bool = true
+    ) -> AttributedString {
+        guard !text.isEmpty else { return AttributedString("") }
+
+        // Fast path: if text has neither backtick nor `**`, skip tokenization and cache overhead.
+        if !text.contains("`") && !text.contains("**") {
+            return AttributedString(text)
+        }
+
+        let key = CacheKey(
+            text: text,
+            isHighContrast: isHighContrast,
+            codeSizeBucket: Int((codePointSize * 2).rounded()),
+            showCodeBackground: showCodeBackground
+        )
+
+        cache.lock.lock()
+        if let hit = cache.attributedEntries[key] {
+            cache.lock.unlock()
+            return hit
+        }
+        cache.lock.unlock()
+
+        let tokens = cachedTokens(for: text)
+        let built = assembleAttributed(
+            tokens: tokens,
+            isHighContrast: isHighContrast,
+            inlineCodeInk: EditorialAdaptiveColors.inlineCodeInk(highContrast: isHighContrast),
+            inlineCodeBackground: .clear,
+            codePointSize: codePointSize,
+            showCodeBackground: showCodeBackground
+        )
+
+        cache.lock.lock()
+        if cache.attributedEntries.count >= maxAttributedEntries {
+            cache.attributedEntries.removeAll(keepingCapacity: true)
+        }
+        cache.attributedEntries[key] = built
+        cache.lock.unlock()
+
+        return built
+    }
+
+    /// Backwards-compatible inline markdown renderer.
+    /// When no custom color overrides are provided, routes straight to the dynamic Light/Dark theme-invariant cache.
     public static func render(
         _ text: String,
         palette: EditorialPalette,
@@ -38,81 +104,67 @@ public enum EditorialInlineMarkdown {
             return AttributedString(text)
         }
 
-        let hasCustomOverrides = inlineCodeInkOverride != nil || inlineCodeBackgroundOverride != nil
-        let effectiveInk = inlineCodeInkOverride ?? palette.inlineCodeInk
-        let effectiveBg = inlineCodeBackgroundOverride ?? palette.inlineCodeBackground
+        let hasCustomOverrides = inlineCodeInkOverride != nil
+            || inlineCodeBackgroundOverride != nil
+            || palette.inlineCodeBackground != .clear
 
-        if hasCustomOverrides {
-            return buildAttributed(
+        if !hasCustomOverrides {
+            return attributedString(
                 text,
                 isHighContrast: palette.isHighContrast,
-                inlineCodeInk: effectiveInk,
-                inlineCodeBackground: effectiveBg,
                 codePointSize: codePointSize,
                 showCodeBackground: showCodeBackground
             )
         }
 
-        let key = CacheKey(
-            text: text,
-            paletteKey: palette.cacheKey,
-            codeSizeBucket: Int((codePointSize * 2).rounded()),
+        let tokens = cachedTokens(for: text)
+        return assembleAttributed(
+            tokens: tokens,
+            isHighContrast: palette.isHighContrast,
+            inlineCodeInk: inlineCodeInkOverride ?? palette.inlineCodeInk,
+            inlineCodeBackground: inlineCodeBackgroundOverride ?? palette.inlineCodeBackground,
+            codePointSize: codePointSize,
             showCodeBackground: showCodeBackground
         )
+    }
 
+    private static func cachedTokens(for input: String) -> [InlineToken] {
         cache.lock.lock()
-        if let hit = cache.entries[key] {
+        if let hit = cache.tokenEntries[input] {
             cache.lock.unlock()
             return hit
         }
         cache.lock.unlock()
 
-        let built = buildAttributed(
-            text,
-            isHighContrast: palette.isHighContrast,
-            inlineCodeInk: effectiveInk,
-            inlineCodeBackground: effectiveBg,
-            codePointSize: codePointSize,
-            showCodeBackground: showCodeBackground
-        )
+        let parsed = tokenize(input)
 
         cache.lock.lock()
-        if cache.entries.count >= maxEntries {
-            cache.entries.removeAll(keepingCapacity: true)
+        if cache.tokenEntries.count >= maxTokenEntries {
+            cache.tokenEntries.removeAll(keepingCapacity: true)
         }
-        cache.entries[key] = built
+        cache.tokenEntries[input] = parsed
         cache.lock.unlock()
 
-        return built
+        return parsed
     }
 
-    private static func buildAttributed(
-        _ input: String,
-        isHighContrast: Bool,
-        inlineCodeInk: Color,
-        inlineCodeBackground: Color,
-        codePointSize: CGFloat,
-        showCodeBackground: Bool
-    ) -> AttributedString {
+    private static func tokenize(_ input: String) -> [InlineToken] {
         let chars = Array(input)
         let n = chars.count
-        var result = AttributedString()
+        var tokens: [InlineToken] = []
+        tokens.reserveCapacity(8)
         var plainBuffer = ""
         var i = 0
 
-        func flushPlain(bold: Bool = false) {
+        func flushPlain() {
             guard !plainBuffer.isEmpty else { return }
-            var run = AttributedString(plainBuffer)
-            if bold {
-                run.inlinePresentationIntent = .stronglyEmphasized
-            }
-            result.append(run)
+            tokens.append(.plain(plainBuffer))
             plainBuffer.removeAll(keepingCapacity: true)
         }
 
-        func appendCode(
+        func appendCodeToken(
             _ code: String,
-            bold: Bool = false,
+            bold: Bool,
             prevChar: Character?,
             nextChar: Character?
         ) {
@@ -123,29 +175,14 @@ public enum EditorialInlineMarkdown {
             } else {
                 protectedCode = code
             }
-
-            // Stripe Press / Apple Swift Book fine-press inline code:
-            // Crisp monospaced ink with optical hair-space breathing against adjacent CJK/prose characters,
-            // omitting heavy rectangular background boxes unless an explicit non-clear background is provided.
-            let usesBackground = showCodeBackground && inlineCodeBackground != .clear
-            let leadingHair = usesBackground || needsOpticalHairSpace(adjacentTo: prevChar, isLeading: true)
-            let trailingHair = usesBackground || needsOpticalHairSpace(adjacentTo: nextChar, isLeading: false)
-            let prefix = leadingHair ? "\u{200A}\u{2060}" : ""
-            let suffix = trailingHair ? "\u{2060}\u{200A}" : ""
-            let content = "\(prefix)\(protectedCode)\(suffix)"
-
-            var run = AttributedString(content)
-            let codeWeight: Font.Weight = bold ? .semibold : (isHighContrast ? .semibold : .medium)
-            run.font = .system(
-                size: codePointSize,
-                weight: codeWeight,
-                design: .monospaced
+            tokens.append(
+                .code(
+                    protectedText: protectedCode,
+                    isBold: bold,
+                    needsLeadingHair: needsOpticalHairSpace(adjacentTo: prevChar, isLeading: true),
+                    needsTrailingHair: needsOpticalHairSpace(adjacentTo: nextChar, isLeading: false)
+                )
             )
-            run.foregroundColor = inlineCodeInk
-            if usesBackground {
-                run.backgroundColor = inlineCodeBackground
-            }
-            result.append(run)
         }
 
         while i < n {
@@ -158,7 +195,7 @@ public enum EditorialInlineMarkdown {
                     let prevChar = i > 0 ? chars[i - 1] : nil
                     let nextChar = span.nextIndex < n ? chars[span.nextIndex] : nil
                     flushPlain()
-                    appendCode(span.code, prevChar: prevChar, nextChar: nextChar)
+                    appendCodeToken(span.code, bold: false, prevChar: prevChar, nextChar: nextChar)
                     i = span.nextIndex
                     continue
                 }
@@ -186,12 +223,10 @@ public enum EditorialInlineMarkdown {
                                 ? chars[span.nextIndex]
                                 : (j + 2 < n ? chars[j + 2] : nil)
                             if !boldPlain.isEmpty {
-                                var bRun = AttributedString(boldPlain)
-                                bRun.inlinePresentationIntent = .stronglyEmphasized
-                                result.append(bRun)
+                                tokens.append(.bold(boldPlain))
                                 boldPlain.removeAll(keepingCapacity: true)
                             }
-                            appendCode(span.code, bold: true, prevChar: prevChar, nextChar: nextChar)
+                            appendCodeToken(span.code, bold: true, prevChar: prevChar, nextChar: nextChar)
                             k = span.nextIndex
                             continue
                         }
@@ -199,9 +234,7 @@ public enum EditorialInlineMarkdown {
                         k += 1
                     }
                     if !boldPlain.isEmpty {
-                        var bRun = AttributedString(boldPlain)
-                        bRun.inlinePresentationIntent = .stronglyEmphasized
-                        result.append(bRun)
+                        tokens.append(.bold(boldPlain))
                     }
                     i = j + 2
                     continue
@@ -213,6 +246,54 @@ public enum EditorialInlineMarkdown {
         }
 
         flushPlain()
+        return tokens
+    }
+
+    private static func assembleAttributed(
+        tokens: [InlineToken],
+        isHighContrast: Bool,
+        inlineCodeInk: Color,
+        inlineCodeBackground: Color,
+        codePointSize: CGFloat,
+        showCodeBackground: Bool
+    ) -> AttributedString {
+        var result = AttributedString()
+        let usesBackground = showCodeBackground && inlineCodeBackground != .clear
+        let regularCodeFont = Font.system(
+            size: codePointSize,
+            weight: isHighContrast ? .semibold : .medium,
+            design: .monospaced
+        )
+        let boldCodeFont = Font.system(
+            size: codePointSize,
+            weight: .semibold,
+            design: .monospaced
+        )
+
+        for token in tokens {
+            switch token {
+            case .plain(let text):
+                result.append(AttributedString(text))
+            case .bold(let text):
+                var run = AttributedString(text)
+                run.inlinePresentationIntent = .stronglyEmphasized
+                result.append(run)
+            case .code(let protectedText, let isBold, let needsLeadingHair, let needsTrailingHair):
+                // Stripe Press / Apple Swift Book fine-press inline code:
+                // Crisp monospaced ink with optical hair-space breathing against adjacent CJK/prose characters.
+                let leadingHair = usesBackground || needsLeadingHair
+                let trailingHair = usesBackground || needsTrailingHair
+                let prefix = leadingHair ? "\u{200A}\u{2060}" : ""
+                let suffix = trailingHair ? "\u{2060}\u{200A}" : ""
+                var run = AttributedString("\(prefix)\(protectedText)\(suffix)")
+                run.font = isBold ? boldCodeFont : regularCodeFont
+                run.foregroundColor = inlineCodeInk
+                if usesBackground {
+                    run.backgroundColor = inlineCodeBackground
+                }
+                result.append(run)
+            }
+        }
         return result
     }
 
@@ -414,7 +495,6 @@ public struct EditorialInlineText: View {
 /// Apply ONCE behind a workspace or `ScrollView` — never inside scrolling list cells.
 public struct StudioCanvasBackdrop: View {
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public var baseColor: Color?
     public var grainIntensity: Float?
@@ -427,10 +507,7 @@ public struct StudioCanvasBackdrop: View {
     private var resolvedIntensity: Float {
         if let grainIntensity { return grainIntensity }
         if palette.isHighContrast { return 0.0 }
-        switch palette.theme {
-        case .light: return 0.014
-        case .dark: return 0.018
-        }
+        return 0.016
     }
 
     public var body: some View {
@@ -725,7 +802,7 @@ private struct OptionalAccessibilityLabelModifier: ViewModifier {
     }
 }
 
-// MARK: - Unified Studio Appearance Control (Identical Across All 6 Modules)
+// MARK: - Unified Studio Settings Control (Identical Across All 5 Modules)
 
 /// Tactile press style for sidebar rows (silky spring compression `0.985` + soft tonal fill).
 private struct StudioSidebarRowButtonStyle: ButtonStyle {
@@ -751,8 +828,8 @@ private struct StudioSidebarRowButtonStyle: ButtonStyle {
     }
 }
 
-/// Single unified appearance button shared across Reader, Reduction, Typeclass, Hackage, Patterns & Flashcards.
-/// Opens the minimal `StudioAppearancePopover` (2 curated surfaces `柔白 / 墨夜` + 1 compact `A- / 标准 / A+` scale).
+/// Single unified Settings button (`设置`) shared across Reader, Reduction, Typeclass, Hackage & Patterns.
+/// Opens the minimal `StudioAppearancePopover` (2 curated surfaces `柔白 / 墨夜` + 1 compact `A- / 标准 / A+` scale + Reader Focus toggle).
 public struct StudioAppearanceButton: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
@@ -765,13 +842,21 @@ public struct StudioAppearanceButton: View {
         Button {
             isPresented.toggle()
         } label: {
-            Image(systemName: "textformat.size")
-                .font(.body.weight(.medium))
+            HStack(spacing: 5) {
+                Image(systemName: "gearshape")
+                    .font(.subheadline.weight(.medium))
+                    .accessibilityHidden(true)
+                Text("设置")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.ink)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .hoverEffect(.highlight)
-        .accessibilityLabel("外观与字号")
+        .accessibilityLabel("设置")
         .accessibilityValue("\(palette.theme.displayName)，字号\(store.readerFontScale.displayName)")
-        .accessibilityHint("切换柔白或墨夜配色并调节正文字号")
+        .accessibilityHint("切换柔白或墨夜外观、调节全局字号或开启专注阅读")
         .popover(isPresented: $isPresented, arrowEdge: .top) {
             StudioAppearancePopover()
                 .environment(store)
@@ -798,13 +883,13 @@ public struct StudioAppearanceButton: View {
     }
 }
 
-/// Minimal, cohesive Apple Studio appearance popover:
-///   1. Two sculpted studio surface swatches (`柔白` | `墨夜`)
-///   2. One compact 3-step typography size bar (`A-  标准  A+`) with >=44pt touch targets
+/// Minimal, cohesive Apple Studio Settings popover (`设置`):
+///   1. Two sculpted studio surface swatches (`柔白` | `墨夜`) committed atomically with animations disabled
+///   2. Compact 3-step global font-scale bar (`A-` | `标准` | `A+`) committed atomically with animations disabled
+///   3. Native `专注阅读（隐藏侧栏）` toggle shown exclusively in Reader mode (`store.activeMode == .reader`)
 public struct StudioAppearancePopover: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public init() {}
@@ -813,115 +898,170 @@ public struct StudioAppearancePopover: View {
         palette.theme
     }
 
+    private var focusReadingBinding: Binding<Bool> {
+        Binding(
+            get: { store.isFocusReadingMode },
+            set: { newValue in
+                guard store.isFocusReadingMode != newValue else { return }
+                StudioHaptics.selection()
+                store.isFocusReadingMode = newValue
+                store.showHud(
+                    icon: newValue ? "book.pages" : "sidebar.left",
+                    message: newValue ? "专注阅读模式" : "已恢复常规工作区",
+                    tone: newValue ? .accent : .neutral
+                )
+            }
+        )
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // 1. Sculpted 2-swatch studio palette selector (柔白 | 墨夜)
-            HStack(spacing: 12) {
-                ForEach(ReaderAppearance.studioSwatches) { swatch in
-                    surfaceSwatchButton(swatch)
+            // Header: 设置
+            HStack(spacing: 8) {
+                Image(systemName: "gearshape")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .accessibilityHidden(true)
+
+                Text("设置")
+                    .font(.headline)
+                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+                    .foregroundStyle(palette.ink)
+
+                Spacer(minLength: 4)
+
+                Text("\(palette.theme.displayName) · \(store.readerFontScale.displayName)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.mutedInk)
+                    .lineLimit(1)
+            }
+
+            HairlineDivider()
+
+            // 1. 外观主题: 2 calm sculpted studio swatches (柔白 | 墨夜)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("外观主题")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.mutedInk)
+
+                HStack(spacing: 12) {
+                    ForEach(ReaderAppearance.studioSwatches) { swatch in
+                        surfaceSwatchButton(swatch)
+                    }
                 }
             }
 
             HairlineDivider()
 
-            // 2. Compact 3-step typography size bar (A- / 标准 / A+) with >=44pt touch targets
-            HStack(spacing: 0) {
-                Button {
-                    let next = store.readerFontScale.steppedDown()
-                    guard next != store.readerFontScale else { return }
-                    StudioHaptics.selection()
-                    update { store.readerFontScale = next }
-                    store.showHud(
-                        icon: "textformat.size.smaller",
-                        message: "全局字号：\(next.displayName)",
-                        tone: .neutral
+            // 2. 全局字号: Direct 3-option selector (A- | 标准 | A+) with >=44pt touch targets
+            VStack(alignment: .leading, spacing: 8) {
+                Text("全局字号")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.mutedInk)
+
+                HStack(spacing: 3) {
+                    fontScaleSegmentButton(
+                        title: "A-",
+                        targetScale: .compact,
+                        fontSize: 14,
+                        fontDesign: .serif,
+                        accessibilityHintText: "切换为紧凑小字号"
                     )
-                } label: {
-                    Text("A-")
-                        .font(.system(size: 14.5, weight: .semibold, design: .serif))
-                        .foregroundStyle(store.readerFontScale.canStepDown ? palette.ink : palette.mutedInk.opacity(0.42))
-                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
+
+                    fontScaleSegmentButton(
+                        title: "标准",
+                        targetScale: .standard,
+                        fontSize: 13.5,
+                        fontDesign: .default,
+                        accessibilityHintText: "切换为标准字号"
+                    )
+
+                    fontScaleSegmentButton(
+                        title: "A+",
+                        targetScale: .large,
+                        fontSize: 16.5,
+                        fontDesign: .serif,
+                        accessibilityHintText: "切换为舒适大字号"
+                    )
                 }
-                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.78))
-                .disabled(!store.readerFontScale.canStepDown)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("缩小字号")
+                .padding(3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(palette.linen)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                )
+            }
 
-                Rectangle()
-                    .fill(palette.hairline)
-                    .frame(width: 0.5, height: 20)
-                    .accessibilityHidden(true)
+            // 3. 专注阅读 (visible exclusively in 精读 Reader mode)
+            if store.activeMode == .reader {
+                HairlineDivider()
 
-                VStack(spacing: 4) {
-                    Text(store.readerFontScale.displayName)
-                        .font(EditorialFonts.footnote)
-                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+                Toggle(isOn: focusReadingBinding) {
+                    Text("专注阅读（隐藏侧栏）")
+                        .font(.subheadline)
+                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
-                        .contentTransition(.numericText())
-                        .animation(
-                            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                            value: store.readerFontScale
-                        )
-
-                    HStack(spacing: 4) {
-                        ForEach(ReaderFontScale.allCases) { step in
-                            let isCurrent = step == store.readerFontScale
-                            Capsule(style: .continuous)
-                                .fill(isCurrent ? palette.accent : palette.mutedInk.opacity(0.32))
-                                .frame(width: isCurrent ? 12 : 4, height: 3.5)
-                        }
-                    }
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                        value: store.readerFontScale
-                    )
-                    .accessibilityHidden(true)
                 }
-                .frame(minWidth: 72, minHeight: EditorialMetrics.minTapTarget)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("当前字号：\(store.readerFontScale.displayName)")
-
-                Rectangle()
-                    .fill(palette.hairline)
-                    .frame(width: 0.5, height: 20)
-                    .accessibilityHidden(true)
-
-                Button {
-                    let next = store.readerFontScale.steppedUp()
-                    guard next != store.readerFontScale else { return }
-                    StudioHaptics.selection()
-                    update { store.readerFontScale = next }
-                    store.showHud(
-                        icon: "textformat.size.larger",
-                        message: "全局字号：\(next.displayName)",
-                        tone: .neutral
-                    )
-                } label: {
-                    Text("A+")
-                        .font(.system(size: 17, weight: .semibold, design: .serif))
-                        .foregroundStyle(store.readerFontScale.canStepUp ? palette.ink : palette.mutedInk.opacity(0.42))
-                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.78))
-                .disabled(!store.readerFontScale.canStepUp)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("增大字号")
+                .tint(palette.accent)
+                .accessibilityLabel("专注阅读（隐藏侧栏）")
             }
-            .background(
-                Capsule()
-                    .fill(palette.linen)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
-            )
         }
         .padding(16)
-        .frame(width: 244)
+        .frame(width: 268)
         .background(palette.elevatedSurface)
+    }
+
+    private func fontScaleSegmentButton(
+        title: String,
+        targetScale: ReaderFontScale,
+        fontSize: CGFloat,
+        fontDesign: Font.Design,
+        accessibilityHintText: String
+    ) -> some View {
+        let isSelected = store.readerFontScale == targetScale
+        let thumbFill = palette.isDark ? Color(hex: 0x202634) : palette.folio
+
+        return Button {
+            guard store.readerFontScale != targetScale else { return }
+            StudioHaptics.selection()
+            commitWithoutAnimation {
+                store.readerFontScale = targetScale
+            }
+            store.showHud(
+                icon: "textformat",
+                message: "全局字号：\(targetScale.displayName)",
+                tone: .neutral
+            )
+        } label: {
+            Text(title)
+                .font(.system(size: fontSize, weight: isSelected ? .semibold : .medium, design: fontDesign))
+                .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget - 6)
+                .background {
+                    if isSelected {
+                        Capsule(style: .continuous)
+                            .fill(thumbFill)
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(
+                                        palette.isHighContrast ? palette.accent : palette.hairline,
+                                        lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                    )
+                            )
+                    }
+                }
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .accessibilityLabel(title)
+        .accessibilityHint(accessibilityHintText)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func surfaceSwatchButton(_ appearance: ReaderAppearance) -> some View {
@@ -931,7 +1071,9 @@ public struct StudioAppearancePopover: View {
         return Button {
             guard store.readerAppearance != appearance else { return }
             StudioHaptics.selection()
-            update { store.readerAppearance = appearance }
+            commitWithoutAnimation {
+                store.readerAppearance = appearance
+            }
             store.showHud(
                 icon: appearance.iconName,
                 message: "已切换至\(appearance.displayName)",
@@ -973,25 +1115,14 @@ public struct StudioAppearancePopover: View {
                             .foregroundStyle(palette.accent)
                             .background(Circle().fill(spec.bg).padding(1))
                             .padding(6)
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .scale(scale: 0.55).combined(with: .opacity)
-                            )
                             .accessibilityHidden(true)
                     }
                 }
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
-                    value: isSelected
-                )
 
                 HStack(spacing: 4) {
                     Image(systemName: appearance.iconName)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                        .symbolEffect(.bounce, value: isSelected)
-                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(true)
 
                     Text(appearance.displayName)
@@ -1004,9 +1135,10 @@ public struct StudioAppearancePopover: View {
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+        .buttonStyle(.plain)
         .hoverEffect(.highlight)
-        .accessibilityLabel("切换\(appearance.displayName)主题")
+        .accessibilityLabel(appearance.displayName)
+        .accessibilityHint("切换\(appearance.displayName)外观主题")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -1019,8 +1151,14 @@ public struct StudioAppearancePopover: View {
         }
     }
 
-    private func update(_ action: () -> Void) {
-        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion, action)
+    /// Commits root appearance & typography mutations in a single non-animated atomic SwiftUI transaction
+    /// so iPadOS performs ONE instantaneous repaint instead of 30+ frames of root-wide interpolation.
+    private func commitWithoutAnimation(_ action: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            action()
+        }
     }
 }
 
@@ -1070,7 +1208,7 @@ public struct StudioSidebarStyleModifier: ViewModifier {
 }
 
 public extension View {
-    /// Applies the unified native iPadOS sidebar styling used identically across all 6 workspace sidebars.
+    /// Applies the unified native iPadOS sidebar styling used identically across all 5 workspace sidebars.
     func studioSidebarStyle(title: String) -> some View {
         modifier(StudioSidebarStyleModifier(title: title))
     }
@@ -1357,7 +1495,7 @@ public struct StudioSidebarSectionHeader: View {
     }
 }
 
-/// Unified native iPadOS sidebar row shared identically across all 6 workspace sidebars.
+/// Unified native iPadOS sidebar row shared identically across all 5 workspace sidebars.
 /// Soft tonal selection highlight, inline-markdown title (zero raw backticks), concise 1-line subtitle,
 /// automatic `@Environment(\.studioFontScale)` typography scaling, zero CSS borders, zero shadows, zero blur layers.
 public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
@@ -1714,24 +1852,59 @@ public struct EditorialSyntaxPalette: Sendable, Equatable {
         comment: Color(hex: 0x7D8699)
     )
 
+    /// Dynamic Light/Dark & High-Contrast adaptive syntax palette backed by `EditorialAdaptiveColors`.
+    /// Resolved natively by UIKit/CoreAnimation in < 1 frame with ZERO `AttributedString` rebuilds.
+    public static let adaptive = EditorialSyntaxPalette(
+        ink: EditorialAdaptiveColors.codeInk,
+        keyword: EditorialAdaptiveColors.syntaxKeyword,
+        typeName: EditorialAdaptiveColors.syntaxType,
+        literal: EditorialAdaptiveColors.syntaxLiteral,
+        operator: EditorialAdaptiveColors.syntaxOperator,
+        comment: EditorialAdaptiveColors.syntaxComment
+    )
+
     public static func resolved(onDarkWell: Bool) -> EditorialSyntaxPalette {
         onDarkWell ? .dark : .light
     }
 }
 
 public enum HaskellSyntaxHighlighter {
+    public enum SyntaxTokenKind: Hashable, Sendable {
+        case plain
+        case keyword
+        case typeName
+        case literal
+        case `operator`
+        case comment
+    }
+
+    public struct SyntaxToken: Hashable, Sendable {
+        public let kind: SyntaxTokenKind
+        public let text: String
+
+        public init(kind: SyntaxTokenKind, text: String) {
+            self.kind = kind
+            self.text = text
+        }
+    }
+
     private final class CacheBox: @unchecked Sendable {
         let lock = NSLock()
-        var darkCache: [String: AttributedString] = [:]
-        var lightCache: [String: AttributedString] = [:]
+        var tokenCache: [String: [SyntaxToken]] = [:]
+        var adaptiveCache: [String: AttributedString] = [:]
     }
 
     private static let cache = CacheBox()
-    private static let maxEntries = 384
+    private static let maxEntries = 1024
 
     /// Returns the calibrated Quiet 3-Tone Editorial Monograph syntax palette for the given well polarity.
     public static func syntaxPalette(onDarkWell: Bool) -> EditorialSyntaxPalette {
         EditorialSyntaxPalette.resolved(onDarkWell: onDarkWell)
+    }
+
+    /// Returns the dynamic Light/Dark theme-invariant syntax palette.
+    public static var adaptiveSyntaxPalette: EditorialSyntaxPalette {
+        .adaptive
     }
 
     private static let keywords: Set<String> = [
@@ -1747,61 +1920,97 @@ public enum HaskellSyntaxHighlighter {
         "<", "=", ">", "?", "@", "\\", "^", "|", "-", "~"
     ]
 
-    public static func highlight(_ code: String, onDarkWell: Bool = true) -> AttributedString {
-        guard !code.isEmpty else { return AttributedString("") }
+    /// Lexes Haskell source into cached `[SyntaxToken]` ONCE per unique snippet (independent of theme & font size).
+    public static func tokenize(_ code: String) -> [SyntaxToken] {
+        guard !code.isEmpty else { return [] }
 
         cache.lock.lock()
-        if let hit = onDarkWell ? cache.darkCache[code] : cache.lightCache[code] {
+        if let hit = cache.tokenCache[code] {
             cache.lock.unlock()
             return hit
         }
         cache.lock.unlock()
 
-        let rendered = buildHighlighted(code, onDarkWell: onDarkWell)
+        let parsed = lexTokens(code)
 
         cache.lock.lock()
-        if onDarkWell {
-            if cache.darkCache.count >= maxEntries { cache.darkCache.removeAll(keepingCapacity: true) }
-            cache.darkCache[code] = rendered
-        } else {
-            if cache.lightCache.count >= maxEntries { cache.lightCache.removeAll(keepingCapacity: true) }
-            cache.lightCache[code] = rendered
+        if cache.tokenCache.count >= maxEntries {
+            cache.tokenCache.removeAll(keepingCapacity: true)
         }
+        cache.tokenCache[code] = parsed
+        cache.lock.unlock()
+
+        return parsed
+    }
+
+    /// Returns a dynamic Light/Dark & font-scale invariant `AttributedString` for Haskell source.
+    /// - Uses dynamic `UIColor`-backed `EditorialSyntaxPalette.adaptive` (0ms Light ↔ Dark switch, zero cache eviction).
+    /// - Never bakes a fixed `.font` size into token runs so enclosing `Text.font(...)` scales instantaneously on `A- / 标准 / A+`.
+    public static func highlight(_ code: String, onDarkWell _: Bool = true) -> AttributedString {
+        guard !code.isEmpty else { return AttributedString("") }
+
+        cache.lock.lock()
+        if let hit = cache.adaptiveCache[code] {
+            cache.lock.unlock()
+            return hit
+        }
+        cache.lock.unlock()
+
+        let tokens = tokenize(code)
+        let rendered = assembleAdaptiveAttributed(tokens: tokens)
+
+        cache.lock.lock()
+        if cache.adaptiveCache.count >= maxEntries {
+            cache.adaptiveCache.removeAll(keepingCapacity: true)
+        }
+        cache.adaptiveCache[code] = rendered
         cache.lock.unlock()
 
         return rendered
     }
 
-    private static func buildHighlighted(_ code: String, onDarkWell: Bool) -> AttributedString {
-        // Quiet 3-Tone Editorial Monograph Syntax (all tokens verified >= 4.8:1 WCAG on #0E1117 & #F2F1EC)
-        let syntax = EditorialSyntaxPalette.resolved(onDarkWell: onDarkWell)
-        let baseColor = syntax.ink
-        let keywordColor = syntax.keyword
-        let typeColor = syntax.typeName
-        let stringColor = syntax.literal
-        let numberColor = syntax.literal
-        let operatorColor = syntax.operator
-        let commentColor = syntax.comment
+    private static func assembleAdaptiveAttributed(tokens: [SyntaxToken]) -> AttributedString {
+        let syntax = EditorialSyntaxPalette.adaptive
+        var result = AttributedString()
 
-        var result = AttributedString(code)
-        result.foregroundColor = baseColor
+        for token in tokens {
+            var run = AttributedString(token.text)
+            switch token.kind {
+            case .plain:
+                run.foregroundColor = syntax.ink
+            case .keyword:
+                run.foregroundColor = syntax.keyword
+                run.inlinePresentationIntent = .stronglyEmphasized
+            case .typeName:
+                run.foregroundColor = syntax.typeName
+            case .literal:
+                run.foregroundColor = syntax.literal
+            case .operator:
+                run.foregroundColor = syntax.operator
+            case .comment:
+                run.foregroundColor = syntax.comment
+            }
+            result.append(run)
+        }
 
+        return result
+    }
+
+    private static func lexTokens(_ code: String) -> [SyntaxToken] {
         let chars = Array(code)
-        let indices = Array(code.indices) + [code.endIndex]
         let n = chars.count
+        var tokens: [SyntaxToken] = []
+        tokens.reserveCapacity(max(8, n / 6))
+        var plainStart: Int? = nil
         var i = 0
 
-        func apply(_ color: Color, start: Int, end: Int, bold: Bool = false) {
-            let sIdx = indices[start]
-            let eIdx = indices[end]
-            if let attrStart = AttributedString.Index(sIdx, within: result),
-               let attrEnd = AttributedString.Index(eIdx, within: result),
-               attrStart < attrEnd {
-                result[attrStart..<attrEnd].foregroundColor = color
-                if bold {
-                    result[attrStart..<attrEnd].inlinePresentationIntent = .stronglyEmphasized
-                }
+        func flushPlain(upTo end: Int) {
+            guard let start = plainStart, start < end else {
+                plainStart = nil
+                return
             }
+            tokens.append(SyntaxToken(kind: .plain, text: String(chars[start..<end])))
+            plainStart = nil
         }
 
         while i < n {
@@ -1809,14 +2018,16 @@ public enum HaskellSyntaxHighlighter {
 
             // Line comment `-- ...`
             if c == "-", i + 1 < n, chars[i + 1] == "-" {
+                flushPlain(upTo: i)
                 let start = i
                 while i < n && chars[i] != "\n" { i += 1 }
-                apply(commentColor, start: start, end: i)
+                tokens.append(SyntaxToken(kind: .comment, text: String(chars[start..<i])))
                 continue
             }
 
             // Nested block comment `{- ... -}` or GHC pragma `{-# ... #-}`
             if c == "{", i + 1 < n, chars[i + 1] == "-" {
+                flushPlain(upTo: i)
                 let start = i
                 var depth = 1
                 i += 2
@@ -1831,12 +2042,13 @@ public enum HaskellSyntaxHighlighter {
                         i += 1
                     }
                 }
-                apply(commentColor, start: start, end: i)
+                tokens.append(SyntaxToken(kind: .comment, text: String(chars[start..<i])))
                 continue
             }
 
             // String literal `"..."`
             if c == "\"" {
+                flushPlain(upTo: i)
                 let start = i
                 i += 1
                 while i < n {
@@ -1850,19 +2062,21 @@ public enum HaskellSyntaxHighlighter {
                     }
                     i += 1
                 }
-                apply(stringColor, start: start, end: i)
+                tokens.append(SyntaxToken(kind: .literal, text: String(chars[start..<i])))
                 continue
             }
 
             // Character literal `'a'`, `'@'`, `'\n'` (safe for DataKinds promoted constructors like `'True`)
             if c == "'" {
                 if i + 2 < n, chars[i + 1] != "'", chars[i + 1] != "\n", chars[i + 1] != "\\", chars[i + 2] == "'" {
-                    apply(stringColor, start: i, end: i + 3)
+                    flushPlain(upTo: i)
+                    tokens.append(SyntaxToken(kind: .literal, text: String(chars[i..<(i + 3)])))
                     i += 3
                     continue
                 }
                 if i + 3 < n, chars[i + 1] == "\\", chars[i + 2] != "\n", chars[i + 3] == "'" {
-                    apply(stringColor, start: i, end: i + 4)
+                    flushPlain(upTo: i)
+                    tokens.append(SyntaxToken(kind: .literal, text: String(chars[i..<(i + 4)])))
                     i += 4
                     continue
                 }
@@ -1875,28 +2089,34 @@ public enum HaskellSyntaxHighlighter {
                 while i < n && (chars[i].isLetter || chars[i].isNumber || chars[i] == "_" || chars[i] == "'") {
                     i += 1
                 }
-                let token = String(chars[start..<i])
-                if keywords.contains(token) {
-                    apply(keywordColor, start: start, end: i, bold: true)
-                } else if let first = token.first, first.isUppercase {
-                    apply(typeColor, start: start, end: i)
+                let word = String(chars[start..<i])
+                if keywords.contains(word) {
+                    flushPlain(upTo: start)
+                    tokens.append(SyntaxToken(kind: .keyword, text: word))
+                } else if let first = word.first, first.isUppercase {
+                    flushPlain(upTo: start)
+                    tokens.append(SyntaxToken(kind: .typeName, text: word))
+                } else if plainStart == nil {
+                    plainStart = start
                 }
                 continue
             }
 
             // Numeric literal
             if c.isNumber {
+                flushPlain(upTo: i)
                 let start = i
                 i += 1
                 while i < n && (chars[i].isNumber || chars[i] == ".") {
                     i += 1
                 }
-                apply(numberColor, start: start, end: i)
+                tokens.append(SyntaxToken(kind: .literal, text: String(chars[start..<i])))
                 continue
             }
 
             // Symbolic Haskell operators (`::`, `->`, `=>`, `<-`, `>>=`, `<$>`, `<*>`, `<|>`, `++`, `|`, `\`, etc.)
             if operatorScalars.contains(c) {
+                flushPlain(upTo: i)
                 let start = i
                 i += 1
                 while i < n && operatorScalars.contains(chars[i]) {
@@ -1905,14 +2125,18 @@ public enum HaskellSyntaxHighlighter {
                     }
                     i += 1
                 }
-                apply(operatorColor, start: start, end: i)
+                tokens.append(SyntaxToken(kind: .operator, text: String(chars[start..<i])))
                 continue
             }
 
+            if plainStart == nil {
+                plainStart = i
+            }
             i += 1
         }
 
-        return result
+        flushPlain(upTo: n)
+        return tokens
     }
 }
 
@@ -2184,7 +2408,7 @@ public struct CodePlateView: View {
         let resolvedRail = railColor ?? (palette.isDark ? Color(hex: 0xECEDF0, alpha: 0.14) : Color(hex: 0x16171B, alpha: 0.12))
         let shouldShowGutter = showLineNumbers && lineCount >= 2
         let highlighted = languageLabel.lowercased().contains("haskell")
-            ? HaskellSyntaxHighlighter.highlight(visibleCode, onDarkWell: palette.isDark)
+            ? HaskellSyntaxHighlighter.highlight(visibleCode)
             : AttributedString(visibleCode)
 
         HStack(alignment: .top, spacing: 0) {
@@ -2457,7 +2681,7 @@ public struct PitfallCalloutView: View {
                 .foregroundStyle(accent)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(HaskellSyntaxHighlighter.highlight(code, onDarkWell: palette.isDark))
+                Text(HaskellSyntaxHighlighter.highlight(code))
                     .font(EditorialFonts.scaledCodeInline(fontScale))
                     .foregroundStyle(palette.ink)
                     .textSelection(.enabled)

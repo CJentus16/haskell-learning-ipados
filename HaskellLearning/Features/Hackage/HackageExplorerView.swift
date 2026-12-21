@@ -16,13 +16,22 @@ public struct HackageSidebarView: View {
     @State private var selectedIndexKind: String = "ALL"
     @State private var selectedPackageCategory: String = "ALL"
 
-    // Cached search results (never recomputed synchronously inside body)
+    // Cached search results & filter options (never recomputed synchronously inside body)
     @State private var curatedResults: [HackageSignature] = []
     @State private var indexSignatureResults: [HackageIndexSignature] = []
     @State private var indexSignatureTotalCount: Int = 0
     @State private var indexPackageResults: [HackageIndexPackage] = []
     @State private var indexPackageTotalCount: Int = 0
     @State private var isSearchingIndex: Bool = false
+    @State private var cachedCuratedCategoryOptions: [StudioSidebarFilterOption] = [
+        StudioSidebarFilterOption(id: "ALL", title: "全部")
+    ]
+    @State private var cachedCorePackageOptions: [StudioSidebarFilterOption] = [
+        StudioSidebarFilterOption(id: "ALL", title: "全部包")
+    ]
+    @State private var cachedPackageCategoryOptions: [StudioSidebarFilterOption] = [
+        StudioSidebarFilterOption(id: "ALL", title: "全部分类")
+    ]
 
     private static let renderLimit = 100
 
@@ -68,43 +77,39 @@ public struct HackageSidebarView: View {
         }
     }
 
-    private var curatedCategoryOptions: [StudioSidebarFilterOption] {
-        var options: [StudioSidebarFilterOption] = [
+    private func rebuildFilterOptions() {
+        var curatedOpts: [StudioSidebarFilterOption] = [
             StudioSidebarFilterOption(id: "ALL", title: "全部")
         ]
         for category in repository.hackageCuratedCategories {
-            options.append(
+            curatedOpts.append(
                 StudioSidebarFilterOption(id: category, title: HackageLabels.curatedCategory(category))
             )
         }
-        return options
-    }
+        cachedCuratedCategoryOptions = curatedOpts
 
-    private var corePackageFilterOptions: [StudioSidebarFilterOption] {
         let fromDataset = repository.hackageIndex.corePackages.map(\.name)
         let names = fromDataset.isEmpty
             ? ["base", "containers", "text", "bytestring", "mtl", "transformers", "vector", "aeson"]
             : Array(fromDataset.prefix(12))
 
-        var options: [StudioSidebarFilterOption] = [
+        var coreOpts: [StudioSidebarFilterOption] = [
             StudioSidebarFilterOption(id: "ALL", title: "全部包")
         ]
         for name in names {
-            options.append(StudioSidebarFilterOption(id: name, title: name))
+            coreOpts.append(StudioSidebarFilterOption(id: name, title: name))
         }
-        return options
-    }
+        cachedCorePackageOptions = coreOpts
 
-    private var packageCategoryFilterOptions: [StudioSidebarFilterOption] {
-        var options: [StudioSidebarFilterOption] = [
+        var pkgCatOpts: [StudioSidebarFilterOption] = [
             StudioSidebarFilterOption(id: "ALL", title: "全部分类")
         ]
         for cat in (repository.hackageIndex.categories ?? []).prefix(12) {
-            options.append(
+            pkgCatOpts.append(
                 StudioSidebarFilterOption(id: cat.category, title: cat.category, count: cat.count)
             )
         }
-        return options
+        cachedPackageCategoryOptions = pkgCatOpts
     }
 
     private var searchTaskKey: String {
@@ -150,9 +155,17 @@ public struct HackageSidebarView: View {
             prompt: searchPrompt
         )
         .task {
+            rebuildFilterOptions()
             consumeIncomingStoreQueryIfNeeded()
             refreshCuratedResults(autoSelectFirst: store.selectedCuratedSignatureId == nil)
             await repository.loadHackageIndexIfNeeded()
+            rebuildFilterOptions()
+        }
+        .onChange(of: repository.hackageCuratedCategories.count) { _, _ in
+            rebuildFilterOptions()
+        }
+        .onChange(of: repository.isHackageIndexLoaded) { _, _ in
+            rebuildFilterOptions()
         }
         .onChange(of: store.hackageSearchQuery) { _, _ in
             consumeIncomingStoreQueryIfNeeded()
@@ -214,17 +227,17 @@ public struct HackageSidebarView: View {
         switch store.hackageScope {
         case .curated:
             StudioSidebarFilterStrip(
-                options: curatedCategoryOptions,
+                options: cachedCuratedCategoryOptions,
                 selection: $selectedCuratedCategory
             )
         case .indexSignatures:
             StudioSidebarFilterStrip(
-                options: corePackageFilterOptions,
+                options: cachedCorePackageOptions,
                 selection: $selectedIndexPackage
             )
         case .packages:
             StudioSidebarFilterStrip(
-                options: packageCategoryFilterOptions,
+                options: cachedPackageCategoryOptions,
                 selection: $selectedPackageCategory
             )
         }
@@ -882,7 +895,7 @@ private struct CuratedSignatureDocView: View {
                                         )
 
                                         ScrollView(.horizontal, showsIndicators: false) {
-                                            Text(HaskellSyntaxHighlighter.highlight(law.equation, onDarkWell: palette.isDark))
+                                            Text(HaskellSyntaxHighlighter.highlight(law.equation))
                                                 .font(EditorialFonts.scaledCodeInline(fontScale))
                                                 .foregroundStyle(palette.codeInk)
                                                 .textSelection(.enabled)
@@ -1243,13 +1256,18 @@ private struct IndexPackageDocView: View {
 private struct HeroDeclarationPlate: View {
     let declaration: String
     let importLine: String
+    private let highlighted: AttributedString
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
 
-    var body: some View {
-        let highlighted = HaskellSyntaxHighlighter.highlight(declaration, onDarkWell: palette.isDark)
+    init(declaration: String, importLine: String) {
+        self.declaration = declaration
+        self.importLine = importLine
+        self.highlighted = HaskellSyntaxHighlighter.highlight(declaration)
+    }
 
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(highlighted)
@@ -1304,12 +1322,13 @@ private struct HeroDeclarationPlate: View {
                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                 )
         )
-        .shadow(
-            color: palette.isDark ? Color.black.opacity(0.28) : Color.clear,
-            radius: 12,
-            x: 0,
-            y: 5
-        )
+        .background {
+            if palette.isDark {
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .fill(palette.codeWell)
+                    .shadow(color: Color.black.opacity(0.28), radius: 12, x: 0, y: 5)
+            }
+        }
         .draggable(declaration)
     }
 }

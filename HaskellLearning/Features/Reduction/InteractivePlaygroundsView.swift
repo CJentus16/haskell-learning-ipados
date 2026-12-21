@@ -54,7 +54,6 @@ public struct InteractivePlaygroundsDetailView: View {
                             StrudelRhythmLabView()
                         }
                     }
-                    .id(store.selectedPlayground)
                 }
                 .frame(maxWidth: 1120, alignment: .leading)
                 .padding(.horizontal, horizontalInset)
@@ -706,7 +705,7 @@ public struct CubeComposerLabView: View {
         CubeComposerPuzzle.all[min(max(puzzleIndex, 0), CubeComposerPuzzle.all.count - 1)]
     }
 
-    private var intermediateSnapshots: [(stage: CubeStageItem, tokens: [CubeToken])] {
+    private func computeIntermediateSnapshots() -> [(stage: CubeStageItem, tokens: [CubeToken])] {
         var current = puzzle.initialTokens
         var result: [(CubeStageItem, [CubeToken])] = []
         result.reserveCapacity(stages.count)
@@ -715,18 +714,6 @@ public struct CubeComposerLabView: View {
             result.append((stage, current))
         }
         return result
-    }
-
-    private var finalTokens: [CubeToken] {
-        intermediateSnapshots.last?.tokens ?? puzzle.initialTokens
-    }
-
-    private var finalOutput: [Int] {
-        finalTokens.map(\.value)
-    }
-
-    private var isMatched: Bool {
-        finalOutput == puzzle.target
     }
 
     private var composedHaskellExpression: String {
@@ -739,14 +726,19 @@ public struct CubeComposerLabView: View {
     }
 
     public var body: some View {
+        let snapshots = computeIntermediateSnapshots()
+        let finalTokens = snapshots.last?.tokens ?? puzzle.initialTokens
+        let finalOutput = finalTokens.map(\.value)
+        let isMatched = finalOutput == puzzle.target
+
         VStack(alignment: .leading, spacing: 18) {
             puzzleSelectorStrip
-            puzzleHeaderSection
+            puzzleHeaderSection(isMatched: isMatched)
             HairlineDivider()
 
             if isWideLandscape {
                 HStack(alignment: .top, spacing: 24) {
-                    pipelineFlowColumn
+                    pipelineFlowColumn(snapshots: snapshots, isMatched: isMatched)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
 
                     Rectangle()
@@ -754,30 +746,30 @@ public struct CubeComposerLabView: View {
                         .frame(width: 0.5)
 
                     VStack(alignment: .leading, spacing: 18) {
-                        targetComparisonSection
+                        targetComparisonSection(finalTokens: finalTokens, isMatched: isMatched)
                         HairlineDivider()
                         functionPaletteSection
                         HairlineDivider()
-                        haskellExpressionSection
+                        haskellExpressionSection(finalOutput: finalOutput, isMatched: isMatched)
                     }
                     .frame(width: min(max(playgroundWidth * 0.39, 344), 424), alignment: .topLeading)
                 }
             } else {
                 VStack(alignment: .leading, spacing: 18) {
-                    pipelineFlowColumn
+                    pipelineFlowColumn(snapshots: snapshots, isMatched: isMatched)
                     HairlineDivider()
-                    targetComparisonSection
+                    targetComparisonSection(finalTokens: finalTokens, isMatched: isMatched)
                     HairlineDivider()
                     functionPaletteSection
                     HairlineDivider()
-                    haskellExpressionSection
+                    haskellExpressionSection(finalOutput: finalOutput, isMatched: isMatched)
                 }
             }
         }
         .onChange(of: finalOutput) { _, newValue in
             if newValue == puzzle.target {
                 StudioHaptics.success()
-                store.markPlaygroundSolved(puzzle.id, xp: 25)
+                store.markPlaygroundSolved(puzzle.id)
                 triggerCompletionBloom()
             }
         }
@@ -858,7 +850,7 @@ public struct CubeComposerLabView: View {
 
     // MARK: Open Architectural Puzzle Header
 
-    private var puzzleHeaderSection: some View {
+    private func puzzleHeaderSection(isMatched: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -940,9 +932,10 @@ public struct CubeComposerLabView: View {
 
     // MARK: Left Column — Open Live Pipeline Stages with Spatial Token Choreography
 
-    private var pipelineFlowColumn: some View {
-        let snapshots = intermediateSnapshots
-
+    private func pipelineFlowColumn(
+        snapshots: [(stage: CubeStageItem, tokens: [CubeToken])],
+        isMatched: Bool
+    ) -> some View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("实时转换流水线")
@@ -1037,7 +1030,10 @@ public struct CubeComposerLabView: View {
 
     // MARK: Right Column Top — Target Comparison + Muted Sage Completion Bloom
 
-    private var targetComparisonSection: some View {
+    private func targetComparisonSection(
+        finalTokens: [CubeToken],
+        isMatched: Bool
+    ) -> some View {
         ZStack {
             // One-shot Muted Sage celebratory completion bloom (zero idle loop)
             CubeCompletionBloomCanvas(
@@ -1057,7 +1053,7 @@ public struct CubeComposerLabView: View {
                     Spacer(minLength: 4)
 
                     if isMatched {
-                        EditorialBadge("+25 XP", tone: .verified, systemImage: "sparkles")
+                        EditorialBadge("已通关", tone: .verified, systemImage: "checkmark.seal.fill")
                             .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
                 }
@@ -1187,7 +1183,10 @@ public struct CubeComposerLabView: View {
 
     // MARK: Right Column Bottom — Live Composed Haskell Formula
 
-    private var haskellExpressionSection: some View {
+    private func haskellExpressionSection(
+        finalOutput: [Int],
+        isMatched: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("等价 Haskell 函数组合")
@@ -1206,7 +1205,7 @@ public struct CubeComposerLabView: View {
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text(HaskellSyntaxHighlighter.highlight(composedHaskellExpression, onDarkWell: palette.isDark))
+                Text(HaskellSyntaxHighlighter.highlight(composedHaskellExpression))
                     .font(EditorialFonts.scaledCode(13, weight: .medium, scale: fontScale))
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -1324,7 +1323,7 @@ private struct CubeStageRowView: View {
                                 .fill(isVerifiedEnd ? palette.verifiedTint : palette.accentTint)
                         )
 
-                    Text(HaskellSyntaxHighlighter.highlight(stage.operation.haskellCode, onDarkWell: palette.isDark))
+                    Text(HaskellSyntaxHighlighter.highlight(stage.operation.haskellCode))
                         .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale))
                         .lineLimit(1)
                         .minimumScaleFactor(0.84)
@@ -1471,12 +1470,12 @@ private struct CubeFlowConnectorCanvas: View, Animatable {
             let pulseY = topY + localT * stemHeight
             let tailStartY = max(topY, pulseY - stemHeight * 0.48)
 
-            // Illuminated vertical streak
-            var streak = Path()
-            streak.move(to: CGPoint(x: cx, y: tailStartY))
-            streak.addLine(to: CGPoint(x: cx, y: pulseY))
+            // Illuminated vertical light trail
+            var trailPath = Path()
+            trailPath.move(to: CGPoint(x: cx, y: tailStartY))
+            trailPath.addLine(to: CGPoint(x: cx, y: pulseY))
             context.stroke(
-                streak,
+                trailPath,
                 with: .color(accentColor.opacity(0.85 * fade)),
                 style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
             )
@@ -1894,7 +1893,7 @@ public struct EnsoDataflowLabView: View {
         }
         .onChange(of: node3Value) { _, newValue in
             if !newValue.isValid {
-                store.markPlaygroundSolved("enso-shortcircuit", xp: 25)
+                store.markPlaygroundSolved("enso-shortcircuit")
             }
         }
     }
@@ -2420,9 +2419,11 @@ public struct EnsoDataflowLabView: View {
                     .foregroundStyle(palette.mutedInk)
             }
 
+            let highlightedMonadic = HaskellSyntaxHighlighter.highlight(monadicExpression)
+
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    Text(HaskellSyntaxHighlighter.highlight(monadicExpression, onDarkWell: palette.isDark))
+                    Text(highlightedMonadic)
                         .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
                         .fixedSize(horizontal: true, vertical: false)
 
@@ -2434,7 +2435,7 @@ public struct EnsoDataflowLabView: View {
                 .padding(.vertical, 2)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(HaskellSyntaxHighlighter.highlight(monadicExpression, onDarkWell: palette.isDark))
+                    Text(highlightedMonadic)
                         .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -3499,7 +3500,7 @@ public struct StrudelRhythmLabView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(HaskellSyntaxHighlighter.highlight(tidalExpression, onDarkWell: palette.isDark))
+                Text(HaskellSyntaxHighlighter.highlight(tidalExpression))
                     .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -3556,7 +3557,7 @@ public struct StrudelRhythmLabView: View {
         }
 
         playback.triggerTapPulse(stepIndex: stepIndex)
-        store.markPlaygroundSolved("strudel-compose", xp: 25)
+        store.markPlaygroundSolved("strudel-compose")
     }
 
     private func toggleTransform(_ transform: StrudelTransform) {
@@ -3569,7 +3570,7 @@ public struct StrudelRhythmLabView: View {
             }
         }
         if activeTransforms.count >= 2 {
-            store.markPlaygroundSolved("strudel-compose", xp: 25)
+            store.markPlaygroundSolved("strudel-compose")
         }
     }
 }

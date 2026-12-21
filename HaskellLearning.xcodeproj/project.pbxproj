@@ -7,7 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0EA56A3BA33213ECC93CE42E /* DailyCardStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7444E44C7E5ADFC6277ACD30 /* DailyCardStore.swift */; };
 		1A467661FA03F464EB382728 /* PencilScratchpadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B67BB09D46A76AC157E25EBA /* PencilScratchpadView.swift */; };
+		1EE4F49428636A02293D3FD6 /* HaskellLearningWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 1D008C555D762ED281ECBBFF /* HaskellLearningWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		1F19E7660EEF75DD0667F8E7 /* LottieModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92F294700B9207A52B27A39E /* LottieModel.swift */; };
 		2D82462F3154990EF0084DAD /* Lottie in Resources */ = {isa = PBXBuildFile; fileRef = D712069BE7058F03456428F6 /* Lottie */; };
 		373C1336E37203EE90D3CF7B /* TypeclassGraphView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB7C11FFCE8FB5E5C486A7C /* TypeclassGraphView.swift */; };
@@ -15,31 +17,62 @@
 		432FFFF252A7EE30FCEA2296 /* PatternsCheatsheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05F1D0ABF980DD22A18BD61B /* PatternsCheatsheetView.swift */; };
 		616E615F0B04248E64CB4BCF /* AppStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CFA14CD528890C6C818F833 /* AppStateStore.swift */; };
 		72D4C8FD9C30CC9E5F4BEF18 /* Data in Resources */ = {isa = PBXBuildFile; fileRef = 8401AF19002BBB9FA24248DF /* Data */; };
+		774A2DFB0C4EF6E4ECDDA16D /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E91A1EF5FAE8666A7E8423CE /* SwiftUI.framework */; };
 		823CDDFD0A9A67FDFFACB86A /* InteractivePlaygroundsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1579A401DC2BAD1F1DF2293 /* InteractivePlaygroundsView.swift */; };
 		8DA27341C4143EC40D38BD96 /* ChapterReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B95D905A2960590FA0162CB /* ChapterReaderView.swift */; };
-		94BC5C8DF28A2989519E790F /* FlashcardsStudyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81FB90C854896915BA59094B /* FlashcardsStudyView.swift */; };
 		A44D00D40C9EF4733CC149D1 /* EditorialComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0157F8690A0C671712407B43 /* EditorialComponents.swift */; };
 		A6EEC60C62FF11F5CAF6532C /* CurriculumRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0292A67D840DBEA8FE22F8A4 /* CurriculumRepository.swift */; };
+		AB6E066A42AC2AF14D8A307B /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0527A146495E614A75E0C755 /* WidgetKit.framework */; };
 		AE5E20C8211271F616AD9DEF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 79D37305239A646FA4F36396 /* Assets.xcassets */; };
 		AFB922490577C07C6364FECB /* EditorialTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D766D33DDB9871688F7CA89 /* EditorialTheme.swift */; };
 		B71B21377BBEFE0367787AFE /* ReductionLabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C3F25C44092BBF32F49298C /* ReductionLabView.swift */; };
 		BBFC1BDCF491C5738FECB1FD /* Media in Resources */ = {isa = PBXBuildFile; fileRef = AD80CE395A8BEE188CED1FE1 /* Media */; };
 		BD7639DBC1E8F4BD225F7CD6 /* HaskellLearningApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DA8A1276A1FBA8686A9522D /* HaskellLearningApp.swift */; };
 		CDDE0D4F4DB420DCDEBFCC8F /* StudioShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = 3E1EDAC1F751629C54EA5004 /* StudioShaders.metal */; };
+		CF5235CF0B6F75A3D34CDD64 /* DailyHaskellCardWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89A6E513E5D032A892B3DEEB /* DailyHaskellCardWidget.swift */; };
 		D7C1239870DD36D16DEC3BEA /* CurriculumModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBC04FA49AEFF184368E664 /* CurriculumModels.swift */; };
+		DA3378995605831A7AE47E19 /* HaskellLearningWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 724FD09C4A93DECEC13CF3F2 /* HaskellLearningWidgetBundle.swift */; };
 		DE89A8BBCF50C7A0DC177109 /* ReductionStepperView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA5F481C70D4360530A10C94 /* ReductionStepperView.swift */; };
 		E6314BEDABE289F2C95FE6CE /* HackageExplorerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7DADCEF52A04DC946D651AD /* HackageExplorerView.swift */; };
+		EF04DF50F3A62410E0E91C2C /* flashcards.json in Resources */ = {isa = PBXBuildFile; fileRef = 0FC1339F1F1970401C365128 /* flashcards.json */; };
 		F4393CB554D6C66905162C11 /* LottieEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33116BFF811BE462D497C51D /* LottieEvaluator.swift */; };
 		F48DB72383E248E7E64025C0 /* LottiePlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8959008FBEC11925AFD6120 /* LottiePlayerView.swift */; };
 		FDD1D726D7C685C20A1BA94C /* ChapterSidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4134D5F2402EA400082EE00E /* ChapterSidebarView.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		5636592D9E4A1B1AF4548D1B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F42DBA5767CF5A55AE295D9E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 96A52AD86855CB45A7FE1B91;
+			remoteInfo = HaskellLearningWidgetExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A28D1331472BDD40A561AE47 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				1EE4F49428636A02293D3FD6 /* HaskellLearningWidgetExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		0157F8690A0C671712407B43 /* EditorialComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorialComponents.swift; sourceTree = "<group>"; };
 		0292A67D840DBEA8FE22F8A4 /* CurriculumRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurriculumRepository.swift; sourceTree = "<group>"; };
+		0527A146495E614A75E0C755 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		05F1D0ABF980DD22A18BD61B /* PatternsCheatsheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatternsCheatsheetView.swift; sourceTree = "<group>"; };
+		0FC1339F1F1970401C365128 /* flashcards.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = flashcards.json; path = HaskellLearning/Resources/Data/flashcards.json; sourceTree = SOURCE_ROOT; };
 		13AC5C7176D3F8C4CC68AFE5 /* RootShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootShellView.swift; sourceTree = "<group>"; };
 		1B95D905A2960590FA0162CB /* ChapterReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterReaderView.swift; sourceTree = "<group>"; };
+		1D008C555D762ED281ECBBFF /* HaskellLearningWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HaskellLearningWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		25139F953AE1AEA9E3BFD1CE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		33116BFF811BE462D497C51D /* LottieEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LottieEvaluator.swift; sourceTree = "<group>"; };
 		3CFA14CD528890C6C818F833 /* AppStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateStore.swift; sourceTree = "<group>"; };
@@ -47,20 +80,24 @@
 		4134D5F2402EA400082EE00E /* ChapterSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChapterSidebarView.swift; sourceTree = "<group>"; };
 		437C1FEC92A08E19BA750EAB /* HaskellLearning.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HaskellLearning.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5DA8A1276A1FBA8686A9522D /* HaskellLearningApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HaskellLearningApp.swift; sourceTree = "<group>"; };
+		724FD09C4A93DECEC13CF3F2 /* HaskellLearningWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HaskellLearningWidgetBundle.swift; sourceTree = "<group>"; };
+		7444E44C7E5ADFC6277ACD30 /* DailyCardStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyCardStore.swift; sourceTree = "<group>"; };
 		79D37305239A646FA4F36396 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		81FB90C854896915BA59094B /* FlashcardsStudyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlashcardsStudyView.swift; sourceTree = "<group>"; };
 		8401AF19002BBB9FA24248DF /* Data */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Data; sourceTree = "<group>"; };
+		89A6E513E5D032A892B3DEEB /* DailyHaskellCardWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyHaskellCardWidget.swift; sourceTree = "<group>"; };
 		92F294700B9207A52B27A39E /* LottieModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LottieModel.swift; sourceTree = "<group>"; };
 		9C3F25C44092BBF32F49298C /* ReductionLabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReductionLabView.swift; sourceTree = "<group>"; };
 		9D766D33DDB9871688F7CA89 /* EditorialTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorialTheme.swift; sourceTree = "<group>"; };
 		A1579A401DC2BAD1F1DF2293 /* InteractivePlaygroundsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InteractivePlaygroundsView.swift; sourceTree = "<group>"; };
 		AD80CE395A8BEE188CED1FE1 /* Media */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Media; sourceTree = "<group>"; };
+		B49A3B157F15673D66189138 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B67BB09D46A76AC157E25EBA /* PencilScratchpadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilScratchpadView.swift; sourceTree = "<group>"; };
 		B7DADCEF52A04DC946D651AD /* HackageExplorerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HackageExplorerView.swift; sourceTree = "<group>"; };
 		CA5F481C70D4360530A10C94 /* ReductionStepperView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReductionStepperView.swift; sourceTree = "<group>"; };
 		D712069BE7058F03456428F6 /* Lottie */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Lottie; sourceTree = "<group>"; };
 		DEBC04FA49AEFF184368E664 /* CurriculumModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CurriculumModels.swift; sourceTree = "<group>"; };
 		DFB7C11FFCE8FB5E5C486A7C /* TypeclassGraphView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TypeclassGraphView.swift; sourceTree = "<group>"; };
+		E91A1EF5FAE8666A7E8423CE /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		F8959008FBEC11925AFD6120 /* LottiePlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LottiePlayerView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -72,6 +109,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		ABACF041F6D2F668B596DAF3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AB6E066A42AC2AF14D8A307B /* WidgetKit.framework in Frameworks */,
+				774A2DFB0C4EF6E4ECDDA16D /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -79,6 +125,7 @@
 			isa = PBXGroup;
 			children = (
 				437C1FEC92A08E19BA750EAB /* HaskellLearning.app */,
+				1D008C555D762ED281ECBBFF /* HaskellLearningWidgetExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -176,6 +223,18 @@
 			path = Reader;
 			sourceTree = "<group>";
 		};
+		91A74DFE9F120972185AA452 /* HaskellLearningWidget */ = {
+			isa = PBXGroup;
+			children = (
+				7444E44C7E5ADFC6277ACD30 /* DailyCardStore.swift */,
+				89A6E513E5D032A892B3DEEB /* DailyHaskellCardWidget.swift */,
+				724FD09C4A93DECEC13CF3F2 /* HaskellLearningWidgetBundle.swift */,
+				B49A3B157F15673D66189138 /* Info.plist */,
+				0FC1339F1F1970401C365128 /* flashcards.json */,
+			);
+			path = HaskellLearningWidget;
+			sourceTree = "<group>";
+		};
 		9F0C26044F5401F9503CA0A2 /* Services */ = {
 			isa = PBXGroup;
 			children = (
@@ -184,10 +243,21 @@
 			path = Services;
 			sourceTree = "<group>";
 		};
+		C91BAE9051B0647EF43CDC9A /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				0527A146495E614A75E0C755 /* WidgetKit.framework */,
+				E91A1EF5FAE8666A7E8423CE /* SwiftUI.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		D629C2C7541EE242BCA2B129 = {
 			isa = PBXGroup;
 			children = (
 				699DD42B80DA9220E5B0D544 /* HaskellLearning */,
+				91A74DFE9F120972185AA452 /* HaskellLearningWidget */,
+				C91BAE9051B0647EF43CDC9A /* Frameworks */,
 				0351BFF508929DA9CFB8DAAE /* Products */,
 			);
 			sourceTree = "<group>";
@@ -195,7 +265,6 @@
 		DC3D56D8669AEFA12F853E68 /* Mastery */ = {
 			isa = PBXGroup;
 			children = (
-				81FB90C854896915BA59094B /* FlashcardsStudyView.swift */,
 				05F1D0ABF980DD22A18BD61B /* PatternsCheatsheetView.swift */,
 			);
 			path = Mastery;
@@ -238,15 +307,34 @@
 				43A2E7690835107538FFB31B /* Sources */,
 				EF0AD6FA9931AF3BB29E4576 /* Frameworks */,
 				6B1C63FD24D3EDFF848A2D93 /* Resources */,
+				A28D1331472BDD40A561AE47 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				16DCF239BD7C4BA82DA9FEF2 /* PBXTargetDependency */,
 			);
 			name = HaskellLearning;
 			productName = HaskellLearning;
 			productReference = 437C1FEC92A08E19BA750EAB /* HaskellLearning.app */;
 			productType = "com.apple.product-type.application";
+		};
+		96A52AD86855CB45A7FE1B91 /* HaskellLearningWidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A3FBDB23839B6CA8EDA76CD0 /* Build configuration list for PBXNativeTarget "HaskellLearningWidgetExtension" */;
+			buildPhases = (
+				A9A306D335FA5219B60661A4 /* Sources */,
+				ABACF041F6D2F668B596DAF3 /* Frameworks */,
+				965335FC48B97C49108815C8 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HaskellLearningWidgetExtension;
+			productName = HaskellLearningWidgetExtension;
+			productReference = 1D008C555D762ED281ECBBFF /* HaskellLearningWidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -260,6 +348,11 @@
 				TargetAttributes = {
 					3486A98116825C8A465F6B6C = {
 						CreatedOnToolsVersion = 26.6;
+						DevelopmentTeam = 4ZRVZ43YDX;
+					};
+					96A52AD86855CB45A7FE1B91 = {
+						CreatedOnToolsVersion = 26.6;
+						DevelopmentTeam = 4ZRVZ43YDX;
 					};
 				};
 			};
@@ -278,6 +371,7 @@
 			projectRoot = "";
 			targets = (
 				3486A98116825C8A465F6B6C /* HaskellLearning */,
+				96A52AD86855CB45A7FE1B91 /* HaskellLearningWidgetExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -294,6 +388,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		965335FC48B97C49108815C8 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EF04DF50F3A62410E0E91C2C /* flashcards.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -304,7 +406,6 @@
 				BD7639DBC1E8F4BD225F7CD6 /* HaskellLearningApp.swift in Sources */,
 				3C837731B25F485F2B7DEE02 /* RootShellView.swift in Sources */,
 				E6314BEDABE289F2C95FE6CE /* HackageExplorerView.swift in Sources */,
-				94BC5C8DF28A2989519E790F /* FlashcardsStudyView.swift in Sources */,
 				432FFFF252A7EE30FCEA2296 /* PatternsCheatsheetView.swift in Sources */,
 				8DA27341C4143EC40D38BD96 /* ChapterReaderView.swift in Sources */,
 				FDD1D726D7C685C20A1BA94C /* ChapterSidebarView.swift in Sources */,
@@ -325,7 +426,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A9A306D335FA5219B60661A4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0EA56A3BA33213ECC93CE42E /* DailyCardStore.swift in Sources */,
+				CF5235CF0B6F75A3D34CDD64 /* DailyHaskellCardWidget.swift in Sources */,
+				DA3378995605831A7AE47E19 /* HaskellLearningWidgetBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		16DCF239BD7C4BA82DA9FEF2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 96A52AD86855CB45A7FE1B91 /* HaskellLearningWidgetExtension */;
+			targetProxy = 5636592D9E4A1B1AF4548D1B /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		0641FADD48762C7ACDBDC9DC /* Debug */ = {
@@ -452,6 +571,67 @@
 			};
 			name = Release;
 		};
+		BFA0D196E64212CE9E5F76BB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4ZRVZ43YDX;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = HaskellLearningWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.michaelshu.haskelllearning.ipad.DailyCardWidget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "2";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+			};
+			name = Debug;
+		};
+		D015F2F96583ECDC1DBBD2E8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 4ZRVZ43YDX;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = HaskellLearningWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 2.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.michaelshu.haskelllearning.ipad.DailyCardWidget";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "2";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -469,6 +649,15 @@
 			buildConfigurations = (
 				AD900612CDFEBBD6D5F37837 /* Debug */,
 				EF0A3F2CFD60FAFA513D3BBB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A3FBDB23839B6CA8EDA76CD0 /* Build configuration list for PBXNativeTarget "HaskellLearningWidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BFA0D196E64212CE9E5F76BB /* Debug */,
+				D015F2F96583ECDC1DBBD2E8 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

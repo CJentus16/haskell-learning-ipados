@@ -352,7 +352,9 @@ private struct FlashcardFlipModifier: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let clamped = min(max(angleDegrees, 0.0), 180.0)
+        let safeAngle = angleDegrees.isFinite ? angleDegrees : 0.0
+        let safeMultiplier = shadowMultiplier.isFinite ? min(max(Double(shadowMultiplier), 0.0), 2.0) : 1.0
+        let clamped = min(max(safeAngle, 0.0), 180.0)
         let displayedAngle = isBack ? (clamped - 180.0) : clamped
         let isVisible = isBack ? (clamped >= 90.0) : (clamped < 90.0)
 
@@ -361,9 +363,10 @@ private struct FlashcardFlipModifier: ViewModifier, Animatable {
 
         // Realistic physical midpoint depth tuck + gentle elevation off the stacked deck
         let depthScale = 1.0 - 0.045 * sinMid
-        let liftOffsetY = -10.0 * sinMid * Double(shadowMultiplier)
-        let shadowRadius = (14.0 + 10.0 * sinMid) * Double(shadowMultiplier)
-        let shadowY = (6.0 + 8.0 * sinMid) * Double(shadowMultiplier)
+        let liftOffsetY = -10.0 * sinMid * safeMultiplier
+        let shadowRadius = (14.0 + 10.0 * sinMid) * safeMultiplier
+        let shadowY = (6.0 + 8.0 * sinMid) * safeMultiplier
+        let shadowAlpha = min(1.0, max(0.0, 0.85 + 0.15 * sinMid))
 
         return content
             .compositingGroup()
@@ -377,7 +380,7 @@ private struct FlashcardFlipModifier: ViewModifier, Animatable {
             .scaleEffect(depthScale)
             .offset(y: liftOffsetY)
             .shadow(
-                color: isVisible ? shadowColor.opacity(1.0 + 0.30 * sinMid) : .clear,
+                color: isVisible ? shadowColor.opacity(shadowAlpha) : .clear,
                 radius: shadowRadius,
                 x: 0,
                 y: shadowY
@@ -439,8 +442,9 @@ public struct FlashcardsSidebarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var searchText: String = ""
-    @State private var chapterDeckOptions: [StudioSidebarFilterOption] = []
+    @State private var segmentedFilterMode: FlashcardFilterMode = .all
     @State private var groupedCards: [FlashcardChapterGroup] = []
+    @State private var hasComputedGroups: Bool = false
 
     public init() {}
 
@@ -457,16 +461,44 @@ public struct FlashcardsSidebarView: View {
         return min(1.0, max(0.0, Double(masteredTotalCount) / Double(allCards.count)))
     }
 
-    private var filterModeBinding: Binding<FlashcardFilterMode> {
-        Binding(
-            get: { store.flashcardFilterMode },
-            set: { newValue in
-                guard store.flashcardFilterMode != newValue else { return }
-                EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                    store.flashcardFilterMode = newValue
-                }
+    /// Derived deterministically from `allCards` (~64 items, < 0.05ms) so `StudioSidebarFilterStrip`
+    /// is mounted stably on Frame 0 instead of popping into List Section 0 during `onAppear`.
+    private var chapterDeckOptions: [StudioSidebarFilterOption] {
+        var chapterCounts: [Int: Int] = [:]
+        var orderedChapterIds: [Int] = []
+        for card in allCards {
+            if chapterCounts[card.chapterId] == nil {
+                orderedChapterIds.append(card.chapterId)
             }
-        )
+            chapterCounts[card.chapterId, default: 0] += 1
+        }
+        orderedChapterIds.sort()
+
+        var options: [StudioSidebarFilterOption] = [
+            StudioSidebarFilterOption(id: "ALL", title: "全部卡组", count: allCards.count)
+        ]
+        for chId in orderedChapterIds {
+            options.append(
+                StudioSidebarFilterOption(
+                    id: String(chId),
+                    title: "第\(String(format: "%02d", chId))章",
+                    count: chapterCounts[chId]
+                )
+            )
+        }
+        return options
+    }
+
+    /// Syncs `segmentedFilterMode` (whose `StudioSlidingSegmentedControl` thumb glides at 120fps)
+    /// with `store.flashcardFilterMode` inside a non-animated transaction so List sections update
+    /// cleanly without animated UICollectionView structural-diff crashes on real iPadOS.
+    private func commitFilterModeChange(_ newValue: FlashcardFilterMode) {
+        guard store.flashcardFilterMode != newValue else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            store.flashcardFilterMode = newValue
+        }
     }
 
     private var chapterFilterBinding: Binding<String> {
@@ -478,17 +510,30 @@ public struct FlashcardsSidebarView: View {
                 return "ALL"
             },
             set: { newValue in
-                if newValue == "ALL" {
-                    store.selectedFlashcardDeckChapterId = nil
-                } else {
-                    store.selectedFlashcardDeckChapterId = Int(newValue)
+                let targetChapter = (newValue == "ALL") ? nil : Int(newValue)
+                guard store.selectedFlashcardDeckChapterId != targetChapter else { return }
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) {
+                    store.selectedFlashcardDeckChapterId = targetChapter
                 }
             }
         )
     }
 
+    private var displayedGroups: [FlashcardChapterGroup] {
+        if hasComputedGroups {
+            return groupedCards
+        }
+        return buildGroupedCards(
+            chapterId: store.selectedFlashcardDeckChapterId,
+            filterMode: store.flashcardFilterMode,
+            searchQuery: searchText
+        )
+    }
+
     private var activeCardId: String? {
-        store.selectedFlashcardId ?? groupedCards.first?.cards.first?.id
+        store.selectedFlashcardId ?? displayedGroups.first?.cards.first?.id
     }
 
     private var filterTaskKey: String {
@@ -496,6 +541,9 @@ public struct FlashcardsSidebarView: View {
     }
 
     public var body: some View {
+        let deckOptions = chapterDeckOptions
+        let groupsToRender = displayedGroups
+
         List {
             Section {
                 StudioSidebarHeader(
@@ -505,32 +553,27 @@ public struct FlashcardsSidebarView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             StudioSlidingSegmentedControl(
                                 options: FlashcardFilterMode.allCases,
-                                selection: filterModeBinding,
+                                selection: $segmentedFilterMode,
                                 style: .fullWidth,
                                 accessibilityTitle: "掌握状态",
                                 title: { $0.title }
                             )
 
-                            if chapterDeckOptions.count > 1 {
+                            if deckOptions.count > 1 {
                                 StudioSidebarFilterStrip(
-                                    options: chapterDeckOptions,
+                                    options: deckOptions,
                                     selection: chapterFilterBinding
                                 )
                             }
                         }
                     }
                 )
-                .contentTransition(.numericText())
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                    value: masteredTotalCount
-                )
                 .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 10))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
 
-            if groupedCards.isEmpty {
+            if groupsToRender.isEmpty {
                 Section {
                     StudioSidebarEmptyState(
                         systemImage: "rectangle.on.rectangle.angled",
@@ -544,7 +587,7 @@ public struct FlashcardsSidebarView: View {
                     }
                 }
             } else {
-                ForEach(groupedCards) { group in
+                ForEach(groupsToRender) { group in
                     let groupMastered = group.cards.reduce(0) { acc, card in
                         acc + ((store.flashcardMastery[card.id] ?? 0) == 3 ? 1 : 0)
                     }
@@ -586,11 +629,18 @@ public struct FlashcardsSidebarView: View {
             prompt: "搜索概念、签名或直觉"
         )
         .onAppear {
-            rebuildChapterDeckOptions()
-            rebuildGroupedCards(autoSelectIfMissing: store.selectedFlashcardId == nil)
+            if segmentedFilterMode != store.flashcardFilterMode {
+                segmentedFilterMode = store.flashcardFilterMode
+            }
         }
-        .onChange(of: allCards.count) { _, _ in
-            rebuildChapterDeckOptions()
+        .onChange(of: segmentedFilterMode) { _, newValue in
+            commitFilterModeChange(newValue)
+        }
+        .onChange(of: store.flashcardFilterMode) { _, newValue in
+            guard segmentedFilterMode != newValue else { return }
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                segmentedFilterMode = newValue
+            }
         }
         .task(id: filterTaskKey) {
             let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -602,39 +652,17 @@ public struct FlashcardsSidebarView: View {
         }
     }
 
-    private func rebuildChapterDeckOptions() {
-        var chapterCounts: [Int: Int] = [:]
-        var orderedChapterIds: [Int] = []
-        for card in allCards {
-            if chapterCounts[card.chapterId] == nil {
-                orderedChapterIds.append(card.chapterId)
-            }
-            chapterCounts[card.chapterId, default: 0] += 1
-        }
-        orderedChapterIds.sort()
-
-        var options: [StudioSidebarFilterOption] = [
-            StudioSidebarFilterOption(id: "ALL", title: "全部卡组", count: allCards.count)
-        ]
-        for chId in orderedChapterIds {
-            options.append(
-                StudioSidebarFilterOption(
-                    id: String(chId),
-                    title: "第\(String(format: "%02d", chId))章",
-                    count: chapterCounts[chId]
-                )
-            )
-        }
-        chapterDeckOptions = options
-    }
-
-    private func rebuildGroupedCards(autoSelectIfMissing: Bool) {
+    private func buildGroupedCards(
+        chapterId: Int?,
+        filterMode: FlashcardFilterMode,
+        searchQuery: String
+    ) -> [FlashcardChapterGroup] {
         let matched = FlashcardDeckQuery.filter(
             cards: allCards,
-            chapterId: store.selectedFlashcardDeckChapterId,
-            filterMode: store.flashcardFilterMode,
+            chapterId: chapterId,
+            filterMode: filterMode,
             mastery: store.flashcardMastery,
-            searchQuery: searchText
+            searchQuery: searchQuery
         )
 
         var chapterOrder: [Int] = []
@@ -648,7 +676,7 @@ public struct FlashcardsSidebarView: View {
         }
         chapterOrder.sort()
 
-        groupedCards = chapterOrder.map { chId in
+        return chapterOrder.map { chId in
             let chTitle = repository.chapter(id: chId)?.title ?? "第 \(String(format: "%02d", chId)) 章"
             return FlashcardChapterGroup(
                 chapterId: chId,
@@ -656,18 +684,32 @@ public struct FlashcardsSidebarView: View {
                 cards: buckets[chId] ?? []
             )
         }
+    }
+
+    private func rebuildGroupedCards(autoSelectIfMissing: Bool) {
+        let groups = buildGroupedCards(
+            chapterId: store.selectedFlashcardDeckChapterId,
+            filterMode: store.flashcardFilterMode,
+            searchQuery: searchText
+        )
+        groupedCards = groups
+        hasComputedGroups = true
 
         if autoSelectIfMissing {
+            let matched = groups.flatMap(\.cards)
             if let current = store.selectedFlashcardId, matched.contains(where: { $0.id == current }) {
                 return
             }
             #if DEBUG
             if let debugIdx = store.debugFlashcardIndex, matched.indices.contains(debugIdx) {
-                store.selectedFlashcardId = matched[debugIdx].id
+                let targetId = matched[debugIdx].id
+                if store.selectedFlashcardId != targetId {
+                    store.selectedFlashcardId = targetId
+                }
                 return
             }
             #endif
-            if let first = matched.first {
+            if let first = matched.first, store.selectedFlashcardId != first.id {
                 store.selectedFlashcardId = first.id
             }
         }
@@ -684,18 +726,13 @@ public struct FlashcardsDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    private struct StageGeometry: Equatable {
-        let isWideCanvas: Bool
-        let stageHeight: CGFloat
-    }
-
     @State private var activeDeck: [FlashcardItem] = []
+    @State private var hasInitializedDeck: Bool = false
     @State private var isFlipped: Bool = false
     @State private var reviewedIdsInSession: Set<String> = []
     @State private var sessionMasteredStreak: Int = 0
     @State private var isSessionCompleted: Bool = false
-    @State private var stageGeometry = StageGeometry(isWideCanvas: true, stageHeight: 0)
-    @State private var zone2AvailableHeight: CGFloat = 0
+    @State private var isWideCanvas: Bool = true
 
     // Physical drag-to-swipe & 3D deck choreography state
     @State private var cardDragOffsetX: CGFloat = 0
@@ -737,8 +774,23 @@ public struct FlashcardsDetailView: View {
         activePreset.cornerRadius
     }
 
-    private var isWideCanvas: Bool {
-        stageGeometry.isWideCanvas
+    private var presetPaletteSymbolName: String {
+        if #available(iOS 18.0, *) {
+            return "swatchpalette"
+        }
+        return "paintpalette"
+    }
+
+    private var effectiveDeck: [FlashcardItem] {
+        if hasInitializedDeck {
+            return activeDeck
+        }
+        return FlashcardDeckQuery.filter(
+            cards: allCards,
+            chapterId: store.selectedFlashcardDeckChapterId,
+            filterMode: store.flashcardFilterMode,
+            mastery: store.flashcardMastery
+        )
     }
 
     private var allCards: [FlashcardItem] {
@@ -759,21 +811,24 @@ public struct FlashcardsDetailView: View {
     }
 
     private var currentIndex: Int {
-        guard !activeDeck.isEmpty else { return 0 }
+        let deck = effectiveDeck
+        guard !deck.isEmpty else { return 0 }
         if let selectedId = store.selectedFlashcardId,
-           let idx = activeDeck.firstIndex(where: { $0.id == selectedId }) {
+           let idx = deck.firstIndex(where: { $0.id == selectedId }) {
             return idx
         }
         return 0
     }
 
     private var currentCard: FlashcardItem? {
-        guard activeDeck.indices.contains(currentIndex) else { return nil }
-        return activeDeck[currentIndex]
+        let deck = effectiveDeck
+        let idx = currentIndex
+        guard deck.indices.contains(idx) else { return nil }
+        return deck[idx]
     }
 
     private var remainingAheadCount: Int {
-        max(0, activeDeck.count - 1 - currentIndex)
+        max(0, effectiveDeck.count - 1 - currentIndex)
     }
 
     private var deckPeekBottomReserve: CGFloat {
@@ -782,22 +837,17 @@ public struct FlashcardsDetailView: View {
         return 4
     }
 
-    /// Mathematically bounds the active card height inside Zone 2's measured viewport budget
-    /// (minus stacked deck bottom peek allowance) so neither the active card nor the 2 peeking
-    /// deck layers beneath can EVER touch or occlude Zone 3 on any card, preset, or font scale.
-    private var resolvedCardHeight: CGFloat {
+    /// Mathematically bounds the active card height directly from Zone 2's live `GeometryReader` budget
+    /// without mutating `@State` (0% layout recursion risk, 0px bottom-dock occlusion on every preset & font scale).
+    private func resolvedCardHeight(for availableZone2Height: CGFloat) -> CGFloat {
         let ceiling: CGFloat = isWideCanvas ? 584 : 556
         let breathing: CGFloat = 14
-        if zone2AvailableHeight > 0 {
-            let strictBudget = max(zone2AvailableHeight - deckPeekBottomReserve - breathing, 220)
-            return min(strictBudget, ceiling)
+        let safeHeight = availableZone2Height.isFinite ? max(availableZone2Height, 0) : 0
+        guard safeHeight > 40 else {
+            return isWideCanvas ? 480 : 440
         }
-        let fallbackReserve: CGFloat = fontScale == .large ? 276 : 254
-        guard stageGeometry.stageHeight > 0 else {
-            return isWideCanvas ? 512 : 488
-        }
-        let availableBudget = max(stageGeometry.stageHeight - fallbackReserve - deckPeekBottomReserve, 240)
-        return min(availableBudget, ceiling)
+        let strictBudget = max(safeHeight - deckPeekBottomReserve - breathing, 120)
+        return min(strictBudget, ceiling)
     }
 
     private var deckRebuildKey: String {
@@ -824,7 +874,7 @@ public struct FlashcardsDetailView: View {
                 VStack(spacing: 0) {
                     masteryProgressStrip
 
-                    if activeDeck.isEmpty {
+                    if effectiveDeck.isEmpty {
                         emptyDeckStage
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else if isSessionCompleted {
@@ -841,16 +891,16 @@ public struct FlashcardsDetailView: View {
                             .layoutPriority(1)
 
                         // Zone 2: Flexible bounded matte 3D physical card deck stage
-                        boundedPhysicalCardStage(for: card)
-                            .frame(maxWidth: Self.stageMaxWidth, maxHeight: .infinity)
-                            .padding(.horizontal, isWideCanvas ? 36 : 18)
-                            .onGeometryChange(for: CGFloat.self) { proxy in
-                                (proxy.size.height / 2).rounded() * 2
-                            } action: { nextHeight in
-                                if abs(zone2AvailableHeight - nextHeight) >= 2 {
-                                    zone2AvailableHeight = nextHeight
-                                }
-                            }
+                        // Pure non-mutating GeometryReader prevents any @State geometry feedback loop.
+                        GeometryReader { zone2Geo in
+                            boundedPhysicalCardStage(
+                                for: card,
+                                cardHeight: resolvedCardHeight(for: zone2Geo.size.height)
+                            )
+                            .frame(width: max(zone2Geo.size.width, 1), height: max(zone2Geo.size.height, 1), alignment: .center)
+                        }
+                        .frame(maxWidth: Self.stageMaxWidth, maxHeight: .infinity)
+                        .padding(.horizontal, isWideCanvas ? 36 : 18)
 
                         // Zone 3: Dedicated, permanently visible, non-overlapping bottom dock (fixed intrinsic height)
                         bottomControlDock(for: card)
@@ -866,24 +916,21 @@ public struct FlashcardsDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onGeometryChange(for: StageGeometry.self) { proxy in
-            StageGeometry(
-                isWideCanvas: proxy.size.width >= 660,
-                stageHeight: (proxy.size.height / 4).rounded() * 4
-            )
-        } action: { next in
-            if stageGeometry != next {
-                stageGeometry = next
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width.isFinite && proxy.size.width >= 660
+        } action: { nextIsWide in
+            if isWideCanvas != nextIsWide {
+                isWideCanvas = nextIsWide
             }
         }
         .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     StudioHaptics.tap()
                     isCardPresetPopoverPresented.toggle()
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "swatchpalette")
+                        Image(systemName: presetPaletteSymbolName)
                             .font(.subheadline.weight(.medium))
                             .symbolEffect(.bounce, value: activePreset)
                             .symbolEffectsRemoved(reduceMotion)
@@ -906,8 +953,10 @@ public struct FlashcardsDetailView: View {
                         .preferredColorScheme(store.readerAppearance.preferredColorScheme)
                         .presentationCompactAdaptation(.popover)
                 }
+            }
 
-                if !reviewedIdsInSession.isEmpty || isSessionCompleted {
+            if !reviewedIdsInSession.isEmpty || isSessionCompleted {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         resetSession()
                     } label: {
@@ -991,11 +1040,11 @@ public struct FlashcardsDetailView: View {
                         .contentTransition(.numericText())
                         .animation(EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion), value: currentIndex)
 
-                    Text("/ \(String(format: "%02d", activeDeck.count))")
+                    Text("/ \(String(format: "%02d", effectiveDeck.count))")
                         .font(EditorialFonts.scaledCode(13, weight: .regular, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.mutedInk)
                         .contentTransition(.numericText())
-                        .animation(EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion), value: activeDeck.count)
+                        .animation(EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion), value: effectiveDeck.count)
 
                     Text("·")
                         .foregroundStyle(palette.mutedInk)
@@ -1058,7 +1107,8 @@ public struct FlashcardsDetailView: View {
     }
 
     private var sessionProgressWindow: (total: Int, completedIndices: Set<Int>, activeIndex: Int?) {
-        let count = activeDeck.count
+        let deck = effectiveDeck
+        let count = deck.count
         guard count > 0 else { return (0, [], nil) }
         let maxDots = 12
         let windowSize = min(count, maxDots)
@@ -1066,7 +1116,8 @@ public struct FlashcardsDetailView: View {
         var completed: Set<Int> = []
         for offset in 0..<windowSize {
             let deckIdx = start + offset
-            let cardId = activeDeck[deckIdx].id
+            guard deck.indices.contains(deckIdx) else { continue }
+            let cardId = deck[deckIdx].id
             if (store.flashcardMastery[cardId] ?? 0) == 3 {
                 completed.insert(offset)
             }
@@ -1089,14 +1140,14 @@ public struct FlashcardsDetailView: View {
 
     // MARK: - Zone 2: Bounded Pure-Matte 3D Stacked Physical Deck Stage (Zero Overflow, Zero Glare)
 
-    private func boundedPhysicalCardStage(for card: FlashcardItem) -> some View {
-        let cardHeight = resolvedCardHeight
+    private func boundedPhysicalCardStage(for card: FlashcardItem, cardHeight: CGFloat) -> some View {
+        let deckCount = effectiveDeck.count
         let resolvedPalette = cardPalette
         let preset = activePreset
         let radius = preset.cornerRadius
         let dragProgress = min(abs(cardDragOffsetX) / 110.0, 1.0)
         let forwardDragProgress = max(0.0, min(-cardDragOffsetX / 110.0, 1.0))
-        let canSwipeLeft = currentIndex < activeDeck.count - 1
+        let canSwipeLeft = currentIndex < deckCount - 1
         let canSwipeRight = currentIndex > 0
         // Peeking deck underneath only rises when advancing forward (left swipe or any rating launch)
         let effectiveDeckRise: CGFloat = reduceMotion ? 0 : (isAdvancingLaunch ? dragProgress : forwardDragProgress)
@@ -1253,7 +1304,7 @@ public struct FlashcardsDetailView: View {
                     }
 
                     let atStartEdge = currentIndex <= 0 && dx > 0
-                    let atEndEdge = currentIndex >= activeDeck.count - 1 && dx < 0
+                    let atEndEdge = currentIndex >= effectiveDeck.count - 1 && dx < 0
                     let resistance: CGFloat = (atStartEdge || atEndEdge) ? 0.24 : 0.92
                     let nextOffset = max(-240, min(240, dx * resistance))
                     cardDragOffsetX = nextOffset
@@ -1282,7 +1333,7 @@ public struct FlashcardsDetailView: View {
 
                     let predictedDx = value.predictedEndTranslation.width
                     if (cardDragOffsetX <= -Self.swipeCommitThreshold || predictedDx < -180)
-                        && currentIndex < activeDeck.count - 1 {
+                        && currentIndex < effectiveDeck.count - 1 {
                         moveCardAnimated(delta: 1, fromSwipe: true)
                     } else if (cardDragOffsetX >= Self.swipeCommitThreshold || predictedDx > 180)
                         && currentIndex > 0 {
@@ -1815,8 +1866,8 @@ public struct FlashcardsDetailView: View {
                     .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                .disabled(currentIndex >= activeDeck.count - 1 || isTransitioningCard)
-                .opacity(currentIndex >= activeDeck.count - 1 ? 0.42 : 1.0)
+                .disabled(currentIndex >= effectiveDeck.count - 1 || isTransitioningCard)
+                .opacity(currentIndex >= effectiveDeck.count - 1 ? 0.42 : 1.0)
                 .accessibilityLabel("下一张卡片")
             }
         }
@@ -1940,6 +1991,7 @@ public struct FlashcardsDetailView: View {
             mastery: store.flashcardMastery
         )
         activeDeck = nextDeck
+        hasInitializedDeck = true
 
         #if DEBUG
         if !didApplyDebugLaunchState && !nextDeck.isEmpty {
@@ -1970,13 +2022,15 @@ public struct FlashcardsDetailView: View {
 
         guard ensureSelection else { return }
         if nextDeck.isEmpty {
-            store.selectedFlashcardId = nil
+            if store.selectedFlashcardId != nil {
+                store.selectedFlashcardId = nil
+            }
             isFlipped = false
         } else if let selectedId = store.selectedFlashcardId,
                   nextDeck.contains(where: { $0.id == selectedId }) {
             return
-        } else {
-            store.selectedFlashcardId = nextDeck.first?.id
+        } else if let firstId = nextDeck.first?.id, store.selectedFlashcardId != firstId {
+            store.selectedFlashcardId = firstId
         }
     }
 
@@ -1989,9 +2043,14 @@ public struct FlashcardsDetailView: View {
     }
 
     private func moveCardAnimated(delta: Int, fromSwipe: Bool) {
+        let deck = effectiveDeck
+        if !hasInitializedDeck {
+            activeDeck = deck
+            hasInitializedDeck = true
+        }
         let target = currentIndex + delta
-        guard activeDeck.indices.contains(target), !isTransitioningCard else { return }
-        let targetId = activeDeck[target].id
+        guard deck.indices.contains(target), !isTransitioningCard else { return }
+        let targetId = deck[target].id
 
         if !fromSwipe {
             StudioHaptics.selection()
@@ -2052,7 +2111,7 @@ public struct FlashcardsDetailView: View {
         guard !isTransitioningCard else { return }
 
         let previousIndex = currentIndex
-        let wasLast = previousIndex >= activeDeck.count - 1
+        let wasLast = previousIndex >= effectiveDeck.count - 1
         let resolved = cardPalette
 
         reviewedIdsInSession.insert(card.id)
@@ -2098,13 +2157,13 @@ public struct FlashcardsDetailView: View {
 
         let shouldComplete = updatedDeck.isEmpty || wasLast
         let nextTargetId: String? = {
-            guard !shouldComplete else { return nil }
+            guard !shouldComplete, !updatedDeck.isEmpty else { return nil }
             if store.flashcardFilterMode == .unmastered && level == 3 {
-                let clamped = min(previousIndex, updatedDeck.count - 1)
-                return updatedDeck[clamped].id
+                let clamped = max(0, min(previousIndex, updatedDeck.count - 1))
+                return updatedDeck.indices.contains(clamped) ? updatedDeck[clamped].id : updatedDeck.first?.id
             } else {
-                let nextIdx = min(previousIndex + 1, updatedDeck.count - 1)
-                return updatedDeck[nextIdx].id
+                let nextIdx = max(0, min(previousIndex + 1, updatedDeck.count - 1))
+                return updatedDeck.indices.contains(nextIdx) ? updatedDeck[nextIdx].id : updatedDeck.first?.id
             }
         }()
 

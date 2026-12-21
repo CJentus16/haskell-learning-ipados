@@ -38,7 +38,7 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
 
     public var subtitle: String {
         switch self {
-        case .reader: return "18 章交互式纯函数式精读专著"
+        case .reader: return "20 章交互式纯函数式精读专著"
         case .reduction: return "Call-by-Need 等式规约与 Thunk 追踪"
         case .typeclass: return "代数层级图谱与 Typed Holes 推导"
         case .hackage: return "base 核心签名与现代生态索引"
@@ -689,7 +689,7 @@ public final class AppStateStore {
             )
         }
 
-        if let nextUnread = (1...18).first(where: { !completedChapterIds.contains($0) }) {
+        if let nextUnread = (1...20).first(where: { !completedChapterIds.contains($0) }) {
             let num = String(format: "%02d", nextUnread)
             return RecommendedNextAction(
                 title: "精读第 \(num) 章",
@@ -1014,7 +1014,8 @@ public final class AppStateStore {
         let toast = StudioHudToast(icon: icon, message: message, badge: badge, tone: tone)
         activeHudToast = toast
         let toastId = toast.id
-        let sleepNanos = UInt64(max(durationSeconds, 0.5) * 1_000_000_000)
+        let safeDuration = durationSeconds.isFinite ? min(max(durationSeconds, 0.5), 60.0) : 1.6
+        let sleepNanos = UInt64(safeDuration * 1_000_000_000)
         hudDismissTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: sleepNanos)
             guard !Task.isCancelled else { return }

@@ -130,35 +130,24 @@ struct RootShellView: View {
                     max: EditorialMetrics.sidebarMaxWidth
                 )
         } detail: {
-            ZStack {
-                activeDetailView
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .opacity.combined(with: .offset(y: 4)),
-                                removal: .opacity
-                            )
-                    )
-            }
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
-                value: store.activeMode
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(palette.canvas.ignoresSafeArea())
-            .overlay(alignment: .top) {
-                celebrationOverlay
-            }
-            .overlay(alignment: .bottom) {
-                hudToastOverlay(extraBottom: 0)
-            }
-            .environment(\.isWorkspaceActive, true)
-            .navigationTitle(detailNavigationTitle)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                regularDetailToolbar
-            }
+            // Render the active workspace directly without an animated dual-view ZStack transition.
+            // Keeping outgoing and incoming detail views mounted simultaneously causes colliding
+            // `.toolbar` placements and UIKit UINavigationBar / UICollectionView crashes on real iPadOS.
+            activeDetailView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(palette.canvas.ignoresSafeArea())
+                .overlay(alignment: .top) {
+                    celebrationOverlay
+                }
+                .overlay(alignment: .bottom) {
+                    hudToastOverlay(extraBottom: 0)
+                }
+                .environment(\.isWorkspaceActive, true)
+                .navigationTitle(detailNavigationTitle)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    regularDetailToolbar
+                }
         }
         .navigationSplitViewStyle(.balanced)
     }
@@ -499,7 +488,12 @@ struct RootShellView: View {
     private func selectMode(_ mode: AppMode) {
         guard store.activeMode != mode else { return }
         StudioHaptics.selection()
-        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+        // Never animate a full NavigationSplitView root swap across `.searchable` Lists and
+        // `.toolbar` hierarchies — UIKit UISplitViewController / UINavigationBar diffing can crash
+        // on real iPadOS 17/18/26. `StudioModeSwitcherCapsule` animates its own pill glide locally.
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
             store.activeMode = mode
         }
     }
@@ -531,7 +525,14 @@ private struct StudioModeSwitcherCapsule: View {
     let activeMode: AppMode
     let onSelect: (AppMode) -> Void
 
+    @State private var displayedMode: AppMode
     @Namespace private var activeIndicatorNamespace
+
+    init(activeMode: AppMode, onSelect: @escaping (AppMode) -> Void) {
+        self.activeMode = activeMode
+        self.onSelect = onSelect
+        self._displayedMode = State(initialValue: activeMode)
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -541,16 +542,30 @@ private struct StudioModeSwitcherCapsule: View {
             capsuleBar(style: .iconsOnly)
             compactModeMenuPill
         }
+        .onChange(of: activeMode) { _, newMode in
+            guard displayedMode != newMode else { return }
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                displayedMode = newMode
+            }
+        }
+    }
+
+    private func triggerSelection(_ mode: AppMode) {
+        guard activeMode != mode else { return }
+        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+            displayedMode = mode
+        }
+        onSelect(mode)
     }
 
     @ViewBuilder
     private var compactModeMenuPill: some View {
         let labelContent = HStack(spacing: 6) {
-            Image(systemName: activeMode.systemImage)
+            Image(systemName: displayedMode.systemImage)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(palette.accent)
                 .accessibilityHidden(true)
-            Text(activeMode.shortTitle)
+            Text(displayedMode.shortTitle)
                 .font(.subheadline)
                 .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
                 .foregroundStyle(palette.ink)
@@ -567,9 +582,9 @@ private struct StudioModeSwitcherCapsule: View {
         Menu {
             ForEach(AppMode.allCases) { mode in
                 Button {
-                    onSelect(mode)
+                    triggerSelection(mode)
                 } label: {
-                    if mode == activeMode {
+                    if mode == displayedMode {
                         Label(mode.title, systemImage: "checkmark")
                     } else {
                         Label(mode.title, systemImage: mode.systemImage)
@@ -589,7 +604,7 @@ private struct StudioModeSwitcherCapsule: View {
                     )
             }
         }
-        .accessibilityLabel("切换学习模式，当前：\(activeMode.title)")
+        .accessibilityLabel("切换学习模式，当前：\(displayedMode.title)")
     }
 
     private enum LabelStyle: String {
@@ -617,16 +632,14 @@ private struct StudioModeSwitcherCapsule: View {
         }
         .animation(
             EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-            value: activeMode
+            value: displayedMode
         )
         .padding(.horizontal, outerInset)
         .fixedSize(horizontal: true, vertical: false)
 
         if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 8) {
-                strip
-                    .glassEffect(.regular.interactive(), in: Capsule())
-            }
+            strip
+                .glassEffect(.regular.interactive(), in: Capsule())
         } else {
             strip
                 .background(.regularMaterial, in: Capsule())
@@ -638,7 +651,7 @@ private struct StudioModeSwitcherCapsule: View {
     }
 
     private func modeButton(for mode: AppMode, style: LabelStyle) -> some View {
-        let isSelected = activeMode == mode
+        let isSelected = displayedMode == mode
         let horizontalPadding: CGFloat = {
             switch style {
             case .activeIconAndText: return 12
@@ -649,7 +662,7 @@ private struct StudioModeSwitcherCapsule: View {
         }()
 
         return Button {
-            onSelect(mode)
+            triggerSelection(mode)
         } label: {
             HStack(spacing: 5) {
                 switch style {
@@ -657,13 +670,9 @@ private struct StudioModeSwitcherCapsule: View {
                     if isSelected {
                         Image(systemName: mode.systemImage)
                             .font(.caption.weight(.semibold))
-                            .symbolEffect(.bounce.up.byLayer, value: activeMode)
+                            .frame(width: 14)
+                            .symbolEffect(.bounce.up.byLayer, value: displayedMode)
                             .symbolEffectsRemoved(reduceMotion)
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .scale(scale: 0.72).combined(with: .opacity)
-                            )
                             .accessibilityHidden(true)
                     }
                     Text(mode.shortTitle)

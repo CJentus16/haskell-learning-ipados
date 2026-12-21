@@ -210,9 +210,10 @@ public struct TypeclassSidebarView: View {
                 systemImage: "square.grid.2x2"
             )
         ]
+        var seenIds: Set<String> = ["ALL"]
         for cluster in dataset.clusters {
             let count = counts[cluster.id] ?? 0
-            guard count > 0 else { continue }
+            guard count > 0, seenIds.insert(cluster.id).inserted else { continue }
             options.append(
                 StudioSidebarFilterOption(
                     id: cluster.id,
@@ -343,7 +344,9 @@ public struct TypeclassSidebarView: View {
                 : "搜索空洞类型、概念标签…"
         )
         .onAppear {
-            segmentedSubmode = store.typeclassSubmode
+            if segmentedSubmode != store.typeclassSubmode {
+                segmentedSubmode = store.typeclassSubmode
+            }
         }
         .onChange(of: segmentedSubmode) { _, newMode in
             commitSubmodeChange(newMode)
@@ -360,21 +363,25 @@ public struct TypeclassSidebarView: View {
     private var graphDirectorySections: some View {
         let groups = filteredNodeGroups
         if dataset.nodes.isEmpty {
-            StudioSidebarEmptyState(
-                systemImage: "point.3.connected.trianglepath.dotted",
-                title: "正在载入代数图谱",
-                message: "核心类型类层级数据即将就绪。",
-                resetLabel: nil,
-                onReset: nil
-            )
+            Section {
+                StudioSidebarEmptyState(
+                    systemImage: "point.3.connected.trianglepath.dotted",
+                    title: "正在载入代数图谱",
+                    message: "核心类型类层级数据即将就绪。",
+                    resetLabel: nil,
+                    onReset: nil
+                )
+            }
         } else if groups.isEmpty {
-            StudioSidebarEmptyState(
-                systemImage: "magnifyingglass",
-                title: "未找到匹配的类型类",
-                message: "请尝试清空关键词或切换回“全部”分类。"
-            ) {
-                graphSearchQuery = ""
-                studio.selectedClusterFilter = "ALL"
+            Section {
+                StudioSidebarEmptyState(
+                    systemImage: "magnifyingglass",
+                    title: "未找到匹配的类型类",
+                    message: "请尝试清空关键词或切换回“全部”分类。"
+                ) {
+                    graphSearchQuery = ""
+                    studio.selectedClusterFilter = "ALL"
+                }
             }
         } else {
             ForEach(groups, id: \.cluster.id) { group in
@@ -390,9 +397,7 @@ public struct TypeclassSidebarView: View {
                             isSelected: isSelected,
                             action: {
                                 StudioHaptics.selection()
-                                withAnimation(EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion)) {
-                                    store.selectedTypeclassId = node.id
-                                }
+                                store.selectedTypeclassId = node.id
                                 studio.requestFocus(on: node.id, in: repository)
                             }
                         )
@@ -408,21 +413,25 @@ public struct TypeclassSidebarView: View {
     private var typedHolesDirectorySections: some View {
         let items = filteredHoles
         if dataset.typedHoles.isEmpty {
-            StudioSidebarEmptyState(
-                systemImage: "questionmark.square.dashed",
-                title: "暂无 Typed Holes 挑战",
-                message: "类型推导数据集尚未加载。",
-                resetLabel: nil,
-                onReset: nil
-            )
+            Section {
+                StudioSidebarEmptyState(
+                    systemImage: "questionmark.square.dashed",
+                    title: "暂无 Typed Holes 挑战",
+                    message: "类型推导数据集尚未加载。",
+                    resetLabel: nil,
+                    onReset: nil
+                )
+            }
         } else if items.isEmpty {
-            StudioSidebarEmptyState(
-                systemImage: "questionmark.square.dashed",
-                title: "没有匹配的推导题",
-                message: "尝试清空搜索词或切换到“全部”列表。"
-            ) {
-                holeSearchQuery = ""
-                studio.holeFilterRaw = TypedHoleFilter.all.rawValue
+            Section {
+                StudioSidebarEmptyState(
+                    systemImage: "questionmark.square.dashed",
+                    title: "没有匹配的推导题",
+                    message: "尝试清空搜索词或切换到“全部”列表。"
+                ) {
+                    holeSearchQuery = ""
+                    studio.holeFilterRaw = TypedHoleFilter.all.rawValue
+                }
             }
         } else {
             Section {
@@ -779,6 +788,7 @@ public struct TypeclassDetailView: View {
     @State private var pendingFocusNodeId: String? = nil
     @State private var presentedSheet: TypeclassSheetDestination? = nil
     @State private var sheetDetent: PresentationDetent = TypeclassDetailView.sheetMediumDetent
+    @State private var stageWidth: CGFloat = 900
 
     // Zero-latency single-tap selection + double-tap sheet open tracking
     @State private var lastTappedNodeId: String? = nil
@@ -1040,56 +1050,68 @@ public struct TypeclassDetailView: View {
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                let w = proxy.size.width
+                guard w.isFinite, w > 0 else { return 900 }
+                return (w / 16.0).rounded() * 16.0
+            } action: { nextWidth in
+                if abs(stageWidth - nextWidth) >= 16 {
+                    stageWidth = nextWidth
+                }
+            }
         }
     }
 
-    // MARK: - Floating Spatial Specimen Dock + Camera Pill (`ViewThatFits` Guaranteed Zero Overlap)
+    // MARK: - Floating Spatial Specimen Dock + Camera Pill (Single-Tier Width Routing — Zero Multi-Glass Cloning)
 
     @ViewBuilder
     private func floatingBottomDock(isSheetOpen: Bool) -> some View {
         let wideCardMax: CGFloat = fontScale == .large ? 464 : 420
         let medCardMax: CGFloat = fontScale == .large ? 412 : 380
+        let availableWidth = max(stageWidth - 32, 240)
 
-        let dockContent = ViewThatFits(in: .horizontal) {
-            // 1. Wide (Full-bleed portrait >= 780pt & Landscape): Specimen Card leading + full-label Camera Pill trailing
-            HStack(alignment: .bottom, spacing: 10) {
-                if let node = selectedNode {
-                    floatingSpecimenCard(for: node, compact: false, isSheetOpen: isSheetOpen)
-                        .frame(minWidth: 356, idealWidth: wideCardMax - 16, maxWidth: wideCardMax, alignment: .leading)
+        let dockContent = Group {
+            if availableWidth >= 780 {
+                // 1. Wide (Full-bleed portrait >= 812pt & Landscape): Specimen Card leading + full-label Camera Pill trailing
+                HStack(alignment: .bottom, spacing: 10) {
+                    if let node = selectedNode {
+                        floatingSpecimenCard(for: node, compact: false, isSheetOpen: isSheetOpen)
+                            .frame(minWidth: 356, idealWidth: wideCardMax - 16, maxWidth: wideCardMax, alignment: .leading)
+                    }
+                    Spacer(minLength: 6)
+                    floatingCameraControlPill(compactLabels: false, iconOnlyConceptual: false)
                 }
-                Spacer(minLength: 6)
-                floatingCameraControlPill(compactLabels: false, iconOnlyConceptual: false)
-            }
-
-            // 2. Medium (~650pt...779pt): Compact Specimen Card leading + icon-led Camera Pill trailing
-            HStack(alignment: .bottom, spacing: 8) {
-                if let node = selectedNode {
-                    floatingSpecimenCard(for: node, compact: true, isSheetOpen: isSheetOpen)
-                        .frame(minWidth: 304, idealWidth: medCardMax - 18, maxWidth: medCardMax, alignment: .leading)
+            } else if availableWidth >= 650 {
+                // 2. Medium (~682pt...811pt): Compact Specimen Card leading + icon-led Camera Pill trailing
+                HStack(alignment: .bottom, spacing: 8) {
+                    if let node = selectedNode {
+                        floatingSpecimenCard(for: node, compact: true, isSheetOpen: isSheetOpen)
+                            .frame(minWidth: 304, idealWidth: medCardMax - 18, maxWidth: medCardMax, alignment: .leading)
+                    }
+                    Spacer(minLength: 6)
+                    floatingCameraControlPill(compactLabels: true, iconOnlyConceptual: false)
                 }
-                Spacer(minLength: 6)
-                floatingCameraControlPill(compactLabels: true, iconOnlyConceptual: false)
-            }
-
-            // 3. Narrow Split / Sidebar Open (~390pt...649pt): Clean vertical stack with 12pt glass-halo clearance
-            VStack(alignment: .trailing, spacing: 12) {
-                if let node = selectedNode {
-                    floatingSpecimenCard(for: node, compact: false, isSheetOpen: isSheetOpen)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+            } else if availableWidth >= 390 {
+                // 3. Narrow Split / Sidebar Open (~422pt...681pt): Clean vertical stack with 12pt glass-halo clearance
+                VStack(alignment: .trailing, spacing: 12) {
+                    if let node = selectedNode {
+                        floatingSpecimenCard(for: node, compact: false, isSheetOpen: isSheetOpen)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    floatingCameraControlPill(compactLabels: false, iconOnlyConceptual: false)
                 }
-                floatingCameraControlPill(compactLabels: false, iconOnlyConceptual: false)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-
-            // 4. Compact Slide Over (< 390pt): Compact Specimen Card + compact icon-only Camera Pill with 12pt clearance
-            VStack(alignment: .trailing, spacing: 12) {
-                if let node = selectedNode {
-                    floatingSpecimenCard(for: node, compact: true, isSheetOpen: isSheetOpen)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            } else {
+                // 4. Compact Slide Over (< 422pt): Compact Specimen Card + compact icon-only Camera Pill with 12pt clearance
+                VStack(alignment: .trailing, spacing: 12) {
+                    if let node = selectedNode {
+                        floatingSpecimenCard(for: node, compact: true, isSheetOpen: isSheetOpen)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    floatingCameraControlPill(compactLabels: true, iconOnlyConceptual: true)
                 }
-                floatingCameraControlPill(compactLabels: true, iconOnlyConceptual: true)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
@@ -3284,19 +3306,40 @@ private struct TypeclassGraphStageView: View {
     }
 
     private func updateZoomHUD(for targetScale: CGFloat) {
-        let pct = Int((targetScale * 100).rounded())
+        guard targetScale.isFinite else { return }
+        let clamped = min(max(targetScale, 0.25), 3.0)
+        let pct = Int((clamped * 100).rounded())
         if cameraHUD.zoomPercent != pct {
             cameraHUD.zoomPercent = pct
         }
     }
 
+    private func sanitizedSize(_ raw: CGSize) -> CGSize {
+        CGSize(
+            width: raw.width.isFinite ? max(raw.width, 0) : 0,
+            height: raw.height.isFinite ? max(raw.height, 0) : 0
+        )
+    }
+
+    private func sanitizedScale(_ raw: CGFloat) -> CGFloat {
+        guard raw.isFinite else { return 0.78 }
+        return min(max(raw, 0.25), maxZoomLimit)
+    }
+
+    private func sanitizedOffset(_ raw: CGSize) -> CGSize {
+        CGSize(
+            width: raw.width.isFinite ? min(max(raw.width, -20_000), 20_000) : 0,
+            height: raw.height.isFinite ? min(max(raw.height, -20_000), 20_000) : 0
+        )
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let viewport = geo.size
+            let viewport = sanitizedSize(geo.size)
             let minZ = minZoom(for: viewport)
             // Frame 0 uses computed dock-aware fit immediately so there is ZERO initial jump
-            let effectiveScale = hasFittedInitial ? scale : computeFitScale(for: viewport)
-            let effectiveOffset = hasFittedInitial ? offset : fitOffset(for: viewport, scale: effectiveScale)
+            let effectiveScale = sanitizedScale(hasFittedInitial ? scale : computeFitScale(for: viewport))
+            let effectiveOffset = sanitizedOffset(hasFittedInitial ? offset : fitOffset(for: viewport, scale: effectiveScale))
 
             let spatialTapGesture = SpatialTapGesture(count: 1, coordinateSpace: .local)
                 .onEnded { value in
@@ -3471,30 +3514,34 @@ private struct TypeclassGraphStageView: View {
                 }
 
             ZStack(alignment: .topLeading) {
-                // Layer 0: Clean matte tactile architectural canvas
-                StudioCanvasBackdrop()
-                    .frame(width: viewport.width, height: viewport.height)
+                if viewport.width > 1 && viewport.height > 1 {
+                    // Layer 0: Clean matte tactile architectural canvas
+                    StudioCanvasBackdrop()
+                        .frame(width: viewport.width, height: viewport.height)
 
-                // Layer 1–4: ONE unified GPU-backed Animatable Retina Canvas (dots + clusters + curves + all 24 nodes)
-                TypeclassUnifiedGraphCanvas(
-                    cameraScale: effectiveScale,
-                    offsetX: effectiveOffset.width,
-                    offsetY: effectiveOffset.height,
-                    lineageReveal: lineageReveal,
-                    layout: layout,
-                    selectedNodeId: selectedNodeId,
-                    ancestors: ancestors,
-                    descendants: descendants,
-                    companions: companions,
-                    showConceptualEdges: showConceptualEdges,
-                    fontScale: fontScale,
-                    palette: palette,
-                    reduceMotion: reduceMotion
-                )
-                .frame(width: viewport.width, height: viewport.height)
-                .allowsHitTesting(false)
+                    // Layer 1–4: ONE unified GPU-backed Animatable Retina Canvas (dots + clusters + curves + all 24 nodes)
+                    TypeclassUnifiedGraphCanvas(
+                        cameraScale: effectiveScale,
+                        offsetX: effectiveOffset.width,
+                        offsetY: effectiveOffset.height,
+                        lineageReveal: lineageReveal,
+                        layout: layout,
+                        selectedNodeId: selectedNodeId,
+                        ancestors: ancestors,
+                        descendants: descendants,
+                        companions: companions,
+                        showConceptualEdges: showConceptualEdges,
+                        fontScale: fontScale,
+                        palette: palette,
+                        reduceMotion: reduceMotion
+                    )
+                    .frame(width: viewport.width, height: viewport.height)
+                    .allowsHitTesting(false)
+                } else {
+                    palette.canvas
+                }
             }
-            .frame(width: viewport.width, height: viewport.height, alignment: .topLeading)
+            .frame(width: max(viewport.width, 1), height: max(viewport.height, 1), alignment: .topLeading)
             .clipped()
             .contentShape(Rectangle())
             .simultaneousGesture(spatialTapGesture)
@@ -3561,6 +3608,11 @@ private struct TypeclassGraphStageView: View {
         cameraScale: CGFloat,
         cameraOffset: CGSize
     ) -> PrecomputedTypeclassNode? {
+        guard viewportPoint.x.isFinite, viewportPoint.y.isFinite,
+              cameraScale.isFinite, cameraScale >= 0.1,
+              cameraOffset.width.isFinite, cameraOffset.height.isFinite else {
+            return nil
+        }
         let touchSlack: CGFloat = 6.0
 
         // Check currently selected node first (rendered on top with subtle scale elevation)
@@ -3689,27 +3741,30 @@ private struct TypeclassGraphStageView: View {
         viewport: CGSize,
         minZ: CGFloat
     ) {
-        let baseScale = pinchStartScale
-        let baseOffset = pinchStartOffset
-        let clampedScale = min(max(baseScale * magnification, minZ), maxZoomLimit)
+        guard magnification.isFinite, magnification > 0.01,
+              viewport.width > 1, viewport.height > 1 else { return }
+        let baseScale = sanitizedScale(pinchStartScale)
+        let baseOffset = sanitizedOffset(pinchStartOffset)
+        let clampedScale = min(max(baseScale * magnification, max(minZ, 0.25)), maxZoomLimit)
         let scaleRatio = clampedScale / max(baseScale, 0.001)
-        let anchor = CGPoint(
-            x: startAnchor.x * viewport.width,
-            y: startAnchor.y * viewport.height
-        )
+        let anchorX = startAnchor.x.isFinite ? startAnchor.x * viewport.width : viewport.width * 0.5
+        let anchorY = startAnchor.y.isFinite ? startAnchor.y * viewport.height : viewport.height * 0.5
+        let anchor = CGPoint(x: anchorX, y: anchorY)
         let activePanDx = isDragging ? (currentDragTranslation.width - pinchStartDragTranslation.width) : 0
         let activePanDy = isDragging ? (currentDragTranslation.height - pinchStartDragTranslation.height) : 0
-        let adjustedOffset = CGSize(
+        let adjustedOffset = sanitizedOffset(CGSize(
             width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + accumulatedPinchPan.width + activePanDx,
             height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + accumulatedPinchPan.height + activePanDy
-        )
+        ))
         scale = clampedScale
         offset = adjustedOffset
         updateZoomHUD(for: clampedScale)
     }
 
     private func computeFitScale(for viewport: CGSize) -> CGFloat {
-        guard viewport.width > 40, viewport.height > 40,
+        guard viewport.width.isFinite, viewport.height.isFinite,
+              viewport.width > 40, viewport.height > 40,
+              layout.canvasSize.width.isFinite, layout.canvasSize.height.isFinite,
               layout.canvasSize.width > 10, layout.canvasSize.height > 10 else {
             return 0.78
         }
@@ -3718,7 +3773,9 @@ private struct TypeclassGraphStageView: View {
         let usableH = max(200, viewport.height - metrics.topInset - metrics.bottomInset)
         let sx = usableW / layout.canvasSize.width
         let sy = usableH / layout.canvasSize.height
-        return min(max(min(sx, sy), 0.40), 1.24)
+        let candidate = min(sx, sy)
+        guard candidate.isFinite else { return 0.78 }
+        return min(max(candidate, 0.40), 1.24)
     }
 
     private func fitToViewport(_ viewport: CGSize, animated: Bool) {
@@ -3894,10 +3951,32 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
 
     private static let minorWorldStep: CGFloat = 32.0
     private static let majorMultiplier: Int = 4
+    private static let maxGridAxisLines: Int = 160
+
+    private var safeScale: CGFloat {
+        guard cameraScale.isFinite else { return 0.78 }
+        return min(max(cameraScale, 0.25), 3.0)
+    }
+
+    private var safeOffsetX: CGFloat {
+        offsetX.isFinite ? min(max(offsetX, -20_000), 20_000) : 0
+    }
+
+    private var safeOffsetY: CGFloat {
+        offsetY.isFinite ? min(max(offsetY, -20_000), 20_000) : 0
+    }
+
+    private var safeLineageReveal: CGFloat {
+        guard lineageReveal.isFinite else { return 1.0 }
+        return min(max(lineageReveal, 0.0), 1.0)
+    }
 
     var body: some View {
         Canvas(rendersAsynchronously: false) { context, size in
-            guard size.width > 1, size.height > 1, cameraScale > 0.05 else { return }
+            guard size.width.isFinite, size.height.isFinite,
+                  size.width > 1, size.height > 1,
+                  cameraScale.isFinite, cameraScale > 0.05,
+                  offsetX.isFinite, offsetY.isFinite else { return }
             let viewportBounds = CGRect(origin: .zero, size: size)
             let cullBounds = viewportBounds.insetBy(dx: -64, dy: -64)
 
@@ -3913,23 +3992,35 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
 
     @inline(__always)
     private func toScreen(_ pt: CGPoint) -> CGPoint {
-        CGPoint(x: pt.x * cameraScale + offsetX, y: pt.y * cameraScale + offsetY)
+        let s = safeScale
+        return CGPoint(x: pt.x * s + safeOffsetX, y: pt.y * s + safeOffsetY)
     }
 
     @inline(__always)
     private func toScreen(_ rect: CGRect) -> CGRect {
-        CGRect(
-            x: rect.minX * cameraScale + offsetX,
-            y: rect.minY * cameraScale + offsetY,
-            width: rect.width * cameraScale,
-            height: rect.height * cameraScale
+        let s = safeScale
+        return CGRect(
+            x: rect.minX * s + safeOffsetX,
+            y: rect.minY * s + safeOffsetY,
+            width: rect.width * s,
+            height: rect.height * s
         )
+    }
+
+    @inline(__always)
+    private func isDrawableRect(_ rect: CGRect) -> Bool {
+        rect.origin.x.isFinite && rect.origin.y.isFinite &&
+            rect.size.width.isFinite && rect.size.height.isFinite &&
+            rect.size.width > 0.5 && rect.size.height > 0.5
     }
 
     // MARK: - Layer 1: World-Space Infinite Architectural Drafting Dot Grid
 
     private func drawDraftingGrid(in context: inout GraphicsContext, size: CGSize) {
-        let screenMinor = Self.minorWorldStep * cameraScale
+        let scale = safeScale
+        let ox = safeOffsetX
+        let oy = safeOffsetY
+        let screenMinor = Self.minorWorldStep * scale
         let majorWorldStep = Self.minorWorldStep * CGFloat(Self.majorMultiplier)
 
         // Smoothly fade minor dots when zoomed far out so the grid never aliases or pops
@@ -3948,21 +4039,32 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         let majorDiameter = majorRadius * 2
 
         if minorFade > 0.01 {
-            let startCol = Int(floor((-offsetX / cameraScale) / Self.minorWorldStep)) - 1
-            let endCol = Int(ceil(((size.width - offsetX) / cameraScale) / Self.minorWorldStep)) + 1
-            let startRow = Int(floor((-offsetY / cameraScale) / Self.minorWorldStep)) - 1
-            let endRow = Int(ceil(((size.height - offsetY) / cameraScale) / Self.minorWorldStep)) + 1
+            let rawStartCol = floor((-ox / scale) / Self.minorWorldStep) - 1
+            let rawEndCol = ceil(((size.width - ox) / scale) / Self.minorWorldStep) + 1
+            let rawStartRow = floor((-oy / scale) / Self.minorWorldStep) - 1
+            let rawEndRow = ceil(((size.height - oy) / scale) / Self.minorWorldStep) + 1
+
+            guard rawStartCol.isFinite, rawEndCol.isFinite,
+                  rawStartRow.isFinite, rawEndRow.isFinite,
+                  abs(rawStartCol) < 50_000, abs(rawEndCol) < 50_000,
+                  abs(rawStartRow) < 50_000, abs(rawEndRow) < 50_000 else { return }
+
+            let startCol = Int(rawStartCol)
+            let endCol = min(Int(rawEndCol), startCol + Self.maxGridAxisLines)
+            let startRow = Int(rawStartRow)
+            let endRow = min(Int(rawEndRow), startRow + Self.maxGridAxisLines)
+            guard startCol <= endCol, startRow <= endRow else { return }
 
             var minorPath = Path()
             var majorPath = Path()
 
             for col in startCol...endCol {
-                let sx = CGFloat(col) * screenMinor + offsetX
+                let sx = CGFloat(col) * screenMinor + ox
                 guard sx >= -4 && sx <= size.width + 4 else { continue }
                 let isMajorCol = col.isMultiple(of: Self.majorMultiplier)
 
                 for row in startRow...endRow {
-                    let sy = CGFloat(row) * screenMinor + offsetY
+                    let sy = CGFloat(row) * screenMinor + oy
                     guard sy >= -4 && sy <= size.height + 4 else { continue }
 
                     if isMajorCol && row.isMultiple(of: Self.majorMultiplier) {
@@ -3986,19 +4088,30 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             context.fill(minorPath, with: .color(palette.ink.opacity(baseMinorAlpha * minorFade)))
             context.fill(majorPath, with: .color(palette.ink.opacity(baseMajorAlpha)))
         } else {
-            let screenMajor = majorWorldStep * cameraScale
-            let startCol = Int(floor((-offsetX / cameraScale) / majorWorldStep)) - 1
-            let endCol = Int(ceil(((size.width - offsetX) / cameraScale) / majorWorldStep)) + 1
-            let startRow = Int(floor((-offsetY / cameraScale) / majorWorldStep)) - 1
-            let endRow = Int(ceil(((size.height - offsetY) / cameraScale) / majorWorldStep)) + 1
+            let screenMajor = majorWorldStep * scale
+            let rawStartCol = floor((-ox / scale) / majorWorldStep) - 1
+            let rawEndCol = ceil(((size.width - ox) / scale) / majorWorldStep) + 1
+            let rawStartRow = floor((-oy / scale) / majorWorldStep) - 1
+            let rawEndRow = ceil(((size.height - oy) / scale) / majorWorldStep) + 1
+
+            guard rawStartCol.isFinite, rawEndCol.isFinite,
+                  rawStartRow.isFinite, rawEndRow.isFinite,
+                  abs(rawStartCol) < 50_000, abs(rawEndCol) < 50_000,
+                  abs(rawStartRow) < 50_000, abs(rawEndRow) < 50_000 else { return }
+
+            let startCol = Int(rawStartCol)
+            let endCol = min(Int(rawEndCol), startCol + Self.maxGridAxisLines)
+            let startRow = Int(rawStartRow)
+            let endRow = min(Int(rawEndRow), startRow + Self.maxGridAxisLines)
+            guard startCol <= endCol, startRow <= endRow else { return }
 
             var majorPath = Path()
 
             for col in startCol...endCol {
-                let sx = CGFloat(col) * screenMajor + offsetX
+                let sx = CGFloat(col) * screenMajor + ox
                 guard sx >= -4 && sx <= size.width + 4 else { continue }
                 for row in startRow...endRow {
-                    let sy = CGFloat(row) * screenMajor + offsetY
+                    let sy = CGFloat(row) * screenMajor + oy
                     guard sy >= -4 && sy <= size.height + 4 else { continue }
                     majorPath.addEllipse(in: CGRect(
                         x: sx - majorRadius,
@@ -4016,16 +4129,17 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
     // MARK: - Layer 2: Calm Monochrome Translucent Architectural Cluster Frames
 
     private func drawClusterFrames(in context: inout GraphicsContext, cullBounds: CGRect) {
+        let scale = safeScale
         let activeClusterId = selectedNodeId.flatMap { layout.nodesById[$0]?.node.cluster }
-        let cornerRadius = max(8.0, 18.0 * cameraScale)
-        let titleFontSize = min(max(12.5 * cameraScale, 9.5), 22.0)
+        let cornerRadius = max(8.0, 18.0 * scale)
+        let titleFontSize = min(max(12.5 * scale, 9.5), 22.0)
 
         for clusterItem in layout.clusters {
             let screenRect = toScreen(clusterItem.rect)
-            guard screenRect.intersects(cullBounds) else { continue }
+            guard isDrawableRect(screenRect), screenRect.intersects(cullBounds) else { continue }
 
             let isActiveCluster = activeClusterId == clusterItem.cluster.id
-            let framePath = Path(roundedRect: screenRect, cornerRadius: cornerRadius, style: .continuous)
+            let framePath = Path(roundedRect: screenRect, cornerRadius: min(cornerRadius, min(screenRect.width, screenRect.height) * 0.5), style: .continuous)
 
             // Calm monochrome architectural veil letting the drafting dot grid breathe underneath
             let fillOpacity: Double = palette.isDark
@@ -4040,15 +4154,15 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             context.stroke(
                 framePath,
                 with: .color(borderColor),
-                style: StrokeStyle(lineWidth: isActiveCluster ? max(0.85, 1.0 * cameraScale) : 0.65)
+                style: StrokeStyle(lineWidth: isActiveCluster ? max(0.85, 1.0 * scale) : 0.65)
             )
 
             // Subtle architectural top-left rule tick (Signature Indigo ONLY on active cluster; monochrome neutral elsewhere)
-            let tickW = max(2.0, 2.5 * cameraScale)
-            let tickH = max(8.5, 12.0 * cameraScale)
+            let tickW = max(2.0, 2.5 * scale)
+            let tickH = max(8.5, 12.0 * scale)
             let tickRect = CGRect(
-                x: screenRect.minX + 16.0 * cameraScale,
-                y: screenRect.minY + 15.5 * cameraScale,
+                x: screenRect.minX + 16.0 * scale,
+                y: screenRect.minY + 15.5 * scale,
                 width: tickW,
                 height: tickH
             )
@@ -4067,8 +4181,8 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             context.draw(
                 titleText,
                 at: CGPoint(
-                    x: screenRect.minX + 25.0 * cameraScale,
-                    y: screenRect.minY + 21.5 * cameraScale
+                    x: screenRect.minX + 25.0 * scale,
+                    y: screenRect.minY + 21.5 * scale
                 ),
                 anchor: .leading
             )
@@ -4128,9 +4242,10 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
     }
 
     private func drawDependencyEdges(in context: inout GraphicsContext, cullBounds: CGRect) {
+        let scale = safeScale
         let hasFocus = selectedNodeId != nil
-        let showMutedLabels = !hasFocus && cameraScale >= 0.90
-        let reveal = Double(reduceMotion ? 1.0 : min(max(lineageReveal, 0.0), 1.0))
+        let showMutedLabels = !hasFocus && scale >= 0.90
+        let reveal = Double(reduceMotion ? 1.0 : safeLineageReveal)
         let beamAlpha = 0.25 + 0.75 * reveal
         let strokeAlpha = 0.58 + 0.42 * reveal
 
@@ -4138,9 +4253,9 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         highlightedEdges.reserveCapacity(12)
 
         // Pass 1: Calm monochrome peripheral dependency edges
-        let dimmedSuperWidth = max(0.85, min(1.6, 1.15 * cameraScale))
-        let dimmedConceptWidth = max(0.75, min(1.3, 0.95 * cameraScale))
-        let dimmedDash: [CGFloat] = [max(3.0, 4.5 * cameraScale), max(2.5, 3.8 * cameraScale)]
+        let dimmedSuperWidth = max(0.85, min(1.6, 1.15 * scale))
+        let dimmedConceptWidth = max(0.75, min(1.3, 0.95 * scale))
+        let dimmedDash: [CGFloat] = [max(3.0, 4.5 * scale), max(2.5, 3.8 * scale)]
 
         for item in layout.edges {
             if !item.isSuperclass && !showConceptualEdges { continue }
@@ -4178,10 +4293,10 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         }
 
         // Pass 2: Luminous active lineage spine on top (at most 2 disciplined hues: Indigo superclasses, Muted Sage subclasses; quiet monochrome conceptual curves)
-        let activeSuperWidth = max(1.8, min(2.35, 2.0 * cameraScale))
-        let activeConceptWidth = max(1.3, min(1.9, 1.55 * cameraScale))
-        let activeBeamWidth = max(4.5, min(8.8, 6.2 * cameraScale))
-        let activeDash: [CGFloat] = [max(4.0, 5.5 * cameraScale), max(3.0, 4.0 * cameraScale)]
+        let activeSuperWidth = max(1.8, min(2.35, 2.0 * scale))
+        let activeConceptWidth = max(1.3, min(1.9, 1.55 * scale))
+        let activeBeamWidth = max(4.5, min(8.8, 6.2 * scale))
+        let activeDash: [CGFloat] = [max(4.0, 5.5 * scale), max(3.0, 4.0 * scale)]
 
         for entry in highlightedEdges {
             let item = entry.edge
@@ -4247,7 +4362,7 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                 context.stroke(
                     curve,
                     with: .color(mono.opacity((palette.isDark ? 0.14 : 0.09) * beamAlpha)),
-                    style: StrokeStyle(lineWidth: max(3.5, 4.4 * cameraScale), lineCap: .round, lineJoin: .round)
+                    style: StrokeStyle(lineWidth: max(3.5, 4.4 * scale), lineCap: .round, lineJoin: .round)
                 )
                 context.stroke(
                     curve,
@@ -4281,15 +4396,17 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         isHighlighted: Bool,
         in context: inout GraphicsContext
     ) {
-        let labelFontSize = min(max(9.8 * cameraScale, 8.0), 16.0)
+        guard point.x.isFinite, point.y.isFinite else { return }
+        let scale = safeScale
+        let labelFontSize = min(max(9.8 * scale, 8.0), 16.0)
         let text = Text(label)
             .font(.system(size: labelFontSize, weight: isHighlighted ? .semibold : .medium, design: .monospaced))
             .foregroundStyle(textColor)
         let resolved = context.resolve(text)
         let measured = resolved.measure(in: CGSize(width: 280, height: 48))
 
-        let padH = max(6.0, 7.5 * cameraScale)
-        let padV = max(2.5, 3.2 * cameraScale)
+        let padH = max(6.0, 7.5 * scale)
+        let padV = max(2.5, 3.2 * scale)
         let pillW = measured.width + padH * 2
         let pillH = measured.height + padV * 2
         let pillRect = CGRect(
@@ -4298,6 +4415,7 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             width: pillW,
             height: pillH
         )
+        guard isDrawableRect(pillRect) else { return }
         let pillPath = Path(roundedRect: pillRect, cornerRadius: pillH * 0.5)
         context.fill(pillPath, with: .color(palette.elevatedSurface.opacity(isHighlighted ? 0.96 : 0.88)))
         context.stroke(
@@ -4335,8 +4453,9 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
     }
 
     private func drawNodeCards(in context: inout GraphicsContext, cullBounds: CGRect) {
+        let scale = safeScale
         let hasSelection = selectedNodeId != nil
-        let reveal = reduceMotion ? 1.0 : min(max(lineageReveal, 0.0), 1.0)
+        let reveal = reduceMotion ? 1.0 : safeLineageReveal
 
         // Draw peripheral nodes first, active lineage next, and selected node last on top
         let orderedNodes = layout.nodes.sorted { lhs, rhs in
@@ -4345,7 +4464,7 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
 
         for item in orderedNodes {
             let baseScreenRect = toScreen(item.rect)
-            guard baseScreenRect.intersects(cullBounds) else { continue }
+            guard isDrawableRect(baseScreenRect), baseScreenRect.intersects(cullBounds) else { continue }
 
             let role = nodeRole(for: item.node.id)
             let cardScale: CGFloat = (role == .selected && !reduceMotion) ? (1.0 + 0.036 * reveal) : 1.0
@@ -4360,9 +4479,10 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                     height: newH
                 )
             }()
+            guard isDrawableRect(cardRect) else { continue }
 
-            let effectiveScale = cameraScale * cardScale
-            let cornerRadius = max(6.5, 11.5 * effectiveScale)
+            let effectiveScale = scale * cardScale
+            let cornerRadius = min(max(6.5, 11.5 * effectiveScale), min(cardRect.width, cardRect.height) * 0.5)
             let cardPath = Path(roundedRect: cardRect, cornerRadius: cornerRadius, style: .continuous)
 
             switch role {
@@ -4504,7 +4624,7 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                 }
             }()
             let titleMaxWidth = max(20.0, availableWidth - reservedTagWidth)
-            let desiredTitleSize = baseTitleFontSize * effectiveScale
+            let desiredTitleSize = min(max(baseTitleFontSize * effectiveScale, 6.0), 48.0)
             let titleWeight: Font.Weight = role == .selected ? .bold : .semibold
 
             var resolvedTitle = context.resolve(
@@ -4517,7 +4637,7 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                 let shrink = max(0.68, (titleMaxWidth / max(titleSize.width, 1)) * 0.98)
                 resolvedTitle = context.resolve(
                     Text(item.node.id)
-                        .font(.system(size: desiredTitleSize * shrink, weight: titleWeight, design: .monospaced))
+                        .font(.system(size: max(6.0, desiredTitleSize * shrink), weight: titleWeight, design: .monospaced))
                         .foregroundStyle(titleColor)
                 )
                 titleSize = resolvedTitle.measure(in: CGSize(width: 600, height: 80))
@@ -4535,7 +4655,7 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                         : palette.mutedInk
                 }
             }()
-            let desiredKindSize = baseKindFontSize * effectiveScale
+            let desiredKindSize = min(max(baseKindFontSize * effectiveScale, 6.0), 36.0)
             var resolvedKind = context.resolve(
                 Text(item.node.kindShort)
                     .font(.system(size: desiredKindSize, weight: .regular, design: .monospaced))
@@ -4546,7 +4666,7 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                 let shrink = max(0.66, (availableWidth / max(kindSize.width, 1)) * 0.98)
                 resolvedKind = context.resolve(
                     Text(item.node.kindShort)
-                        .font(.system(size: desiredKindSize * shrink, weight: .regular, design: .monospaced))
+                        .font(.system(size: max(6.0, desiredKindSize * shrink), weight: .regular, design: .monospaced))
                         .foregroundStyle(kindColor)
                 )
                 kindSize = resolvedKind.measure(in: CGSize(width: 600, height: 60))
@@ -5011,24 +5131,32 @@ private enum GeckoTypeSignatureParser {
 
     // MARK: - O(n) Recursive-Descent Parser
 
-    private static func parseType(tokens: [Token], cursor: inout Int) -> GeckoTypeNode {
-        let lhs = parseApp(tokens: tokens, cursor: &cursor)
+    private static func parseType(tokens: [Token], cursor: inout Int, depth: Int = 0) -> GeckoTypeNode {
+        guard depth < 16 else {
+            if cursor < tokens.count { cursor += 1 }
+            return .concrete("…")
+        }
+        let lhs = parseApp(tokens: tokens, cursor: &cursor, depth: depth + 1)
         if cursor < tokens.count && tokens[cursor] == .arrow {
             cursor += 1
-            let rhs = parseType(tokens: tokens, cursor: &cursor)
+            let rhs = parseType(tokens: tokens, cursor: &cursor, depth: depth + 1)
             return .function(from: lhs, to: rhs)
         }
         return lhs
     }
 
-    private static func parseApp(tokens: [Token], cursor: inout Int) -> GeckoTypeNode {
+    private static func parseApp(tokens: [Token], cursor: inout Int, depth: Int = 0) -> GeckoTypeNode {
+        guard depth < 16 else {
+            if cursor < tokens.count { cursor += 1 }
+            return .concrete("…")
+        }
         var atoms: [GeckoTypeNode] = []
         while cursor < tokens.count {
             switch tokens[cursor] {
             case .arrow, .rParen, .rBracket, .comma:
                 break
             default:
-                if let atom = parseAtom(tokens: tokens, cursor: &cursor) {
+                if let atom = parseAtom(tokens: tokens, cursor: &cursor, depth: depth + 1) {
                     atoms.append(atom)
                     continue
                 }
@@ -5051,8 +5179,8 @@ private enum GeckoTypeSignatureParser {
         }
     }
 
-    private static func parseAtom(tokens: [Token], cursor: inout Int) -> GeckoTypeNode? {
-        guard cursor < tokens.count else { return nil }
+    private static func parseAtom(tokens: [Token], cursor: inout Int, depth: Int = 0) -> GeckoTypeNode? {
+        guard cursor < tokens.count, depth < 16 else { return nil }
         switch tokens[cursor] {
         case .underscore:
             cursor += 1
@@ -5082,12 +5210,12 @@ private enum GeckoTypeSignatureParser {
                 }
                 return .concrete("(->)")
             }
-            let first = parseType(tokens: tokens, cursor: &cursor)
+            let first = parseType(tokens: tokens, cursor: &cursor, depth: depth + 1)
             if cursor < tokens.count && tokens[cursor] == .comma {
                 var elements: [GeckoTypeNode] = [first]
                 while cursor < tokens.count && tokens[cursor] == .comma {
                     cursor += 1
-                    elements.append(parseType(tokens: tokens, cursor: &cursor))
+                    elements.append(parseType(tokens: tokens, cursor: &cursor, depth: depth + 1))
                 }
                 if cursor < tokens.count && tokens[cursor] == .rParen {
                     cursor += 1
@@ -5105,7 +5233,7 @@ private enum GeckoTypeSignatureParser {
                 cursor += 1
                 return .concrete("[]")
             }
-            let element = parseType(tokens: tokens, cursor: &cursor)
+            let element = parseType(tokens: tokens, cursor: &cursor, depth: depth + 1)
             if cursor < tokens.count && tokens[cursor] == .rBracket {
                 cursor += 1
             }
@@ -6067,6 +6195,18 @@ private struct GeckoTypeNodeView: View {
     }
 
     var body: some View {
+        if depth >= 10 {
+            Text(node.compactSummary)
+                .font(EditorialFonts.scaledCode(tokenFontSize, weight: .medium, scale: fontScale))
+                .foregroundStyle(palette.secondaryInk)
+                .lineLimit(1)
+        } else {
+            nodeContent
+        }
+    }
+
+    @ViewBuilder
+    private var nodeContent: some View {
         switch node {
         case .typeVar(let name):
             HStack(spacing: 4.5) {

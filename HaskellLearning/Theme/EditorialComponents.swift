@@ -2709,19 +2709,20 @@ private enum ManimVideoPosterCache {
             let asset = AVURLAsset(url: url)
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 1280, height: 720)
-            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.35, preferredTimescale: 600)
-            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.35, preferredTimescale: 600)
+            generator.maximumSize = CGSize(width: 1920, height: 1080)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.25, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.25, preferredTimescale: 600)
 
             let durationSeconds: Double
             if let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds.isFinite {
                 durationSeconds = max(duration.seconds, 1.0)
             } else {
-                durationSeconds = 12.0
+                durationSeconds = 21.0
             }
 
-            // Sample ~42% into the Manim animation to capture a rich mathematical diagram (never a black intro).
-            let sampleSeconds = min(max(durationSeconds * 0.42, 2.5), max(durationSeconds - 1.0, 0.5))
+            // Sample ~26% into the 3-act educational video (~5.5s, peak of Act 1) so the static poster
+            // immediately presents a crisp, fully formed Chinese title, diagram, and explanatory subtitle.
+            let sampleSeconds = min(max(durationSeconds * 0.26, 2.5), max(durationSeconds - 1.0, 0.5))
             let targetTime = CMTime(seconds: sampleSeconds, preferredTimescale: 600)
 
             if let cg = try? await generator.image(at: targetTime).image {
@@ -2764,10 +2765,13 @@ public struct EditorialConceptMediaCard: View {
     @State private var wasLottiePlayingBeforeScrub: Bool = false
     @State private var lottieMeta: LottieAnimationData?
 
-    // Manim video lazy-mount state (AVPlayer is nil unless actively playing!)
+    // Video lazy-mount state (AVPlayer is strictly nil unless actively playing!)
     @State private var videoPoster: UIImage?
     @State private var activePlayer: AVPlayer?
     @State private var videoEndTask: Task<Void, Never>?
+    @State private var videoTimeObserver: Any?
+    @State private var activeStoryBeatId: String?
+    @State private var videoSessionToken: Int = 0
 
     private static let speedOptions: [Double] = [0.5, 1.0, 1.5]
 
@@ -2834,7 +2838,42 @@ public struct EditorialConceptMediaCard: View {
         if item.isMastheadOrChromeAsset {
             EmptyView()
         } else {
-            HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: compact ? 12 : 14) {
+                headerSection
+
+                if item.isVideo {
+                    manimVideoStage
+                } else {
+                    lottieFigureStage
+                    lottieControlsBar
+                }
+
+                if let takeaway = item.keyTakeaway, !takeaway.isEmpty {
+                    keyTakeawaySection(takeaway)
+                }
+
+                if let beats = item.storyBeats, !beats.isEmpty {
+                    storyBeatsSection(beats)
+                } else if showDescription && !item.description.isEmpty {
+                    EditorialInlineText(
+                        item.description,
+                        font: EditorialFonts.scaledFootnote(fontScale),
+                        color: palette.secondaryInk,
+                        codePointSize: 12.5,
+                        lineSpacing: 4,
+                        showCodeBackground: false
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !item.concepts.isEmpty {
+                    conceptTagsStrip
+                }
+            }
+            .padding(compact ? 14 : 18)
+            .padding(.leading, 2.5)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .overlay(alignment: .leading) {
                 Rectangle()
                     .fill(railAccent)
                     .frame(width: 2.5)
@@ -2843,35 +2882,6 @@ public struct EditorialConceptMediaCard: View {
                         value: isActivelyPlaying
                     )
                     .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: compact ? 12 : 14) {
-                    headerSection
-
-                    if item.isVideo {
-                        manimVideoStage
-                    } else {
-                        lottieFigureStage
-                        lottieControlsBar
-                    }
-
-                    if showDescription && !item.description.isEmpty {
-                        EditorialInlineText(
-                            item.description,
-                            font: EditorialFonts.scaledFootnote(fontScale),
-                            color: palette.secondaryInk,
-                            codePointSize: 12.5,
-                            lineSpacing: 4
-                        )
-                    }
-
-                    if !item.concepts.isEmpty {
-                        conceptTagsStrip
-                    }
-
-                    Spacer(minLength: 0)
-                }
-                .padding(compact ? 14 : 18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .background(palette.folio)
             .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
@@ -2928,7 +2938,7 @@ public struct EditorialConceptMediaCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     EditorialBadge(
-                        item.isVideo ? "Manim 概念短片" : "交互动态图解",
+                        item.isVideo ? "概念精讲短片" : "交互动态图解",
                         tone: .neutral,
                         systemImage: item.isVideo ? "film" : "waveform.path.ecg"
                     )
@@ -3245,6 +3255,189 @@ public struct EditorialConceptMediaCard: View {
         }
     }
 
+    // MARK: Synchronized Chinese Key Takeaway & Interactive 3-Act Breakdown
+
+    private func keyTakeawaySection(_ takeaway: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("看懂要点")
+                .font(
+                    EditorialFonts.scaled(
+                        11.5,
+                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                        scale: fontScale
+                    )
+                )
+                .foregroundStyle(item.isVideo ? palette.accent : palette.jade)
+                .tracking(0.4)
+
+            EditorialInlineText(
+                takeaway,
+                font: EditorialFonts.scaled(compact ? 13 : 13.5, weight: .medium, scale: fontScale),
+                color: palette.ink,
+                codePointSize: compact ? 12.5 : 13,
+                lineSpacing: 3.5,
+                alignment: .leading,
+                showCodeBackground: false
+            )
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, 11)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(item.isVideo ? palette.accent : palette.jade)
+                .frame(width: 2.5)
+                .padding(.vertical, 3)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func storyBeatsSection(_ beats: [ConceptStoryBeat]) -> some View {
+        let activeIndex = beats.firstIndex { $0.id == activeStoryBeatId }
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HairlineDivider()
+                .padding(.bottom, 10)
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "text.alignleft")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.secondaryInk)
+                        .accessibilityHidden(true)
+
+                    Text("分幕文字讲解")
+                        .font(
+                            EditorialFonts.scaled(
+                                12,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
+                        )
+                        .foregroundStyle(palette.secondaryInk)
+                }
+
+                Spacer(minLength: 8)
+
+                if let activeIndex, activePlayer != nil {
+                    Text("播放中 · 第 \(activeIndex + 1)/\(beats.count) 幕")
+                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                } else {
+                    Text("轻点任一幕跳转")
+                        .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.bottom, 8)
+
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(beats.enumerated()), id: \.element.id) { idx, beat in
+                    let isActive = (activePlayer != nil) && (activeStoryBeatId == beat.id)
+
+                    if idx > 0 {
+                        HairlineDivider()
+                    }
+
+                    Button {
+                        seekAndPlayVideo(to: beat.startSeconds)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .center, spacing: 6) {
+                                Text(beat.timeRange)
+                                    .font(
+                                        EditorialFonts.scaledCode(
+                                            11,
+                                            weight: isActive ? .semibold : .medium,
+                                            scale: fontScale
+                                        ).monospacedDigit()
+                                    )
+                                    .foregroundStyle(isActive ? palette.accent : palette.mutedInk)
+
+                                Spacer(minLength: 6)
+
+                                Image(systemName: isActive ? "waveform" : "play.circle")
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(isActive ? palette.accent : palette.mutedInk.opacity(0.8))
+                                    .accessibilityHidden(true)
+                            }
+
+                            EditorialInlineText(
+                                beat.title,
+                                font: EditorialFonts.scaled(
+                                    compact ? 13 : 13.5,
+                                    weight: EditorialFonts.weight(
+                                        for: legibilityWeight,
+                                        regular: .semibold,
+                                        bold: .bold
+                                    ),
+                                    scale: fontScale
+                                ),
+                                color: isActive ? palette.accent : palette.ink,
+                                codePointSize: compact ? 12.5 : 13,
+                                lineSpacing: 2.5,
+                                alignment: .leading,
+                                showCodeBackground: false
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+
+                            if let formula = beat.formula, !formula.isEmpty {
+                                Text(formula)
+                                    .font(
+                                        EditorialFonts.scaledCode(
+                                            compact ? 11.5 : 12,
+                                            weight: .medium,
+                                            scale: fontScale
+                                        )
+                                    )
+                                    .foregroundStyle(isActive ? palette.accent : palette.codeAccent)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
+                            EditorialInlineText(
+                                beat.explanation,
+                                font: EditorialFonts.scaled(compact ? 12.5 : 13, scale: fontScale),
+                                color: isActive ? palette.ink : palette.secondaryInk,
+                                codePointSize: compact ? 12 : 12.5,
+                                lineSpacing: 3.5,
+                                alignment: .leading,
+                                showCodeBackground: false
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.leading, 13)
+                        .padding(.trailing, 8)
+                        .padding(.vertical, compact ? 10 : 11)
+                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(isActive ? palette.accent : Color.clear)
+                                .frame(width: 2.5)
+                                .padding(.vertical, 9)
+                                .padding(.leading, 3)
+                                .accessibilityHidden(true)
+                        }
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isActive ? palette.accentTint.opacity(palette.isDark ? 0.85 : 0.72) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.90))
+                    .hoverEffect(.highlight)
+                    .disabled(!item.isVideo || resolvedVideoURL == nil)
+                    .accessibilityLabel("\(beat.timeRange)，\(beat.title)")
+                    .accessibilityValue(isActive ? "正在播放" : beat.explanation)
+                    .accessibilityHint("轻点从 \(beat.timeRange) 开始播放本幕")
+                }
+            }
+        }
+    }
+
     private var conceptTagsStrip: some View {
         EditorialFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
             ForEach(item.concepts, id: \.self) { concept in
@@ -3290,14 +3483,71 @@ public struct EditorialConceptMediaCard: View {
         }
     }
 
-    private func startVideoPlayback() {
+    private func resolvedStoryBeatId(for seconds: Double) -> String? {
+        guard let beats = item.storyBeats, !beats.isEmpty else { return nil }
+        guard seconds.isFinite else { return beats.first?.id }
+        var matched = beats[0]
+        for beat in beats where seconds + 0.15 >= beat.startSeconds {
+            matched = beat
+        }
+        return matched.id
+    }
+
+    private func seekAndPlayVideo(to startSeconds: Double) {
+        guard item.isVideo, resolvedVideoURL != nil else { return }
+        StudioHaptics.selection()
+        let clamped = max(0.0, startSeconds)
+        if let player = activePlayer {
+            activeStoryBeatId = resolvedStoryBeatId(for: clamped)
+            let target = CMTime(seconds: clamped, preferredTimescale: 600)
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+            player.play()
+        } else {
+            startVideoPlayback(initialSeekSeconds: clamped)
+        }
+    }
+
+    private func startVideoPlayback(initialSeekSeconds: Double? = nil) {
         guard let url = resolvedVideoURL else { return }
         teardownVideoPlayer()
+
+        videoSessionToken &+= 1
+        let sessionToken = videoSessionToken
 
         let playerItem = AVPlayerItem(url: url)
         let player = AVPlayer(playerItem: playerItem)
         player.actionAtItemEnd = .pause
         activePlayer = player
+
+        let initialSeconds = max(0.0, initialSeekSeconds ?? 0.0)
+        activeStoryBeatId = resolvedStoryBeatId(for: initialSeconds)
+
+        if let beats = item.storyBeats, !beats.isEmpty {
+            let beatsSnapshot = beats
+            videoTimeObserver = player.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 0.25, preferredTimescale: 600),
+                queue: .main
+            ) { time in
+                let sec = time.seconds
+                guard sec.isFinite else { return }
+                var matched = beatsSnapshot[0]
+                for beat in beatsSnapshot where sec + 0.15 >= beat.startSeconds {
+                    matched = beat
+                }
+                let matchedId = matched.id
+                Task { @MainActor in
+                    guard videoSessionToken == sessionToken, activePlayer != nil else { return }
+                    if activeStoryBeatId != matchedId {
+                        activeStoryBeatId = matchedId
+                    }
+                }
+            }
+        }
+
+        if initialSeconds > 0.05 {
+            let target = CMTime(seconds: initialSeconds, preferredTimescale: 600)
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        }
         player.play()
 
         videoEndTask = Task { @MainActor in
@@ -3305,7 +3555,7 @@ public struct EditorialConceptMediaCard: View {
                 named: .AVPlayerItemDidPlayToEndTime,
                 object: playerItem
             ) {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, videoSessionToken == sessionToken else { return }
                 teardownVideoPlayer()
                 break
             }
@@ -3313,13 +3563,21 @@ public struct EditorialConceptMediaCard: View {
     }
 
     private func teardownVideoPlayer() {
+        videoSessionToken &+= 1
         videoEndTask?.cancel()
         videoEndTask = nil
         if let player = activePlayer {
+            if let observer = videoTimeObserver {
+                player.removeTimeObserver(observer)
+            }
+            videoTimeObserver = nil
             player.pause()
             player.replaceCurrentItem(with: nil)
             activePlayer = nil
+        } else {
+            videoTimeObserver = nil
         }
+        activeStoryBeatId = nil
     }
 }
 

@@ -95,6 +95,14 @@ public enum LottieThemeAdapter {
     }
 
     private static let mappings: [PalettePair] = [
+        // Studio Signature Indigo #2B4ACB -> Luminous Studio Indigo #7C9BFF
+        PalettePair(paper: (0.169, 0.290, 0.796), ink: (0.486, 0.608, 1.000)),
+        // Studio Ink #16171B -> Obsidian Alabaster #ECEDF0
+        PalettePair(paper: (0.086, 0.090, 0.106), ink: (0.925, 0.929, 0.941)),
+        // Studio Secondary Ink #575B66 -> Silvered Ash #98A0B0
+        PalettePair(paper: (0.341, 0.357, 0.400), ink: (0.596, 0.627, 0.690)),
+        // Studio Hairline #D6D4CE -> Obsidian Hairline #2B303D
+        PalettePair(paper: (0.839, 0.831, 0.808), ink: (0.169, 0.188, 0.239)),
         // Botanical Pine #1E5A50 -> Botanical Jade #4CCBA4
         PalettePair(paper: (0.118, 0.353, 0.314), ink: (0.298, 0.796, 0.643)),
         // Charcoal Ink #1A1B1E -> Crisp Obsidian Alabaster #F2F3F5
@@ -761,55 +769,14 @@ public enum LottieEvaluator {
             }
         }
 
-        // Apply trims to all collected local geometry paths
+        // Apply trims in-place to avoid allocating a second `[Path]` buffer per frame
         if !localTrims.isEmpty && !geometryPaths.isEmpty {
-            geometryPaths = geometryPaths.map { path in
-                var current = path
+            for idx in geometryPaths.indices {
+                var current = geometryPaths[idx]
                 for trim in localTrims {
                     current = applyTrim(current, trim: trim, at: frame)
                 }
-                return current
-            }
-        }
-
-        let drawBody: (inout GraphicsContext) -> Void = { ctx in
-            // Render sub-groups and paints in reverse order (Bodymovin front-to-back convention)
-            for item in items.reversed() {
-                switch item {
-                case .group(let gr):
-                    guard !gr.hidden else { continue }
-                    renderShapeItems(
-                        gr.items,
-                        at: frame,
-                        in: &ctx,
-                        inheritedTrims: localTrims,
-                        isDarkTheme: isDarkTheme
-                    )
-
-                case .fill(let fl):
-                    guard !fl.hidden, !geometryPaths.isEmpty else { continue }
-                    let op = max(0.0, min(1.0, evaluateScalar(fl.opacity, at: frame) / 100.0))
-                    guard op > 1e-4 else { continue }
-                    let color = evaluateColor(fl.color, at: frame, isDarkTheme: isDarkTheme)
-                    let style = FillStyle(eoFill: fl.fillRule == 2, antialiased: true)
-                    for path in geometryPaths {
-                        ctx.fill(path, with: .color(color.opacity(op)), style: style)
-                    }
-
-                case .stroke(let st):
-                    guard !st.hidden, !geometryPaths.isEmpty else { continue }
-                    let op = max(0.0, min(1.0, evaluateScalar(st.opacity, at: frame) / 100.0))
-                    let width = max(0.0, evaluateScalar(st.width, at: frame))
-                    guard op > 1e-4, width > 1e-4 else { continue }
-                    let color = evaluateColor(st.color, at: frame, isDarkTheme: isDarkTheme)
-                    let strokeStyle = buildStrokeStyle(st, width: width, at: frame)
-                    for path in geometryPaths {
-                        ctx.stroke(path, with: .color(color.opacity(op)), style: strokeStyle)
-                    }
-
-                default:
-                    break
-                }
+                geometryPaths[idx] = current
             }
         }
 
@@ -820,10 +787,72 @@ public enum LottieEvaluator {
             context.drawLayer { groupCtx in
                 groupCtx.opacity *= groupOpacity
                 groupCtx.concatenate(matrix)
-                drawBody(&groupCtx)
+                drawShapeItemsBody(
+                    items,
+                    geometryPaths: geometryPaths,
+                    localTrims: localTrims,
+                    at: frame,
+                    in: &groupCtx,
+                    isDarkTheme: isDarkTheme
+                )
             }
         } else {
-            drawBody(&context)
+            drawShapeItemsBody(
+                items,
+                geometryPaths: geometryPaths,
+                localTrims: localTrims,
+                at: frame,
+                in: &context,
+                isDarkTheme: isDarkTheme
+            )
+        }
+    }
+
+    private static func drawShapeItemsBody(
+        _ items: [LottieShapeItem],
+        geometryPaths: [Path],
+        localTrims: [LottieTrimPath],
+        at frame: Double,
+        in ctx: inout GraphicsContext,
+        isDarkTheme: Bool
+    ) {
+        // Render sub-groups and paints in reverse order (Bodymovin front-to-back convention)
+        for item in items.reversed() {
+            switch item {
+            case .group(let gr):
+                guard !gr.hidden else { continue }
+                renderShapeItems(
+                    gr.items,
+                    at: frame,
+                    in: &ctx,
+                    inheritedTrims: localTrims,
+                    isDarkTheme: isDarkTheme
+                )
+
+            case .fill(let fl):
+                guard !fl.hidden, !geometryPaths.isEmpty else { continue }
+                let op = max(0.0, min(1.0, evaluateScalar(fl.opacity, at: frame) / 100.0))
+                guard op > 1e-4 else { continue }
+                let color = evaluateColor(fl.color, at: frame, isDarkTheme: isDarkTheme)
+                let style = FillStyle(eoFill: fl.fillRule == 2, antialiased: true)
+                for path in geometryPaths {
+                    ctx.fill(path, with: .color(color.opacity(op)), style: style)
+                }
+
+            case .stroke(let st):
+                guard !st.hidden, !geometryPaths.isEmpty else { continue }
+                let op = max(0.0, min(1.0, evaluateScalar(st.opacity, at: frame) / 100.0))
+                let width = max(0.0, evaluateScalar(st.width, at: frame))
+                guard op > 1e-4, width > 1e-4 else { continue }
+                let color = evaluateColor(st.color, at: frame, isDarkTheme: isDarkTheme)
+                let strokeStyle = buildStrokeStyle(st, width: width, at: frame)
+                for path in geometryPaths {
+                    ctx.stroke(path, with: .color(color.opacity(op)), style: strokeStyle)
+                }
+
+            default:
+                break
+            }
         }
     }
 
@@ -842,16 +871,24 @@ public enum LottieEvaluator {
         default: join = .round
         }
 
+        guard let dashes = stroke.dashes, !dashes.isEmpty else {
+            return StrokeStyle(
+                lineWidth: CGFloat(width),
+                lineCap: cap,
+                lineJoin: join,
+                miterLimit: CGFloat(stroke.miterLimit)
+            )
+        }
+
         var dashPattern: [CGFloat] = []
+        dashPattern.reserveCapacity(dashes.count)
         var dashPhase: CGFloat = 0.0
-        if let dashes = stroke.dashes, !dashes.isEmpty {
-            for item in dashes {
-                let v = CGFloat(max(0.0, evaluateScalar(item.value, at: frame)))
-                if item.type == "o" {
-                    dashPhase = v
-                } else {
-                    dashPattern.append(v)
-                }
+        for item in dashes {
+            let v = CGFloat(max(0.0, evaluateScalar(item.value, at: frame)))
+            if item.type == "o" {
+                dashPhase = v
+            } else {
+                dashPattern.append(v)
             }
         }
 

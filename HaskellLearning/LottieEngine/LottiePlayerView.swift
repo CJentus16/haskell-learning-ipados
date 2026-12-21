@@ -13,10 +13,10 @@ public enum LottieLoopMode: String, CaseIterable, Sendable {
 /// Zero-dependency native SwiftUI Lottie player backed by `Canvas`.
 /// Performance guarantees for iPadOS:
 /// - Mounts ZERO `TimelineView` when static/paused (0 idle CPU/GPU wakeups).
-/// - Automatically pauses when invisible (`.onDisappear`), off-tab (`isWorkspaceActive == false`),
-///   or app backgrounded (`scenePhase != .active`).
-/// - Caps active playback to 30fps (`minimumInterval: 1.0 / 30.0`) with asynchronous Canvas rendering.
-/// - Throttles external progress binding sync to prevent 60-120Hz parent view invalidations.
+/// - Automatically pauses & tears down `TimelineView` immediately when invisible (`.onDisappear`),
+///   off-tab (`isWorkspaceActive == false`), or app backgrounded (`scenePhase != .active`).
+/// - Defaults to 30fps for complex diagram plates and supports 60fps (`targetFPS: 60`) for crisp lightweight loaders.
+/// - Skips per-frame `.onChange` state syncing completely when looping with no external progress binding.
 /// - Never auto-spins `lambda_masthead_pulse` unless explicitly scrubbed.
 public struct LottieAnimationView: View {
     public let name: String
@@ -24,6 +24,7 @@ public struct LottieAnimationView: View {
     public let speed: Double
     public let isPlaying: Bool
     public let isDarkThemeOverride: Bool?
+    public let targetFPS: Double
     private let externalProgress: Binding<Double>?
 
     @Environment(\.editorialPalette) private var palette
@@ -32,6 +33,7 @@ public struct LottieAnimationView: View {
     @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     @State private var animationData: LottieAnimationData?
+    @State private var loadedName: String = ""
     @State private var anchorDate: Date = Date()
     @State private var anchorProgress: Double = 0.0
     @State private var isVisible: Bool = false
@@ -44,6 +46,7 @@ public struct LottieAnimationView: View {
         speed: Double = 1.0,
         isPlaying: Bool = false,
         isDarkTheme: Bool? = nil,
+        targetFPS: Double = 30.0,
         progress: Binding<Double>? = nil
     ) {
         self.name = name
@@ -51,9 +54,11 @@ public struct LottieAnimationView: View {
         self.speed = speed
         self.isPlaying = isPlaying
         self.isDarkThemeOverride = isDarkTheme
+        self.targetFPS = max(15.0, min(60.0, targetFPS))
         self.externalProgress = progress
         if let cached = LottieCache.shared.cachedAnimation(named: name) {
             _animationData = State(initialValue: cached)
+            _loadedName = State(initialValue: name)
         }
     }
 
@@ -63,6 +68,10 @@ public struct LottieAnimationView: View {
 
     private var isStaticBrandAsset: Bool {
         name == "lambda_masthead_pulse"
+    }
+
+    private var needsTimelineSync: Bool {
+        externalProgress != nil || loopMode == .playOnce
     }
 
     private var effectivePlaying: Bool {
@@ -82,30 +91,49 @@ public struct LottieAnimationView: View {
         Group {
             if let data = animationData {
                 if effectivePlaying {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: false)) { timeline in
-                        let currentProgress = resolvedProgress(at: timeline.date, data: data)
-                        let currentFrame = data.inPoint + currentProgress * data.totalFrames
+                    let frameInterval = 1.0 / targetFPS
+                    if needsTimelineSync {
+                        TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { timeline in
+                            let currentProgress = resolvedProgress(at: timeline.date, data: data)
+                            let currentFrame = data.inPoint + currentProgress * data.totalFrames
 
-                        Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
-                            LottieEvaluator.render(
-                                animation: data,
-                                at: currentFrame,
-                                in: &context,
-                                size: size,
-                                isDarkTheme: resolvedDarkTheme
-                            )
-                        }
-                        .onChange(of: timeline.date) { _, newDate in
-                            guard effectivePlaying else { return }
-                            let updated = resolvedProgress(at: newDate, data: data)
-                            if let binding = externalProgress,
-                               abs(updated - lastSyncedProgress) >= 0.025 || (loopMode == .playOnce && updated >= 1.0) {
-                                lastSyncedProgress = updated
-                                binding.wrappedValue = updated
+                            Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
+                                LottieEvaluator.render(
+                                    animation: data,
+                                    at: currentFrame,
+                                    in: &context,
+                                    size: size,
+                                    isDarkTheme: resolvedDarkTheme
+                                )
                             }
-                            if loopMode == .playOnce && updated >= 1.0 {
-                                anchorProgress = 1.0
-                                anchorDate = newDate
+                            .onChange(of: timeline.date) { _, newDate in
+                                guard effectivePlaying else { return }
+                                let updated = resolvedProgress(at: newDate, data: data)
+                                if let binding = externalProgress,
+                                   abs(updated - lastSyncedProgress) >= 0.025 || (loopMode == .playOnce && updated >= 1.0) {
+                                    lastSyncedProgress = updated
+                                    binding.wrappedValue = updated
+                                }
+                                if loopMode == .playOnce && updated >= 1.0 {
+                                    anchorProgress = 1.0
+                                    anchorDate = newDate
+                                }
+                            }
+                        }
+                    } else {
+                        // Zero-overhead looping fast path: pure Canvas rendering with ZERO per-frame state sync
+                        TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { timeline in
+                            let currentProgress = resolvedProgress(at: timeline.date, data: data)
+                            let currentFrame = data.inPoint + currentProgress * data.totalFrames
+
+                            Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
+                                LottieEvaluator.render(
+                                    animation: data,
+                                    at: currentFrame,
+                                    in: &context,
+                                    size: size,
+                                    isDarkTheme: resolvedDarkTheme
+                                )
                             }
                         }
                     }
@@ -132,7 +160,7 @@ public struct LottieAnimationView: View {
             anchorDate = Date()
             if let ext = externalProgress?.wrappedValue {
                 anchorProgress = min(max(ext, 0.0), 1.0)
-            } else if !isPlaying || isStaticBrandAsset {
+            } else if !isPlaying || isStaticBrandAsset || reduceMotion {
                 anchorProgress = Self.representativeStaticProgress(for: name, loopMode: loopMode)
             }
         }
@@ -143,17 +171,21 @@ public struct LottieAnimationView: View {
             isVisible = false
         }
         .task(id: name) {
+            if loadedName == name, animationData != nil {
+                return
+            }
             if let cached = LottieCache.shared.cachedAnimation(named: name) {
                 animationData = cached
             } else {
                 animationData = await LottieCache.shared.animationAsync(named: name)
             }
+            loadedName = name
             anchorDate = Date()
             lastSyncedProgress = -1.0
             if let ext = externalProgress?.wrappedValue {
                 anchorProgress = min(max(ext, 0.0), 1.0)
             } else {
-                anchorProgress = (!isPlaying || isStaticBrandAsset)
+                anchorProgress = (!isPlaying || isStaticBrandAsset || reduceMotion)
                     ? Self.representativeStaticProgress(for: name, loopMode: loopMode)
                     : 0.0
             }
@@ -235,6 +267,8 @@ public struct LottieAnimationView: View {
         switch name {
         case "lambda_masthead_pulse":
             return 0.36
+        case "chapter_loading_lambda":
+            return 0.52
         case "fold_reduction_flow":
             return 0.68
         case "functor_applicative_monad":
@@ -548,6 +582,78 @@ public struct LottieInteractivePlateView: View {
 
     private func cycleSpeed() {
         speedIndex = (speedIndex + 1) % Self.speedOptions.count
+    }
+}
+
+// MARK: - Bespoke Editorial Lottie Loading Component (Zero Spinning Rings)
+
+/// Minimal Swiss-Japanese calligraphic `λ` stroke-draw loading view powered by `chapter_loading_lambda.json`.
+/// - Runs at butter-smooth 60fps via `LottieAnimationView` with zero per-frame state sync.
+/// - Immediately stops its `TimelineView` on `.onDisappear` (0 background wakeups).
+/// - Automatically renders a calm static calligraphic keyframe when `accessibilityReduceMotion` is enabled.
+/// - Adapts cleanly between `柔白` (Light) and `墨夜` (Dark) palettes with zero spinning rings.
+public struct EditorialLottieLoadingView: View {
+    public let chapterNumber: String?
+    public let title: String
+    public let subtitle: String?
+    public let glyphSize: CGFloat
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        chapterNumber: String? = nil,
+        title: String? = nil,
+        subtitle: String? = nil,
+        glyphSize: CGFloat = 92
+    ) {
+        self.chapterNumber = chapterNumber
+        if let title {
+            self.title = title
+        } else if let chapterNumber {
+            self.title = "正在排版第 \(chapterNumber) 章…"
+        } else {
+            self.title = "正在排版精读专著…"
+        }
+        self.subtitle = subtitle
+        self.glyphSize = glyphSize
+    }
+
+    public var body: some View {
+        VStack(spacing: 14) {
+            LottieAnimationView(
+                name: "chapter_loading_lambda",
+                loopMode: .loop,
+                speed: 1.0,
+                isPlaying: !reduceMotion,
+                isDarkTheme: palette.isDark,
+                targetFPS: 60.0
+            )
+            .frame(width: glyphSize, height: glyphSize)
+            .accessibilityHidden(true)
+
+            VStack(spacing: 5) {
+                Text(title)
+                    .font(EditorialFonts.scaled(14, weight: .medium, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(EditorialFonts.scaledCaption(fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 320)
+                }
+            }
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(subtitle.map { "\(title)，\($0)" } ?? title)
     }
 }
 

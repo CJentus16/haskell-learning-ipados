@@ -1664,6 +1664,31 @@ public struct FlashcardItem: Codable, Hashable, Sendable, Identifiable {
 
 // MARK: - 9. Concept Animations & Manim Videos (`animations_manifest.json` -> `[AnimationManifestItem]`)
 
+public struct ConceptStoryBeat: Codable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let timeRange: String
+    public let startSeconds: Double
+    public let title: String
+    public let formula: String?
+    public let explanation: String
+
+    public init(
+        id: String,
+        timeRange: String,
+        startSeconds: Double,
+        title: String,
+        formula: String? = nil,
+        explanation: String
+    ) {
+        self.id = id
+        self.timeRange = timeRange
+        self.startSeconds = startSeconds
+        self.title = title
+        self.formula = formula
+        self.explanation = explanation
+    }
+}
+
 public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let title: String
@@ -1674,6 +1699,8 @@ public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
     public let durationLabel: String
     public let concepts: [String]
     public let relatedChapterId: Int?
+    public let keyTakeaway: String?
+    public let storyBeats: [ConceptStoryBeat]?
 
     public var isLottie: Bool { kind.lowercased() == "lottie" }
     public var isVideo: Bool { kind.lowercased() == "video" }
@@ -1692,7 +1719,9 @@ public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
         resourceName: String,
         durationLabel: String,
         concepts: [String] = [],
-        relatedChapterId: Int? = nil
+        relatedChapterId: Int? = nil,
+        keyTakeaway: String? = nil,
+        storyBeats: [ConceptStoryBeat]? = nil
     ) {
         self.id = id
         self.title = title
@@ -1703,5 +1732,7 @@ public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
         self.durationLabel = durationLabel
         self.concepts = concepts
         self.relatedChapterId = relatedChapterId
+        self.keyTakeaway = keyTakeaway
+        self.storyBeats = storyBeats
     }
 }

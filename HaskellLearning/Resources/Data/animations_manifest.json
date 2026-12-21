@@ -3,7 +3,7 @@
     "id": "lottie-lambda-masthead-pulse",
     "title": "λ 演算脉冲徽记",
     "subtitle": "Lambda Calculus · 抽象与归约之源",
-    "description": "以植物松青与墨炭勾勒的几何 λ 字形描边与双层轨道环，象征函数抽象（Abstraction）与 β-归约（Application）的静谧数学韵律。",
+    "description": "以几何 λ 字形描边与双层轨道环勾勒函数抽象（Abstraction）与 β-归约（Application）的静谧数学韵律。",
     "kind": "lottie",
     "resourceName": "lambda_masthead_pulse",
     "durationLabel": "0:03",
@@ -12,7 +12,8 @@
       "纯函数无副作用",
       "引用透明"
     ],
-    "relatedChapterId": 1
+    "relatedChapterId": 1,
+    "keyTakeaway": "所有 Haskell 程序本质上都可以归约到纯 λ 抽象与函数应用。"
   },
   {
     "id": "lottie-fold-reduction-flow",
@@ -27,7 +28,8 @@
       "foldl' 严格求值",
       "O(1) 堆空间"
     ],
-    "relatedChapterId": 6
+    "relatedChapterId": 6,
+    "keyTakeaway": "上轨 `foldr` 从外向内展开支持短路，下轨 `foldl'` 边走边算把堆空间压到 O(1)。"
   },
   {
     "id": "lottie-functor-applicative-monad",
@@ -42,13 +44,14 @@
       "<*> 独立应用",
       ">>= 顺序绑定与展平"
     ],
-    "relatedChapterId": 11
+    "relatedChapterId": 11,
+    "keyTakeaway": "从 `fmap`、`(<*>)` 到 `(>>=)`，函数对上下文的控制力逐步增强，最终允许按前值动态决定下一步。"
   },
   {
     "id": "lottie-lazy-thunk-sharing",
     "title": "惰性求值与 Thunk 图归约共享",
     "subtitle": "Call-by-Need · 原地覆写一次求值",
-    "description": "展示 let x = 2 + 3 in x * x 的堆图共享：双指针汇向赤陶色虚线 Thunk 节点，首次求值脉冲将其就地转化为松青色实心值 5，两次引用同步复用零重复计算。",
+    "description": "展示 let x = 2 + 3 in x * x 的堆图共享：双指针汇向虚线 Thunk 节点，首次求值脉冲将其就地转化为实心值 5，两次引用同步复用零重复计算。",
     "kind": "lottie",
     "resourceName": "lazy_thunk_sharing",
     "durationLabel": "0:04",
@@ -57,13 +60,14 @@
       "图归约共享",
       "WHNF 弱头范式"
     ],
-    "relatedChapterId": 1
+    "relatedChapterId": 1,
+    "keyTakeaway": "Haskell 采用按需调用（Call-by-Need）：同一局部绑定 `x` 首次算出结果后会就地覆写，后续直接复用。"
   },
   {
     "id": "lottie-zipper-tree-focus",
     "title": "Zipper 二叉树焦点滑移与面包屑栈",
     "subtitle": "Focus Ring · Breadcrumbs 结构共享",
-    "description": "松青色焦点环沿二叉树根节点平滑下潜至左子树与右孙节点，右侧同步压入 LeftCrumb / RightCrumb 面包屑轨迹，并在回溯重建时实现 O(1) 局部不可变更新。",
+    "description": "焦点环沿二叉树根节点平滑下潜至左子树与右孙节点，右侧同步压入 LeftCrumb / RightCrumb 面包屑轨迹，并在回溯重建时实现 O(1) 局部不可变更新。",
     "kind": "lottie",
     "resourceName": "zipper_tree_focus",
     "durationLabel": "0:04",
@@ -72,7 +76,8 @@
       "Breadcrumbs 上下文栈",
       "不可变结构共享"
     ],
-    "relatedChapterId": 14
+    "relatedChapterId": 14,
+    "keyTakeaway": "把树拆成“当前焦点 + 走过的面包屑栈”，就能在不破坏不可变性的前提下做 O(1) 局部编辑。"
   },
   {
     "id": "lottie-typeclass-constellation",
@@ -87,13 +92,14 @@
       "代数结构层次",
       "多态契约"
     ],
-    "relatedChapterId": 3
+    "relatedChapterId": 3,
+    "keyTakeaway": "超类箭头代表能力递增：越往右抽象能力越强，所需满足的代数定律也越严格。"
   },
   {
     "id": "lottie-chapter-complete-seal",
     "title": "章节研读完成印章",
     "subtitle": "Editorial Monograph Seal",
-    "description": "手绘描边圆印与植物松青校验勾号，辅以八道细微墨线放射星芒，用于庆祝章节精读、测验满分与 Typed Holes 推导验证通过。",
+    "description": "手绘描边圆印与校验勾号，用于庆祝章节精读、测验满分与 Typed Holes 推导验证通过。",
     "kind": "lottie",
     "resourceName": "chapter_complete_seal",
     "durationLabel": "0:01.5",
@@ -101,51 +107,133 @@
       "学习里程碑",
       "校验通过反馈"
     ],
-    "relatedChapterId": null
+    "relatedChapterId": null,
+    "keyTakeaway": "章节精读与验证通过的完成印记。"
   },
   {
     "id": "video-fold-reduction",
-    "title": "Fold 归约树与 Thunk 空间演化（Manim 短片）",
-    "subtitle": "foldl vs foldl' vs foldr",
-    "description": "三幕高清数学动画完整对比左折叠 foldl 在堆上构造左嵌套 Thunk 链导致 O(n) 空间堆积、Data.List.foldl' 每步借助 seq 强制 WHNF 保持 O(1) 恒定空间，以及 foldr 从外向内构造右结合惰性列表以支持无限流与短路求值。",
+    "title": "Fold 归约对比：为什么 `foldl` 会爆内存？",
+    "subtitle": "foldl vs foldl' vs foldr · 三幕高清精讲",
+    "description": "用堆内存监视器直观对照普通 `foldl` 的 O(n) Thunk 堆积风险、`Data.List.foldl'` 借助 `seq` 保持 O(1) 恒定空间，以及 `foldr` 在无限流上遇 `True` 即刻短路的惰性优势。",
     "kind": "video",
     "resourceName": "fold_reduction",
-    "durationLabel": "0:15",
+    "durationLabel": "0:21",
     "concepts": [
       "foldl Thunk 堆积",
-      "foldl' 严格求值",
-      "foldr 右结合惰性流"
+      "foldl' 严格 O(1)",
+      "foldr 短路与无限流"
     ],
-    "relatedChapterId": 6
+    "relatedChapterId": 6,
+    "keyTakeaway": "长列表求单个数值用 `foldl'`（恒定 O(1) 空间），需要短路或构造惰性流用 `foldr`，日常应避免普通 `foldl`。",
+    "storyBeats": [
+      {
+        "id": "fold-act-1",
+        "timeRange": "0:00–0:07",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · `foldl` 惰性堆积（易爆内存）",
+        "formula": "foldl (+) 0 [1,2,3] → (((0 + 1) + 2) + 3)",
+        "explanation": "普通 `foldl` 不会立刻算加法，而是把每步包成未求值 Thunk 挂在堆上，堆空间随列表长度涨到 O(n)，列表过长就会栈溢出。"
+      },
+      {
+        "id": "fold-act-2",
+        "timeRange": "0:07–0:14",
+        "startSeconds": 7.0,
+        "title": "第 2 幕 · `foldl'` 严格求值（O(1) 恒定空间）",
+        "formula": "foldl' (+) 0 [1,2,3] → 0 → 1 → 3 → 6",
+        "explanation": "`Data.List.foldl'` 每步用 `seq` 立刻把累加器算成整数并覆盖旧值，内存中永远只占 1 个槽位，处理千万级元素也稳健。"
+      },
+      {
+        "id": "fold-act-3",
+        "timeRange": "0:14–0:21",
+        "startSeconds": 14.0,
+        "title": "第 3 幕 · `foldr` 右结合短路（支持无限流）",
+        "formula": "foldr (||) False (True : ...) → True",
+        "explanation": "`foldr` 从最外层先展开首元素；当 `||` 左侧已是 `True` 时立刻短路返回，无限尾巴永不求值、零开销跳过。"
+      }
+    ]
   },
   {
     "id": "video-functor-applicative-monad",
-    "title": "Functor / Applicative / Monad 态射演化（Manim 短片）",
-    "subtitle": "fmap (<$>) → (<*>) → (>>=)",
-    "description": "高清数学动画依次拆解 Functor 将纯函数 (+3) 提升进上下文盒（fmap）、Applicative 协调双盒 Just (+3) <*> Just 5，以及 Monad 通过 Kleisli 箭头 safeHalf 揭示直接 fmap 造成 Maybe (Maybe Double) 双层嵌套与 join 自动展平的本质。",
+    "title": "一图看懂 Functor · Applicative · Monad 差异",
+    "subtitle": "fmap (<$>) · (<*>) · (>>=) · 三幕高清精讲",
+    "description": "用盒子模型逐幕拆解三大核心类型类的边界：函数在盒外用 `fmap`，函数与值都在各自盒里用 `(<*>)`，后一步依赖前一步结果且需自动展平嵌套盒时用 `(>>=)`。",
     "kind": "video",
     "resourceName": "functor_applicative_monad",
-    "durationLabel": "0:16",
+    "durationLabel": "0:21",
     "concepts": [
-      "fmap 上下文提升",
-      "<*> 双盒应用",
-      ">>= 与 join 展平"
+      "fmap 盒外纯函数",
+      "<*> 双盒独立合并",
+      ">>= 依赖下一步与展平"
     ],
-    "relatedChapterId": 11
+    "relatedChapterId": 11,
+    "keyTakeaway": "区别在于“函数在哪”和“下一步是否依赖前值”：盒外纯变换用 `fmap`，多路独立合并用 `(<*>)`，动态串联并展平用 `(>>=)`。",
+    "storyBeats": [
+      {
+        "id": "monad-act-1",
+        "timeRange": "0:00–0:07",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · Functor (`fmap`)：盒外函数送进盒子",
+        "formula": "fmap (+1) (Just 3) → Just 4",
+        "explanation": "值在 `Just` 盒子里、纯函数 `(+1)` 在盒子外；`fmap` 拆盒算完再原样装回，绝不改变外层容器结构。"
+      },
+      {
+        "id": "monad-act-2",
+        "timeRange": "0:07–0:14",
+        "startSeconds": 7.0,
+        "title": "第 2 幕 · Applicative (`<*>`)：两路独立盒子合并",
+        "formula": "Just (+3) <*> Just 4 → Just 7",
+        "explanation": "函数 `(+3)` 和值 `4` 都在各自的盒子里，两路计算彼此独立互不依赖；任一为 `Nothing` 则整体短路。"
+      },
+      {
+        "id": "monad-act-3",
+        "timeRange": "0:14–0:21",
+        "startSeconds": 14.0,
+        "title": "第 3 幕 · Monad (`>>=`)：按前值决定下一步 + 展平",
+        "formula": "Just 4 >>= safeDiv 2 → Just 2  |  safeDiv 0 → Nothing",
+        "explanation": "函数返回新盒子会产生双层 `Just (Just 2)`，`(>>=)` 通过 `join` 融化内层边框自动展平，还能按除数是否为 0 动态切为 `Nothing`。"
+      }
+    ]
   },
   {
     "id": "video-zipper-navigation",
-    "title": "二叉树 Zipper 焦点移动与 Breadcrumbs（Manim 短片）",
-    "subtitle": "goLeft · goRight · goUp",
-    "description": "高清数学动画演示不可变二叉树中焦点框沿 goLeft、goRight 下潜并将沿途父节点与兄弟子树压入 Breadcrumbs 栈（LeftCrumb / RightCrumb），在焦点处 O(1) 修改节点后借 goUp 无损重建整树并实现零拷贝结构共享。",
+    "title": "Zipper 拉链结构：不可变树的 O(1) 局部修改",
+    "subtitle": "goLeft · goRight · modifyFocus · goUp · 三幕高清精讲",
+    "description": "直观演示不可变二叉树如何借助焦点环与面包屑路径栈实现高效局部更新：下潜记录未访问兄弟子树，O(1) 原地替换焦点并零拷贝共享其余子树，最后沿栈回溯仅重建路径父节点。",
     "kind": "video",
     "resourceName": "zipper_navigation",
-    "durationLabel": "0:13",
+    "durationLabel": "0:21",
     "concepts": [
-      "Focus 子树焦点",
-      "Breadcrumbs 栈",
-      "goUp 不可变结构共享"
+      "Focus 焦点下潜",
+      "O(1) 替换与零拷贝共享",
+      "Breadcrumbs 最小路径回溯"
     ],
-    "relatedChapterId": 14
+    "relatedChapterId": 14,
+    "keyTakeaway": "Zipper 把树拆成“焦点 + 路径栈”，修改焦点只需 O(1)，回溯仅重建路径脊柱，其余 80%+ 子树全部零拷贝共享。",
+    "storyBeats": [
+      {
+        "id": "zipper-act-1",
+        "timeRange": "0:00–0:07",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · 焦点下潜并压入面包屑栈",
+        "formula": "goLeft → goRight  |  [RightCrumb 5, LeftCrumb 10]",
+        "explanation": "焦点环沿 `10 → 5 → 7` 滑入目标节点，右侧面包屑栈忠实记录沿途父节点及未访问的兄弟子树（`15` 与 `2`）。"
+      },
+      {
+        "id": "zipper-act-2",
+        "timeRange": "0:07–0:14",
+        "startSeconds": 7.0,
+        "title": "第 2 幕 · O(1) 原地替换焦点 & 零拷贝共享",
+        "formula": "modifyFocus (const 99) zipper  ::  O(1)",
+        "explanation": "直接把焦点 `7` 替换为 `99`，无需遍历整棵树；面包屑中引用的子树 `2` 与 `15` 直接共享原内存指针，零字节复制。"
+      },
+      {
+        "id": "zipper-act-3",
+        "timeRange": "0:14–0:21",
+        "startSeconds": 14.0,
+        "title": "第 3 幕 · 沿面包屑逐层拉合重建最小路径",
+        "formula": "goUp → goUp  |  仅新建 10' → 5' → 99",
+        "explanation": "按栈顺序弹出面包屑拉合整树，仅分配路径上的 2 个新父节点 `5'` 和 `10'`，原树完好无损且新树安全诞生。"
+      }
+    ]
   }
 ]

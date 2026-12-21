@@ -519,6 +519,9 @@ def audit_resources(repo_root: Path, referenced_lotties: Set[str], report: Audit
         except Exception as exc:
             report.error(f"Invalid Lottie JSON in {lf.relative_to(repo_root)}: {exc}")
 
+    if len(lottie_files) < 8:
+        report.error(f"Expected at least 8 Lottie JSON assets in HaskellLearning/Resources/Lottie/, found {len(lottie_files)}")
+
     for required_lottie in [
         "fold_reduction_flow",
         "functor_applicative_monad",
@@ -526,6 +529,7 @@ def audit_resources(repo_root: Path, referenced_lotties: Set[str], report: Audit
         "typeclass_constellation",
         "zipper_tree_focus",
         "chapter_complete_seal",
+        "chapter_loading_lambda",
     ]:
         if required_lottie not in available_lotties:
             report.error(f"Missing required Lottie JSON: HaskellLearning/Resources/Lottie/{required_lottie}.json")

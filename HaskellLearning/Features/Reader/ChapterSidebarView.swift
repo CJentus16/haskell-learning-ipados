@@ -240,6 +240,9 @@ public struct ChapterSidebarView: View {
                     Image(systemName: "bookmark.fill")
                         .font(.caption2)
                         .foregroundStyle(palette.accent)
+                        .symbolEffect(.bounce, value: isBookmarked)
+                        .symbolEffectsRemoved(reduceMotion)
+                        .transition(.scale(scale: 0.72).combined(with: .opacity))
                         .accessibilityHidden(true)
                 }
 
@@ -247,6 +250,9 @@ public struct ChapterSidebarView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(palette.verified)
+                        .symbolEffect(.bounce.byLayer, value: isCompleted)
+                        .symbolEffectsRemoved(reduceMotion)
+                        .transition(.scale(scale: 0.72).combined(with: .opacity))
                         .accessibilityHidden(true)
                 }
 
@@ -265,7 +271,7 @@ public struct ChapterSidebarView: View {
                             .frame(minWidth: 36, minHeight: EditorialMetrics.minTapTarget)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.78))
                     .hoverEffect(.highlight)
                     .accessibilityLabel(isExpanded ? "折叠本章小节目录" : "展开本章小节目录")
                 }
@@ -339,6 +345,10 @@ public struct ChapterSidebarView: View {
                 RoundedRectangle(cornerRadius: 1.25, style: .continuous)
                     .fill(isSectionSelected ? palette.accent : palette.hairline)
                     .frame(width: isSectionSelected ? 2.5 : 1.5, height: 18)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                        value: isSectionSelected
+                    )
                     .accessibilityHidden(true)
 
                 Text(indexText)
@@ -374,9 +384,13 @@ public struct ChapterSidebarView: View {
                 RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
                     .fill(isSectionSelected ? palette.accentTint.opacity(0.75) : Color.clear)
             )
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                value: isSectionSelected
+            )
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.86))
         .hoverEffect(.highlight)
         .accessibilityLabel("第 \(index + 1) 节：\(section.heading)")
         .accessibilityHint("轻点跳转至正文对应小节")
@@ -549,6 +563,11 @@ private struct BrilliantSidebarMomentumStrip: View {
                     Text("\(completedCount)/\(totalChapters)")
                         .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(completedCount > 0 ? palette.jade : palette.mutedInk)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: completedCount
+                        )
                         .lineLimit(1)
                 }
                 .fixedSize(horizontal: true, vertical: false)
@@ -560,10 +579,17 @@ private struct BrilliantSidebarMomentumStrip: View {
                         Image(systemName: "flame.fill")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(store.dailyStreakDays > 0 ? palette.vermilion : palette.mutedInk)
+                            .symbolEffect(.bounce, value: store.dailyStreakDays)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
                         Text("\(store.dailyStreakDays) 天")
                             .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.ink)
+                            .contentTransition(.numericText())
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                value: store.dailyStreakDays
+                            )
                             .lineLimit(1)
                     }
 
@@ -576,10 +602,17 @@ private struct BrilliantSidebarMomentumStrip: View {
                         Image(systemName: "sparkles")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(palette.accent)
+                            .symbolEffect(.bounce, value: store.learningXP)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
                         Text("\(store.learningXP) XP")
                             .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.accent)
+                            .contentTransition(.numericText())
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                value: store.learningXP
+                            )
                             .lineLimit(1)
                     }
                 }
@@ -622,6 +655,11 @@ private struct BrilliantSidebarMomentumStrip: View {
                     Text("阶段 \(min(activeStageIndex + 1, stageCount))/\(stageCount) · \(activeStageTitle)")
                         .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
                         .foregroundStyle(palette.secondaryInk)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: activeStageIndex
+                        )
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
@@ -630,6 +668,11 @@ private struct BrilliantSidebarMomentumStrip: View {
                         Text("\(store.solvedCheckpointCount) 检查点")
                             .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.jade)
+                            .contentTransition(.numericText())
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                value: store.solvedCheckpointCount
+                            )
                             .lineLimit(1)
                     }
                 }
@@ -637,16 +680,19 @@ private struct BrilliantSidebarMomentumStrip: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("学习路径共 \(stageCount) 阶段，当前在第 \(min(activeStageIndex + 1, stageCount)) 阶段 \(activeStageTitle)")
 
-            // 3. Subtle Continuous Progress Hairline
-            GeometryReader { proxy in
-                let clamped = min(max(progressFraction, 0.0), 1.0)
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(palette.linen)
-                    Capsule()
-                        .fill(clamped >= 1.0 ? palette.jade : palette.accent)
-                        .frame(width: max(clamped > 0 ? 6 : 0, proxy.size.width * clamped))
-                }
+            // 3. Subtle Continuous Progress Hairline (GPU-scaled, zero layout thrashing)
+            let clampedProgress = min(max(progressFraction, 0.0), 1.0)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(palette.linen)
+                Capsule()
+                    .fill(clampedProgress >= 1.0 ? palette.jade : palette.accent)
+                    .scaleEffect(x: clampedProgress > 0 ? max(0.03, clampedProgress) : 0.0001, y: 1, anchor: .leading)
+                    .opacity(clampedProgress > 0 ? 1 : 0)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                        value: clampedProgress
+                    )
             }
             .frame(height: 3)
             .accessibilityHidden(true)
@@ -660,6 +706,8 @@ private struct BrilliantSidebarMomentumStrip: View {
                     Image(systemName: nextAction.icon)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.accent)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(true)
 
                     Text(nextAction.title)
@@ -680,6 +728,7 @@ private struct BrilliantSidebarMomentumStrip: View {
                     Text("+\(nextAction.xpHint) XP")
                         .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.jade)
+                        .contentTransition(.numericText())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(palette.jadeTint, in: Capsule())
@@ -696,7 +745,7 @@ private struct BrilliantSidebarMomentumStrip: View {
                 .background(palette.accentTint.opacity(0.68), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.88))
             .hoverEffect(.highlight)
             .accessibilityLabel("继续精进：\(nextAction.title)，可获得 \(nextAction.xpHint) 经验值")
             .accessibilityHint("轻点立即前往推荐学习步骤")

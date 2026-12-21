@@ -137,6 +137,10 @@ public struct PencilScratchpadView: View {
                 // Paper / Ink surface + subtle grid texture (GPU-cached & Equatable)
                 ScratchpadPaperBackground(style: paperStyle, palette: palette)
                     .equatable()
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                        value: paperStyle
+                    )
                     .ignoresSafeArea(edges: .bottom)
 
                 // Native PencilKit drawing surface
@@ -172,6 +176,7 @@ public struct PencilScratchpadView: View {
                     .padding(.horizontal, 24)
                     .padding(.vertical, 16)
                     .padding(.top, 32)
+                    .transition(.opacity)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 }
@@ -210,25 +215,46 @@ public struct PencilScratchpadView: View {
 
                     Button {
                         StudioHaptics.tap()
-                        canvasController.togglePenEraser(defaultInkColor: UIColor(palette.ink))
+                        EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                            canvasController.togglePenEraser(defaultInkColor: UIColor(palette.ink))
+                        }
                     } label: {
                         Image(systemName: isEraserActive ? "eraser.fill" : "pencil.tip")
                             .foregroundStyle(isEraserActive ? palette.warn : palette.accent)
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: isEraserActive)
+                            .symbolEffectsRemoved(reduceMotion)
                     }
                     .hoverEffect(.highlight)
                     .accessibilityLabel(isEraserActive ? "当前为橡皮擦，轻点切换回钢笔" : "当前为钢笔，轻点切换至橡皮擦")
+
+                    Button {
+                        StudioHaptics.selection()
+                        EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                            pencilOnlyInput.toggle()
+                        }
+                        showToast(pencilOnlyInput ? "已开启仅 Apple Pencil 书写" : "已允许手指与 Apple Pencil 共同书写")
+                    } label: {
+                        Image(systemName: pencilOnlyInput ? "applepencil" : "hand.draw")
+                            .foregroundStyle(pencilOnlyInput ? palette.accent : palette.secondaryInk)
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: pencilOnlyInput)
+                            .symbolEffectsRemoved(reduceMotion)
+                    }
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel(pencilOnlyInput ? "当前仅 Apple Pencil 书写，轻点允许手指输入" : "当前支持手指与手写笔，轻点切换为仅 Apple Pencil")
                 }
 
                 if horizontalSizeClass == .regular {
                     ToolbarItem(placement: .principal) {
-                        Picker("纸面底纹", selection: $paperStyle) {
-                            ForEach(ScratchpadPaperStyle.allCases) { style in
-                                Text(style.label).tag(style)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 210)
-                        .accessibilityLabel("背景网格样式")
+                        StudioSlidingSegmentedControl(
+                            options: ScratchpadPaperStyle.allCases,
+                            selection: $paperStyle,
+                            style: .compact,
+                            accessibilityTitle: "背景网格样式",
+                            title: \.label
+                        )
+                        .frame(width: 220)
                     }
                 }
 
@@ -242,6 +268,8 @@ public struct PencilScratchpadView: View {
                             }
                         } label: {
                             Image(systemName: paperStyle.systemImage)
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffectsRemoved(reduceMotion)
                         }
                         .hoverEffect(.highlight)
                         .accessibilityLabel("切换纸面底纹，当前为\(paperStyle.label)")
@@ -249,7 +277,7 @@ public struct PencilScratchpadView: View {
 
                     Menu {
                         Toggle(isOn: $pencilOnlyInput) {
-                            Label("仅 Apple Pencil 书写", systemImage: "applepencil")
+                            Label("仅 Apple Pencil 书写", systemImage: pencilOnlyInput ? "applepencil" : "hand.draw")
                         }
 
                         Divider()
@@ -288,9 +316,10 @@ public struct PencilScratchpadView: View {
                     .accessibilityLabel("保存并关闭草稿纸")
                 }
             }
-            .onChange(of: paperStyle) { _, _ in
-                StudioHaptics.selection()
-            }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+                value: strokeCount == 0
+            )
             .confirmationDialog(
                 "清空第 \(String(format: "%02d", chapterId)) 章草稿纸？",
                 isPresented: $showClearConfirmation,
@@ -364,23 +393,15 @@ public struct PencilScratchpadView: View {
 
     private func showToast(_ message: String) {
         toastDismissTask?.cancel()
-        if reduceMotion {
+        EditorialMotion.perform(EditorialMotion.hudPop, reduceMotion: reduceMotion) {
             toastMessage = message
-        } else {
-            withAnimation(.easeOut(duration: 0.2)) {
-                toastMessage = message
-            }
         }
         toastDismissTask = Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                if reduceMotion {
+                EditorialMotion.perform(EditorialMotion.quick, reduceMotion: reduceMotion) {
                     toastMessage = nil
-                } else {
-                    withAnimation(.easeOut(duration: 0.25)) {
-                        toastMessage = nil
-                    }
                 }
             }
         }

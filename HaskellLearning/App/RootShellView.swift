@@ -130,21 +130,28 @@ struct RootShellView: View {
                     max: EditorialMetrics.sidebarMaxWidth
                 )
         } detail: {
-            activeDetailView
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.canvas.ignoresSafeArea())
-                .overlay(alignment: .top) {
-                    celebrationOverlay
-                }
-                .overlay(alignment: .bottom) {
-                    hudToastOverlay(extraBottom: 0)
-                }
-                .environment(\.isWorkspaceActive, true)
-                .navigationTitle(detailNavigationTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    regularDetailToolbar
-                }
+            ZStack {
+                activeDetailView
+                    .transition(.opacity)
+            }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                value: store.activeMode
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.canvas.ignoresSafeArea())
+            .overlay(alignment: .top) {
+                celebrationOverlay
+            }
+            .overlay(alignment: .bottom) {
+                hudToastOverlay(extraBottom: 0)
+            }
+            .environment(\.isWorkspaceActive, true)
+            .navigationTitle(detailNavigationTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                regularDetailToolbar
+            }
         }
         .navigationSplitViewStyle(.balanced)
     }
@@ -169,7 +176,7 @@ struct RootShellView: View {
             }
         }
         .animation(
-            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+            EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion),
             value: store.celebrationMessage
         )
     }
@@ -186,7 +193,7 @@ struct RootShellView: View {
         }
         .allowsHitTesting(false)
         .animation(
-            EditorialMotion.resolve(EditorialMotion.hud, reduceMotion: reduceMotion),
+            EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion),
             value: store.activeHudToast
         )
     }
@@ -485,12 +492,8 @@ struct RootShellView: View {
     private func selectMode(_ mode: AppMode) {
         guard store.activeMode != mode else { return }
         StudioHaptics.selection()
-        if reduceMotion {
+        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
             store.activeMode = mode
-        } else {
-            withAnimation(EditorialMotion.snappy) {
-                store.activeMode = mode
-            }
         }
     }
 
@@ -582,7 +585,7 @@ private struct StudioModeSwitcherCapsule: View {
         .accessibilityLabel("切换学习模式，当前：\(activeMode.title)")
     }
 
-    private enum LabelStyle {
+    private enum LabelStyle: String {
         case activeIconAndText
         case textOnly
         case compactTextOnly
@@ -643,6 +646,13 @@ private struct StudioModeSwitcherCapsule: View {
                     if isSelected {
                         Image(systemName: mode.systemImage)
                             .font(.caption.weight(.semibold))
+                            .symbolEffect(.bounce.up.byLayer, value: activeMode)
+                            .symbolEffectsRemoved(reduceMotion)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .scale(scale: 0.72).combined(with: .opacity)
+                            )
                             .accessibilityHidden(true)
                     }
                     Text(mode.shortTitle)
@@ -677,6 +687,8 @@ private struct StudioModeSwitcherCapsule: View {
                 case .iconsOnly:
                     Image(systemName: mode.systemImage)
                         .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                        .symbolEffect(.bounce.up.byLayer, value: isSelected)
+                        .symbolEffectsRemoved(reduceMotion)
                 }
             }
             .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
@@ -686,9 +698,16 @@ private struct StudioModeSwitcherCapsule: View {
                 if isSelected {
                     Capsule()
                         .fill(palette.accent)
-                        .matchedGeometryEffect(id: "studioModeSelection", in: activeIndicatorNamespace)
+                        .matchedGeometryEffect(
+                            id: "studioModeSelection-\(style.rawValue)",
+                            in: activeIndicatorNamespace
+                        )
                 }
             }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                value: activeMode
+            )
             .padding(.vertical, 4)
             .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Capsule())
@@ -714,8 +733,12 @@ private struct StudioModeCapsuleButtonStyle: ButtonStyle {
                         .padding(.vertical, 4)
                 }
             }
-            .opacity(configuration.isPressed && isSelected ? 0.88 : 1.0)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.96 : 1.0))
+            .opacity(configuration.isPressed && isSelected ? 0.90 : 1.0)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
     }
 }
 

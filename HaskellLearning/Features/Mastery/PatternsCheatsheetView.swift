@@ -176,6 +176,7 @@ public struct PatternsDetailView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init() {}
 
@@ -201,6 +202,11 @@ public struct PatternsDetailView: View {
             } else if let pattern = activePattern {
                 PatternEditorialArticleView(pattern: pattern)
                     .id(pattern.id)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .offset(y: 6))
+                    )
             } else {
                 ContentUnavailableView {
                     Label("未选择实战模式", systemImage: "square.stack.3d.up")
@@ -209,6 +215,10 @@ public struct PatternsDetailView: View {
                 }
             }
         }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+            value: activePattern?.id
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             StudioCanvasBackdrop()
@@ -812,11 +822,6 @@ private struct PatternContrastPlate: View {
                 .fill(accentColor)
                 .frame(width: 2.5)
                 .accessibilityHidden(true)
-        }
-        .overlay {
-            if !isAntiPattern {
-                SpectralSheenOverlay(angle: 0.34, intensity: 0.14)
-            }
         }
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(

@@ -172,12 +172,8 @@ public struct ReductionSidebarView: View {
     private func selectScenario(_ scenario: ReductionScenario) {
         guard store.selectedReductionId != scenario.id else { return }
         StudioHaptics.selection()
-        if reduceMotion {
+        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
             store.selectedReductionId = scenario.id
-        } else {
-            withAnimation(EditorialMotion.quick) {
-                store.selectedReductionId = scenario.id
-            }
         }
     }
 
@@ -230,6 +226,7 @@ public struct ReductionDetailView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var resetNonce: Int = 0
     @State private var canReset: Bool = false
@@ -335,7 +332,13 @@ public struct ReductionDetailView: View {
                     StudioHaptics.tap()
                     resetNonce &+= 1
                 } label: {
-                    Label("重置", systemImage: "arrow.counterclockwise")
+                    Label {
+                        Text("重置")
+                    } icon: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .symbolEffect(.bounce, value: resetNonce)
+                            .symbolEffectsRemoved(reduceMotion)
+                    }
                 }
                 .disabled(activeScenario == nil || !canReset)
                 .accessibilityLabel("重置当前归约步骤")
@@ -389,6 +392,7 @@ private struct ReductionConceptMediaDrawer: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let animations: [AnimationManifestItem]
     @Binding var isExpanded: Bool
@@ -417,9 +421,12 @@ private struct ReductionConceptMediaDrawer: View {
             accessibilityCollapseLabel: "收起原理动态演示"
         ) {
             HStack(spacing: 10) {
-                Image(systemName: "play.circle")
+                Image(systemName: isExpanded ? "play.circle.fill" : "play.circle")
                     .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.accent)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: isExpanded)
+                    .symbolEffectsRemoved(reduceMotion)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {

@@ -498,19 +498,19 @@ public struct EditorialPalette: Sendable, Equatable {
     }
 }
 
-// MARK: - Bespoke Flashcard Style System (5 Curated Cardstocks · WCAG >= 4.5:1 Guaranteed)
+// MARK: - Curated Matte Flashcard Presets (4 Signature Studio Cardstocks · WCAG >= 4.5:1 Guaranteed)
 
-/// Curated physical cardstock preset for concept flashcards.
+/// Curated matte studio cardstock preset for concept flashcards.
+/// Each preset encapsulates its own harmonious typography, subtle 20pt silhouette, and glare-free palette.
 public enum FlashcardSurfacePreset: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
     case atelierPaper
     case obsidianGold
     case indigoNocturne
-    case jadeBamboo
     case terracottaClay
 
     public var id: String { rawValue }
 
-    /// Graceful parser for persisted preferences and `#if DEBUG` `-cardPreset` launch arguments.
+    /// Graceful parser for persisted preferences, legacy stored names, and `#if DEBUG` `-cardPreset` launch arguments.
     public static func fromStored(_ raw: String) -> FlashcardSurfacePreset {
         let normalized = raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -523,8 +523,6 @@ public enum FlashcardSurfacePreset: String, CaseIterable, Codable, Hashable, Sen
             return .obsidianGold
         case "indigonocturne", "indigo", "nocturne":
             return .indigoNocturne
-        case "jadebamboo", "jade", "bamboo":
-            return .jadeBamboo
         case "terracottaclay", "terracotta", "clay":
             return .terracottaClay
         default:
@@ -543,7 +541,6 @@ public enum FlashcardSurfacePreset: String, CaseIterable, Codable, Hashable, Sen
         case .atelierPaper: return "典籍素笺"
         case .obsidianGold: return "墨曜黑金"
         case .indigoNocturne: return "靛蓝星辰"
-        case .jadeBamboo: return "翠玉竹简"
         case .terracottaClay: return "暖陶手稿"
         }
     }
@@ -553,7 +550,6 @@ public enum FlashcardSurfacePreset: String, CaseIterable, Codable, Hashable, Sen
         case .atelierPaper: return "随主题自适应"
         case .obsidianGold: return "黑金典藏"
         case .indigoNocturne: return "暮夜星辉"
-        case .jadeBamboo: return "清雅竹韵"
         case .terracottaClay: return "温润陶笺"
         }
     }
@@ -563,9 +559,64 @@ public enum FlashcardSurfacePreset: String, CaseIterable, Codable, Hashable, Sen
         case .atelierPaper: return "doc.text"
         case .obsidianGold: return "crown"
         case .indigoNocturne: return "sparkles"
-        case .jadeBamboo: return "leaf"
         case .terracottaClay: return "flame"
         }
+    }
+
+    /// Unified subtle studio corner radius for every curated flashcard cardstock.
+    public var cornerRadius: CGFloat { 20 }
+
+    /// Harmonized inner corner radius for card-internal signature wells and callouts.
+    public var innerCornerRadius: CGFloat { 12 }
+
+    /// Curated headline font design paired harmoniously with each preset's material personality.
+    public var titleFontDesign: Font.Design {
+        switch self {
+        case .atelierPaper, .obsidianGold, .terracottaClay:
+            return .serif
+        case .indigoNocturne:
+            return .default
+        }
+    }
+
+    /// Front card hero title font scaled by `studioFontScale`.
+    public func titleFont(scale: ReaderFontScale) -> Font {
+        EditorialFonts.scaled(
+            titleFontDesign == .serif ? 26 : 25,
+            weight: .semibold,
+            design: titleFontDesign,
+            scale: scale
+        )
+    }
+
+    /// Back card compact title font scaled by `studioFontScale`.
+    public func backTitleFont(scale: ReaderFontScale) -> Font {
+        EditorialFonts.scaled(
+            titleFontDesign == .serif ? 19.5 : 19,
+            weight: .semibold,
+            design: titleFontDesign,
+            scale: scale
+        )
+    }
+
+    /// Front prompt lead copy font scaled by `studioFontScale` (clean sans for effortless Chinese legibility).
+    public func leadFont(scale: ReaderFontScale) -> Font {
+        EditorialFonts.scaled(18, weight: .regular, design: .default, scale: scale)
+    }
+
+    /// Back answer prose font scaled by `studioFontScale`.
+    public func bodyFont(scale: ReaderFontScale) -> Font {
+        EditorialFonts.scaled(16.5, weight: .regular, design: .default, scale: scale)
+    }
+
+    /// Intuition note & supporting copy font scaled by `studioFontScale`.
+    public func captionFont(scale: ReaderFontScale) -> Font {
+        EditorialFonts.scaled(14.5, weight: .regular, design: .default, scale: scale)
+    }
+
+    /// Header & footer label font scaled by `studioFontScale`.
+    public func metaFont(scale: ReaderFontScale, weight: Font.Weight = .medium) -> Font {
+        EditorialFonts.scaled(13, weight: weight, design: .default, scale: scale)
     }
 
     public func resolvedPalette(for appPalette: EditorialPalette) -> FlashcardResolvedPalette {
@@ -577,323 +628,14 @@ public enum FlashcardSurfacePreset: String, CaseIterable, Codable, Hashable, Sen
     }
 }
 
-/// Curated typography personality for flashcards.
-public enum FlashcardTypographyStyle: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
-    case editorialSerif
-    case swissSans
-    case monoTechnical
-
-    public var id: String { rawValue }
-
-    public static func fromStored(_ raw: String) -> FlashcardTypographyStyle {
-        let normalized = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "_", with: "")
-            .replacingOccurrences(of: "-", with: "")
-
-        switch normalized {
-        case "swisssans", "sans", "swiss":
-            return .swissSans
-        case "monotechnical", "mono", "technical":
-            return .monoTechnical
-        default:
-            return .editorialSerif
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let raw = (try? container.decode(String.self)) ?? Self.editorialSerif.rawValue
-        self = Self.fromStored(raw)
-    }
-
-    public var displayName: String {
-        switch self {
-        case .editorialSerif: return "书志衬线"
-        case .swissSans: return "瑞士无衬线"
-        case .monoTechnical: return "代码等宽"
-        }
-    }
-
-    public var shortName: String {
-        switch self {
-        case .editorialSerif: return "衬线"
-        case .swissSans: return "无衬线"
-        case .monoTechnical: return "等宽"
-        }
-    }
-
-    public var sampleGlyph: String {
-        switch self {
-        case .editorialSerif: return "Aa"
-        case .swissSans: return "Aa"
-        case .monoTechnical: return "λ;"
-        }
-    }
-
-    public var fontDesign: Font.Design {
-        switch self {
-        case .editorialSerif: return .serif
-        case .swissSans: return .default
-        case .monoTechnical: return .monospaced
-        }
-    }
-
-    /// Front card hero title font scaled by `studioFontScale`.
-    public func titleFont(scale: ReaderFontScale) -> Font {
-        switch self {
-        case .editorialSerif:
-            return EditorialFonts.scaled(26, weight: .semibold, design: .serif, scale: scale)
-        case .swissSans:
-            return EditorialFonts.scaled(25, weight: .semibold, design: .default, scale: scale)
-        case .monoTechnical:
-            return EditorialFonts.scaledCode(22, weight: .semibold, scale: scale)
-        }
-    }
-
-    /// Back card compact title font scaled by `studioFontScale`.
-    public func backTitleFont(scale: ReaderFontScale) -> Font {
-        switch self {
-        case .editorialSerif:
-            return EditorialFonts.scaled(19.5, weight: .semibold, design: .serif, scale: scale)
-        case .swissSans:
-            return EditorialFonts.scaled(19, weight: .semibold, design: .default, scale: scale)
-        case .monoTechnical:
-            return EditorialFonts.scaledCode(17, weight: .semibold, scale: scale)
-        }
-    }
-
-    /// Front prompt lead copy font scaled by `studioFontScale`.
-    public func leadFont(scale: ReaderFontScale) -> Font {
-        switch self {
-        case .editorialSerif:
-            return EditorialFonts.scaled(18, weight: .regular, design: .serif, scale: scale)
-        case .swissSans:
-            return EditorialFonts.scaled(18, weight: .regular, design: .default, scale: scale)
-        case .monoTechnical:
-            return EditorialFonts.scaledCode(15.5, weight: .regular, scale: scale)
-        }
-    }
-
-    /// Back answer prose font scaled by `studioFontScale`.
-    public func bodyFont(scale: ReaderFontScale) -> Font {
-        switch self {
-        case .editorialSerif:
-            return EditorialFonts.scaled(16.5, weight: .regular, design: .serif, scale: scale)
-        case .swissSans:
-            return EditorialFonts.scaled(16.5, weight: .regular, design: .default, scale: scale)
-        case .monoTechnical:
-            return EditorialFonts.scaledCode(14.5, weight: .regular, scale: scale)
-        }
-    }
-
-    /// Intuition note & supporting copy font scaled by `studioFontScale`.
-    public func captionFont(scale: ReaderFontScale) -> Font {
-        switch self {
-        case .editorialSerif:
-            return EditorialFonts.scaled(14.5, weight: .regular, design: .serif, scale: scale)
-        case .swissSans:
-            return EditorialFonts.scaled(14.5, weight: .regular, design: .default, scale: scale)
-        case .monoTechnical:
-            return EditorialFonts.scaledCode(13, weight: .regular, scale: scale)
-        }
-    }
-
-    /// Header & footer label font scaled by `studioFontScale`.
-    public func metaFont(scale: ReaderFontScale, weight: Font.Weight = .medium) -> Font {
-        switch self {
-        case .editorialSerif:
-            return EditorialFonts.scaled(13, weight: weight, design: .serif, scale: scale)
-        case .swissSans:
-            return EditorialFonts.scaled(13, weight: weight, design: .default, scale: scale)
-        case .monoTechnical:
-            return EditorialFonts.scaledCode(12, weight: weight, scale: scale)
-        }
-    }
-}
-
-/// Curated physical cardstock corner silhouette.
-public enum FlashcardCornerStyle: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
-    case sculpted
-    case classic
-    case sharp
-
-    public var id: String { rawValue }
-
-    public static func fromStored(_ raw: String) -> FlashcardCornerStyle {
-        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "classic": return .classic
-        case "sharp": return .sharp
-        default: return .sculpted
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let raw = (try? container.decode(String.self)) ?? Self.sculpted.rawValue
-        self = Self.fromStored(raw)
-    }
-
-    public var displayName: String {
-        switch self {
-        case .sculpted: return "微圆角"
-        case .classic: return "典籍圆角"
-        case .sharp: return "锐角"
-        }
-    }
-
-    public var shortName: String {
-        switch self {
-        case .sculpted: return "微圆角"
-        case .classic: return "典籍"
-        case .sharp: return "锐角"
-        }
-    }
-
-    /// Outer card corner radius (pt).
-    public var cornerRadius: CGFloat {
-        switch self {
-        case .sculpted: return 18
-        case .classic: return 26
-        case .sharp: return 10
-        }
-    }
-
-    /// Harmonized inner code well & callout radius (pt).
-    public var innerCornerRadius: CGFloat {
-        switch self {
-        case .sculpted: return 11
-        case .classic: return 14
-        case .sharp: return 7
-        }
-    }
-}
-
-/// Subtle architectural cardstock surface motif (tasteful 4–7% low-contrast background watermark).
-public enum FlashcardSurfaceMotif: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
-    case none
-    case lambdaWatermark
-    case architecturalGrid
-    case cornerTicks
-
-    public var id: String { rawValue }
-
-    public static func fromStored(_ raw: String) -> FlashcardSurfaceMotif {
-        let normalized = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "_", with: "")
-            .replacingOccurrences(of: "-", with: "")
-
-        switch normalized {
-        case "lambdawatermark", "lambda":
-            return .lambdaWatermark
-        case "architecturalgrid", "grid":
-            return .architecturalGrid
-        case "cornerticks", "ticks":
-            return .cornerTicks
-        default:
-            return .none
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        let raw = (try? container.decode(String.self)) ?? Self.none.rawValue
-        self = Self.fromStored(raw)
-    }
-
-    public var displayName: String {
-        switch self {
-        case .none: return "纯净"
-        case .lambdaWatermark: return "λ 暗纹"
-        case .architecturalGrid: return "制图格栅"
-        case .cornerTicks: return "瑞士角标"
-        }
-    }
-
-    public var shortName: String {
-        switch self {
-        case .none: return "纯净"
-        case .lambdaWatermark: return "λ 暗纹"
-        case .architecturalGrid: return "格栅"
-        case .cornerTicks: return "角标"
-        }
-    }
-
-    public var iconName: String {
-        switch self {
-        case .none: return "rectangle"
-        case .lambdaWatermark: return "function"
-        case .architecturalGrid: return "grid"
-        case .cornerTicks: return "viewfinder"
-        }
-    }
-}
-
-/// Complete persisted user customization configuration for concept flashcards.
-public struct FlashcardCardStyle: Codable, Equatable, Hashable, Sendable {
-    public var preset: FlashcardSurfacePreset
-    public var typography: FlashcardTypographyStyle
-    public var cornerStyle: FlashcardCornerStyle
-    public var motif: FlashcardSurfaceMotif
-    public var metalSheenEnabled: Bool
-
-    public init(
-        preset: FlashcardSurfacePreset = .atelierPaper,
-        typography: FlashcardTypographyStyle = .editorialSerif,
-        cornerStyle: FlashcardCornerStyle = .sculpted,
-        motif: FlashcardSurfaceMotif = .none,
-        metalSheenEnabled: Bool = true
-    ) {
-        self.preset = preset
-        self.typography = typography
-        self.cornerStyle = cornerStyle
-        self.motif = motif
-        self.metalSheenEnabled = metalSheenEnabled
-    }
-
-    public static let `default` = FlashcardCardStyle()
-
-    public var isDefault: Bool {
-        self == .default
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case preset
-        case typography
-        case cornerStyle
-        case motif
-        case metalSheenEnabled
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.preset = try container.decodeIfPresent(FlashcardSurfacePreset.self, forKey: .preset) ?? .atelierPaper
-        self.typography = try container.decodeIfPresent(FlashcardTypographyStyle.self, forKey: .typography) ?? .editorialSerif
-        self.cornerStyle = try container.decodeIfPresent(FlashcardCornerStyle.self, forKey: .cornerStyle) ?? .sculpted
-        self.motif = try container.decodeIfPresent(FlashcardSurfaceMotif.self, forKey: .motif) ?? .none
-        self.metalSheenEnabled = try container.decodeIfPresent(Bool.self, forKey: .metalSheenEnabled) ?? true
-    }
-
-    public func resolvedPalette(for appPalette: EditorialPalette) -> FlashcardResolvedPalette {
-        preset.resolvedPalette(for: appPalette)
-    }
-
-    public func resolvedPalette(for theme: ReaderTheme, highContrast: Bool = false) -> FlashcardResolvedPalette {
-        preset.resolvedPalette(for: theme, highContrast: highContrast)
-    }
-}
-
-/// Concrete WCAG >= 4.5:1 verified color palette for a flashcard surface, independent of whether
+/// Concrete WCAG >= 4.5:1 verified matte color palette for a flashcard surface, independent of whether
 /// the enclosing app shell is in Light (`柔白`) or Dark (`墨夜`) appearance.
 public struct FlashcardResolvedPalette: Sendable, Equatable {
     public let preset: FlashcardSurfacePreset
     public let isDarkSurface: Bool
     public let isHighContrast: Bool
 
-    // Primary cardstock & subtle physical gradient stops
+    // Primary matte cardstock & subtle physical tonal stops (zero glare, zero refraction)
     public let surface: Color
     public let surfaceGradientTop: Color
     public let surfaceGradientBottom: Color
@@ -931,13 +673,9 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
     public let inlineCodeInk: Color
     public let inlineCodeBackground: Color
 
-    // Surface motif & calibrated GPU sheen intensity
-    public let motifColor: Color
-    public let sheenIntensity: Double
-
     /// Convenience `EditorialPalette` projection for card-internal subviews (`EditorialInlineText`,
-    /// `HairlineDivider`, `SpectralSheenOverlay`, `EditorialGhostButtonStyle`) so dark cardstocks like
-    /// `墨曜黑金` and `靛蓝星辰` retain crisp >= 4.5:1 inline code and sheen even inside a Light app shell.
+    /// `HairlineDivider`, `EditorialGhostButtonStyle`) so dark cardstocks like
+    /// `墨曜黑金` and `靛蓝星辰` retain crisp >= 4.5:1 inline code even inside a Light app shell.
     public var asEditorialPalette: EditorialPalette {
         let base = EditorialPalette.forTheme(isDarkSurface ? .dark : .light, highContrast: isHighContrast)
         let resolvedTheme: ReaderTheme = isDarkSurface ? .dark : .light
@@ -1011,16 +749,16 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     isDarkSurface: true,
                     isHighContrast: highContrast,
                     surface: Color(hex: 0x141821),
-                    surfaceGradientTop: Color(hex: 0x181D28),
+                    surfaceGradientTop: Color(hex: 0x171C26),
                     surfaceGradientBottom: Color(hex: 0x12161E),
                     deckBack1: Color(hex: 0x10141C),
                     deckBack2: Color(hex: 0x0D1017),
                     deckBackBorder: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.24 : 0.085),
                     border: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.30 : 0.11),
                     backBorder: Color(hex: accentHex, alpha: highContrast ? 0.62 : 0.32),
-                    topHighlightRim: Color(hex: 0xFFFFFF, alpha: highContrast ? 0.16 : 0.08),
+                    topHighlightRim: Color(hex: 0xFFFFFF, alpha: highContrast ? 0.14 : 0.065),
                     hairline: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.24 : 0.095),
-                    shadowColor: Color.black.opacity(0.42),
+                    shadowColor: Color.black.opacity(0.40),
                     ink: Color(hex: 0xEEF1F7),
                     secondaryInk: highContrast ? Color(hex: 0xD6DDE9) : Color(hex: 0xB3BCCB),
                     mutedInk: highContrast ? Color(hex: 0xB3BCCB) : Color(hex: 0x8E98AB),
@@ -1035,9 +773,7 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     codeWellBorder: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.24 : 0.09),
                     codeInk: Color(hex: 0xE8ECF4),
                     inlineCodeInk: highContrast ? Color(hex: 0xE5ECFF) : Color(hex: 0xD2DCF5),
-                    inlineCodeBackground: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.14 : 0.085),
-                    motifColor: Color(hex: 0xC6D3EE, alpha: 0.065),
-                    sheenIntensity: 0.68
+                    inlineCodeBackground: Color(hex: 0xEEF1F7, alpha: highContrast ? 0.14 : 0.085)
                 )
             } else {
                 let accentHex: UInt32 = highContrast ? 0x1A339E : 0x2643B8
@@ -1072,55 +808,49 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     codeWellBorder: Color(hex: 0x15171C, alpha: highContrast ? 0.22 : 0.09),
                     codeInk: Color(hex: 0x15171C),
                     inlineCodeInk: highContrast ? Color(hex: 0x1A294E) : Color(hex: 0x26365E),
-                    inlineCodeBackground: Color(hex: 0x22201B, alpha: highContrast ? 0.11 : 0.068),
-                    motifColor: Color(hex: 0x2643B8, alpha: 0.055),
-                    sheenIntensity: 0.58
+                    inlineCodeBackground: Color(hex: 0x22201B, alpha: highContrast ? 0.11 : 0.068)
                 )
             }
 
         case .obsidianGold:
-            // Luxury deep obsidian cardstock (#121317) + champagne gold (#E6C27A) + warm ivory ink (#F3EFE6)
-            // Always dark museum-collectible cardstock in both Light & Dark app themes!
-            let goldHex: UInt32 = highContrast ? 0xF3D492 : 0xE6C27A
+            // Velvet matte obsidian (#111318) + warm champagne-gold (#E4BF76) + ivory ink (#F3EFE6)
+            let goldHex: UInt32 = highContrast ? 0xF3D492 : 0xE4BF76
             let posHex: UInt32 = highContrast ? 0x74E5BA : 0x52D6A4
             let cautHex: UInt32 = highContrast ? 0xFDA4AF : 0xFB7D8E
             return FlashcardResolvedPalette(
                 preset: .obsidianGold,
                 isDarkSurface: true,
                 isHighContrast: highContrast,
-                surface: Color(hex: 0x121317),
-                surfaceGradientTop: Color(hex: 0x191B21),
-                surfaceGradientBottom: Color(hex: 0x0F1014),
-                deckBack1: Color(hex: 0x1A1B20),
-                deckBack2: Color(hex: 0x22232A),
+                surface: Color(hex: 0x111318),
+                surfaceGradientTop: Color(hex: 0x161920),
+                surfaceGradientBottom: Color(hex: 0x0F1116),
+                deckBack1: Color(hex: 0x181B22),
+                deckBack2: Color(hex: 0x20242C),
                 deckBackBorder: Color(hex: goldHex, alpha: highContrast ? 0.36 : 0.18),
-                border: Color(hex: goldHex, alpha: highContrast ? 0.56 : 0.28),
-                backBorder: Color(hex: goldHex, alpha: highContrast ? 0.72 : 0.44),
-                topHighlightRim: Color(hex: goldHex, alpha: highContrast ? 0.32 : 0.18),
-                hairline: Color(hex: goldHex, alpha: highContrast ? 0.30 : 0.16),
-                shadowColor: Color.black.opacity(appTheme == .dark ? 0.52 : 0.28),
+                border: Color(hex: goldHex, alpha: highContrast ? 0.54 : 0.26),
+                backBorder: Color(hex: goldHex, alpha: highContrast ? 0.72 : 0.42),
+                topHighlightRim: Color(hex: goldHex, alpha: highContrast ? 0.26 : 0.14),
+                hairline: Color(hex: goldHex, alpha: highContrast ? 0.28 : 0.15),
+                shadowColor: Color.black.opacity(appTheme == .dark ? 0.50 : 0.28),
                 ink: Color(hex: 0xF3EFE6),
                 secondaryInk: highContrast ? Color(hex: 0xDFD9CC) : Color(hex: 0xC8C1B2),
                 mutedInk: highContrast ? Color(hex: 0xBFB7A6) : Color(hex: 0x9E9787),
                 accent: Color(hex: goldHex),
                 accentTint: Color(hex: goldHex, alpha: highContrast ? 0.20 : 0.14),
-                accentForeground: Color(hex: 0x121317),
+                accentForeground: Color(hex: 0x111318),
                 positive: Color(hex: posHex),
                 positiveTint: Color(hex: posHex, alpha: highContrast ? 0.20 : 0.14),
                 caution: Color(hex: cautHex),
                 cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.20 : 0.14),
-                codeWell: Color(hex: 0x0B0C0F),
+                codeWell: Color(hex: 0x0B0C10),
                 codeWellBorder: Color(hex: goldHex, alpha: highContrast ? 0.34 : 0.18),
                 codeInk: Color(hex: 0xE8ECF4),
                 inlineCodeInk: highContrast ? Color(hex: 0xFAEBCA) : Color(hex: 0xF2DDB0),
-                inlineCodeBackground: Color(hex: goldHex, alpha: highContrast ? 0.18 : 0.12),
-                motifColor: Color(hex: goldHex, alpha: 0.068),
-                sheenIntensity: 0.80
+                inlineCodeBackground: Color(hex: goldHex, alpha: highContrast ? 0.18 : 0.12)
             )
 
         case .indigoNocturne:
-            // Deep twilight indigo (#12182B) + luminous ice-indigo (#93B4FF) + crisp alabaster ink (#EEF2FF)
-            // Always twilight nocturnal cardstock in both Light & Dark app themes!
+            // Deep midnight indigo (#11172A) + luminous ice-indigo (#93B4FF) + alabaster ink (#EEF2FF)
             let indigoHex: UInt32 = highContrast ? 0xB2CBFF : 0x93B4FF
             let posHex: UInt32 = highContrast ? 0x70E8BF : 0x45D9A8
             let cautHex: UInt32 = highContrast ? 0xFDA4B8 : 0xFB7D96
@@ -1128,17 +858,17 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                 preset: .indigoNocturne,
                 isDarkSurface: true,
                 isHighContrast: highContrast,
-                surface: Color(hex: 0x12182B),
-                surfaceGradientTop: Color(hex: 0x18213A),
+                surface: Color(hex: 0x11172A),
+                surfaceGradientTop: Color(hex: 0x161E36),
                 surfaceGradientBottom: Color(hex: 0x0E1324),
-                deckBack1: Color(hex: 0x182038),
-                deckBack2: Color(hex: 0x1F2947),
+                deckBack1: Color(hex: 0x171F37),
+                deckBack2: Color(hex: 0x1E2845),
                 deckBackBorder: Color(hex: indigoHex, alpha: highContrast ? 0.38 : 0.18),
-                border: Color(hex: indigoHex, alpha: highContrast ? 0.56 : 0.26),
-                backBorder: Color(hex: indigoHex, alpha: highContrast ? 0.72 : 0.44),
-                topHighlightRim: Color(hex: 0xC7DAFF, alpha: highContrast ? 0.28 : 0.14),
-                hairline: Color(hex: indigoHex, alpha: highContrast ? 0.30 : 0.16),
-                shadowColor: Color(hex: 0x060A18, alpha: appTheme == .dark ? 0.54 : 0.28),
+                border: Color(hex: indigoHex, alpha: highContrast ? 0.54 : 0.26),
+                backBorder: Color(hex: indigoHex, alpha: highContrast ? 0.72 : 0.42),
+                topHighlightRim: Color(hex: 0xC7DAFF, alpha: highContrast ? 0.24 : 0.12),
+                hairline: Color(hex: indigoHex, alpha: highContrast ? 0.28 : 0.15),
+                shadowColor: Color(hex: 0x060A18, alpha: appTheme == .dark ? 0.52 : 0.28),
                 ink: Color(hex: 0xEEF2FF),
                 secondaryInk: highContrast ? Color(hex: 0xD6DFF7) : Color(hex: 0xBCC6E6),
                 mutedInk: highContrast ? Color(hex: 0xB5C1E3) : Color(hex: 0x93A0C8),
@@ -1149,94 +879,16 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                 positiveTint: Color(hex: posHex, alpha: highContrast ? 0.22 : 0.14),
                 caution: Color(hex: cautHex),
                 cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.22 : 0.14),
-                codeWell: Color(hex: 0x0C1020),
+                codeWell: Color(hex: 0x0B0F1E),
                 codeWellBorder: Color(hex: indigoHex, alpha: highContrast ? 0.36 : 0.18),
                 codeInk: Color(hex: 0xE8ECF4),
                 inlineCodeInk: highContrast ? Color(hex: 0xE6EEFF) : Color(hex: 0xD2E0FF),
-                inlineCodeBackground: Color(hex: indigoHex, alpha: highContrast ? 0.20 : 0.13),
-                motifColor: Color(hex: indigoHex, alpha: 0.068),
-                sheenIntensity: 0.76
+                inlineCodeBackground: Color(hex: indigoHex, alpha: highContrast ? 0.20 : 0.13)
             )
-
-        case .jadeBamboo:
-            if appTheme == .dark {
-                let jadeHex: UInt32 = highContrast ? 0x6EE7B7 : 0x34D399
-                let posHex: UInt32 = highContrast ? 0x99F6E4 : 0x5EEAD4
-                let cautHex: UInt32 = highContrast ? 0xFDA4AF : 0xFB8094
-                return FlashcardResolvedPalette(
-                    preset: .jadeBamboo,
-                    isDarkSurface: true,
-                    isHighContrast: highContrast,
-                    surface: Color(hex: 0x10201C),
-                    surfaceGradientTop: Color(hex: 0x142823),
-                    surfaceGradientBottom: Color(hex: 0x0D1A17),
-                    deckBack1: Color(hex: 0x0D1B17),
-                    deckBack2: Color(hex: 0x0A1512),
-                    deckBackBorder: Color(hex: jadeHex, alpha: highContrast ? 0.36 : 0.17),
-                    border: Color(hex: jadeHex, alpha: highContrast ? 0.54 : 0.25),
-                    backBorder: Color(hex: jadeHex, alpha: highContrast ? 0.70 : 0.42),
-                    topHighlightRim: Color(hex: 0xA7F3D0, alpha: highContrast ? 0.24 : 0.12),
-                    hairline: Color(hex: jadeHex, alpha: highContrast ? 0.28 : 0.15),
-                    shadowColor: Color.black.opacity(0.45),
-                    ink: Color(hex: 0xE8F5F0),
-                    secondaryInk: highContrast ? Color(hex: 0xCFE6DD) : Color(hex: 0xB2CEC3),
-                    mutedInk: highContrast ? Color(hex: 0xA9C7BC) : Color(hex: 0x88ACA0),
-                    accent: Color(hex: jadeHex),
-                    accentTint: Color(hex: jadeHex, alpha: highContrast ? 0.22 : 0.14),
-                    accentForeground: Color(hex: 0x081712),
-                    positive: Color(hex: posHex),
-                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.20 : 0.14),
-                    caution: Color(hex: cautHex),
-                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.22 : 0.14),
-                    codeWell: Color(hex: 0x0A1512),
-                    codeWellBorder: Color(hex: jadeHex, alpha: highContrast ? 0.34 : 0.18),
-                    codeInk: Color(hex: 0xE8ECF4),
-                    inlineCodeInk: highContrast ? Color(hex: 0xD8F9EA) : Color(hex: 0xBCEFD9),
-                    inlineCodeBackground: Color(hex: jadeHex, alpha: highContrast ? 0.18 : 0.12),
-                    motifColor: Color(hex: jadeHex, alpha: 0.065),
-                    sheenIntensity: 0.72
-                )
-            } else {
-                let jadeHex: UInt32 = highContrast ? 0x0C5641 : 0x146C53
-                let posHex: UInt32 = highContrast ? 0x0A543E : 0x0F6E52
-                let cautHex: UInt32 = highContrast ? 0x962C1B : 0xB53D29
-                return FlashcardResolvedPalette(
-                    preset: .jadeBamboo,
-                    isDarkSurface: false,
-                    isHighContrast: highContrast,
-                    surface: Color(hex: 0xF1F6F3),
-                    surfaceGradientTop: Color(hex: 0xF6FAF8),
-                    surfaceGradientBottom: Color(hex: 0xEBF3EE),
-                    deckBack1: Color(hex: 0xE4EEE8),
-                    deckBack2: Color(hex: 0xDAE7DF),
-                    deckBackBorder: Color(hex: jadeHex, alpha: highContrast ? 0.34 : 0.16),
-                    border: Color(hex: jadeHex, alpha: highContrast ? 0.46 : 0.22),
-                    backBorder: Color(hex: jadeHex, alpha: highContrast ? 0.64 : 0.36),
-                    topHighlightRim: Color(hex: 0xFFFFFF, alpha: 0.82),
-                    hairline: Color(hex: jadeHex, alpha: highContrast ? 0.28 : 0.14),
-                    shadowColor: Color(hex: 0x0E2920, alpha: 0.11),
-                    ink: Color(hex: 0x10211B),
-                    secondaryInk: highContrast ? Color(hex: 0x1F382F) : Color(hex: 0x324D43),
-                    mutedInk: highContrast ? Color(hex: 0x324D43) : Color(hex: 0x4A665B),
-                    accent: Color(hex: jadeHex),
-                    accentTint: Color(hex: jadeHex, alpha: highContrast ? 0.15 : 0.10),
-                    accentForeground: Color(hex: 0xFFFFFF),
-                    positive: Color(hex: posHex),
-                    positiveTint: Color(hex: posHex, alpha: highContrast ? 0.15 : 0.10),
-                    caution: Color(hex: cautHex),
-                    cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.14 : 0.09),
-                    codeWell: Color(hex: 0xE4EEE8),
-                    codeWellBorder: Color(hex: jadeHex, alpha: highContrast ? 0.30 : 0.16),
-                    codeInk: Color(hex: 0x15171C),
-                    inlineCodeInk: highContrast ? Color(hex: 0x0A3B2D) : Color(hex: 0x134B3A),
-                    inlineCodeBackground: Color(hex: jadeHex, alpha: highContrast ? 0.13 : 0.085),
-                    motifColor: Color(hex: jadeHex, alpha: 0.060),
-                    sheenIntensity: 0.56
-                )
-            }
 
         case .terracottaClay:
             if appTheme == .dark {
+                // Warm matte umber (#1C1513) + refined terracotta (#F2846B)
                 let terraHex: UInt32 = highContrast ? 0xFFA18C : 0xF2846B
                 let posHex: UInt32 = highContrast ? 0x73E6BE : 0x4FD6A8
                 let cautHex: UInt32 = highContrast ? 0xFDA4AF : 0xFB7A8C
@@ -1244,37 +896,35 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     preset: .terracottaClay,
                     isDarkSurface: true,
                     isHighContrast: highContrast,
-                    surface: Color(hex: 0x1D1512),
-                    surfaceGradientTop: Color(hex: 0x251B17),
-                    surfaceGradientBottom: Color(hex: 0x18110E),
-                    deckBack1: Color(hex: 0x17110E),
-                    deckBack2: Color(hex: 0x120D0B),
+                    surface: Color(hex: 0x1C1513),
+                    surfaceGradientTop: Color(hex: 0x221A17),
+                    surfaceGradientBottom: Color(hex: 0x181210),
+                    deckBack1: Color(hex: 0x16110F),
+                    deckBack2: Color(hex: 0x120D0C),
                     deckBackBorder: Color(hex: terraHex, alpha: highContrast ? 0.36 : 0.17),
                     border: Color(hex: terraHex, alpha: highContrast ? 0.54 : 0.25),
                     backBorder: Color(hex: terraHex, alpha: highContrast ? 0.72 : 0.42),
-                    topHighlightRim: Color(hex: 0xFAD3C5, alpha: highContrast ? 0.24 : 0.12),
-                    hairline: Color(hex: terraHex, alpha: highContrast ? 0.30 : 0.16),
+                    topHighlightRim: Color(hex: 0xFAD3C5, alpha: highContrast ? 0.22 : 0.11),
+                    hairline: Color(hex: terraHex, alpha: highContrast ? 0.28 : 0.15),
                     shadowColor: Color.black.opacity(0.46),
                     ink: Color(hex: 0xF6ECE4),
                     secondaryInk: highContrast ? Color(hex: 0xE3D4C8) : Color(hex: 0xCEBEB2),
                     mutedInk: highContrast ? Color(hex: 0xC4B2A5) : Color(hex: 0xA79588),
                     accent: Color(hex: terraHex),
                     accentTint: Color(hex: terraHex, alpha: highContrast ? 0.22 : 0.14),
-                    accentForeground: Color(hex: 0x1B110E),
+                    accentForeground: Color(hex: 0x1C1513),
                     positive: Color(hex: posHex),
                     positiveTint: Color(hex: posHex, alpha: highContrast ? 0.20 : 0.14),
                     caution: Color(hex: cautHex),
                     cautionTint: Color(hex: cautHex, alpha: highContrast ? 0.22 : 0.14),
-                    codeWell: Color(hex: 0x140E0C),
+                    codeWell: Color(hex: 0x140F0D),
                     codeWellBorder: Color(hex: terraHex, alpha: highContrast ? 0.34 : 0.18),
                     codeInk: Color(hex: 0xE8ECF4),
                     inlineCodeInk: highContrast ? Color(hex: 0xFDE2DA) : Color(hex: 0xFAD1C5),
-                    inlineCodeBackground: Color(hex: terraHex, alpha: highContrast ? 0.20 : 0.13),
-                    motifColor: Color(hex: terraHex, alpha: 0.068),
-                    sheenIntensity: 0.72
+                    inlineCodeBackground: Color(hex: terraHex, alpha: highContrast ? 0.20 : 0.13)
                 )
             } else {
-                // Warm archival terracotta parchment (#F8F1E7) + kiln terracotta (#B03A22 — 5.39:1 on parchment, 4.75:1 on tint)
+                // Archival warm parchment (#F8F1E7) + refined kiln terracotta (#B03A22)
                 let terraHex: UInt32 = highContrast ? 0x942D17 : 0xB03A22
                 let posHex: UInt32 = highContrast ? 0x0D543D : 0x156C51
                 let cautHex: UInt32 = highContrast ? 0x942D17 : 0xB03A22
@@ -1307,9 +957,7 @@ public struct FlashcardResolvedPalette: Sendable, Equatable {
                     codeWellBorder: Color(hex: 0x4A3426, alpha: highContrast ? 0.30 : 0.15),
                     codeInk: Color(hex: 0x15171C),
                     inlineCodeInk: highContrast ? Color(hex: 0x562214) : Color(hex: 0x6E2E1E),
-                    inlineCodeBackground: Color(hex: 0x8A4A2E, alpha: highContrast ? 0.13 : 0.085),
-                    motifColor: Color(hex: terraHex, alpha: 0.058),
-                    sheenIntensity: 0.56
+                    inlineCodeBackground: Color(hex: 0x8A4A2E, alpha: highContrast ? 0.13 : 0.085)
                 )
             }
         }
@@ -1424,26 +1072,44 @@ public extension View {
     }
 }
 
-// MARK: - Calibrated Native iPadOS Motion Curves
+// MARK: - Calibrated Apple Design Award Motion Language (Reduce-Motion Aware)
 
 public enum EditorialMotion {
+    /// Tactile spring compression for buttons, chips, swatches, and sidebar rows.
+    public static let tactilePress: Animation = .spring(response: 0.24, dampingFraction: 0.72)
+
+    /// Fluid gliding spring for `matchedGeometryEffect` segmented thumbs, mode capsules, and filter strips.
+    public static let segmentedGlide: Animation = .spring(response: 0.34, dampingFraction: 0.82)
+
+    /// Silky weighted spring choreography for collapsible disclosures, hints, and media drawers.
+    public static let disclosure: Animation = .spring(response: 0.40, dampingFraction: 0.86)
+
+    /// Weighted physical 3D book-flip spring for matte concept flashcards.
+    public static let cardFlip: Animation = .spring(response: 0.54, dampingFraction: 0.82)
+
+    /// Physical deck promotion spring as peeking cards rise and settle into the top slot.
+    public static let deckPromote: Animation = .spring(response: 0.42, dampingFraction: 0.80)
+
+    /// Cohesive morph spring for workspace crossfades, inspector specimen swaps, and swatch selections.
+    public static let heroMorph: Animation = .spring(response: 0.38, dampingFraction: 0.84)
+
+    /// Lively spring tuned for Raycast-style bottom HUD toasts and celebration pills.
+    public static let hudPop: Animation = .spring(response: 0.36, dampingFraction: 0.78)
+
     /// Crisp spring for selection highlights, tabs, chips, and step transitions.
-    public static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.86)
+    public static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.84)
 
-    /// Fluid editorial spring for panels, cards, Metal spotlight glides, and graph focus transitions.
-    public static let smooth: Animation = .spring(response: 0.38, dampingFraction: 0.86)
+    /// Fluid editorial spring for panels, cards, and graph focus transitions.
+    public static let smooth: Animation = heroMorph
 
-    /// Silky, weighted spring choreography tuned specifically for collapsible disclosures, hints, and media drawers.
-    public static let disclosure: Animation = .spring(response: 0.42, dampingFraction: 0.86)
+    /// Backwards-compatible alias for `cardFlip`.
+    public static let flip: Animation = cardFlip
 
-    /// Physical 3D flip spring for tactile flashcards.
-    public static let flip: Animation = .spring(response: 0.46, dampingFraction: 0.82)
-
-    /// Subtle fast ease for press feedback and micro-toggles.
+    /// Subtle fast ease for micro-opacity transitions.
     public static let quick: Animation = .easeOut(duration: 0.15)
 
-    /// Weighted tactile spring tuned for Raycast-style bottom HUD toasts.
-    public static let hud: Animation = .spring(response: 0.26, dampingFraction: 0.88)
+    /// Backwards-compatible alias for `hudPop`.
+    public static let hud: Animation = hudPop
 
     /// Gentle horizontal spring curve paired with `EditorialShakeEffect`.
     public static let gentleShake: Animation = .spring(response: 0.34, dampingFraction: 0.42)
@@ -1451,6 +1117,15 @@ public enum EditorialMotion {
     /// Returns `animation` unless Reduce Motion is enabled.
     public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : animation
+    }
+
+    /// Executes `body` inside `withAnimation(animation)` unless Reduce Motion is enabled.
+    public static func perform(_ animation: Animation, reduceMotion: Bool, _ body: () -> Void) {
+        if reduceMotion {
+            body()
+        } else {
+            withAnimation(animation, body)
+        }
     }
 }
 
@@ -1697,6 +1372,29 @@ public enum EditorialMetrics {
 
 // MARK: - Native Apple Studio Button Styles
 
+/// Reusable GPU-composited tactile spring press style (zero layout shift, Reduce-Motion aware).
+public struct StudioTactileButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public var pressedScale: CGFloat
+    public var pressedOpacity: Double
+
+    public init(pressedScale: CGFloat = 0.97, pressedOpacity: Double = 0.86) {
+        self.pressedScale = pressedScale
+        self.pressedOpacity = pressedOpacity
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
+            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
+    }
+}
+
 public struct EditorialPrimaryButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1721,15 +1419,19 @@ public struct EditorialPrimaryButtonStyle: ButtonStyle {
                 Capsule()
                     .fill(configuration.isPressed ? palette.accentDeep : palette.accent)
             )
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
             .opacity(configuration.isPressed ? 0.92 : 1.0)
             .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
             .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
     }
 }
 
-/// Tonal architectural secondary button (clean tactile capsule with >=44pt hit area and zero layout-shifting press states).
+/// Tonal architectural secondary button (clean tactile capsule with >=44pt hit area and spring press feedback).
 public struct EditorialOutlineButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1771,10 +1473,14 @@ public struct EditorialOutlineButtonStyle: ButtonStyle {
                         lineWidth: palette.isHighContrast ? 1.25 : 0.5
                     )
             )
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
             .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
             .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
     }
 }
 
@@ -1802,9 +1508,13 @@ public struct EditorialGhostButtonStyle: ButtonStyle {
                 Capsule()
                     .fill(configuration.isPressed ? palette.linen : Color.clear)
             )
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
             .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
             .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
     }
 }

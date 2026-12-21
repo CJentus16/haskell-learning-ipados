@@ -153,7 +153,7 @@ public struct ReductionStepperView: View {
         Binding(
             get: { isPredictModeActive ? .predict : .observe },
             set: { newMode in
-                setPredictMode(newMode == .predict)
+                setPredictMode(newMode == .predict, fireHaptics: false)
             }
         )
     }
@@ -174,10 +174,21 @@ public struct ReductionStepperView: View {
         return result
     }
 
-    private var variantSelectionBinding: Binding<Int> {
+    private var variantOptions: [ReductionVariantOption] {
+        prepared.variants.enumerated().map { idx, item in
+            ReductionVariantOption(index: idx, id: item.id, title: item.shortLabel)
+        }
+    }
+
+    private var variantOptionBinding: Binding<ReductionVariantOption> {
         Binding(
-            get: { safeVariantIndex },
-            set: { selectVariant($0) }
+            get: {
+                let options = variantOptions
+                return options[safe: safeVariantIndex] ?? ReductionVariantOption(index: 0, id: "default", title: "")
+            },
+            set: { option in
+                selectVariant(option.index, fireHaptics: false)
+            }
         )
     }
 
@@ -192,17 +203,17 @@ public struct ReductionStepperView: View {
                 let currentStepKey = predictionStepKey(variantId: variant.id, stepIndex: step.index)
                 let isCurrentStepAlreadyMastered = predictedStepKeys.contains(currentStepKey)
 
-                // Studio Header (clean title + subtitle + native segmented variant & mode pickers)
+                // Studio Header (clean title + subtitle + gliding segmented variant & mode switchers)
                 if !compact {
                     studioHeader(variant: variant, predictedCount: predictedSet.count)
                 } else if prepared.variants.count > 1 {
-                    Picker("求值变体", selection: variantSelectionBinding) {
-                        ForEach(Array(prepared.variants.enumerated()), id: \.element.id) { idx, item in
-                            Text(item.shortLabel).tag(idx)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel("切换归约对比变体")
+                    StudioSlidingSegmentedControl(
+                        options: variantOptions,
+                        selection: variantOptionBinding,
+                        style: .fullWidth,
+                        accessibilityTitle: "切换归约对比变体",
+                        title: \.title
+                    )
                 }
 
                 // Tier 1 — Hero Equational Stage (Clean Architectural Recessed Tonal Stage)
@@ -425,18 +436,18 @@ public struct ReductionStepperView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
 
-            // Native segmented controls: Variant Switcher + Brilliant Mode Toggle (`观察推演` | `预测挑战`)
+            // Gliding Studio segmented controls: Variant Switcher + Brilliant Mode Toggle (`观察推演` | `预测挑战`)
             if shouldSideBySidePickers {
                 HStack(alignment: .center, spacing: 12) {
                     if prepared.variants.count > 1 {
-                        Picker("求值变体", selection: variantSelectionBinding) {
-                            ForEach(Array(prepared.variants.enumerated()), id: \.element.id) { idx, item in
-                                Text(item.shortLabel).tag(idx)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                        StudioSlidingSegmentedControl(
+                            options: variantOptions,
+                            selection: variantOptionBinding,
+                            style: .compact,
+                            accessibilityTitle: "切换归约对比变体",
+                            title: \.title
+                        )
                         .frame(maxWidth: 420, alignment: .leading)
-                        .accessibilityLabel("切换归约对比变体")
                     } else {
                         singleVariantReadout(variant: variant)
                     }
@@ -448,14 +459,14 @@ public struct ReductionStepperView: View {
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     if prepared.variants.count > 1 {
-                        Picker("求值变体", selection: variantSelectionBinding) {
-                            ForEach(Array(prepared.variants.enumerated()), id: \.element.id) { idx, item in
-                                Text(item.shortLabel).tag(idx)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                        StudioSlidingSegmentedControl(
+                            options: variantOptions,
+                            selection: variantOptionBinding,
+                            style: .fullWidth,
+                            accessibilityTitle: "切换归约对比变体",
+                            title: \.title
+                        )
                         .frame(maxWidth: 640, alignment: .leading)
-                        .accessibilityLabel("切换归约对比变体")
                     } else {
                         singleVariantReadout(variant: variant)
                     }
@@ -481,14 +492,14 @@ public struct ReductionStepperView: View {
 
     private func modeTogglePicker(predictedCount: Int, totalPredictable: Int) -> some View {
         HStack(spacing: 10) {
-            Picker("演练模式", selection: interactionModeBinding) {
-                ForEach(ReductionInteractionMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .frame(minWidth: fontScale == .large ? 204 : 186, maxWidth: fontScale == .large ? 240 : 216)
-            .accessibilityLabel("切换观察推演与预测挑战模式")
+            StudioSlidingSegmentedControl(
+                options: ReductionInteractionMode.allCases,
+                selection: interactionModeBinding,
+                style: .compact,
+                accessibilityTitle: "切换观察推演与预测挑战模式",
+                title: \.title
+            )
+            .fixedSize(horizontal: true, vertical: false)
 
             if isPredictModeActive && predictedCount > 0 {
                 EditorialBadge(
@@ -496,8 +507,10 @@ public struct ReductionStepperView: View {
                     tone: predictedCount >= totalPredictable ? .verified : .accent,
                     systemImage: predictedCount >= totalPredictable ? "checkmark.seal.fill" : "sparkles"
                 )
+                .transition(.scale(scale: 0.88).combined(with: .opacity))
             }
         }
+        .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: predictedCount)
     }
 
     // MARK: - Studio Tier 3 (Balanced 2-Column Insight & Proof Ledger)
@@ -630,23 +643,20 @@ public struct ReductionStepperView: View {
 
     // MARK: - Actions, Prediction Challenge & Auto-Play
 
-    private func setPredictMode(_ enabled: Bool) {
+    private func setPredictMode(_ enabled: Bool, fireHaptics: Bool = true) {
         guard isPredictModeActive != enabled else { return }
-        StudioHaptics.selection()
+        if fireHaptics {
+            StudioHaptics.selection()
+        }
         stopAutoPlay()
         cancelAutoAdvance()
-        let update = {
+        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
             if let externalPredictMode {
                 externalPredictMode.wrappedValue = enabled
             } else {
                 localPredictMode = enabled
             }
             resetPredictionStateForStep()
-        }
-        if reduceMotion {
-            update()
-        } else {
-            withAnimation(EditorialMotion.snappy, update)
         }
     }
 
@@ -740,25 +750,20 @@ public struct ReductionStepperView: View {
         autoAdvanceTask = nil
     }
 
-    private func selectVariant(_ index: Int) {
+    private func selectVariant(_ index: Int, fireHaptics: Bool = true) {
         let clamped = min(max(index, 0), max(prepared.variants.count - 1, 0))
         guard clamped != safeVariantIndex else { return }
-        StudioHaptics.selection()
+        if fireHaptics {
+            StudioHaptics.selection()
+        }
         stopAutoPlay()
         cancelAutoAdvance()
         stepDirection = 1
-        if reduceMotion {
+        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
             selectedVariantIndex = clamped
             currentStepIndex = 0
             revealedMaxStepIndex = 0
             resetPredictionStateForStep()
-        } else {
-            withAnimation(stepAnimation) {
-                selectedVariantIndex = clamped
-                currentStepIndex = 0
-                revealedMaxStepIndex = 0
-                resetPredictionStateForStep()
-            }
         }
         onActiveVariantChange?(clamped)
     }
@@ -910,9 +915,15 @@ public struct ReductionStepperView: View {
     }
 }
 
-// MARK: - Interaction Mode (`观察推演` | `预测挑战`)
+// MARK: - Interaction Mode (`观察推演` | `预测挑战`) & Lightweight Variant Option
 
-private enum ReductionInteractionMode: String, CaseIterable, Identifiable {
+private struct ReductionVariantOption: Hashable, Identifiable {
+    let index: Int
+    let id: String
+    let title: String
+}
+
+private enum ReductionInteractionMode: String, CaseIterable, Identifiable, Hashable {
     case observe
     case predict
 
@@ -1914,6 +1925,9 @@ private struct ReductionPredictionDeck: View, Equatable {
                     Image(systemName: isSolved ? "checkmark.seal.fill" : "sparkles")
                         .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
                         .foregroundStyle(isSolved ? palette.jade : palette.accent)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce.byLayer, value: isSolved)
+                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(true)
 
                     Text("下一步会规约为什么？")
@@ -1999,12 +2013,16 @@ private struct ReductionPredictionDeck: View, Equatable {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(EditorialFonts.scaled(18, weight: .semibold, scale: fontScale))
                                     .foregroundStyle(palette.jade)
+                                    .symbolEffect(.bounce.byLayer, value: isCorrectRevealed)
+                                    .symbolEffectsRemoved(reduceMotion)
+                                    .transition(.scale(scale: 0.65).combined(with: .opacity))
                                     .accessibilityHidden(true)
                             } else if isWrong {
                                 Text("再想想")
                                     .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
                                     .foregroundStyle(palette.vermilion)
                                     .fixedSize(horizontal: true, vertical: false)
+                                    .transition(.opacity)
                             }
                         }
                         .padding(.horizontal, 14)
@@ -2020,6 +2038,14 @@ private struct ReductionPredictionDeck: View, Equatable {
                                     borderColor,
                                     lineWidth: (isCorrectRevealed || isWrong || palette.isHighContrast) ? 1.25 : 0.6
                                 )
+                        )
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: isCorrectRevealed
+                        )
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: isWrong
                         )
                     }
                     .buttonStyle(ReductionPredictionCardButtonStyle())
@@ -2326,14 +2352,25 @@ private struct ReductionProgressScrubber: View, Equatable {
                 Spacer(minLength: 8)
 
                 if isAtLastStep {
-                    Label("已达范式", systemImage: "checkmark.seal.fill")
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.jade)
-                        .lineLimit(1)
+                    Label {
+                        Text("已达范式")
+                    } icon: {
+                        Image(systemName: "checkmark.seal.fill")
+                            .symbolEffect(.bounce.byLayer, value: isAtLastStep)
+                            .symbolEffectsRemoved(reduceMotion)
+                    }
+                    .font(EditorialFonts.scaledFootnote(fontScale))
+                    .foregroundStyle(palette.jade)
+                    .lineLimit(1)
                 } else if hideRuleSpoiler {
                     Text("已预测掌握 \(predictedIndices.count) / \(max(count - 1, 1)) 步")
-                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .font(EditorialFonts.scaledFootnote(fontScale).monospacedDigit())
                         .foregroundStyle(predictedIndices.isEmpty ? palette.mutedInk : palette.jade)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: predictedIndices.count
+                        )
                         .lineLimit(1)
                 } else if let currentStep = steps[safe: currentIndex] {
                     Text(currentStep.rule)
@@ -2364,6 +2401,8 @@ private struct ReductionTransportBar: View, Equatable {
     let onNext: () -> Void
     let onSelectSpeed: (PlaybackSpeed) -> Void
 
+    @State private var resetBounceCount: Int = 0
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.isAtFirstStep == rhs.isAtFirstStep
             && lhs.isAtLastStep == rhs.isAtLastStep
@@ -2379,9 +2418,14 @@ private struct ReductionTransportBar: View, Equatable {
     var body: some View {
         HStack(spacing: compact ? 8 : 10) {
             // Reset
-            Button(action: onReset) {
+            Button {
+                resetBounceCount &+= 1
+                onReset()
+            } label: {
                 Image(systemName: "arrow.counterclockwise")
                     .font(.subheadline.weight(.medium))
+                    .symbolEffect(.bounce, value: resetBounceCount)
+                    .symbolEffectsRemoved(reduceMotion)
                     .frame(width: 20, height: 20)
             }
             .buttonStyle(EditorialOutlineButtonStyle(compact: true))
@@ -2415,8 +2459,16 @@ private struct ReductionTransportBar: View, Equatable {
                     HStack(spacing: 6) {
                         Image(systemName: isAutoPlaying ? "pause.fill" : "play.fill")
                             .font(.caption.weight(.semibold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: isAutoPlaying)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
                         Text(isAutoPlaying ? "暂停" : "自动演进")
+                            .contentTransition(.opacity)
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                                value: isAutoPlaying
+                            )
                             .lineLimit(1)
                     }
                     .fixedSize(horizontal: true, vertical: false)
@@ -2465,10 +2517,17 @@ private struct ReductionTransportBar: View, Equatable {
                     HStack(spacing: 5) {
                         Image(systemName: "gauge.with.needle")
                             .font(.caption.weight(.semibold))
+                            .symbolEffect(.bounce, value: playbackSpeed)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
                         Text(playbackSpeed.label)
                             .font(EditorialFonts.monoNumeral)
                             .fontWeight(.semibold)
+                            .contentTransition(.numericText())
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                value: playbackSpeed
+                            )
                             .lineLimit(1)
                     }
                     .foregroundStyle(palette.secondaryInk)
@@ -2484,6 +2543,7 @@ private struct ReductionTransportBar: View, Equatable {
                     .fixedSize(horizontal: true, vertical: false)
                     .contentShape(Rectangle())
                 }
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                 .hoverEffect(.highlight)
                 .accessibilityLabel("演进倍速：\(playbackSpeed.label)")
             }
@@ -2662,6 +2722,9 @@ private struct ReductionStepInsightPanel: View, Equatable {
 // MARK: - Tier 3B: Interactive Equational Proof Ledger (Equatable Isolated)
 
 private struct ReductionProofLedger: View, Equatable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var ledgerHighlightNamespace
+
     let steps: [PreparedReductionStep]
     let currentIndex: Int
     let isPredictMode: Bool
@@ -2715,11 +2778,17 @@ private struct ReductionProofLedger: View, Equatable {
                         isPredicted: isPredicted,
                         palette: palette,
                         fontScale: fontScale,
+                        reduceMotion: reduceMotion,
+                        highlightNamespace: ledgerHighlightNamespace,
                         onSelect: { onSelectStep(step.index) }
                     )
                     .equatable()
                 }
             }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                value: currentIndex
+            )
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2742,6 +2811,8 @@ private struct ReductionLedgerRow: View, Equatable {
     let isPredicted: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
+    let reduceMotion: Bool
+    let highlightNamespace: Namespace.ID
     let onSelect: () -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -2752,6 +2823,7 @@ private struct ReductionLedgerRow: View, Equatable {
             && lhs.isPredicted == rhs.isPredicted
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
+            && lhs.reduceMotion == rhs.reduceMotion
     }
 
     var body: some View {
@@ -2760,12 +2832,17 @@ private struct ReductionLedgerRow: View, Equatable {
 
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 10) {
-                // Crisp 3pt active indicator rail
-                Capsule()
-                    .fill(isCurrent ? indicatorColor : Color.clear)
-                    .frame(width: 3, height: 22)
-                    .padding(.top, 1)
-                    .accessibilityHidden(true)
+                // Crisp 3pt active indicator rail gliding smoothly across steps
+                ZStack {
+                    if isCurrent {
+                        Capsule()
+                            .fill(indicatorColor)
+                            .matchedGeometryEffect(id: "reductionLedgerActiveRail", in: highlightNamespace)
+                    }
+                }
+                .frame(width: 3, height: 22)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
 
                 Text(step.stepNumberLabel)
                     .font(EditorialFonts.scaledCode(12.5, weight: isCurrent ? .semibold : .regular, scale: fontScale).monospacedDigit())
@@ -2804,6 +2881,8 @@ private struct ReductionLedgerRow: View, Equatable {
                         Image(systemName: "checkmark.circle.fill")
                             .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                             .foregroundStyle(palette.jade)
+                            .symbolEffect(.bounce.byLayer, value: isPredicted)
+                            .symbolEffectsRemoved(reduceMotion)
                             .padding(.top, 2)
                             .accessibilityLabel("已预测掌握")
                     }
@@ -2812,6 +2891,13 @@ private struct ReductionLedgerRow: View, Equatable {
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+            .background {
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                        .fill(palette.accentTint)
+                        .matchedGeometryEffect(id: "reductionLedgerActiveFill", in: highlightNamespace)
+                }
+            }
         }
         .buttonStyle(ReductionLedgerRowButtonStyle(isCurrent: isCurrent))
         .disabled(isMasked)
@@ -2941,10 +3027,11 @@ private struct ReductionQuietPillButtonStyle: ButtonStyle {
                 Capsule()
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
             )
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
             .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
             .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -2953,11 +3040,11 @@ private struct ReductionPredictionCardButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
-            .opacity(configuration.isPressed ? 0.86 : 1.0)
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.978 : 1.0))
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -2968,21 +3055,15 @@ private struct ReductionLedgerRowButtonStyle: ButtonStyle {
     let isCurrent: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        let fillColor: Color = {
-            if isCurrent {
-                return configuration.isPressed ? palette.accentTint.opacity(0.85) : palette.accentTint
-            }
-            return configuration.isPressed ? palette.linen : Color.clear
-        }()
-
-        return configuration.label
+        configuration.label
             .background(
                 RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(fillColor)
+                    .fill(configuration.isPressed ? (isCurrent ? palette.accentTint.opacity(0.65) : palette.linen) : Color.clear)
             )
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
             .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 

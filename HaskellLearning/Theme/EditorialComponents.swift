@@ -502,116 +502,186 @@ public struct ConstellationShaderSurface: View {
     }
 }
 
-/// Animatable modifier driving `spectralSheen` in `StudioShaders.metal` at 120fps on the GPU.
-private struct SpectralSheenModifier: ViewModifier, Animatable {
-    var angle: Double
-    var intensity: Double
-    let isDark: Bool
+// MARK: - Native-Grade Gliding Segmented Control (`matchedGeometryEffect`)
 
-    var animatableData: AnimatablePair<Double, Double> {
-        get { AnimatablePair(angle, intensity) }
-        set {
-            angle = newValue.first
-            intensity = newValue.second
-        }
+/// Layout style for `StudioSlidingSegmentedControl`.
+public enum StudioSegmentedControlStyle: Sendable, Equatable {
+    /// Stretches segments evenly across available width (ideal for sidebars & stacked mode bars).
+    case fullWidth
+    /// Intrinsic-width compact pill capsule (ideal for inline headers & toolbars).
+    case compact
+}
+
+/// Crisp Apple-studio sliding segmented control with `matchedGeometryEffect` gliding thumb,
+/// spring press physics (`EditorialMotion.tactilePress`), and `StudioHaptics.selection()`.
+public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    @Namespace private var thumbNamespace
+
+    public let options: [Option]
+    @Binding public var selection: Option
+    public var style: StudioSegmentedControlStyle
+    public var accessibilityTitle: String?
+    private let titleProvider: (Option) -> String
+    private let systemImageProvider: ((Option) -> String?)?
+    private let badgeProvider: ((Option) -> String?)?
+
+    public init(
+        options: [Option],
+        selection: Binding<Option>,
+        style: StudioSegmentedControlStyle = .fullWidth,
+        accessibilityTitle: String? = nil,
+        title: @escaping (Option) -> String,
+        systemImage: ((Option) -> String?)? = nil,
+        badge: ((Option) -> String?)? = nil
+    ) {
+        self.options = options
+        self._selection = selection
+        self.style = style
+        self.accessibilityTitle = accessibilityTitle
+        self.titleProvider = title
+        self.systemImageProvider = systemImage
+        self.badgeProvider = badge
     }
 
-    func body(content: Content) -> some View {
-        if #available(iOS 17.0, *), intensity > 0.001 {
-            content.visualEffect { effectContent, proxy in
-                effectContent.colorEffect(
-                    ShaderLibrary.default.spectralSheen(
-                        .float2(Float(max(proxy.size.width, 1)), Float(max(proxy.size.height, 1))),
-                        .float(Float(angle)),
-                        .float(Float(intensity)),
-                        .float(isDark ? 1.0 : 0.0)
+    private var trackFill: Color {
+        palette.isDark ? Color(hex: 0x131722) : palette.linen
+    }
+
+    private var thumbFill: Color {
+        palette.isDark ? Color(hex: 0x242C3D) : palette.folio
+    }
+
+    private var thumbBorder: Color {
+        if palette.isHighContrast {
+            return palette.accent
+        }
+        return palette.isDark ? palette.plateTopRim : palette.hairline
+    }
+
+    public var body: some View {
+        let visualHeight: CGFloat = style == .fullWidth ? 34 : 30
+        let horizontalPadding: CGFloat = style == .fullWidth ? 10 : 12
+
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = option == selection
+                let labelText = titleProvider(option)
+                let iconName = systemImageProvider?(option)
+                let badgeText = badgeProvider?(option)
+
+                Button {
+                    guard selection != option else { return }
+                    StudioHaptics.selection()
+                    EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                        selection = option
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if let iconName, !iconName.isEmpty {
+                            Image(systemName: iconName)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                                .symbolEffect(.bounce.up.byLayer, value: isSelected)
+                                .symbolEffectsRemoved(reduceMotion)
+                                .accessibilityHidden(true)
+                        }
+
+                        Text(labelText)
+                            .font(
+                                EditorialFonts.scaled(
+                                    style == .fullWidth ? 13 : 12.5,
+                                    weight: EditorialFonts.weight(
+                                        for: legibilityWeight,
+                                        regular: isSelected ? .semibold : .medium,
+                                        bold: .bold
+                                    ),
+                                    scale: fontScale
+                                )
+                            )
+                            .foregroundStyle(isSelected ? palette.ink : palette.secondaryInk)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.84)
+
+                        if let badgeText, !badgeText.isEmpty {
+                            Text(badgeText)
+                                .font(EditorialFonts.monoBadge.monospacedDigit())
+                                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                                .contentTransition(.numericText())
+                                .animation(
+                                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                                    value: badgeText
+                                )
+                        }
+                    }
+                    .padding(.horizontal, horizontalPadding)
+                    .frame(
+                        maxWidth: style == .fullWidth ? .infinity : nil,
+                        minHeight: visualHeight
                     )
-                )
+                    .background {
+                        if isSelected {
+                            Capsule(style: .continuous)
+                                .fill(thumbFill)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(thumbBorder, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                                )
+                                .shadow(
+                                    color: Color.black.opacity(palette.isDark ? 0.32 : 0.08),
+                                    radius: 4,
+                                    x: 0,
+                                    y: 1.5
+                                )
+                                .matchedGeometryEffect(id: "studioSlidingSegmentedThumb", in: thumbNamespace)
+                        }
+                    }
+                    .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.92))
+                .hoverEffect(.highlight)
+                .accessibilityLabel(badgeText.map { "\(labelText)，\($0)" } ?? labelText)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
+        }
+        .padding(3)
+        .background(
+            Capsule(style: .continuous)
+                .fill(trackFill)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                )
+        )
+        .frame(maxWidth: style == .fullWidth ? .infinity : nil, minHeight: EditorialMetrics.minTapTarget)
+        .fixedSize(horizontal: style == .compact, vertical: false)
+        .accessibilityElement(children: .contain)
+        .modifier(OptionalAccessibilityLabelModifier(label: accessibilityTitle))
+    }
+}
+
+private struct OptionalAccessibilityLabelModifier: ViewModifier {
+    let label: String?
+
+    func body(content: Content) -> some View {
+        if let label, !label.isEmpty {
+            content.accessibilityLabel(label)
         } else {
             content
         }
     }
 }
 
-public extension View {
-    /// Applies a pure-GPU tactile refractive sheen directly to an opaque surface (e.g. Flashcard face or Hero plate).
-    func spectralSheen(angle: Double, intensity: Double = 0.72) -> some View {
-        modifier(SpectralSheenAdaptiveModifier(angle: angle, intensity: intensity))
-    }
-}
-
-private struct SpectralSheenAdaptiveModifier: ViewModifier {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let angle: Double
-    let intensity: Double
-
-    func body(content: Content) -> some View {
-        let effectiveIntensity = reduceMotion ? min(intensity * 0.25, 0.22) : intensity
-        let effectiveAngle = reduceMotion ? 0.35 : angle
-        content.modifier(
-            SpectralSheenModifier(
-                angle: effectiveAngle,
-                intensity: effectiveIntensity,
-                isDark: palette.isDark
-            )
-        )
-    }
-}
-
-/// Standalone non-interactive refractive sheen overlay powered by `spectralSheen` in `StudioShaders.metal`.
-/// Ideal for `.overlay { SpectralSheenOverlay(angle: flipAngle, intensity: 0.75) }` on clipped cards & selected nodes.
-public struct SpectralSheenOverlay: View {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    public let angle: Double
-    public let intensity: Double
-    public let isDarkOverride: Bool?
-
-    public init(angle: Double = 0.35, intensity: Double = 0.72, isDarkOverride: Bool? = nil) {
-        self.angle = angle
-        self.intensity = intensity
-        self.isDarkOverride = isDarkOverride
-    }
-
-    public var body: some View {
-        let effectiveDark = isDarkOverride ?? palette.isDark
-        let effectiveIntensity = reduceMotion ? min(intensity * 0.25, 0.22) : intensity
-        let effectiveAngle = reduceMotion ? 0.35 : angle
-
-        Color(white: effectiveDark ? 0.0 : 0.5)
-            .modifier(
-                SpectralSheenModifier(
-                    angle: effectiveAngle,
-                    intensity: effectiveIntensity,
-                    isDark: effectiveDark
-                )
-            )
-            .blendMode(effectiveDark ? .screen : .softLight)
-            .opacity(effectiveDark ? 0.92 : 0.78)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Unified Studio Appearance Control (Identical Across All 6 Modules)
 
-/// Tactile, layout-stable press style (color/opacity feedback within 150ms, zero layout shift).
-private struct StudioTactilePressButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var pressedOpacity: Double = 0.78
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
-}
-
-/// Tactile press style for sidebar rows (subtle tonal fill on press, zero layout shift).
+/// Tactile press style for sidebar rows (silky spring compression `0.985` + soft tonal fill).
 private struct StudioSidebarRowButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -623,11 +693,15 @@ private struct StudioSidebarRowButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
                     .fill(
                         configuration.isPressed
-                            ? (isSelected ? palette.accentTint.opacity(1.35) : palette.linen.opacity(0.75))
+                            ? (isSelected ? palette.accentTint.opacity(1.35) : palette.linen.opacity(0.78))
                             : Color.clear
                     )
             )
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
     }
 }
 
@@ -723,7 +797,7 @@ public struct StudioAppearancePopover: View {
                         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(StudioTactilePressButtonStyle())
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.78))
                 .disabled(!store.readerFontScale.canStepDown)
                 .hoverEffect(.highlight)
                 .accessibilityLabel("缩小字号")
@@ -739,14 +813,24 @@ public struct StudioAppearancePopover: View {
                         .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                            value: store.readerFontScale
+                        )
 
                     HStack(spacing: 4) {
                         ForEach(ReaderFontScale.allCases) { step in
-                            Circle()
-                                .fill(step == store.readerFontScale ? palette.accent : palette.mutedInk.opacity(0.32))
-                                .frame(width: 3.5, height: 3.5)
+                            let isCurrent = step == store.readerFontScale
+                            Capsule(style: .continuous)
+                                .fill(isCurrent ? palette.accent : palette.mutedInk.opacity(0.32))
+                                .frame(width: isCurrent ? 12 : 4, height: 3.5)
                         }
                     }
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: store.readerFontScale
+                    )
                     .accessibilityHidden(true)
                 }
                 .frame(minWidth: 72, minHeight: EditorialMetrics.minTapTarget)
@@ -775,7 +859,7 @@ public struct StudioAppearancePopover: View {
                         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(StudioTactilePressButtonStyle())
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.78))
                 .disabled(!store.readerFontScale.canStepUp)
                 .hoverEffect(.highlight)
                 .accessibilityLabel("增大字号")
@@ -843,14 +927,25 @@ public struct StudioAppearancePopover: View {
                             .foregroundStyle(palette.accent)
                             .background(Circle().fill(spec.bg).padding(1))
                             .padding(6)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .scale(scale: 0.55).combined(with: .opacity)
+                            )
                             .accessibilityHidden(true)
                     }
                 }
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                    value: isSelected
+                )
 
                 HStack(spacing: 4) {
                     Image(systemName: appearance.iconName)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                        .symbolEffect(.bounce, value: isSelected)
+                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(true)
 
                     Text(appearance.displayName)
@@ -863,7 +958,7 @@ public struct StudioAppearancePopover: View {
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(StudioTactilePressButtonStyle())
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
         .hoverEffect(.highlight)
         .accessibilityLabel("切换\(appearance.displayName)主题")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -879,13 +974,7 @@ public struct StudioAppearancePopover: View {
     }
 
     private func update(_ action: () -> Void) {
-        if reduceMotion {
-            action()
-        } else {
-            withAnimation(EditorialMotion.quick) {
-                action()
-            }
-        }
+        EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion, action)
     }
 }
 
@@ -1044,7 +1133,7 @@ public struct StudioSidebarFilterOption: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Borderless Apple-native tonal filter chip.
+/// Borderless Apple-native tonal filter chip supporting optional `matchedGeometryEffect` pill glide.
 public struct StudioSidebarFilterChip: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1055,35 +1144,42 @@ public struct StudioSidebarFilterChip: View {
     public let systemImage: String?
     public let isSelected: Bool
     public let action: () -> Void
+    private let glideNamespace: Namespace.ID?
+    private let glideID: String
 
     public init(
         title: String,
         count: Int? = nil,
         systemImage: String? = nil,
         isSelected: Bool,
+        glideNamespace: Namespace.ID? = nil,
+        glideID: String = "studioSidebarFilterActivePill",
         action: @escaping () -> Void
     ) {
         self.title = title
         self.count = count
         self.systemImage = systemImage
         self.isSelected = isSelected
+        self.glideNamespace = glideNamespace
+        self.glideID = glideID
         self.action = action
     }
 
     public var body: some View {
         Button {
-            if reduceMotion {
+            if !isSelected {
+                StudioHaptics.selection()
+            }
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
                 action()
-            } else {
-                withAnimation(EditorialMotion.quick) {
-                    action()
-                }
             }
         } label: {
             HStack(spacing: 4) {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.caption2.weight(.semibold))
+                        .symbolEffect(.bounce.up.byLayer, value: isSelected)
+                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(true)
                 }
                 Text(title)
@@ -1096,19 +1192,36 @@ public struct StudioSidebarFilterChip: View {
                     .lineLimit(1)
                 if let count {
                     Text("\(count)")
-                        .font(EditorialFonts.monoBadge)
+                        .font(EditorialFonts.monoBadge.monospacedDigit())
                         .opacity(isSelected ? 0.92 : 0.78)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                            value: count
+                        )
                 }
             }
             .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
-            .background(
-                Capsule()
-                    .fill(isSelected ? palette.accent : palette.linen)
-            )
+            .background {
+                ZStack {
+                    Capsule(style: .continuous)
+                        .fill(palette.linen)
+                    if isSelected {
+                        if let glideNamespace {
+                            Capsule(style: .continuous)
+                                .fill(palette.accent)
+                                .matchedGeometryEffect(id: glideID, in: glideNamespace)
+                        } else {
+                            Capsule(style: .continuous)
+                                .fill(palette.accent)
+                        }
+                    }
+                }
+            }
             .overlay(
-                Capsule()
+                Capsule(style: .continuous)
                     .strokeBorder(
                         isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
                         lineWidth: palette.isHighContrast ? 1.0 : 0.5
@@ -1117,14 +1230,16 @@ public struct StudioSidebarFilterChip: View {
             .frame(minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(StudioTactilePressButtonStyle())
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.90))
         .hoverEffect(.highlight)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// Horizontal scrollable strip of unified sidebar filter chips.
+/// Horizontal scrollable strip of unified sidebar filter chips with `matchedGeometryEffect` gliding active pill.
 public struct StudioSidebarFilterStrip: View {
+    @Namespace private var activeFilterNamespace
+
     public let options: [StudioSidebarFilterOption]
     @Binding public var selection: String
 
@@ -1141,7 +1256,8 @@ public struct StudioSidebarFilterStrip: View {
                         title: option.title,
                         count: option.count,
                         systemImage: option.systemImage,
-                        isSelected: selection == option.id
+                        isSelected: selection == option.id,
+                        glideNamespace: activeFilterNamespace
                     ) {
                         selection = option.id
                     }
@@ -1221,12 +1337,8 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
 
     public var body: some View {
         Button {
-            if reduceMotion {
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
                 action()
-            } else {
-                withAnimation(EditorialMotion.quick) {
-                    action()
-                }
             }
         } label: {
             HStack(alignment: .center, spacing: 10) {
@@ -1289,15 +1401,23 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
             .background(
                 RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
                     .fill(isSelected ? palette.accentTint : Color.clear)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: isSelected
+                    )
             )
             .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(width: 2.5, height: 18)
-                        .padding(.leading, 2.5)
-                        .accessibilityHidden(true)
-                }
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 2.5, height: 18)
+                    .padding(.leading, 2.5)
+                    .scaleEffect(y: isSelected ? 1.0 : 0.25, anchor: .center)
+                    .opacity(isSelected ? 1.0 : 0.0)
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: isSelected
+                    )
+                    .accessibilityHidden(true)
             }
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
         }
@@ -2369,7 +2489,7 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
                 .frame(minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactilePressButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
             .hoverEffect(.highlight)
             .modifier(DisclosureAccessibilityLabelModifier(
                 isExpanded: isExpanded,
@@ -2698,7 +2818,7 @@ public struct EditorialConceptMediaCard: View {
                         .frame(minHeight: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(StudioTactilePressButtonStyle())
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                 .hoverEffect(.highlight)
                 .accessibilityLabel("停止并释放视频播放器")
             }
@@ -2786,7 +2906,7 @@ public struct EditorialConceptMediaCard: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
-                    .buttonStyle(StudioTactilePressButtonStyle(pressedOpacity: 0.88))
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
                     .hoverEffect(.highlight)
                     .disabled(resolvedVideoURL == nil)
                     .accessibilityLabel("播放 \(item.title)，时长 \(item.durationLabel)")
@@ -2867,17 +2987,20 @@ public struct EditorialConceptMediaCard: View {
                 Image(systemName: isLottiePlaying && !reduceMotion ? "pause.fill" : "play.fill")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(palette.accentForeground)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffectsRemoved(reduceMotion)
                     .frame(width: 34, height: 34)
                     .background(palette.accent, in: Circle())
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactilePressButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.93, pressedOpacity: 0.90))
             .hoverEffect(.highlight)
             .disabled(reduceMotion)
             .accessibilityLabel(isLottiePlaying ? "暂停动态图解" : "播放动态图解")
 
             Button {
+                StudioHaptics.selection()
                 stepLottieFrame(delta: -12)
             } label: {
                 Image(systemName: "backward.frame.fill")
@@ -2888,11 +3011,12 @@ public struct EditorialConceptMediaCard: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactilePressButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.93, pressedOpacity: 0.85))
             .hoverEffect(.highlight)
             .accessibilityLabel("后退步进")
 
             Button {
+                StudioHaptics.selection()
                 stepLottieFrame(delta: 12)
             } label: {
                 Image(systemName: "forward.frame.fill")
@@ -2903,7 +3027,7 @@ public struct EditorialConceptMediaCard: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactilePressButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.93, pressedOpacity: 0.85))
             .hoverEffect(.highlight)
             .accessibilityLabel("前进步进")
 
@@ -2924,18 +3048,26 @@ public struct EditorialConceptMediaCard: View {
             .accessibilityValue("\(Int((lottieProgress * 100).rounded()))%")
 
             Button {
-                lottieSpeedIndex = (lottieSpeedIndex + 1) % Self.speedOptions.count
+                StudioHaptics.selection()
+                EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                    lottieSpeedIndex = (lottieSpeedIndex + 1) % Self.speedOptions.count
+                }
             } label: {
                 Text(lottieSpeedLabel)
-                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.accent)
+                    .contentTransition(.numericText())
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                        value: lottieSpeedIndex
+                    )
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(palette.accentTint, in: Capsule())
                     .frame(minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactilePressButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
             .hoverEffect(.highlight)
             .accessibilityLabel("切换倍速，当前 \(lottieSpeedLabel)")
         }
@@ -2960,10 +3092,13 @@ public struct EditorialConceptMediaCard: View {
 
     private func toggleLottiePlayback() {
         guard !reduceMotion else { return }
+        StudioHaptics.tap()
         if !isLottiePlaying && lottieLoopMode == .playOnce && lottieProgress >= 0.995 {
             lottieProgress = 0.0
         }
-        isLottiePlaying.toggle()
+        EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+            isLottiePlaying.toggle()
+        }
     }
 
     private func stepLottieFrame(delta: Double) {
@@ -3117,7 +3252,7 @@ public struct CelebrationToastBanner: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Circle())
             }
-            .buttonStyle(StudioTactilePressButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.78))
             .hoverEffect(.highlight)
             .accessibilityLabel("关闭提示")
         }
@@ -3152,6 +3287,8 @@ public struct StudioHudToastView: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let toast: StudioHudToast
+
+    @State private var didAppear: Bool = false
 
     public init(toast: StudioHudToast) {
         self.toast = toast
@@ -3202,6 +3339,8 @@ public struct StudioHudToastView: View {
                 Image(systemName: toast.icon)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(toneColor)
+                    .symbolEffect(.bounce.up, value: didAppear)
+                    .symbolEffectsRemoved(reduceMotion)
             }
             .accessibilityHidden(true)
 
@@ -3260,6 +3399,9 @@ public struct StudioHudToastView: View {
                     .combined(with: .opacity)
                     .combined(with: .scale(scale: 0.96))
         )
+        .onAppear {
+            didAppear = true
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(toast.badge.map { "\(toast.message)，\($0)" } ?? toast.message)
     }
@@ -3390,7 +3532,8 @@ public struct EditorialSegmentedProgressTrack: View {
                     Capsule(style: .continuous)
                         .fill(segmentFill(isCompleted: isCompleted, isActive: isActive))
                         .frame(maxWidth: .infinity)
-                        .frame(height: isActive ? segmentHeight + 1.5 : segmentHeight)
+                        .frame(height: segmentHeight)
+                        .scaleEffect(y: (!reduceMotion && isActive) ? 1.24 : 1.0, anchor: .center)
                         .overlay {
                             if isActive && !isCompleted {
                                 Capsule(style: .continuous)
@@ -3403,11 +3546,11 @@ public struct EditorialSegmentedProgressTrack: View {
                 }
             }
             .animation(
-                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
                 value: completedIndices
             )
             .animation(
-                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
                 value: activeIndex
             )
             .accessibilityElement(children: .ignore)

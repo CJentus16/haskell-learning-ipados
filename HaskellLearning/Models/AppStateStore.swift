@@ -187,7 +187,8 @@ public final class AppStateStore {
         static let solvedCheckpointIds = "haskell.solvedCheckpointIds"
         static let predictedReductionStepKeys = "haskell.predictedReductionStepKeys"
         static let savedHighlightKeys = "haskell.savedHighlightKeys"
-        static let flashcardStyle = "haskell.flashcardStyle"
+        static let flashcardPreset = "haskell.flashcardPreset"
+        static let legacyFlashcardStyle = "haskell.flashcardStyle"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -268,10 +269,10 @@ public final class AppStateStore {
         }
     }
 
-    public var flashcardStyle: FlashcardCardStyle = .default {
+    public var flashcardPreset: FlashcardSurfacePreset = .atelierPaper {
         didSet {
-            if oldValue != flashcardStyle {
-                scheduleSaveJSON(flashcardStyle, forKey: StorageKey.flashcardStyle)
+            if oldValue != flashcardPreset {
+                scheduleSaveString(flashcardPreset.rawValue, forKey: StorageKey.flashcardPreset)
             }
         }
     }
@@ -439,8 +440,12 @@ public final class AppStateStore {
             self.savedHighlightKeys = set
             self.savedHighlightCount = set.count
         }
-        if let savedCardStyle: FlashcardCardStyle = Self.loadJSON(FlashcardCardStyle.self, from: defaults, forKey: StorageKey.flashcardStyle) {
-            self.flashcardStyle = savedCardStyle
+        if let rawPreset = defaults.string(forKey: StorageKey.flashcardPreset) {
+            self.flashcardPreset = FlashcardSurfacePreset.fromStored(rawPreset)
+        } else if let encodedPreset: String = Self.loadJSON(String.self, from: defaults, forKey: StorageKey.flashcardPreset) {
+            self.flashcardPreset = FlashcardSurfacePreset.fromStored(encodedPreset)
+        } else if let legacyPreset = Self.loadLegacyFlashcardPreset(from: defaults, forKey: StorageKey.legacyFlashcardStyle) {
+            self.flashcardPreset = legacyPreset
         }
     }
 
@@ -809,48 +814,16 @@ public final class AppStateStore {
         }
     }
 
-    /// Persists an updated custom flashcard style with tactile selection haptic and a subtle Raycast HUD toast.
-    public func updateFlashcardStyle(_ style: FlashcardCardStyle) {
-        let previous = flashcardStyle
-        guard style != previous else { return }
-        flashcardStyle = style
-        StudioHaptics.selection()
-
-        let toastIcon: String
-        let toastMessage: String
-        if style.preset != previous.preset {
-            toastIcon = style.preset.iconName
-            toastMessage = "卡片风格：\(style.preset.displayName)"
-        } else if style.typography != previous.typography {
-            toastIcon = "textformat"
-            toastMessage = "卡片字体：\(style.typography.displayName)"
-        } else if style.cornerStyle != previous.cornerStyle {
-            toastIcon = "square.on.square"
-            toastMessage = "卡片圆角：\(style.cornerStyle.displayName)"
-        } else if style.motif != previous.motif {
-            toastIcon = style.motif.iconName
-            toastMessage = "卡片纹饰：\(style.motif.displayName)"
-        } else if style.metalSheenEnabled != previous.metalSheenEnabled {
-            toastIcon = "sparkles"
-            toastMessage = style.metalSheenEnabled ? "已开启 Metal 折射光泽" : "已关闭 Metal 折射光泽"
-        } else {
-            toastIcon = "swatchpalette"
-            toastMessage = "已更新卡片样式"
-        }
-
-        showHud(icon: toastIcon, message: toastMessage, tone: .accent, durationSeconds: 1.35)
-    }
-
-    /// Resets custom flashcard style back to default `典籍素笺` cardstock with haptic & HUD confirmation.
-    public func resetFlashcardStyle() {
-        guard !flashcardStyle.isDefault else { return }
-        flashcardStyle = .default
+    /// Selects one of the 4 curated matte flashcard presets with tactile haptic and a subtle Raycast HUD toast.
+    public func selectFlashcardPreset(_ preset: FlashcardSurfacePreset) {
+        guard flashcardPreset != preset else { return }
+        flashcardPreset = preset
         StudioHaptics.selection()
         showHud(
-            icon: "arrow.counterclockwise",
-            message: "已恢复默认卡片样式",
-            tone: .neutral,
-            durationSeconds: 1.4
+            icon: preset.iconName,
+            message: "卡片主题：\(preset.displayName)",
+            tone: .accent,
+            durationSeconds: 1.35
         )
     }
 
@@ -906,7 +879,23 @@ public final class AppStateStore {
         celebrationMessage = nil
     }
 
-    // MARK: - Debounced Async JSON Persistence
+    // MARK: - Debounced Async Persistence
+
+    private func scheduleSaveString(
+        _ value: String,
+        forKey key: String,
+        debounceMs: UInt64 = 160
+    ) {
+        pendingSaveTasks[key]?.cancel()
+        let userDefaults = defaults
+        pendingSaveTasks[key] = Task(priority: .utility) {
+            if debounceMs > 0 {
+                try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            userDefaults.set(value, forKey: key)
+        }
+    }
 
     private func scheduleSaveJSON<T: Encodable & Sendable>(
         _ value: T,
@@ -931,5 +920,24 @@ public final class AppStateStore {
     private static func loadJSON<T: Decodable>(_ type: T.Type, from defaults: UserDefaults, forKey key: String) -> T? {
         guard let data = defaults.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(type, from: data)
+    }
+
+    private struct LegacyFlashcardStylePayload: Decodable {
+        let preset: String?
+    }
+
+    private static func loadLegacyFlashcardPreset(from defaults: UserDefaults, forKey key: String) -> FlashcardSurfacePreset? {
+        if let raw = defaults.string(forKey: key) {
+            return FlashcardSurfacePreset.fromStored(raw)
+        }
+        guard let data = defaults.data(forKey: key) else { return nil }
+        if let payload = try? JSONDecoder().decode(LegacyFlashcardStylePayload.self, from: data),
+           let rawPreset = payload.preset {
+            return FlashcardSurfacePreset.fromStored(rawPreset)
+        }
+        if let rawString = try? JSONDecoder().decode(String.self, from: data) {
+            return FlashcardSurfacePreset.fromStored(rawString)
+        }
+        return nil
     }
 }

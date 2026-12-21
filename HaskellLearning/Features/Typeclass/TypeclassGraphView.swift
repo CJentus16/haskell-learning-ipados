@@ -103,13 +103,15 @@ private enum TypeclassClusterStyle {
 private struct ConstellationTactileButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var pressedOpacity: Double = 0.72
+    var pressedScale: CGFloat = 0.955
+    var pressedOpacity: Double = 0.80
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
             .opacity(configuration.isPressed ? pressedOpacity : 1.0)
             .animation(
-                EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
                 value: configuration.isPressed
             )
     }
@@ -128,7 +130,7 @@ private struct ConstellationWeightedButtonStyle: ButtonStyle {
             .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
             .opacity(configuration.isPressed ? pressedOpacity : 1.0)
             .animation(
-                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
                 value: configuration.isPressed
             )
     }
@@ -146,6 +148,7 @@ public struct TypeclassSidebarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var studio = TypeclassStudioCoordinator.shared
+    @State private var segmentedSubmode: TypeclassSubmode = .graph
     @State private var graphSearchQuery: String = ""
     @State private var holeSearchQuery: String = ""
 
@@ -168,22 +171,16 @@ public struct TypeclassSidebarView: View {
         )
     }
 
-    /// Deliberately avoids animated `List` structural diffing across 30+ rows when toggling
-    /// between `代数图谱` and `Typed Holes` — `UISegmentedControl` still animates its own pill
-    /// natively while the sidebar swaps instantaneously in a single frame.
-    private var submodeBinding: Binding<TypeclassSubmode> {
-        Binding(
-            get: { store.typeclassSubmode },
-            set: { newMode in
-                guard store.typeclassSubmode != newMode else { return }
-                StudioHaptics.selection()
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    store.typeclassSubmode = newMode
-                }
-            }
-        )
+    /// Syncs `segmentedSubmode` (whose `StudioSlidingSegmentedControl` thumb glides at 120fps via
+    /// `matchedGeometryEffect`) with `store.typeclassSubmode` inside a non-animated transaction so
+    /// the sidebar `List` swaps 30+ rows instantaneously with zero structural-diff lag.
+    private func commitSubmodeChange(_ newMode: TypeclassSubmode) {
+        guard store.typeclassSubmode != newMode else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            store.typeclassSubmode = newMode
+        }
     }
 
     private var selectedNode: TypeclassNode? {
@@ -297,14 +294,13 @@ public struct TypeclassSidebarView: View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("工作台模式", selection: submodeBinding) {
-                        ForEach(TypeclassSubmode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .accessibilityLabel("切换代数图谱与 Typed Holes")
+                    StudioSlidingSegmentedControl(
+                        options: TypeclassSubmode.allCases,
+                        selection: $segmentedSubmode,
+                        style: .fullWidth,
+                        accessibilityTitle: "切换代数图谱与 Typed Holes",
+                        title: \.title
+                    )
 
                     if store.typeclassSubmode == .graph {
                         StudioSidebarHeader(
@@ -362,6 +358,18 @@ public struct TypeclassSidebarView: View {
                 ? "搜索 Functor、Monad、模块…"
                 : "搜索空洞类型、概念标签…"
         )
+        .onAppear {
+            segmentedSubmode = store.typeclassSubmode
+        }
+        .onChange(of: segmentedSubmode) { _, newMode in
+            commitSubmodeChange(newMode)
+        }
+        .onChange(of: store.typeclassSubmode) { _, newMode in
+            guard segmentedSubmode != newMode else { return }
+            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                segmentedSubmode = newMode
+            }
+        }
     }
 
     @ViewBuilder
@@ -469,6 +477,8 @@ public struct TypeclassSidebarView: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
                                     .foregroundStyle(palette.jade)
+                                    .symbolEffect(.bounce.byLayer, value: isSolved)
+                                    .symbolEffectsRemoved(reduceMotion)
                                     .accessibilityLabel("已验证")
                             }
                         }
@@ -500,6 +510,7 @@ public struct TypeclassSidebarView: View {
 private struct TypeclassZoomPercentReadout: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let hud: TypeclassCameraHUDState
 
@@ -507,6 +518,11 @@ private struct TypeclassZoomPercentReadout: View {
         Text("\(hud.zoomPercent)%")
             .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
             .foregroundStyle(palette.secondaryInk)
+            .contentTransition(.numericText())
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: hud.zoomPercent
+            )
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .frame(minWidth: 38)
@@ -550,6 +566,12 @@ public struct TypeclassDetailView: View {
     // Zero-latency single-tap selection + double-tap sheet open tracking
     @State private var lastTappedNodeId: String? = nil
     @State private var lastNodeTapTime: Date = .distantPast
+
+    // Discrete SF Symbol micro-bounce tokens for HUD controls
+    @State private var zoomOutBounceCount: Int = 0
+    @State private var zoomInBounceCount: Int = 0
+    @State private var focusBounceCount: Int = 0
+    @State private var fitBounceCount: Int = 0
 
     public init() {}
 
@@ -896,6 +918,7 @@ public struct TypeclassDetailView: View {
                     Text(node.id)
                         .font(EditorialFonts.scaledCode(compact ? 15.5 : 16.5, weight: .bold, scale: fontScale))
                         .foregroundStyle(palette.ink)
+                        .contentTransition(.opacity)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                         .layoutPriority(2)
@@ -903,6 +926,7 @@ public struct TypeclassDetailView: View {
                     Text(node.kindShort)
                         .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                         .foregroundStyle(clusterColor)
+                        .contentTransition(.opacity)
                         .lineLimit(1)
                         .minimumScaleFactor(0.80)
                         .padding(.horizontal, 7)
@@ -917,6 +941,11 @@ public struct TypeclassDetailView: View {
                         Text(lineageText)
                             .font(EditorialFonts.scaled(12.5, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.secondaryInk)
+                            .contentTransition(.numericText())
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                                value: lineageText
+                            )
                             .lineLimit(1)
                             .minimumScaleFactor(0.80)
                     }
@@ -931,9 +960,10 @@ public struct TypeclassDetailView: View {
                     lineLimit: 1,
                     showCodeBackground: false
                 )
+                .contentTransition(.opacity)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .animation(EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion), value: node.id)
+            .animation(EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion), value: node.id)
 
             // Weighted Spring Primary Capsule Action (>= 44pt tap target) opening the Spatial Detail Sheet
             Button {
@@ -1012,20 +1042,17 @@ public struct TypeclassDetailView: View {
             // Conceptual edges toggle (>= 44x44pt hit target)
             Button {
                 StudioHaptics.selection()
-                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+                EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
                     showConceptualEdges.toggle()
                 }
             } label: {
                 HStack(spacing: 5) {
-                    HStack(spacing: 2) {
-                        Capsule()
-                            .fill(showConceptualEdges ? palette.vermilion : palette.mutedInk)
-                            .frame(width: 4, height: 2)
-                        Capsule()
-                            .fill(showConceptualEdges ? palette.vermilion : palette.mutedInk)
-                            .frame(width: 4, height: 2)
-                    }
-                    .accessibilityHidden(true)
+                    Image(systemName: "link")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(showConceptualEdges ? palette.vermilion : palette.mutedInk)
+                        .symbolEffect(.bounce, value: showConceptualEdges)
+                        .symbolEffectsRemoved(reduceMotion)
+                        .accessibilityHidden(true)
 
                     if !iconOnlyConceptual {
                         Text("概念边")
@@ -1042,6 +1069,10 @@ public struct TypeclassDetailView: View {
                     Capsule()
                         .fill(showConceptualEdges ? palette.vermilionTint : Color.clear)
                 )
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                    value: showConceptualEdges
+                )
                 .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Capsule())
             }
@@ -1055,11 +1086,14 @@ public struct TypeclassDetailView: View {
             // Zoom out (>= 44x44pt hit target)
             Button {
                 StudioHaptics.selection()
+                zoomOutBounceCount &+= 1
                 cameraRequest = .zoomBy(-0.2)
             } label: {
                 Image(systemName: "minus")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.ink)
+                    .symbolEffect(.bounce, value: zoomOutBounceCount)
+                    .symbolEffectsRemoved(reduceMotion)
                     .frame(width: EditorialMetrics.minTapTarget, height: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
@@ -1073,11 +1107,14 @@ public struct TypeclassDetailView: View {
             // Zoom in (>= 44x44pt hit target)
             Button {
                 StudioHaptics.selection()
+                zoomInBounceCount &+= 1
                 cameraRequest = .zoomBy(0.2)
             } label: {
                 Image(systemName: "plus")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.ink)
+                    .symbolEffect(.bounce, value: zoomInBounceCount)
+                    .symbolEffectsRemoved(reduceMotion)
                     .frame(width: EditorialMetrics.minTapTarget, height: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
@@ -1091,11 +1128,14 @@ public struct TypeclassDetailView: View {
             if let node = selectedNode, activeLayout.nodesById[node.id] != nil {
                 Button {
                     StudioHaptics.selection()
+                    focusBounceCount &+= 1
                     cameraRequest = .focusNode(node.id)
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "scope")
                             .font(.caption.weight(.semibold))
+                            .symbolEffect(.bounce, value: focusBounceCount)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(!compactLabels)
                         if !compactLabels {
                             Text("聚焦")
@@ -1118,11 +1158,14 @@ public struct TypeclassDetailView: View {
             // Fit panorama (>= 44x44pt hit target)
             Button {
                 StudioHaptics.selection()
+                fitBounceCount &+= 1
                 cameraRequest = .fitToScreen
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up.left.and.down.right.magnifyingglass")
                         .font(.caption.weight(.semibold))
+                        .symbolEffect(.bounce, value: fitBounceCount)
+                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(!compactLabels)
                     if !compactLabels {
                         Text("全景")
@@ -1463,6 +1506,11 @@ private struct TypedHolesWorkbenchView: View {
                         Text("· 第 \(String(format: "%02d", activeIdx + 1)) / \(String(format: "%02d", total)) 题")
                             .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.mutedInk)
+                            .contentTransition(.numericText())
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                value: activeIdx
+                            )
                     }
                 }
 
@@ -1474,11 +1522,17 @@ private struct TypedHolesWorkbenchView: View {
                         tone: .verified,
                         systemImage: "checkmark.seal.fill"
                     )
+                    .transition(.scale(scale: 0.90).combined(with: .opacity))
                 } else {
                     HStack(spacing: 6) {
                         Text("\(solvedSet.count)/\(total)")
                             .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.mutedInk)
+                            .contentTransition(.numericText())
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                value: solvedSet.count
+                            )
                         EditorialBadge("+25 XP", tone: .accent, systemImage: "sparkles")
                     }
                 }
@@ -1680,6 +1734,9 @@ private struct TypedHolesWorkbenchView: View {
                             )
                             .font(EditorialFonts.scaled(19, scale: fontScale))
                             .foregroundStyle(isChosen ? statusColor : palette.mutedInk)
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce.byLayer, value: isChosen && candidate.isValid)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 3) {
@@ -1699,6 +1756,7 @@ private struct TypedHolesWorkbenchView: View {
                                     candidate.isValid ? "类型匹配" : "再试试",
                                     tone: candidate.isValid ? .verified : .fault
                                 )
+                                .transition(.scale(scale: 0.88).combined(with: .opacity))
                             } else {
                                 Text("验证")
                                     .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
@@ -1706,6 +1764,7 @@ private struct TypedHolesWorkbenchView: View {
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 4)
                                     .background(palette.accentTint, in: Capsule())
+                                    .transition(.opacity)
                             }
                         }
                         .padding(.horizontal, 14)
@@ -1722,8 +1781,12 @@ private struct TypedHolesWorkbenchView: View {
                                     lineWidth: isChosen ? 1.25 : 0.5
                                 )
                         )
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: isChosen
+                        )
                     }
-                    .buttonStyle(ConstellationTactileButtonStyle(pressedOpacity: 0.80))
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.88))
                     .editorialShake(trigger: shakeTrigger, amplitude: 7)
                     .hoverEffect(.highlight)
                     .accessibilityLabel("候选表达式 \(candidate.code)，类型 \(candidate.typeSignature)")
@@ -1754,6 +1817,9 @@ private struct TypedHolesWorkbenchView: View {
                     Image(systemName: candidate.isValid ? "checkmark.seal.fill" : "lightbulb.max.fill")
                         .font(EditorialFonts.scaled(16.5, weight: .semibold, scale: fontScale))
                         .foregroundStyle(accent)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce.byLayer, value: candidate.isValid)
+                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(true)
 
                     Text(candidate.isValid ? "Hindley-Milner 类型统一成功" : "类型尚未统一 · 对照线索再试一次")
@@ -2785,9 +2851,6 @@ private struct TypeclassGraphStageView: View {
     @State private var hasFittedInitial: Bool = false
     @State private var userHasManuallyTransformed: Bool = false
 
-    // Subtle linear metallic sheen sweep angle on active node selection (zero idle timer)
-    @State private var selectionSheenAngle: Double = 0.35
-
     // Active continuous gesture tracking (plain @State — ZERO @GestureState snap-back glitches!)
     @State private var isDragging: Bool = false
     @State private var dragStartOffset: CGSize = .zero
@@ -3079,9 +3142,9 @@ private struct TypeclassGraphStageView: View {
                             item: item,
                             role: role,
                             hasSelection: selectedNodeId != nil,
-                            sheenAngle: role == .selected ? selectionSheenAngle : 0.35,
                             fontScale: fontScale,
                             palette: palette,
+                            reduceMotion: reduceMotion,
                             onTap: {
                                 handleNodeCardTap(item.node.id)
                             }
@@ -3142,12 +3205,6 @@ private struct TypeclassGraphStageView: View {
                 guard let request else { return }
                 handleCameraRequest(request, viewport: viewport)
                 cameraRequest = nil
-            }
-            .onChange(of: selectedNodeId) { _, _ in
-                guard isStageActive, !reduceMotion else { return }
-                withAnimation(EditorialMotion.smooth) {
-                    selectionSheenAngle = selectionSheenAngle > 0 ? -0.45 : 0.45
-                }
             }
         }
     }
@@ -3535,7 +3592,7 @@ private struct TypeclassGraphEdgesCanvas: View, Equatable {
     }
 }
 
-// MARK: - Lightweight Sculptural Graph Node Pill (Zero Shadows, Zero Blurs, Linear GPU Sheen on Selected)
+// MARK: - Lightweight Matte Sculptural Graph Node Pill (Zero Shadows, Zero Blurs, Zero Glare)
 
 private enum GraphNodeRole {
     case selected
@@ -3549,9 +3606,9 @@ private struct TypeclassGraphNodeCard: View, Equatable {
     let item: PrecomputedTypeclassNode
     let role: GraphNodeRole
     let hasSelection: Bool
-    let sheenAngle: Double
     let fontScale: ReaderFontScale
     let palette: EditorialPalette
+    let reduceMotion: Bool
     let onTap: () -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -3559,9 +3616,9 @@ private struct TypeclassGraphNodeCard: View, Equatable {
             && lhs.item.rect == rhs.item.rect
             && lhs.role == rhs.role
             && lhs.hasSelection == rhs.hasSelection
-            && lhs.sheenAngle == rhs.sheenAngle
             && lhs.fontScale == rhs.fontScale
             && lhs.palette == rhs.palette
+            && lhs.reduceMotion == rhs.reduceMotion
     }
 
     private var isHighlighted: Bool {
@@ -3701,32 +3758,32 @@ private struct TypeclassGraphNodeCard: View, Equatable {
                     }
                 }
             )
-            .overlay {
-                // Subtle pure-GPU linear sheen ONLY on the active selected node
-                if role == .selected {
-                    SpectralSheenOverlay(angle: sheenAngle, intensity: 0.58)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-            }
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
-                        borderColor,
-                        lineWidth: role == .selected ? 1.5 : (isHighlighted ? 1.25 : 0.75)
+                        role == .selected
+                            ? (palette.isDark ? Color.white.opacity(0.28) : clusterAccent)
+                            : borderColor,
+                        lineWidth: role == .selected ? 1.75 : (isHighlighted ? 1.25 : 0.75)
                     )
             )
             .overlay {
                 if role == .selected {
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .strokeBorder(clusterAccent.opacity(palette.isDark ? 0.44 : 0.32), lineWidth: 2.5)
+                        .strokeBorder(clusterAccent.opacity(palette.isDark ? 0.44 : 0.32), lineWidth: 2.25)
                         .padding(-4.5)
+                        .transition(.opacity)
                 }
             }
-            .scaleEffect(role == .selected ? 1.04 : 1.0)
+            .scaleEffect(reduceMotion ? 1.0 : (role == .selected ? 1.045 : 1.0))
             .opacity(isRecessed ? (palette.isDark ? 0.78 : 0.94) : 1.0)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                value: role
+            )
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(ConstellationTactileButtonStyle(pressedOpacity: 0.82))
+        .buttonStyle(ConstellationTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.86))
         .hoverEffect(.lift)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.node.id)，种类 \(item.node.kind)")

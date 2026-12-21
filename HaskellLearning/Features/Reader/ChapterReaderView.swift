@@ -1513,6 +1513,9 @@ public struct ChapterReaderView: View {
                 } label: {
                     Image(systemName: hasSavedScratchpad ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                         .foregroundStyle(hasSavedScratchpad ? palette.accent : palette.ink)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: hasSavedScratchpad)
+                        .symbolEffectsRemoved(reduceMotion)
                 }
                 .hoverEffect(.highlight)
                 .accessibilityLabel(hasSavedScratchpad ? "打开本章 Apple Pencil 草稿纸（已有笔记）" : "打开本章 Apple Pencil 草稿纸")
@@ -1572,16 +1575,23 @@ public struct ChapterReaderView: View {
 private struct ReaderFocusToggleButton: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isFocused = store.isFocusReadingMode
         Button {
             StudioHaptics.impact()
-            store.toggleFocusReadingMode()
+            EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                store.toggleFocusReadingMode()
+            }
         } label: {
             Image(systemName: isFocused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                 .foregroundStyle(isFocused ? palette.accent : palette.ink)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: isFocused)
+                .symbolEffectsRemoved(reduceMotion)
         }
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.80))
         .hoverEffect(.highlight)
         .accessibilityLabel(isFocused ? "退出专注阅读模式" : "进入专注阅读模式")
         .help(isFocused ? "退出专注阅读模式" : "专注阅读模式")
@@ -2013,6 +2023,11 @@ private struct AppleBooksReadingFolioPill: View {
                         ).monospacedDigit()
                     )
                     .foregroundStyle(palette.ink)
+                    .contentTransition(.numericText())
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                        value: currentSectionNumber
+                    )
                     .lineLimit(1)
 
                 Text("·")
@@ -2023,12 +2038,19 @@ private struct AppleBooksReadingFolioPill: View {
                 Text("剩余约 \(remainingMinutes) 分钟")
                     .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.secondaryInk)
+                    .contentTransition(.numericText())
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                        value: remainingMinutes
+                    )
                     .lineLimit(1)
             }
 
             Image(systemName: "chevron.up.chevron.down")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(palette.mutedInk)
+                .symbolEffect(.bounce, value: isScrubberPresented)
+                .symbolEffectsRemoved(reduceMotion)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 15)
@@ -2068,7 +2090,7 @@ private struct AppleBooksReadingFolioPill: View {
             .frame(minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.965, pressedOpacity: 0.90))
         .hoverEffect(.highlight)
         .accessibilityLabel("阅读进度：第 \(currentSectionNumber) 节，共 \(totalSections) 节，剩余约 \(remainingMinutes) 分钟")
         .accessibilityHint("轻点打开 Apple Books 章节进度条与快捷工具")
@@ -2104,6 +2126,7 @@ private struct AppleBooksSectionScrubberPopover: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     private var chapterHighlightsCount: Int {
@@ -2135,6 +2158,11 @@ private struct AppleBooksSectionScrubberPopover: View {
                     Text("进度 \(percent)% · 共 \(prepared.sectionsMeta.count) 节")
                         .font(EditorialFonts.scaledCode(11, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.mutedInk)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: percent
+                        )
                 }
 
                 Spacer(minLength: 8)
@@ -2148,6 +2176,11 @@ private struct AppleBooksSectionScrubberPopover: View {
                     Text("\(chapterHighlightsCount) 处书摘")
                         .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.secondaryInk)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: chapterHighlightsCount
+                        )
                 }
                 .padding(.horizontal, 9)
                 .padding(.vertical, 5)
@@ -2176,16 +2209,21 @@ private struct AppleBooksSectionScrubberPopover: View {
                                     : (isPassed ? palette.accent.opacity(0.42) : palette.linen)
                             )
                             .frame(maxWidth: .infinity)
-                            .frame(height: isCurrent ? 8 : 6)
+                            .frame(height: 6)
+                            .scaleEffect(x: 1.0, y: isCurrent ? 1.32 : 1.0, anchor: .center)
                             .frame(minHeight: 28)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
                     .hoverEffect(.highlight)
                     .accessibilityLabel("跳转第 \(section.index + 1) 节：\(section.rawHeading)")
                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
                 }
             }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                value: activeSectionIndex
+            )
             .padding(.horizontal, 2)
 
             HairlineDivider()
@@ -2235,7 +2273,7 @@ private struct AppleBooksSectionScrubberPopover: View {
                             )
                             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.86))
                         .hoverEffect(.highlight)
                         .accessibilityLabel("第 \(section.index + 1) 节：\(section.rawHeading)")
                         .accessibilityAddTraits(isCurrent ? .isSelected : [])
@@ -2271,7 +2309,7 @@ private struct AppleBooksSectionScrubberPopover: View {
                             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
                             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.86))
                         .hoverEffect(.highlight)
                     }
                 }
@@ -2285,11 +2323,16 @@ private struct AppleBooksSectionScrubberPopover: View {
                 if horizontalSizeClass == .regular {
                     Button {
                         StudioHaptics.impact()
-                        store.toggleFocusReadingMode()
+                        EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                            store.toggleFocusReadingMode()
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: isFocused ? "sidebar.left" : "book.pages")
                                 .font(.caption.weight(.semibold))
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffect(.bounce, value: isFocused)
+                                .symbolEffectsRemoved(reduceMotion)
                                 .accessibilityHidden(true)
                             Text(isFocused ? "退出专注" : "专注阅读")
                                 .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
@@ -2301,15 +2344,22 @@ private struct AppleBooksSectionScrubberPopover: View {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(isFocused ? palette.accent : palette.linen)
                         )
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                            value: isFocused
+                        )
                         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                     .hoverEffect(.highlight)
                 }
 
                 Button {
                     StudioHaptics.tap()
-                    let nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
+                    var nowBookmarked = false
+                    EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                        nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
+                    }
                     store.showHud(
                         icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
                         message: nowBookmarked ? "已收藏第 \(prepared.formattedNumber) 章" : "已取消收藏第 \(prepared.formattedNumber) 章",
@@ -2319,6 +2369,9 @@ private struct AppleBooksSectionScrubberPopover: View {
                     HStack(spacing: 6) {
                         Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                             .font(.caption.weight(.semibold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: isBookmarked)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
                         Text(isBookmarked ? "已收藏" : "收藏本章")
                             .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
@@ -2330,9 +2383,13 @@ private struct AppleBooksSectionScrubberPopover: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(isBookmarked ? palette.vermilionTint : palette.linen)
                     )
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                        value: isBookmarked
+                    )
                     .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                 .hoverEffect(.highlight)
             }
         }
@@ -2604,10 +2661,16 @@ private struct AppleBooksBookmarkRibbonButton: View {
 
     var body: some View {
         let isBookmarked = store.isBookmarked(chapterId)
+        let ribbonSpring: Animation = isBookmarked
+            ? .spring(response: 0.44, dampingFraction: 0.66)
+            : .spring(response: 0.36, dampingFraction: 0.80)
 
         Button {
             StudioHaptics.tap()
-            let nowBookmarked = store.toggleChapterBookmarked(chapterId)
+            var nowBookmarked = false
+            EditorialMotion.perform(ribbonSpring, reduceMotion: reduceMotion) {
+                nowBookmarked = store.toggleChapterBookmarked(chapterId)
+            }
             store.showHud(
                 icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
                 message: nowBookmarked ? "已收藏第 \(formattedNumber) 章" : "已取消收藏第 \(formattedNumber) 章",
@@ -2632,22 +2695,23 @@ private struct AppleBooksBookmarkRibbonButton: View {
                         y: isBookmarked ? 3 : 0
                     )
 
-                if !isBookmarked {
-                    Image(systemName: "bookmark")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(palette.mutedInk.opacity(0.85))
-                        .padding(.top, 5)
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                    .font(.system(size: isBookmarked ? 10.5 : 9.5, weight: .semibold))
+                    .foregroundStyle(isBookmarked ? palette.accentForeground.opacity(0.95) : palette.mutedInk.opacity(0.85))
+                    .padding(.top, isBookmarked ? 10 : 5)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: isBookmarked)
+                    .symbolEffectsRemoved(reduceMotion)
+                    .accessibilityHidden(true)
             }
             .animation(
-                EditorialMotion.resolve(.spring(response: 0.42, dampingFraction: 0.74), reduceMotion: reduceMotion),
+                EditorialMotion.resolve(ribbonSpring, reduceMotion: reduceMotion),
                 value: isBookmarked
             )
             .frame(width: EditorialMetrics.minTapTarget, height: 50, alignment: .topTrailing)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.93, pressedOpacity: 0.90))
         .hoverEffect(.highlight)
         .accessibilityLabel(isBookmarked ? "取消第 \(chapterId) 章书签" : "为第 \(chapterId) 章夹入书签")
         .accessibilityAddTraits(isBookmarked ? .isSelected : [])
@@ -2691,11 +2755,16 @@ private struct MonographEpigraphBlockView: View {
 
             Button {
                 StudioHaptics.tap()
-                store.toggleHighlight(highlightKey)
+                EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+                    store.toggleHighlight(highlightKey)
+                }
             } label: {
-                Image(systemName: isHighlighted ? "highlighter" : "highlighter")
-                    .font(.system(size: 13, weight: isHighlighted ? .semibold : .regular))
+                Image(systemName: isHighlighted ? "checkmark.circle.fill" : "highlighter")
+                    .font(.system(size: 13.5, weight: isHighlighted ? .semibold : .regular))
                     .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk.opacity(0.68))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: isHighlighted)
+                    .symbolEffectsRemoved(reduceMotion)
                     .frame(width: 32, height: 32)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -2704,7 +2773,7 @@ private struct MonographEpigraphBlockView: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.85))
             .hoverEffect(.highlight)
             .accessibilityLabel(isHighlighted ? "取消高亮本章题记" : "高亮收藏本章题记")
             .accessibilityAddTraits(isHighlighted ? .isSelected : [])
@@ -2718,10 +2787,6 @@ private struct MonographEpigraphBlockView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(isHighlighted ? archival.border : Color.clear, lineWidth: 0.75)
-        )
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
-            value: isHighlighted
         )
 
         Group {
@@ -2756,6 +2821,10 @@ private struct MonographEpigraphBlockView: View {
                 .padding(.vertical, 2)
             }
         }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+            value: isHighlighted
+        )
     }
 }
 
@@ -3032,6 +3101,7 @@ private struct MonographKeyPointsView: View {
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var highlightedCount: Int {
         points.items.reduce(0) { $0 + (store.isHighlighted($1.id) ? 1 : 0) }
@@ -3045,6 +3115,10 @@ private struct MonographKeyPointsView: View {
             Rectangle()
                 .fill(activeHighlights > 0 ? archival.rail : palette.accent)
                 .frame(width: 2.5)
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                    value: activeHighlights > 0
+                )
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 12) {
@@ -3067,13 +3141,23 @@ private struct MonographKeyPointsView: View {
                                 .accessibilityHidden(true)
                             Text("已高亮 \(activeHighlights) 条")
                                 .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                                .contentTransition(.numericText())
+                                .animation(
+                                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                    value: activeHighlights
+                                )
                         }
                         .foregroundStyle(archival.icon)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(archival.wash, in: Capsule())
+                        .transition(.scale(scale: 0.88).combined(with: .opacity))
                     }
                 }
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                    value: activeHighlights > 0
+                )
 
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(points.items) { item in
@@ -3107,13 +3191,13 @@ private struct MonographKeyPointRow: View {
         let archival = ArchivalHighlightStyle.resolve(for: palette)
 
         HStack(alignment: .top, spacing: 10) {
-            if isHighlighted {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(archival.rail)
-                    .frame(width: 2.5)
-                    .padding(.vertical, 2)
-                    .accessibilityHidden(true)
-            }
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(archival.rail)
+                .frame(width: 2.5)
+                .padding(.vertical, 2)
+                .scaleEffect(x: 1.0, y: isHighlighted ? 1.0 : 0.01, anchor: .top)
+                .opacity(isHighlighted ? 1.0 : 0.0)
+                .accessibilityHidden(true)
 
             HStack(alignment: .firstTextBaseline, spacing: 11) {
                 Text(item.indexLabel)
@@ -3132,11 +3216,16 @@ private struct MonographKeyPointRow: View {
 
             Button {
                 StudioHaptics.tap()
-                store.toggleHighlight(item.id)
+                EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+                    store.toggleHighlight(item.id)
+                }
             } label: {
-                Image(systemName: "highlighter")
-                    .font(.system(size: 12.5, weight: isHighlighted ? .semibold : .regular))
+                Image(systemName: isHighlighted ? "checkmark.circle.fill" : "highlighter")
+                    .font(.system(size: 13, weight: isHighlighted ? .semibold : .regular))
                     .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk.opacity(0.58))
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: isHighlighted)
+                    .symbolEffectsRemoved(reduceMotion)
                     .frame(width: 30, height: 30)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -3145,13 +3234,13 @@ private struct MonographKeyPointRow: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.85))
             .hoverEffect(.highlight)
             .accessibilityLabel(isHighlighted ? "取消高亮要点 \(item.indexLabel)" : "高亮要点 \(item.indexLabel)")
             .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         }
-        .padding(.horizontal, isHighlighted ? 10 : 4)
-        .padding(.vertical, isHighlighted ? 8 : 3)
+        .padding(.horizontal, 8)
+        .padding(.vertical, isHighlighted ? 8 : 4)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(isHighlighted ? archival.wash : Color.clear)
@@ -3161,7 +3250,7 @@ private struct MonographKeyPointRow: View {
                 .strokeBorder(isHighlighted ? archival.border : Color.clear, lineWidth: 0.6)
         )
         .animation(
-            EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
+            EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
             value: isHighlighted
         )
     }
@@ -4005,6 +4094,11 @@ private struct MonographTakeawaysView: View {
                     Text("\(checkedCount) / \(takeaways.items.count)")
                         .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(checkedCount == takeaways.items.count ? palette.jade : palette.mutedInk)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                            value: checkedCount
+                        )
                 }
             }
 
@@ -4014,18 +4108,17 @@ private struct MonographTakeawaysView: View {
 
                     Button {
                         StudioHaptics.tap()
-                        if reduceMotion {
+                        EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
                             toggle(item.id, currentlyChecked: isChecked)
-                        } else {
-                            withAnimation(EditorialMotion.snappy) {
-                                toggle(item.id, currentlyChecked: isChecked)
-                            }
                         }
                     } label: {
                         HStack(alignment: .top, spacing: 14) {
                             Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
                                 .font(.body)
                                 .foregroundStyle(isChecked ? palette.jade : palette.mutedInk)
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffect(.bounce.byLayer, value: isChecked)
+                                .symbolEffectsRemoved(reduceMotion)
                                 .padding(.top, 3)
                                 .accessibilityHidden(true)
 
@@ -4071,6 +4164,7 @@ private struct MonographQuizzesHeaderView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var solvedIndices: Set<Int> {
         var result: Set<Int> = []
@@ -4108,6 +4202,11 @@ private struct MonographQuizzesHeaderView: View {
                 Text("已掌握 \(solved.count) / \(total)")
                     .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
                     .foregroundStyle(solved.count == total ? palette.jade : palette.accent)
+                    .contentTransition(.numericText())
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                        value: solved.count
+                    )
             }
 
             if total > 0 {
@@ -4213,6 +4312,8 @@ private struct MonographQuizBlockView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "checkmark.seal.fill")
                                         .font(.caption2)
+                                        .symbolEffect(.bounce.byLayer, value: solved)
+                                        .symbolEffectsRemoved(reduceMotion)
                                         .accessibilityHidden(true)
                                     Text("已掌握 · +20 XP")
                                         .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
@@ -4221,7 +4322,7 @@ private struct MonographQuizBlockView: View {
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .background(palette.jadeTint, in: Capsule())
-                                .transition(.opacity)
+                                .transition(.scale(scale: 0.90).combined(with: .opacity))
                             } else if lastAttemptWasWrong {
                                 HStack(spacing: 4) {
                                     Image(systemName: "lightbulb.fill")
@@ -4322,12 +4423,16 @@ private struct MonographQuizBlockView: View {
                                         Image(systemName: "checkmark.circle.fill")
                                             .font(.body)
                                             .foregroundStyle(palette.jade)
+                                            .symbolEffect(.bounce.byLayer, value: showAsMasteredCorrect)
+                                            .symbolEffectsRemoved(reduceMotion)
+                                            .transition(.scale(scale: 0.7).combined(with: .opacity))
                                             .accessibilityHidden(true)
                                     } else if wasTriedWrong {
                                         Text("再想想")
                                             .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
                                             .foregroundStyle(archival.icon)
                                             .lineLimit(1)
+                                            .transition(.opacity)
                                     }
                                 }
                                 .padding(.horizontal, 14)
@@ -4346,8 +4451,12 @@ private struct MonographQuizBlockView: View {
                                 )
                                 .opacity(isDimmedAfterSolve ? 0.70 : 1.0)
                                 .animation(
-                                    EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
+                                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
                                     value: solved
+                                )
+                                .animation(
+                                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                    value: wasTriedWrong
                                 )
                                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
@@ -4371,8 +4480,10 @@ private struct MonographQuizBlockView: View {
                                 toggleAnimated { showHint.toggle() }
                             } label: {
                                 HStack(spacing: 5) {
-                                    Image(systemName: "lightbulb")
+                                    Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
                                         .font(.caption)
+                                        .contentTransition(.symbolEffect(.replace))
+                                        .symbolEffectsRemoved(reduceMotion)
                                         .accessibilityHidden(true)
                                     Text(showHint ? "收起引导" : "思路引导")
                                     EditorialDisclosureChevron(isExpanded: showHint, tint: palette.secondaryInk)
@@ -4491,6 +4602,8 @@ private struct MonographQuizBlockView: View {
                                 HStack(spacing: 6) {
                                     Image(systemName: "checkmark.seal.fill")
                                         .font(.caption)
+                                        .symbolEffect(.bounce.byLayer, value: solved)
+                                        .symbolEffectsRemoved(reduceMotion)
                                         .accessibilityHidden(true)
                                     Text("已掌握本检查点")
                                         .font(EditorialFonts.scaled(14.5, weight: .semibold, scale: fontScale))
@@ -4619,11 +4732,14 @@ private struct MonographExerciseBlockView: View {
 
                 HStack(spacing: 10) {
                     Button {
+                        StudioHaptics.tap()
                         toggleAnimated { showHint.toggle() }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "lightbulb")
+                            Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
                                 .font(.caption)
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffectsRemoved(reduceMotion)
                                 .accessibilityHidden(true)
                             Text(showHint ? "隐藏思路" : "思路提示")
                             EditorialDisclosureChevron(isExpanded: showHint, tint: palette.secondaryInk)
@@ -4632,11 +4748,14 @@ private struct MonographExerciseBlockView: View {
                     .buttonStyle(EditorialOutlineButtonStyle(compact: true))
 
                     Button {
+                        StudioHaptics.tap()
                         toggleAnimated { showSolution.toggle() }
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "doc.text.magnifyingglass")
+                            Image(systemName: showSolution ? "doc.text.fill" : "doc.text.magnifyingglass")
                                 .font(.caption)
+                                .contentTransition(.symbolEffect(.replace))
+                                .symbolEffectsRemoved(reduceMotion)
                                 .accessibilityHidden(true)
                             Text(showSolution ? "收起解答" : "参考解答")
                             EditorialDisclosureChevron(isExpanded: showSolution, tint: palette.accent)
@@ -4825,6 +4944,7 @@ private struct MonographChapterFooterView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isCompleted = store.completedChapterIds.contains(footer.chapterId)
@@ -4871,12 +4991,18 @@ private struct MonographChapterFooterView: View {
                 Spacer()
                 Button {
                     StudioHaptics.success()
-                    store.toggleChapterCompleted(footer.chapterId, chapterTitle: footer.chapterTitle)
+                    EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                        store.toggleChapterCompleted(footer.chapterId, chapterTitle: footer.chapterTitle)
+                    }
                 } label: {
-                    Label(
-                        isCompleted ? "已完成本章精读" : "标记本章已精读",
-                        systemImage: isCompleted ? "checkmark.circle.fill" : "checkmark.circle"
-                    )
+                    HStack(spacing: 6) {
+                        Image(systemName: isCompleted ? "checkmark.circle.fill" : "checkmark.circle")
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce.byLayer, value: isCompleted)
+                            .symbolEffectsRemoved(reduceMotion)
+                            .accessibilityHidden(true)
+                        Text(isCompleted ? "已完成本章精读" : "标记本章已精读")
+                    }
                 }
                 .buttonStyle(
                     EditorialOutlineButtonStyle(
@@ -5000,8 +5126,12 @@ private struct EditorialTactileRowButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(configuration.isPressed ? palette.linen.opacity(0.65) : Color.clear)
             )
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
             .opacity(configuration.isPressed ? 0.90 : 1.0)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
     }
 }
 

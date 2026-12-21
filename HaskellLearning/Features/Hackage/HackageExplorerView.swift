@@ -7,6 +7,7 @@ public struct HackageSidebarView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Local search & filter state (keeps keystrokes from invalidating the root store)
     @State private var searchText: String = ""
@@ -32,8 +33,9 @@ public struct HackageSidebarView: View {
             get: { store.hackageScope },
             set: { newValue in
                 guard store.hackageScope != newValue else { return }
-                StudioHaptics.selection()
-                store.hackageScope = newValue
+                EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+                    store.hackageScope = newValue
+                }
             }
         )
     }
@@ -117,16 +119,22 @@ public struct HackageSidebarView: View {
                     headerAccessory
                 } controls: {
                     VStack(alignment: .leading, spacing: 8) {
-                        Picker("索引范围", selection: scopeBinding) {
-                            ForEach(HackageBrowseScope.allCases) { scope in
-                                Text(scope.title).tag(scope)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                        StudioSlidingSegmentedControl(
+                            options: HackageBrowseScope.allCases,
+                            selection: scopeBinding,
+                            style: .fullWidth,
+                            accessibilityTitle: "索引范围",
+                            title: { $0.title }
+                        )
 
                         contextualFilterStrip
                     }
                 }
+                .contentTransition(.numericText())
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                    value: sidebarSubtitle
+                )
                 .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 10))
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -194,6 +202,7 @@ public struct HackageSidebarView: View {
                 .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget, alignment: .trailing)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
             .hoverEffect(.highlight)
             .accessibilityLabel("按符号种类筛选")
             .accessibilityValue(kindLabel(selectedIndexKind))
@@ -546,6 +555,7 @@ public struct HackageDetailView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
 
     public init() {}
@@ -577,6 +587,17 @@ public struct HackageDetailView: View {
         }
     }
 
+    private var activeDetailTransitionKey: String {
+        switch store.hackageScope {
+        case .curated:
+            return "curated-\(selectedCurated?.id ?? "none")"
+        case .indexSignatures:
+            return "index-\(selectedIndexSignature?.id ?? "none")"
+        case .packages:
+            return "pkg-\(selectedIndexPackage?.id ?? "none")"
+        }
+    }
+
     public var body: some View {
         Group {
             switch store.hackageScope {
@@ -587,7 +608,9 @@ public struct HackageDetailView: View {
                         onExploreFullIndex: {
                             StudioHaptics.tap()
                             store.hackageSearchQuery = sig.name
-                            store.hackageScope = .indexSignatures
+                            EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+                                store.hackageScope = .indexSignatures
+                            }
                             store.showHud(
                                 icon: "magnifyingglass",
                                 message: "在全量索引中检索 \(sig.name)",
@@ -596,6 +619,7 @@ public struct HackageDetailView: View {
                         }
                     )
                     .id(sig.id)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
                 } else {
                     emptyDetailView("从左侧目录选择任意签名以查看类型声明、语义与代数定律。")
                 }
@@ -606,7 +630,9 @@ public struct HackageDetailView: View {
                         item: item,
                         onFilterPackage: { pkgName in
                             StudioHaptics.tap()
-                            store.hackageScope = .indexSignatures
+                            EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+                                store.hackageScope = .indexSignatures
+                            }
                             store.hackageSearchQuery = "pkg:\(pkgName)"
                             store.showHud(
                                 icon: "line.3.horizontal.decrease.circle",
@@ -616,6 +642,7 @@ public struct HackageDetailView: View {
                         }
                     )
                     .id(item.id)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
                 } else if !repository.isHackageIndexLoaded {
                     loadingDetailView("正在后台载入 Hackage 全量签名索引…")
                 } else {
@@ -628,7 +655,9 @@ public struct HackageDetailView: View {
                         package: pkg,
                         onBrowsePackageSignatures: { pkgName in
                             StudioHaptics.tap()
-                            store.hackageScope = .indexSignatures
+                            EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+                                store.hackageScope = .indexSignatures
+                            }
                             store.hackageSearchQuery = "pkg:\(pkgName)"
                             store.showHud(
                                 icon: "function",
@@ -638,6 +667,7 @@ public struct HackageDetailView: View {
                         }
                     )
                     .id(pkg.id)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
                 } else if !repository.isHackageIndexLoaded {
                     loadingDetailView("正在后台载入 Hackage 热门生态包目录…")
                 } else {
@@ -645,6 +675,10 @@ public struct HackageDetailView: View {
                 }
             }
         }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+            value: activeDetailTransitionKey
+        )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             StudioCanvasBackdrop()
@@ -1212,13 +1246,23 @@ private struct HeroDeclarationPlate: View {
                 .frame(width: 3.5)
                 .accessibilityHidden(true)
         }
-        .overlay {
-            SpectralSheenOverlay(angle: 0.28, intensity: 0.22)
-        }
         .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: palette.isHighContrast ? 1.25 : 0.75
+                )
+        )
+        .shadow(
+            color: palette.isDark ? Color.black.opacity(0.28) : Color.clear,
+            radius: 12,
+            x: 0,
+            y: 5
         )
         .draggable(declaration)
     }

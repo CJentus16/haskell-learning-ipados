@@ -73,25 +73,282 @@ private enum FlashcardDeckQuery {
     }
 }
 
-// MARK: - Luxury Weighted 3D Book-Flip + Synchronized Metal Specular Sweep Modifier (iPadOS 17.0+)
+// MARK: - Deterministic Cached Flashcard Back Readability Parser (Separates Type Signatures from Editorial Prose)
+
+private struct FlashcardSignatureEntry: Identifiable, Hashable, Sendable {
+    let id: Int
+    let signature: String
+    let note: String?
+}
+
+private struct FlashcardAnswerSections: Hashable, Sendable {
+    let signatures: [FlashcardSignatureEntry]
+    let proseParagraphs: [String]
+}
+
+private enum FlashcardAnswerParser {
+    private final class CacheBox: @unchecked Sendable {
+        let lock = NSLock()
+        var entries: [String: FlashcardAnswerSections] = [:]
+    }
+
+    private static let cache = CacheBox()
+    private static let maxEntries = 128
+
+    static func parse(_ rawText: String) -> FlashcardAnswerSections {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return FlashcardAnswerSections(signatures: [], proseParagraphs: [])
+        }
+
+        cache.lock.lock()
+        if let hit = cache.entries[trimmed] {
+            cache.lock.unlock()
+            return hit
+        }
+        cache.lock.unlock()
+
+        let parsed = buildSections(from: trimmed)
+
+        cache.lock.lock()
+        if cache.entries.count >= maxEntries {
+            cache.entries.removeAll(keepingCapacity: true)
+        }
+        cache.entries[trimmed] = parsed
+        cache.lock.unlock()
+
+        return parsed
+    }
+
+    private static func buildSections(from text: String) -> FlashcardAnswerSections {
+        // 1. Check standalone leading newline-separated signature lines (e.g. multi-line declarations)
+        let rawLines = text
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+
+        if rawLines.count > 1 {
+            var leadingSignatures: [FlashcardSignatureEntry] = []
+            var consumedCount = 0
+            for line in rawLines {
+                guard !line.isEmpty else {
+                    if !leadingSignatures.isEmpty {
+                        consumedCount += 1
+                    }
+                    continue
+                }
+                if let entry = parseSignatureClause(line, id: leadingSignatures.count, allowTrailingProse: false) {
+                    leadingSignatures.append(entry)
+                    consumedCount += 1
+                } else {
+                    break
+                }
+            }
+            if !leadingSignatures.isEmpty {
+                let remaining = rawLines
+                    .dropFirst(consumedCount)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                return FlashcardAnswerSections(
+                    signatures: leadingSignatures,
+                    proseParagraphs: remaining
+                )
+            }
+        }
+
+        // 2. Check leading sentence up to the first full-width period `。` for semicolon-separated
+        //    Haskell type signatures (handles both ASCII `;` and full-width `；`, e.g. fc-25, fc-27, fc-28, fc-14, fc-24, fc-03, fc-07, fc-13, fc-34).
+        let leadingSentence: String
+        let remainingAfterLead: String
+        if let periodIndex = text.firstIndex(of: "。") {
+            leadingSentence = String(text[..<periodIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            remainingAfterLead = String(text[text.index(after: periodIndex)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            leadingSentence = text
+            remainingAfterLead = ""
+        }
+
+        let clauses = splitSemicolonClauses(leadingSentence)
+        if !clauses.isEmpty {
+            var extracted: [FlashcardSignatureEntry] = []
+            var allMatched = true
+            for (idx, clause) in clauses.enumerated() {
+                if let entry = parseSignatureClause(clause, id: idx, allowTrailingProse: true) {
+                    extracted.append(entry)
+                } else {
+                    allMatched = false
+                    break
+                }
+            }
+
+            if allMatched && !extracted.isEmpty {
+                let proseParagraphs = splitParagraphs(remainingAfterLead)
+                return FlashcardAnswerSections(
+                    signatures: extracted,
+                    proseParagraphs: proseParagraphs
+                )
+            }
+        }
+
+        // 3. Default pure editorial prose (preserving explicit paragraph / bullet line breaks like fc-54)
+        return FlashcardAnswerSections(
+            signatures: [],
+            proseParagraphs: splitParagraphs(text)
+        )
+    }
+
+    private static func splitParagraphs(_ text: String) -> [String] {
+        guard !text.isEmpty else { return [] }
+        return text
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func splitSemicolonClauses(_ sentence: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        var parenDepth = 0
+
+        for ch in sentence {
+            if ch == "(" || ch == "（" {
+                parenDepth += 1
+                current.append(ch)
+            } else if ch == ")" || ch == "）" {
+                parenDepth = max(0, parenDepth - 1)
+                current.append(ch)
+            } else if parenDepth == 0 && (ch == ";" || ch == "；") {
+                let piece = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !piece.isEmpty {
+                    result.append(piece)
+                }
+                current.removeAll(keepingCapacity: true)
+            } else {
+                current.append(ch)
+            }
+        }
+
+        let tail = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !tail.isEmpty {
+            result.append(tail)
+        }
+        return result
+    }
+
+    private static func parseSignatureClause(
+        _ clause: String,
+        id: Int,
+        allowTrailingProse: Bool
+    ) -> FlashcardSignatureEntry? {
+        guard let colonRange = clause.range(of: "::") else { return nil }
+
+        let lhs = clause[..<colonRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !lhs.isEmpty, lhs.count <= 28 else { return nil }
+        guard !containsCJKOrFullWidthPunctuation(lhs) else { return nil }
+        // Guard against prose sentences before `::` (e.g. "A 展开为 ..." or "GHC 会为...")
+        let lhsWords = lhs.split(whereSeparator: { $0.isWhitespace })
+        guard lhsWords.count <= 2 else { return nil }
+
+        let rhsRaw = String(clause[colonRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rhsRaw.isEmpty else { return nil }
+
+        // Split RHS at the first CJK scalar or full-width opening punctuation so pure Haskell type stays razor-clean.
+        if let splitIdx = firstNonSignatureIndex(in: rhsRaw) {
+            let typePart = String(rhsRaw[..<splitIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let noteRaw = String(rhsRaw[splitIdx...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !typePart.isEmpty else { return nil }
+
+            let cleanedNote = cleanClauseNote(noteRaw)
+            if !allowTrailingProse && cleanedNote != nil {
+                return nil
+            }
+            return FlashcardSignatureEntry(
+                id: id,
+                signature: "\(lhs) :: \(typePart)",
+                note: cleanedNote
+            )
+        } else {
+            return FlashcardSignatureEntry(
+                id: id,
+                signature: "\(lhs) :: \(rhsRaw)",
+                note: nil
+            )
+        }
+    }
+
+    private static func containsCJKOrFullWidthPunctuation(_ text: String) -> Bool {
+        for scalar in text.unicodeScalars {
+            if isCJKOrFullWidthBreak(scalar) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func firstNonSignatureIndex(in text: String) -> String.Index? {
+        var idx = text.startIndex
+        while idx < text.endIndex {
+            let ch = text[idx]
+            if ch.unicodeScalars.contains(where: isCJKOrFullWidthBreak) {
+                return idx
+            }
+            idx = text.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func isCJKOrFullWidthBreak(_ scalar: Unicode.Scalar) -> Bool {
+        let v = scalar.value
+        if v >= 0x2E80 && v <= 0x9FFF { return true }
+        if v >= 0xF900 && v <= 0xFAFF { return true }
+        if v >= 0xFF00 && v <= 0xFFEF { return true }
+        return false
+    }
+
+    private static func cleanClauseNote(_ raw: String) -> String? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // Unwrap a single clean parenthetical annotation like `（即 traverse id）` -> `即 traverse id`
+        if trimmed.hasPrefix("（") && trimmed.hasSuffix("）") {
+            var depth = 0
+            var wrapsEntireString = true
+            for (offset, ch) in trimmed.enumerated() {
+                if ch == "（" {
+                    depth += 1
+                } else if ch == "）" {
+                    depth -= 1
+                    if depth == 0 && offset < trimmed.count - 1 {
+                        wrapsEntireString = false
+                        break
+                    }
+                }
+            }
+            if wrapsEntireString {
+                trimmed = String(trimmed.dropFirst().dropLast())
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        while trimmed.hasPrefix("，") || trimmed.hasPrefix(",") {
+            trimmed = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+// MARK: - Pure Matte Weighted 3D Book-Flip Modifier (Zero Glare, Zero Refraction)
 
 private struct FlashcardFlipModifier: ViewModifier, Animatable {
     var angleDegrees: Double
-    var dragTiltSigned: Double = 0.0
     let isBack: Bool
-    let cornerRadius: CGFloat
-    let sheenEnabled: Bool
-    let sheenIntensity: Double
-    let isDarkSurface: Bool
     let shadowColor: Color
     let shadowMultiplier: CGFloat
 
-    var animatableData: AnimatablePair<Double, Double> {
-        get { AnimatablePair(angleDegrees, dragTiltSigned) }
-        set {
-            angleDegrees = newValue.first
-            dragTiltSigned = newValue.second
-        }
+    var animatableData: Double {
+        get { angleDegrees }
+        set { angleDegrees = newValue }
     }
 
     func body(content: Content) -> some View {
@@ -100,41 +357,15 @@ private struct FlashcardFlipModifier: ViewModifier, Animatable {
         let isVisible = isBack ? (clamped >= 90.0) : (clamped < 90.0)
 
         let progress = clamped / 180.0
-        let rad = progress * .pi
-        let sinMid = sin(rad)
+        let sinMid = sin(progress * .pi)
 
         // Realistic physical midpoint depth tuck + gentle elevation off the stacked deck
         let depthScale = 1.0 - 0.045 * sinMid
         let liftOffsetY = -10.0 * sinMid * Double(shadowMultiplier)
-
-        // Pure motion-driven Metal specular sweep: 0.0 at rest so resting dark & light
-        // cardstocks stay razor-sharp and full-contrast; ramps smoothly to full luminous
-        // refraction during 3D book-flip (sinMid) or live finger-tracked tilt (dragTiltSigned).
-        let clampedTilt = min(max(dragTiltSigned, -1.0), 1.0)
-        let tiltEnergy = abs(clampedTilt) * 0.72
-        let motionEnergy = max(sinMid, tiltEnergy)
-        let dynamicSheenIntensity = motionEnergy > 0.004
-            ? ((sheenIntensity * 0.85 + 0.32) * pow(motionEnergy, 0.85))
-            : 0.0
-        let baseSweepAngle = isBack
-            ? (2.78 - progress * .pi * 0.94)
-            : (0.36 + progress * .pi * 0.94)
-        let sheenAngle = baseSweepAngle + clampedTilt * 0.85
-
         let shadowRadius = (14.0 + 10.0 * sinMid) * Double(shadowMultiplier)
         let shadowY = (6.0 + 8.0 * sinMid) * Double(shadowMultiplier)
 
         return content
-            .overlay {
-                if sheenEnabled && dynamicSheenIntensity > 0.004 {
-                    SpectralSheenOverlay(
-                        angle: sheenAngle,
-                        intensity: dynamicSheenIntensity,
-                        isDarkOverride: isDarkSurface
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                }
-            }
             .compositingGroup()
             .opacity(isVisible ? 1.0 : 0.0)
             .allowsHitTesting(isVisible)
@@ -154,124 +385,15 @@ private struct FlashcardFlipModifier: ViewModifier, Animatable {
     }
 }
 
-// MARK: - Subtle Editorial Card Surface Motifs (Pure Lightweight Vector / Canvas — Zero Rings)
-
-private struct FlashcardMotifOverlay: View {
-    let motif: FlashcardSurfaceMotif
-    let cardPalette: FlashcardResolvedPalette
-    var isCompactPreview: Bool = false
-
-    var body: some View {
-        switch motif {
-        case .none:
-            EmptyView()
-
-        case .lambdaWatermark:
-            ZStack(alignment: .bottomTrailing) {
-                Color.clear
-                Text("λ")
-                    .font(.system(
-                        size: isCompactPreview ? 88 : 192,
-                        weight: .light,
-                        design: .serif
-                    ))
-                    .foregroundStyle(cardPalette.motifColor)
-                    .offset(
-                        x: isCompactPreview ? 8 : 14,
-                        y: isCompactPreview ? 22 : 44
-                    )
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-
-        case .architecturalGrid:
-            Canvas { context, size in
-                let step: CGFloat = isCompactPreview ? 14 : 28
-                let inset: CGFloat = isCompactPreview ? 6 : 12
-                let minX = inset
-                let maxX = max(inset, size.width - inset)
-                let minY = inset
-                let maxY = max(inset, size.height - inset)
-
-                var path = Path()
-                var x = minX + step
-                while x < maxX {
-                    path.move(to: CGPoint(x: x, y: minY))
-                    path.addLine(to: CGPoint(x: x, y: maxY))
-                    x += step
-                }
-                var y = minY + step
-                while y < maxY {
-                    path.move(to: CGPoint(x: minX, y: y))
-                    path.addLine(to: CGPoint(x: maxX, y: y))
-                    y += step
-                }
-
-                context.stroke(
-                    path,
-                    with: .color(cardPalette.motifColor),
-                    lineWidth: isCompactPreview ? 0.5 : 0.65
-                )
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-
-        case .cornerTicks:
-            Canvas { context, size in
-                let margin: CGFloat = isCompactPreview ? 8 : 14
-                let arm: CGFloat = isCompactPreview ? 7 : 12
-                let tickColor = cardPalette.accent.opacity(cardPalette.isDarkSurface ? 0.24 : 0.18)
-
-                guard size.width > (margin + arm) * 2, size.height > (margin + arm) * 2 else { return }
-
-                var path = Path()
-                // Top-left L bracket
-                path.move(to: CGPoint(x: margin, y: margin + arm))
-                path.addLine(to: CGPoint(x: margin, y: margin))
-                path.addLine(to: CGPoint(x: margin + arm, y: margin))
-                // Top-right L bracket
-                path.move(to: CGPoint(x: size.width - margin - arm, y: margin))
-                path.addLine(to: CGPoint(x: size.width - margin, y: margin))
-                path.addLine(to: CGPoint(x: size.width - margin, y: margin + arm))
-                // Bottom-left L bracket
-                path.move(to: CGPoint(x: margin, y: size.height - margin - arm))
-                path.addLine(to: CGPoint(x: margin, y: size.height - margin))
-                path.addLine(to: CGPoint(x: margin + arm, y: size.height - margin))
-                // Bottom-right L bracket
-                path.move(to: CGPoint(x: size.width - margin - arm, y: size.height - margin))
-                path.addLine(to: CGPoint(x: size.width - margin, y: size.height - margin))
-                path.addLine(to: CGPoint(x: size.width - margin, y: size.height - margin - arm))
-
-                context.stroke(
-                    path,
-                    with: .color(tickColor),
-                    style: StrokeStyle(
-                        lineWidth: isCompactPreview ? 0.9 : 1.15,
-                        lineCap: .square,
-                        lineJoin: .miter
-                    )
-                )
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
-}
-
-// MARK: - Physical Card Surface Shell (Tactile Gradient + Motif + Luminous Top Rim)
+// MARK: - Pure Matte Physical Card Surface Shell (Tactile Cardstock + Top Hairline Rim, Zero Glare)
 
 private struct FlashcardSurfaceBackdrop: View {
-    let style: FlashcardCardStyle
+    let preset: FlashcardSurfacePreset
     let cardPalette: FlashcardResolvedPalette
     let isBackFace: Bool
-    var isCompactPreview: Bool = false
-
-    private var cornerRadius: CGFloat {
-        isCompactPreview ? max(8, style.cornerStyle.cornerRadius * 0.72) : style.cornerStyle.cornerRadius
-    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: preset.cornerRadius, style: .continuous)
 
         ZStack {
             LinearGradient(
@@ -283,13 +405,7 @@ private struct FlashcardSurfaceBackdrop: View {
                 endPoint: .bottom
             )
 
-            FlashcardMotifOverlay(
-                motif: style.motif,
-                cardPalette: cardPalette,
-                isCompactPreview: isCompactPreview
-            )
-
-            // Subtle physical cardstock top-edge specular rim
+            // Delicate matte cardstock top hairline rim (zero glare, zero refraction)
             shape
                 .strokeBorder(
                     LinearGradient(
@@ -320,6 +436,7 @@ public struct FlashcardsSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var searchText: String = ""
     @State private var chapterDeckOptions: [StudioSidebarFilterOption] = []
@@ -345,8 +462,9 @@ public struct FlashcardsSidebarView: View {
             get: { store.flashcardFilterMode },
             set: { newValue in
                 guard store.flashcardFilterMode != newValue else { return }
-                StudioHaptics.selection()
-                store.flashcardFilterMode = newValue
+                EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                    store.flashcardFilterMode = newValue
+                }
             }
         )
     }
@@ -385,12 +503,13 @@ public struct FlashcardsSidebarView: View {
                     progress: masteryFraction,
                     controls: {
                         VStack(alignment: .leading, spacing: 8) {
-                            Picker("掌握状态", selection: filterModeBinding) {
-                                ForEach(FlashcardFilterMode.allCases) { mode in
-                                    Text(mode.title).tag(mode)
-                                }
-                            }
-                            .pickerStyle(.segmented)
+                            StudioSlidingSegmentedControl(
+                                options: FlashcardFilterMode.allCases,
+                                selection: filterModeBinding,
+                                style: .fullWidth,
+                                accessibilityTitle: "掌握状态",
+                                title: { $0.title }
+                            )
 
                             if chapterDeckOptions.count > 1 {
                                 StudioSidebarFilterStrip(
@@ -400,6 +519,11 @@ public struct FlashcardsSidebarView: View {
                             }
                         }
                     }
+                )
+                .contentTransition(.numericText())
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                    value: masteredTotalCount
                 )
                 .listRowInsets(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 10))
                 .listRowBackground(Color.clear)
@@ -550,7 +674,7 @@ public struct FlashcardsSidebarView: View {
     }
 }
 
-// MARK: - Flashcards Detail View (3D Physical Deck + Bespoke Card Style Studio + 0px Occlusion)
+// MARK: - Flashcards Detail View (Pure Matte 3D Physical Deck + Minimal 4-Preset Popover + Zero Glare + 0px Occlusion)
 
 public struct FlashcardsDetailView: View {
     @Environment(AppStateStore.self) private var store
@@ -581,11 +705,11 @@ public struct FlashcardsDetailView: View {
     @State private var outgoingCardOpacity: Double = 1.0
     @State private var ratingPulseTone: Color? = nil
     @State private var ratingPulseScale: CGFloat = 1.0
+    @State private var ratingIconBounce: [Int: Int] = [:]
     @State private var cardTransitionTask: Task<Void, Never>? = nil
 
-    // Bespoke Card Style Studio Sheet state
-    @State private var isCardDesignerPresented: Bool = false
-    @State private var designerDetent: PresentationDetent = .large
+    // Whisper-clean 4-preset card popover state
+    @State private var isCardPresetPopoverPresented: Bool = false
 
     #if DEBUG
     @State private var didApplyDebugLaunchState: Bool = false
@@ -597,16 +721,16 @@ public struct FlashcardsDetailView: View {
 
     public init() {}
 
-    private var cardStyle: FlashcardCardStyle {
-        store.flashcardStyle
+    private var activePreset: FlashcardSurfacePreset {
+        store.flashcardPreset
     }
 
     private var cardPalette: FlashcardResolvedPalette {
-        cardStyle.resolvedPalette(for: palette)
+        activePreset.resolvedPalette(for: palette)
     }
 
     private var cardCornerRadius: CGFloat {
-        cardStyle.cornerStyle.cornerRadius
+        activePreset.cornerRadius
     }
 
     private var isWideCanvas: Bool {
@@ -712,7 +836,7 @@ public struct FlashcardsDetailView: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .layoutPriority(1)
 
-                        // Zone 2: Flexible bounded 3D physical card deck stage
+                        // Zone 2: Flexible bounded matte 3D physical card deck stage
                         boundedPhysicalCardStage(for: card)
                             .frame(maxWidth: Self.stageMaxWidth, maxHeight: .infinity)
                             .padding(.horizontal, isWideCanvas ? 36 : 18)
@@ -752,23 +876,32 @@ public struct FlashcardsDetailView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     StudioHaptics.tap()
-                    designerDetent = .large
-                    isCardDesignerPresented = true
+                    isCardPresetPopoverPresented.toggle()
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "swatchpalette")
                             .font(.subheadline.weight(.medium))
+                            .symbolEffect(.bounce, value: activePreset)
+                            .symbolEffectsRemoved(reduceMotion)
                         if isWideCanvas {
-                            Text("卡片样式")
+                            Text("卡片风格")
                                 .font(.subheadline.weight(.medium))
                         }
                     }
                     .frame(minHeight: EditorialMetrics.minTapTarget)
                 }
                 .hoverEffect(.highlight)
-                .accessibilityLabel("卡片样式")
-                .accessibilityValue(cardStyle.preset.displayName)
-                .accessibilityHint("打开卡片样式工坊，自定义配色、字体、圆角、暗纹与折射光泽")
+                .accessibilityLabel("卡片风格")
+                .accessibilityValue(activePreset.displayName)
+                .accessibilityHint("切换四款精选哑光卡片主题风格")
+                .popover(isPresented: $isCardPresetPopoverPresented, arrowEdge: .top) {
+                    FlashcardPresetPopover()
+                        .environment(store)
+                        .environment(\.editorialPalette, palette)
+                        .environment(\.studioFontScale, fontScale)
+                        .preferredColorScheme(store.readerAppearance.preferredColorScheme)
+                        .presentationCompactAdaptation(.popover)
+                }
 
                 if !reviewedIdsInSession.isEmpty || isSessionCompleted {
                     Button {
@@ -779,17 +912,6 @@ public struct FlashcardsDetailView: View {
                     .accessibilityLabel("重新开始本轮复习")
                 }
             }
-        }
-        .sheet(isPresented: $isCardDesignerPresented) {
-            FlashcardStyleStudioSheet(
-                sampleCard: currentCard ?? allCards.first
-            )
-            .environment(store)
-            .environment(\.editorialPalette, palette)
-            .environment(\.studioFontScale, fontScale)
-            .preferredColorScheme(store.readerAppearance.preferredColorScheme)
-            .presentationDetents([.medium, .large], selection: $designerDetent)
-            .presentationDragIndicator(.visible)
         }
         .onAppear {
             rebuildActiveDeck(ensureSelection: true)
@@ -816,7 +938,7 @@ public struct FlashcardsDetailView: View {
             }
             #endif
             if isFlipped {
-                withAnimation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion)) {
+                EditorialMotion.perform(EditorialMotion.quick, reduceMotion: reduceMotion) {
                     isFlipped = false
                 }
             }
@@ -831,8 +953,7 @@ public struct FlashcardsDetailView: View {
         store.debugOpenCardDesigner = false
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 240_000_000)
-            designerDetent = .large
-            isCardDesignerPresented = true
+            isCardPresetPopoverPresented = true
         }
     }
 
@@ -864,11 +985,13 @@ public struct FlashcardsDetailView: View {
                         .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.accent)
                         .contentTransition(.numericText())
-                        .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: currentIndex)
+                        .animation(EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion), value: currentIndex)
 
                     Text("/ \(String(format: "%02d", activeDeck.count))")
                         .font(EditorialFonts.scaledCode(13, weight: .regular, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.mutedInk)
+                        .contentTransition(.numericText())
+                        .animation(EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion), value: activeDeck.count)
 
                     Text("·")
                         .foregroundStyle(palette.mutedInk)
@@ -878,22 +1001,32 @@ public struct FlashcardsDetailView: View {
                         .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.secondaryInk)
                         .lineLimit(1)
+                        .contentTransition(.numericText())
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                            value: deckScopeLabel
+                        )
 
                     if sessionMasteredStreak >= 2 {
                         HStack(spacing: 3) {
                             Image(systemName: "flame.fill")
                                 .font(.system(size: 10.5, weight: .semibold))
+                                .symbolEffect(.bounce.up, value: sessionMasteredStreak)
+                                .symbolEffectsRemoved(reduceMotion)
                                 .accessibilityHidden(true)
                             Text("\(sessionMasteredStreak) 连胜")
                                 .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                                .contentTransition(.numericText())
                         }
                         .foregroundStyle(palette.jade)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(palette.jadeTint, in: Capsule())
                         .fixedSize(horizontal: true, vertical: false)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
                     }
                 }
+                .animation(EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion), value: sessionMasteredStreak)
 
                 Spacer(minLength: 8)
 
@@ -950,13 +1083,13 @@ public struct FlashcardsDetailView: View {
         return "\(scope) · 本轮已评 \(reviewedIdsInSession.count)"
     }
 
-    // MARK: - Zone 2: Bounded 3D Stacked Physical Deck Stage (Zero Overflow, 120fps Gesture Physics)
+    // MARK: - Zone 2: Bounded Pure-Matte 3D Stacked Physical Deck Stage (Zero Overflow, Zero Glare)
 
     private func boundedPhysicalCardStage(for card: FlashcardItem) -> some View {
         let cardHeight = resolvedCardHeight
         let resolvedPalette = cardPalette
-        let style = cardStyle
-        let radius = cardCornerRadius
+        let preset = activePreset
+        let radius = preset.cornerRadius
         let dragProgress = min(abs(cardDragOffsetX) / 110.0, 1.0)
         let canSwipeLeft = currentIndex < activeDeck.count - 1
         let canSwipeRight = currentIndex > 0
@@ -992,7 +1125,7 @@ public struct FlashcardsDetailView: View {
                 .accessibilityHidden(true)
             }
 
-            // Stacked Card Depth 1 (next upcoming card — rises dynamically as user drags!)
+            // Stacked Card Depth 1 (next upcoming card — rises dynamically as user drags)
             if remainingAheadCount >= 1 {
                 stackedDeckLayer(
                     fill: resolvedPalette.deckBack1,
@@ -1008,57 +1141,46 @@ public struct FlashcardsDetailView: View {
                 .accessibilityHidden(true)
             }
 
-            // Active Interactive 3D Physical Card
+            // Active Interactive Pure-Matte 3D Physical Card
             Group {
                 if reduceMotion {
                     ZStack {
                         if isFlipped {
-                            cardBackFace(card, style: style, cardPalette: resolvedPalette)
+                            cardBackFace(card, preset: preset, cardPalette: resolvedPalette)
                                 .transition(.opacity)
                         } else {
-                            cardFrontFace(card, style: style, cardPalette: resolvedPalette)
+                            cardFrontFace(card, preset: preset, cardPalette: resolvedPalette)
                                 .transition(.opacity)
                         }
                     }
                     .shadow(color: resolvedPalette.shadowColor, radius: 14, x: 0, y: 6)
                     .animation(.easeInOut(duration: 0.18), value: isFlipped)
                 } else {
-                    let signedDragTilt = Double(max(-1.0, min(1.0, cardDragOffsetX / Self.swipeCommitThreshold)))
                     ZStack {
-                        cardFrontFace(card, style: style, cardPalette: resolvedPalette)
+                        cardFrontFace(card, preset: preset, cardPalette: resolvedPalette)
                             .modifier(
                                 FlashcardFlipModifier(
                                     angleDegrees: isFlipped ? 180.0 : 0.0,
-                                    dragTiltSigned: signedDragTilt,
                                     isBack: false,
-                                    cornerRadius: radius,
-                                    sheenEnabled: style.metalSheenEnabled,
-                                    sheenIntensity: resolvedPalette.sheenIntensity,
-                                    isDarkSurface: resolvedPalette.isDarkSurface,
                                     shadowColor: resolvedPalette.shadowColor,
                                     shadowMultiplier: 1.0
                                 )
                             )
 
-                        cardBackFace(card, style: style, cardPalette: resolvedPalette)
+                        cardBackFace(card, preset: preset, cardPalette: resolvedPalette)
                             .modifier(
                                 FlashcardFlipModifier(
                                     angleDegrees: isFlipped ? 180.0 : 0.0,
-                                    dragTiltSigned: signedDragTilt,
                                     isBack: true,
-                                    cornerRadius: radius,
-                                    sheenEnabled: style.metalSheenEnabled,
-                                    sheenIntensity: resolvedPalette.sheenIntensity,
-                                    isDarkSurface: resolvedPalette.isDarkSurface,
                                     shadowColor: resolvedPalette.shadowColor,
                                     shadowMultiplier: 1.0
                                 )
                             )
                     }
-                    .animation(EditorialMotion.flip, value: isFlipped)
+                    .animation(EditorialMotion.cardFlip, value: isFlipped)
                 }
             }
-            .id("\(card.id)-\(style.preset.rawValue)")
+            .id("\(card.id)-\(preset.rawValue)")
             .frame(maxWidth: .infinity)
             .frame(height: cardHeight)
             .overlay {
@@ -1141,7 +1263,7 @@ public struct FlashcardsDetailView: View {
 
                     guard wasHorizontal, !isTransitioningCard else {
                         if cardDragOffsetX != 0 && !isTransitioningCard {
-                            withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
+                            EditorialMotion.perform(EditorialMotion.deckPromote, reduceMotion: reduceMotion) {
                                 cardDragOffsetX = 0
                             }
                         }
@@ -1156,12 +1278,7 @@ public struct FlashcardsDetailView: View {
                         && currentIndex > 0 {
                         moveCardAnimated(delta: -1, fromSwipe: true)
                     } else {
-                        withAnimation(
-                            EditorialMotion.resolve(
-                                .spring(response: 0.34, dampingFraction: 0.78),
-                                reduceMotion: reduceMotion
-                            )
-                        ) {
+                        EditorialMotion.perform(EditorialMotion.deckPromote, reduceMotion: reduceMotion) {
                             cardDragOffsetX = 0
                         }
                     }
@@ -1235,27 +1352,26 @@ public struct FlashcardsDetailView: View {
         .opacity(Double(clampedProgress))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: committed)
+        .animation(EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion), value: committed)
     }
 
     // MARK: Card Front Face (Internal Vertical ScrollView — Never Overflows)
 
     private func cardFrontFace(
         _ card: FlashcardItem,
-        style: FlashcardCardStyle,
+        preset: FlashcardSurfacePreset,
         cardPalette: FlashcardResolvedPalette
     ) -> some View {
         let level = store.flashcardMastery[card.id] ?? 0
         let padH: CGFloat = isWideCanvas ? 32 : 20
-        let typo = style.typography
-        let innerRadius = style.cornerStyle.innerCornerRadius
-        let outerRadius = style.cornerStyle.cornerRadius
+        let innerRadius = preset.innerCornerRadius
+        let outerRadius = preset.cornerRadius
 
         return VStack(alignment: .leading, spacing: 0) {
             // Pinned card top index bar
             HStack(alignment: .center, spacing: 8) {
                 Text(card.category)
-                    .font(typo.metaFont(scale: fontScale, weight: .semibold))
+                    .font(preset.metaFont(scale: fontScale, weight: .semibold))
                     .foregroundStyle(cardPalette.accent)
                     .lineLimit(1)
 
@@ -1264,7 +1380,7 @@ public struct FlashcardsDetailView: View {
                     .accessibilityHidden(true)
 
                 Text(card.stageLabel)
-                    .font(typo.metaFont(scale: fontScale, weight: .regular))
+                    .font(preset.metaFont(scale: fontScale, weight: .regular))
                     .foregroundStyle(cardPalette.mutedInk)
                     .lineLimit(1)
 
@@ -1284,7 +1400,7 @@ public struct FlashcardsDetailView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     EditorialInlineText(
                         card.frontTitle,
-                        font: typo.titleFont(scale: fontScale),
+                        font: preset.titleFont(scale: fontScale),
                         color: cardPalette.ink,
                         codePointSize: 20,
                         lineSpacing: 5,
@@ -1296,10 +1412,10 @@ public struct FlashcardsDetailView: View {
 
                     EditorialInlineText(
                         card.frontPrompt,
-                        font: typo.leadFont(scale: fontScale),
+                        font: preset.leadFont(scale: fontScale),
                         color: cardPalette.secondaryInk,
                         codePointSize: 15.5,
-                        lineSpacing: 7,
+                        lineSpacing: 7.5,
                         inlineCodeInk: cardPalette.inlineCodeInk,
                         inlineCodeBackground: cardPalette.inlineCodeBackground
                     )
@@ -1333,7 +1449,7 @@ public struct FlashcardsDetailView: View {
                     .accessibilityHidden(true)
 
                 Text("轻点卡片翻转查看解析")
-                    .font(typo.metaFont(scale: fontScale, weight: .regular))
+                    .font(preset.metaFont(scale: fontScale, weight: .regular))
                     .foregroundStyle(cardPalette.secondaryInk)
                     .lineLimit(1)
 
@@ -1351,7 +1467,7 @@ public struct FlashcardsDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             FlashcardSurfaceBackdrop(
-                style: style,
+                preset: preset,
                 cardPalette: cardPalette,
                 isBackFace: false
             )
@@ -1369,18 +1485,18 @@ public struct FlashcardsDetailView: View {
         .accessibilityHint("轻点翻转卡片查看答案与直觉解析，左右轻扫切换卡片")
     }
 
-    // MARK: Card Back Face (Internal Vertical ScrollView — 100% Zero Occlusion on Longest Cards!)
+    // MARK: Card Back Face (Structured Signatures + Airy Prose — 100% Scannable & 0px Dock Occlusion!)
 
     private func cardBackFace(
         _ card: FlashcardItem,
-        style: FlashcardCardStyle,
+        preset: FlashcardSurfacePreset,
         cardPalette: FlashcardResolvedPalette
     ) -> some View {
         let level = store.flashcardMastery[card.id] ?? 0
         let padH: CGFloat = isWideCanvas ? 32 : 20
-        let typo = style.typography
-        let innerRadius = style.cornerStyle.innerCornerRadius
-        let outerRadius = style.cornerStyle.cornerRadius
+        let innerRadius = preset.innerCornerRadius
+        let outerRadius = preset.cornerRadius
+        let sections = FlashcardAnswerParser.parse(card.backAnswer)
 
         return VStack(alignment: .leading, spacing: 0) {
             // Pinned compact answer header
@@ -1391,7 +1507,7 @@ public struct FlashcardsDetailView: View {
                     .accessibilityHidden(true)
 
                 Text("答案与核心直觉")
-                    .font(typo.metaFont(scale: fontScale, weight: .semibold))
+                    .font(preset.metaFont(scale: fontScale, weight: .semibold))
                     .foregroundStyle(cardPalette.positive)
                     .lineLimit(1)
 
@@ -1406,33 +1522,54 @@ public struct FlashcardsDetailView: View {
             HairlineDivider(color: cardPalette.hairline)
                 .padding(.horizontal, padH)
 
-            // Internally scrollable back body — longest answer + multi-line code + intuition scrolls cleanly INSIDE the card!
+            // Internally scrollable back body — cleanly separates leading Haskell signatures from airy Chinese prose!
             ScrollView(.vertical, showsIndicators: true) {
-                VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: 16) {
                     EditorialInlineText(
                         card.frontTitle,
-                        font: typo.backTitleFont(scale: fontScale),
+                        font: preset.backTitleFont(scale: fontScale),
                         color: cardPalette.ink,
                         codePointSize: 16.5,
-                        lineSpacing: 3,
+                        lineSpacing: 3.5,
                         showCodeBackground: false,
                         inlineCodeInk: cardPalette.inlineCodeInk,
                         inlineCodeBackground: cardPalette.inlineCodeBackground
                     )
                     .fixedSize(horizontal: false, vertical: true)
 
-                    EditorialInlineText(
-                        card.backAnswer,
-                        font: typo.bodyFont(scale: fontScale),
-                        color: cardPalette.ink,
-                        codePointSize: 14.5,
-                        lineSpacing: 7.0,
-                        inlineCodeInk: cardPalette.inlineCodeInk,
-                        inlineCodeBackground: cardPalette.inlineCodeBackground
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                    // 1. Structured, scannable vertical stack of syntax-highlighted type signature plates (when present)
+                    if !sections.signatures.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(sections.signatures) { entry in
+                                FlashcardSignatureRow(
+                                    entry: entry,
+                                    cardPalette: cardPalette,
+                                    cornerRadius: max(10, innerRadius - 2)
+                                )
+                            }
+                        }
+                    }
 
+                    // 2. Airy, comfortable Chinese editorial prose (generous 8.5pt line spacing, crisp contrast)
+                    if !sections.proseParagraphs.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(sections.proseParagraphs.enumerated()), id: \.offset) { _, paragraph in
+                                EditorialInlineText(
+                                    paragraph,
+                                    font: preset.bodyFont(scale: fontScale),
+                                    color: cardPalette.ink,
+                                    codePointSize: 14.5,
+                                    lineSpacing: 8.5,
+                                    inlineCodeInk: cardPalette.inlineCodeInk,
+                                    inlineCodeBackground: cardPalette.inlineCodeBackground
+                                )
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                            }
+                        }
+                    }
+
+                    // 3. Example code block (if present)
                     if let backCode = card.backCode,
                        !backCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         FlashcardCodeWell(
@@ -1442,7 +1579,7 @@ public struct FlashcardsDetailView: View {
                         )
                     }
 
-                    // Quiet Swiss-Japanese left-ruled intuition note
+                    // 4. Quiet Swiss-Japanese left-ruled intuition note
                     HStack(alignment: .top, spacing: 0) {
                         Rectangle()
                             .fill(cardPalette.accent)
@@ -1451,15 +1588,15 @@ public struct FlashcardsDetailView: View {
 
                         VStack(alignment: .leading, spacing: 5) {
                             Text("核心直觉")
-                                .font(typo.metaFont(scale: fontScale, weight: .semibold))
+                                .font(preset.metaFont(scale: fontScale, weight: .semibold))
                                 .foregroundStyle(cardPalette.accent)
 
                             EditorialInlineText(
                                 card.intuitionNote,
-                                font: typo.captionFont(scale: fontScale),
+                                font: preset.captionFont(scale: fontScale),
                                 color: cardPalette.secondaryInk,
                                 codePointSize: 13.5,
-                                lineSpacing: 5.5,
+                                lineSpacing: 6.0,
                                 inlineCodeInk: cardPalette.inlineCodeInk,
                                 inlineCodeBackground: cardPalette.inlineCodeBackground
                             )
@@ -1474,7 +1611,7 @@ public struct FlashcardsDetailView: View {
                 }
                 .padding(.horizontal, padH)
                 .padding(.top, 16)
-                .padding(.bottom, 20)
+                .padding(.bottom, 22)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1509,7 +1646,7 @@ public struct FlashcardsDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(
             FlashcardSurfaceBackdrop(
-                style: style,
+                preset: preset,
                 cardPalette: cardPalette,
                 isBackFace: true
             )
@@ -1542,6 +1679,7 @@ public struct FlashcardsDetailView: View {
                 // Clean 3-button touch-first spaced-repetition rating strip (`生疏` / `熟悉` / `已掌握`)
                 HStack(spacing: 10) {
                     ratingPill(
+                        level: 1,
                         title: "生疏",
                         systemImage: "arrow.clockwise",
                         tint: palette.vermilion,
@@ -1551,6 +1689,7 @@ public struct FlashcardsDetailView: View {
                     }
 
                     ratingPill(
+                        level: 2,
                         title: "熟悉",
                         systemImage: "sparkles",
                         tint: palette.accent,
@@ -1560,6 +1699,7 @@ public struct FlashcardsDetailView: View {
                     }
 
                     ratingPill(
+                        level: 3,
                         title: "已掌握",
                         systemImage: "checkmark.circle.fill",
                         tint: palette.jade,
@@ -1592,6 +1732,7 @@ public struct FlashcardsDetailView: View {
                     flipCard()
                 } label: {
                     Label(isFlipped ? "返回正面" : "翻转查看答案", systemImage: isFlipped ? "arrow.uturn.backward" : "rectangle.2.swap")
+                        .contentTransition(.symbolEffect(.replace))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -1618,20 +1759,26 @@ public struct FlashcardsDetailView: View {
                 .accessibilityLabel("下一张卡片")
             }
         }
-        .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: isFlipped)
+        .animation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion), value: isFlipped)
     }
 
     private func ratingPill(
+        level: Int,
         title: String,
         systemImage: String,
         tint: Color,
         tintBg: Color,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        Button {
+            ratingIconBounce[level, default: 0] += 1
+            action()
+        } label: {
             HStack(spacing: 6) {
                 Image(systemName: systemImage)
                     .font(.system(size: max(12, round(12 * fontScale.scaleMultiplier)), weight: .semibold))
+                    .symbolEffect(.bounce.up, value: ratingIconBounce[level, default: 0])
+                    .symbolEffectsRemoved(reduceMotion)
                     .accessibilityHidden(true)
 
                 Text(title)
@@ -1661,6 +1808,8 @@ public struct FlashcardsDetailView: View {
                 Image(systemName: "checkmark.seal.fill")
                     .font(.system(size: 32, weight: .semibold))
                     .foregroundStyle(palette.jade)
+                    .symbolEffect(.bounce.up, value: isSessionCompleted)
+                    .symbolEffectsRemoved(reduceMotion)
             }
             .frame(width: 68, height: 68)
             .accessibilityHidden(true)
@@ -1773,12 +1922,8 @@ public struct FlashcardsDetailView: View {
     private func flipCard() {
         guard !isTransitioningCard else { return }
         StudioHaptics.tap()
-        if reduceMotion {
+        EditorialMotion.perform(EditorialMotion.cardFlip, reduceMotion: reduceMotion) {
             isFlipped.toggle()
-        } else {
-            withAnimation(EditorialMotion.flip) {
-                isFlipped.toggle()
-            }
         }
     }
 
@@ -1824,7 +1969,7 @@ public struct FlashcardsDetailView: View {
             }
 
             if delta < 0 {
-                withAnimation(EditorialMotion.snappy) {
+                withAnimation(EditorialMotion.deckPromote) {
                     cardDragOffsetX = 0
                     outgoingCardOpacity = 1.0
                 }
@@ -1907,9 +2052,9 @@ public struct FlashcardsDetailView: View {
 
         // Tactile rating choreography: crisp semantic pulse -> directional deck advance
         isTransitioningCard = true
-        withAnimation(.spring(response: 0.18, dampingFraction: 0.72)) {
+        withAnimation(EditorialMotion.tactilePress) {
             ratingPulseTone = pulseColor
-            ratingPulseScale = 1.022
+            ratingPulseScale = 1.02
         }
 
         cardTransitionTask?.cancel()
@@ -1970,439 +2115,64 @@ public struct FlashcardsDetailView: View {
     }
 }
 
-// MARK: - Bespoke Interactive "卡片样式工坊" Sheet (Live Preview + 5 Presets + Typography + Corners + Motifs + Metal Sheen)
+// MARK: - Whisper-Clean 4-Preset Matte Card Theme Popover (Matches StudioAppearancePopover Restraint)
 
-private struct FlashcardStyleStudioSheet: View {
+private struct FlashcardPresetPopover: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dismiss) private var dismiss
 
-    let sampleCard: FlashcardItem?
-
-    @State private var previewFlipped: Bool = false
-    @State private var sheetWidth: CGFloat = 560
-
-    private var style: FlashcardCardStyle {
-        store.flashcardStyle
-    }
-
-    private var resolvedPalette: FlashcardResolvedPalette {
-        style.resolvedPalette(for: palette)
-    }
-
-    private var isTwoColumnControls: Bool {
-        sheetWidth >= 460
-    }
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
 
     var body: some View {
-        NavigationStack {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 13) {
-                    // 1. Real-Time Physical Mini Deck Preview (Tap to flip front <-> back!)
-                    livePreviewStage
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("卡片风格")
+                    .font(EditorialFonts.footnote)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(palette.ink)
 
-                    // 2. 5 Curated Tactile Cardstock Presets
-                    studioSection(title: "纸质与配色", trailingHint: style.preset.displayName) {
-                        presetSwatchStrip
-                    }
+                Spacer(minLength: 4)
 
-                    // 3. Typography Personality & Corner Silhouette (2-column on regular iPad sheet)
-                    if isTwoColumnControls {
-                        HStack(alignment: .top, spacing: 12) {
-                            studioSection(title: "字体风格", trailingHint: style.typography.shortName) {
-                                typographySelectorRow
-                            }
-                            .frame(maxWidth: .infinity)
-
-                            studioSection(title: "卡片圆角", trailingHint: style.cornerStyle.shortName) {
-                                cornerStyleSelectorRow
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                    } else {
-                        studioSection(title: "字体风格", trailingHint: style.typography.displayName) {
-                            typographySelectorRow
-                        }
-                        studioSection(title: "卡片圆角", trailingHint: style.cornerStyle.displayName) {
-                            cornerStyleSelectorRow
-                        }
-                    }
-
-                    // 4. 4 Subtle Editorial Surface Motifs (Live vector mini-thumbnails!)
-                    studioSection(title: "卡面暗纹", trailingHint: style.motif.displayName) {
-                        motifSelectorGrid
-                    }
-
-                    // 5. Metal Refractive Sheen Toggle
-                    metalSheenToggleRow
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 6)
-                .padding(.bottom, 16)
-            }
-            .background(palette.canvas.ignoresSafeArea())
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                (proxy.size.width / 8).rounded() * 8
-            } action: { nextWidth in
-                if abs(sheetWidth - nextWidth) >= 8 {
-                    sheetWidth = nextWidth
-                }
-            }
-            .navigationTitle("卡片样式工坊")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
-                            store.resetFlashcardStyle()
-                        }
-                    } label: {
-                        Label("恢复默认", systemImage: "arrow.counterclockwise")
-                            .labelStyle(.titleAndIcon)
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .disabled(style.isDefault)
-                    .opacity(style.isDefault ? 0.38 : 1.0)
-                    .accessibilityLabel("恢复默认卡片样式")
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        StudioHaptics.tap()
-                        dismiss()
-                    } label: {
-                        Text("完成")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: Live Interactive Physical Mini-Card Preview
-
-    private var livePreviewStage: some View {
-        let previewPalette = resolvedPalette
-        let previewRadius = max(8, style.cornerStyle.cornerRadius * 0.72)
-        let previewTitle = sampleCard?.frontTitle ?? "Functor 与 fmap"
-        let previewCode = sampleCard?.frontCode ?? "fmap :: (a -> b) -> f a -> f b"
-        let previewCategory = sampleCard?.category ?? "核心抽象"
-        let previewIntuition = sampleCard?.intuitionNote ?? "保持容器结构不变，仅将纯函数映射至内部元素。"
-
-        return VStack(spacing: 8) {
-            ZStack {
-                // Depth-2 miniature deck peek
-                RoundedRectangle(cornerRadius: previewRadius, style: .continuous)
-                    .fill(previewPalette.deckBack2)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: previewRadius, style: .continuous)
-                            .strokeBorder(previewPalette.deckBackBorder.opacity(0.85), lineWidth: 0.7)
-                    )
-                    .frame(height: 126)
-                    .scaleEffect(0.91, anchor: .bottom)
-                    .offset(y: 10)
-                    .accessibilityHidden(true)
-
-                // Depth-1 miniature deck peek
-                RoundedRectangle(cornerRadius: previewRadius, style: .continuous)
-                    .fill(previewPalette.deckBack1)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: previewRadius, style: .continuous)
-                            .strokeBorder(previewPalette.deckBackBorder, lineWidth: 0.75)
-                    )
-                    .frame(height: 126)
-                    .scaleEffect(0.955, anchor: .bottom)
-                    .offset(y: 5)
-                    .accessibilityHidden(true)
-
-                // Interactive live 3D flippable mini card
-                Group {
-                    if reduceMotion {
-                        if previewFlipped {
-                            miniPreviewBackFace(
-                                title: previewTitle,
-                                intuition: previewIntuition,
-                                cardPalette: previewPalette,
-                                radius: previewRadius
-                            )
-                            .shadow(color: previewPalette.shadowColor, radius: 10, x: 0, y: 4)
-                        } else {
-                            miniPreviewFrontFace(
-                                category: previewCategory,
-                                title: previewTitle,
-                                code: previewCode,
-                                cardPalette: previewPalette,
-                                radius: previewRadius
-                            )
-                            .shadow(color: previewPalette.shadowColor, radius: 10, x: 0, y: 4)
-                        }
-                    } else {
-                        ZStack {
-                            miniPreviewFrontFace(
-                                category: previewCategory,
-                                title: previewTitle,
-                                code: previewCode,
-                                cardPalette: previewPalette,
-                                radius: previewRadius
-                            )
-                            .modifier(
-                                FlashcardFlipModifier(
-                                    angleDegrees: previewFlipped ? 180.0 : 0.0,
-                                    isBack: false,
-                                    cornerRadius: previewRadius,
-                                    sheenEnabled: style.metalSheenEnabled,
-                                    sheenIntensity: previewPalette.sheenIntensity,
-                                    isDarkSurface: previewPalette.isDarkSurface,
-                                    shadowColor: previewPalette.shadowColor,
-                                    shadowMultiplier: 0.65
-                                )
-                            )
-
-                            miniPreviewBackFace(
-                                title: previewTitle,
-                                intuition: previewIntuition,
-                                cardPalette: previewPalette,
-                                radius: previewRadius
-                            )
-                            .modifier(
-                                FlashcardFlipModifier(
-                                    angleDegrees: previewFlipped ? 180.0 : 0.0,
-                                    isBack: true,
-                                    cornerRadius: previewRadius,
-                                    sheenEnabled: style.metalSheenEnabled,
-                                    sheenIntensity: previewPalette.sheenIntensity,
-                                    isDarkSurface: previewPalette.isDarkSurface,
-                                    shadowColor: previewPalette.shadowColor,
-                                    shadowMultiplier: 0.65
-                                )
-                            )
-                        }
-                        .animation(EditorialMotion.flip, value: previewFlipped)
-                    }
-                }
-                .frame(height: 126)
-            }
-            .padding(.bottom, 10)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                StudioHaptics.tap()
-                if reduceMotion {
-                    previewFlipped.toggle()
-                } else {
-                    withAnimation(EditorialMotion.flip) {
-                        previewFlipped.toggle()
-                    }
-                }
-            }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel("卡片样式实时预览，当前为\(previewFlipped ? "背面" : "正面")")
-            .accessibilityHint("轻点翻转实时预览卡片正反面效果")
-
-            // Quiet preview summary caption
-            HStack(spacing: 6) {
-                Image(systemName: "hand.tap")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .accessibilityHidden(true)
-                Text("轻点上方卡片预览 3D 翻转")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryInk)
-                Spacer(minLength: 6)
-                Text("\(style.preset.displayName) · \(style.typography.shortName) · \(style.cornerStyle.shortName)")
-                    .font(.caption2.weight(.medium))
+                Text(store.flashcardPreset.displayName)
+                    .font(EditorialFonts.footnote)
                     .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
+                    .contentTransition(.numericText())
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                        value: store.flashcardPreset
+                    )
             }
-            .padding(.horizontal, 4)
-        }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(palette.linen.opacity(palette.isDark ? 0.55 : 0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.75)
-        )
-    }
 
-    private func miniPreviewFrontFace(
-        category: String,
-        title: String,
-        code: String,
-        cardPalette: FlashcardResolvedPalette,
-        radius: CGFloat
-    ) -> some View {
-        let firstCodeLine = code
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .first
-            .map(String.init) ?? code
-        let highlighted = HaskellSyntaxHighlighter.highlight(firstCodeLine, onDarkWell: cardPalette.isDarkSurface)
-
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Text(category)
-                    .font(.system(size: 11, weight: .semibold, design: style.typography.fontDesign))
-                    .foregroundStyle(cardPalette.accent)
-                Spacer(minLength: 4)
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(cardPalette.positive)
-                        .frame(width: 5.5, height: 5.5)
-                    Text("实时预览")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(cardPalette.mutedInk)
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(FlashcardSurfacePreset.allCases) { preset in
+                    presetSwatchTile(preset)
                 }
             }
-
-            EditorialInlineText(
-                title,
-                font: .system(size: 15.5, weight: .semibold, design: style.typography.fontDesign),
-                color: cardPalette.ink,
-                codePointSize: 13.5,
-                lineSpacing: 1.5,
-                lineLimit: 1,
-                showCodeBackground: false,
-                scalesWithEnvironment: false,
-                inlineCodeInk: cardPalette.inlineCodeInk,
-                inlineCodeBackground: cardPalette.inlineCodeBackground
-            )
-
-            Text(highlighted)
-                .font(.system(size: 11.5, weight: .regular, design: .monospaced))
-                .foregroundStyle(cardPalette.codeInk)
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: max(5, style.cornerStyle.innerCornerRadius * 0.72), style: .continuous)
-                        .fill(cardPalette.codeWell)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: max(5, style.cornerStyle.innerCornerRadius * 0.72), style: .continuous)
-                        .strokeBorder(cardPalette.codeWellBorder, lineWidth: 0.6)
-                )
-
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            FlashcardSurfaceBackdrop(
-                style: style,
-                cardPalette: cardPalette,
-                isBackFace: false,
-                isCompactPreview: true
-            )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .environment(\.editorialPalette, cardPalette.asEditorialPalette)
+        .padding(16)
+        .frame(width: 280)
+        .background(palette.elevatedSurface)
     }
 
-    private func miniPreviewBackFace(
-        title: String,
-        intuition: String,
-        cardPalette: FlashcardResolvedPalette,
-        radius: CGFloat
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(cardPalette.positive)
-                    .frame(width: 6, height: 6)
-                Text("答案与核心直觉")
-                    .font(.system(size: 11, weight: .semibold, design: style.typography.fontDesign))
-                    .foregroundStyle(cardPalette.positive)
-                Spacer(minLength: 4)
-                Text("背面")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(cardPalette.mutedInk)
-            }
-
-            EditorialInlineText(
-                title,
-                font: .system(size: 13.5, weight: .semibold, design: style.typography.fontDesign),
-                color: cardPalette.ink,
-                codePointSize: 12.5,
-                lineSpacing: 1.5,
-                lineLimit: 1,
-                showCodeBackground: false,
-                scalesWithEnvironment: false,
-                inlineCodeInk: cardPalette.inlineCodeInk,
-                inlineCodeBackground: cardPalette.inlineCodeBackground
-            )
-
-            HStack(alignment: .top, spacing: 0) {
-                Rectangle()
-                    .fill(cardPalette.accent)
-                    .frame(width: 2)
-                EditorialInlineText(
-                    intuition,
-                    font: .system(size: 11.5, weight: .regular, design: style.typography.fontDesign),
-                    color: cardPalette.secondaryInk,
-                    codePointSize: 11,
-                    lineSpacing: 2.5,
-                    lineLimit: 2,
-                    scalesWithEnvironment: false,
-                    inlineCodeInk: cardPalette.inlineCodeInk,
-                    inlineCodeBackground: cardPalette.inlineCodeBackground
-                )
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .background(cardPalette.accentTint)
-            .clipShape(RoundedRectangle(cornerRadius: max(5, style.cornerStyle.innerCornerRadius * 0.72), style: .continuous))
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 15)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            FlashcardSurfaceBackdrop(
-                style: style,
-                cardPalette: cardPalette,
-                isBackFace: true,
-                isCompactPreview: true
-            )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .environment(\.editorialPalette, cardPalette.asEditorialPalette)
-    }
-
-    // MARK: 5 Curated Tactile Cardstock Presets
-
-    private var presetSwatchStrip: some View {
-        let presets = FlashcardSurfacePreset.allCases
-        return HStack(spacing: 10) {
-            ForEach(presets) { preset in
-                presetSwatchCard(preset)
-            }
-        }
-    }
-
-    private func presetSwatchCard(_ preset: FlashcardSurfacePreset) -> some View {
-        let isSelected = style.preset == preset
+    private func presetSwatchTile(_ preset: FlashcardSurfacePreset) -> some View {
+        let isSelected = store.flashcardPreset == preset
         let swatchPalette = preset.resolvedPalette(for: palette)
+        let tileShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
         return Button {
-            var next = style
-            next.preset = preset
-            withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
-                store.updateFlashcardStyle(next)
+            guard store.flashcardPreset != preset else { return }
+            EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
+                store.selectFlashcardPreset(preset)
             }
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 7) {
                 ZStack(alignment: .topTrailing) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        tileShape
                             .fill(
                                 LinearGradient(
                                     colors: [
@@ -2413,377 +2183,132 @@ private struct FlashcardStyleStudioSheet: View {
                                     endPoint: .bottom
                                 )
                             )
-                            .frame(height: 50)
+                            .frame(height: 60)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                tileShape
                                     .strokeBorder(
                                         isSelected ? palette.accent : swatchPalette.border,
-                                        lineWidth: isSelected ? 2.2 : 0.9
+                                        lineWidth: isSelected ? 2.2 : 0.85
                                     )
-                            )
-                            .shadow(
-                                color: swatchPalette.shadowColor.opacity(isSelected ? 0.9 : 0.45),
-                                radius: isSelected ? 6 : 3,
-                                x: 0,
-                                y: 2
                             )
 
                         VStack(spacing: 5) {
-                            HStack(spacing: 3) {
-                                Capsule()
-                                    .fill(swatchPalette.accent)
-                                    .frame(width: 14, height: 3)
-                                Circle()
-                                    .fill(swatchPalette.positive)
-                                    .frame(width: 3.5, height: 3.5)
-                            }
                             Text("λ")
-                                .font(.system(size: 18, weight: .semibold, design: style.typography.fontDesign))
+                                .font(.system(size: 19, weight: .semibold, design: preset.titleFontDesign))
                                 .foregroundStyle(swatchPalette.ink)
-                            Capsule()
-                                .fill(swatchPalette.mutedInk.opacity(0.45))
-                                .frame(width: 24, height: 2)
+
+                            HStack(spacing: 4) {
+                                Capsule(style: .continuous)
+                                    .fill(swatchPalette.accent)
+                                    .frame(width: 18, height: 2.5)
+                                Capsule(style: .continuous)
+                                    .fill(swatchPalette.mutedInk.opacity(0.45))
+                                    .frame(width: 12, height: 2.5)
+                            }
                         }
                     }
 
                     if isSelected {
                         Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(palette.accent)
-                            .background(
-                                Circle()
-                                    .fill(palette.elevatedSurface)
-                                    .padding(1.5)
+                            .background(Circle().fill(swatchPalette.surface).padding(1))
+                            .padding(6)
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .scale(scale: 0.55).combined(with: .opacity)
                             )
-                            .offset(x: 4, y: -4)
+                            .accessibilityHidden(true)
                     }
                 }
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
+                    value: isSelected
+                )
 
-                VStack(spacing: 1) {
+                VStack(spacing: 1.5) {
                     Text(preset.displayName)
-                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        .font(EditorialFonts.footnote)
+                        .fontWeight(isSelected ? .semibold : .medium)
                         .foregroundStyle(isSelected ? palette.accent : palette.ink)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
 
                     Text(preset.subtitle)
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(palette.mutedInk)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
         .hoverEffect(.highlight)
         .accessibilityLabel("\(preset.displayName)，\(preset.subtitle)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+}
 
-    // MARK: 3 Typography Personalities
+// MARK: - Structured Type Signature Row for Card Backs (Scannable, Syntax-Highlighted, Matte)
 
-    private var typographySelectorRow: some View {
-        HStack(spacing: 8) {
-            ForEach(FlashcardTypographyStyle.allCases) { item in
-                let isSelected = style.typography == item
-                Button {
-                    var next = style
-                    next.typography = item
-                    withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
-                        store.updateFlashcardStyle(next)
-                    }
-                } label: {
-                    VStack(spacing: 4) {
-                        Text(item.sampleGlyph)
-                            .font(.system(size: 17, weight: .semibold, design: item.fontDesign))
-                            .foregroundStyle(isSelected ? palette.accent : palette.ink)
+private struct FlashcardSignatureRow: View {
+    let entry: FlashcardSignatureEntry
+    let cardPalette: FlashcardResolvedPalette
+    let cornerRadius: CGFloat
 
-                        Text(item.shortName)
-                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 50)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isSelected ? palette.accentTint : palette.folio)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? palette.accent : palette.hairline,
-                                lineWidth: isSelected ? 1.5 : 0.75
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel(item.displayName)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-    }
+    @Environment(\.studioFontScale) private var fontScale
 
-    // MARK: 3 Corner Silhouettes
-
-    private var cornerStyleSelectorRow: some View {
-        HStack(spacing: 8) {
-            ForEach(FlashcardCornerStyle.allCases) { corner in
-                let isSelected = style.cornerStyle == corner
-                let previewGlyphRadius: CGFloat = {
-                    switch corner {
-                    case .sculpted: return 7
-                    case .classic: return 11
-                    case .sharp: return 2.5
-                    }
-                }()
-
-                Button {
-                    var next = style
-                    next.cornerStyle = corner
-                    withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
-                        store.updateFlashcardStyle(next)
-                    }
-                } label: {
-                    VStack(spacing: 5) {
-                        RoundedRectangle(cornerRadius: previewGlyphRadius, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? palette.accent : palette.secondaryInk,
-                                lineWidth: isSelected ? 2.0 : 1.4
-                            )
-                            .background(
-                                RoundedRectangle(cornerRadius: previewGlyphRadius, style: .continuous)
-                                    .fill(isSelected ? palette.accent.opacity(0.14) : palette.linen.opacity(0.7))
-                            )
-                            .frame(width: 26, height: 19)
-
-                        Text(corner.shortName)
-                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 50)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isSelected ? palette.accentTint : palette.folio)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? palette.accent : palette.hairline,
-                                lineWidth: isSelected ? 1.5 : 0.75
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel(corner.displayName)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-    }
-
-    // MARK: 4 Subtle Editorial Surface Motifs
-
-    private var motifSelectorGrid: some View {
-        let previewPalette = resolvedPalette
-        return HStack(spacing: 10) {
-            ForEach(FlashcardSurfaceMotif.allCases) { motif in
-                let isSelected = style.motif == motif
-                Button {
-                    var next = style
-                    next.motif = motif
-                    withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
-                        store.updateFlashcardStyle(next)
-                    }
-                } label: {
-                    VStack(spacing: 5) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(previewPalette.surface)
-                            motifThumbnailPreview(motif: motif, cardPalette: previewPalette)
-                        }
-                        .frame(height: 30)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(
-                                    isSelected ? palette.accent : previewPalette.border,
-                                    lineWidth: isSelected ? 1.6 : 0.75
-                                )
-                        )
-
-                        Text(motif.displayName)
-                            .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                    .padding(6)
-                    .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(isSelected ? palette.accentTint : palette.folio)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? palette.accent.opacity(0.65) : palette.hairline,
-                                lineWidth: isSelected ? 1.1 : 0.75
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel(motif.displayName)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func motifThumbnailPreview(
-        motif: FlashcardSurfaceMotif,
-        cardPalette: FlashcardResolvedPalette
-    ) -> some View {
-        let lineTone = cardPalette.accent.opacity(cardPalette.isDarkSurface ? 0.55 : 0.42)
-        switch motif {
-        case .none:
-            Text("—")
-                .font(.system(size: 13, weight: .light))
-                .foregroundStyle(cardPalette.mutedInk.opacity(0.65))
-        case .lambdaWatermark:
-            Text("λ")
-                .font(.system(size: 18, weight: .light, design: .serif))
-                .foregroundStyle(lineTone)
-        case .architecturalGrid:
-            Canvas { context, size in
-                let step: CGFloat = 9
-                var path = Path()
-                var x = step
-                while x < size.width {
-                    path.move(to: CGPoint(x: x, y: 3))
-                    path.addLine(to: CGPoint(x: x, y: size.height - 3))
-                    x += step
-                }
-                var y = step
-                while y < size.height {
-                    path.move(to: CGPoint(x: 3, y: y))
-                    path.addLine(to: CGPoint(x: size.width - 3, y: y))
-                    y += step
-                }
-                context.stroke(path, with: .color(lineTone.opacity(0.75)), lineWidth: 0.7)
-            }
-        case .cornerTicks:
-            Canvas { context, size in
-                let m: CGFloat = 5
-                let arm: CGFloat = 5
-                var path = Path()
-                path.move(to: CGPoint(x: m, y: m + arm))
-                path.addLine(to: CGPoint(x: m, y: m))
-                path.addLine(to: CGPoint(x: m + arm, y: m))
-
-                path.move(to: CGPoint(x: size.width - m - arm, y: m))
-                path.addLine(to: CGPoint(x: size.width - m, y: m))
-                path.addLine(to: CGPoint(x: size.width - m, y: m + arm))
-
-                path.move(to: CGPoint(x: m, y: size.height - m - arm))
-                path.addLine(to: CGPoint(x: m, y: size.height - m))
-                path.addLine(to: CGPoint(x: m + arm, y: size.height - m))
-
-                path.move(to: CGPoint(x: size.width - m - arm, y: size.height - m))
-                path.addLine(to: CGPoint(x: size.width - m, y: size.height - m))
-                path.addLine(to: CGPoint(x: size.width - m, y: size.height - m - arm))
-
-                context.stroke(path, with: .color(lineTone), lineWidth: 1.2)
-            }
-        }
-    }
-
-    // MARK: Metal Refractive Sheen Toggle Row
-
-    private var metalSheenToggleRow: some View {
-        let binding = Binding<Bool>(
-            get: { style.metalSheenEnabled },
-            set: { enabled in
-                var next = style
-                next.metalSheenEnabled = enabled
-                withAnimation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion)) {
-                    store.updateFlashcardStyle(next)
-                }
-            }
+    var body: some View {
+        let highlighted = HaskellSyntaxHighlighter.highlight(
+            entry.signature,
+            onDarkWell: cardPalette.isDarkSurface
         )
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        return HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(palette.accentTint)
-                Image(systemName: "sparkles")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(palette.accent)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(highlighted)
+                .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
+                .foregroundStyle(cardPalette.codeInk)
+                .lineSpacing(4.5 * fontScale.codeScaleMultiplier)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let note = entry.note, !note.isEmpty {
+                EditorialInlineText(
+                    note,
+                    font: EditorialFonts.scaled(13.5, scale: fontScale),
+                    color: cardPalette.secondaryInk,
+                    codePointSize: 12.5,
+                    lineSpacing: 5.0,
+                    inlineCodeInk: cardPalette.inlineCodeInk,
+                    inlineCodeBackground: cardPalette.inlineCodeBackground
+                )
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(width: 34, height: 34)
-            .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Metal 折射光泽")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.ink)
-                Text("翻转卡片时以 GPU 实时掠过柔和镜面光带")
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            Toggle("Metal 折射光泽", isOn: binding)
-                .labelsHidden()
-                .tint(palette.accent)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(minHeight: EditorialMetrics.minTapTarget)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(palette.folio)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: 0.75)
-        )
-    }
-
-    // MARK: Section Container Helper
-
-    private func studioSection<Content: View>(
-        title: String,
-        trailingHint: String,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(palette.ink)
-                Spacer(minLength: 8)
-                Text(trailingHint)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 2)
-
-            content()
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, 2.5)
+        .background(cardPalette.codeWell)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(cardPalette.accent.opacity(0.85))
+                .frame(width: 2.5)
+                .accessibilityHidden(true)
         }
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                cardPalette.codeWellBorder,
+                lineWidth: cardPalette.isHighContrast ? 1.0 : 0.65
+            )
+        )
     }
 }
 
-// MARK: - Layout-Stable Tactile Rating Button Style (>= 44pt, Zero Jitter)
+// MARK: - Layout-Stable Tactile Rating Button Style (>= 44pt, Spring Compression)
 
 private struct FlashcardRatingButtonStyle: ButtonStyle {
     @Environment(\.editorialPalette) private var palette
@@ -2805,13 +2330,14 @@ private struct FlashcardRatingButtonStyle: ButtonStyle {
                         lineWidth: palette.isHighContrast ? 1.25 : 0.75
                     )
             )
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.965 : 1.0))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .animation(EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
-// MARK: - Adaptive Syntax-Highlighted Code Well for Flashcards (Zero Copy Clutter)
+// MARK: - Adaptive Syntax-Highlighted Code Well for Flashcards (Zero Copy Clutter, Pure Matte)
 
 private struct FlashcardCodeWell: View {
     let code: String

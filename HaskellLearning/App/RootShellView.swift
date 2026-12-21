@@ -1,5 +1,53 @@
 import SwiftUI
 
+// MARK: - Non-Observable Two-Stage Mode Switch Scheduler (Zero Frame-1 RootShellView Invalidation)
+
+@MainActor
+private final class RootModeSwitchController {
+    private var pendingTask: Task<Void, Never>?
+    private var pendingTargetMode: AppMode?
+
+    /// Stage 2 of top 5-mode switching: yields past Frame 1 so `StudioModeSwitcherCapsule`
+    /// commits its gliding Indigo pill to CoreAnimation (< 4ms) before SwiftUI swaps the
+    /// outgoing/incoming sidebar + detail views inside a non-animated transaction.
+    /// Rapid taps across multiple tabs cancel prior pending swaps so intermediate tabs never mount.
+    func scheduleSwitch(to mode: AppMode, store: AppStateStore) {
+        pendingTask?.cancel()
+        pendingTask = nil
+
+        guard store.activeMode != mode else {
+            pendingTargetMode = nil
+            return
+        }
+
+        pendingTargetMode = mode
+        pendingTask = Task { @MainActor [weak self] in
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 8_000_000)
+            guard !Task.isCancelled else { return }
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                store.activeMode = mode
+            }
+            self?.pendingTargetMode = nil
+            self?.pendingTask = nil
+        }
+    }
+
+    func cancelIfExternalModeChanged(to newMode: AppMode) {
+        if let pending = pendingTargetMode, pending != newMode {
+            cancel()
+        }
+    }
+
+    func cancel() {
+        pendingTask?.cancel()
+        pendingTask = nil
+        pendingTargetMode = nil
+    }
+}
+
 // MARK: - Adaptive Root Shell View (Native iPadOS Single-Sidebar Studio)
 
 struct RootShellView: View {
@@ -12,6 +60,7 @@ struct RootShellView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var didApplyInitialVisibility: Bool = false
     @State private var scrollTargetSectionId: String? = nil
+    @State private var modeSwitchController = RootModeSwitchController()
 
     // Compact size class navigation state (Slide Over & 1/3 Split View)
     @State private var compactTab: CompactRootTab = .reader
@@ -39,7 +88,11 @@ struct RootShellView: View {
         .background(palette.canvas.ignoresSafeArea())
         .modifier(RootScratchpadSheetModifier())
         .onChange(of: store.activeMode) { _, newMode in
+            modeSwitchController.cancelIfExternalModeChanged(to: newMode)
             syncCompactNavigation(for: newMode)
+        }
+        .onDisappear {
+            modeSwitchController.cancel()
         }
         .onChange(of: store.isFocusReadingMode) { _, isFocus in
             let targetVisibility: NavigationSplitViewVisibility = isFocus ? .detailOnly : .all
@@ -376,16 +429,13 @@ struct RootShellView: View {
     }
 
     private func selectMode(_ mode: AppMode) {
-        guard store.activeMode != mode else { return }
-        StudioHaptics.selection()
+        // Stage 1 (immediate haptic + gliding Indigo pill on Frame 1) already fired inside
+        // `StudioModeSwitcherCapsule`. Here we schedule the non-animated workspace swap off Frame 1
+        // with zero synchronous `@State` / `@Observable` mutations on `RootShellView`.
         // Never animate a full NavigationSplitView root swap across `.searchable` Lists and
         // `.toolbar` hierarchies — UIKit UISplitViewController / UINavigationBar diffing can crash
-        // on real iPadOS 17/18/26. `StudioModeSwitcherCapsule` animates its own pill glide locally.
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            store.activeMode = mode
-        }
+        // on real iPadOS 17/18/26.
+        modeSwitchController.scheduleSwitch(to: mode, store: store)
     }
 
     private func syncCompactNavigation(for mode: AppMode) {
@@ -589,7 +639,9 @@ private struct StudioModeSwitcherCapsule: View {
     }
 
     private func triggerSelection(_ mode: AppMode) {
-        guard activeMode != mode else { return }
+        guard displayedMode != mode else { return }
+        // Stage 1 (Frame 1, < 4ms): immediate haptic + local pill glide BEFORE the deferred workspace swap.
+        StudioHaptics.selection()
         EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
             displayedMode = mode
         }

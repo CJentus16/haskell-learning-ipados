@@ -1853,49 +1853,87 @@ public struct ChapterReaderView: View {
         }
     }
 
-    // MARK: - Minimal 2-Button Reader Top-Right Toolbar (Inline Doodle + Settings)
+    // MARK: - Minimal 2-Button Reader Top-Right Toolbar (Apple-Native Circular Glass Siblings)
 
     @ToolbarContentBuilder
     private var readerToolbarContent: some ToolbarContent {
         if activeChapter != nil {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                // 1. WeChat Read-style inline doodle toggle (`涂鸦` <-> active Indigo capsule `涂鸦中`)
-                Button {
-                    toggleDoodleMode()
-                } label: {
-                    if isDoodleMode {
-                        HStack(spacing: 5) {
+            if #available(iOS 26.0, *) {
+                if isDoodleMode {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            toggleDoodleMode()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "pencil.tip")
+                                    .font(.caption.weight(.bold))
+                                    .accessibilityHidden(true)
+                                Text("完成")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(palette.accentForeground)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.accent)
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("退出涂鸦")
+                        .accessibilityHint("保存涂鸦并返回正常精读")
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            toggleDoodleMode()
+                        } label: {
                             Image(systemName: "pencil.tip")
-                                .font(.caption.weight(.bold))
-                                .accessibilityHidden(true)
-                            Text("涂鸦中")
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(doodleStore.hasStrokes ? palette.accent : palette.ink)
                         }
-                        .foregroundStyle(palette.accentForeground)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(palette.accent, in: Capsule())
-                        .fixedSize(horizontal: true, vertical: false)
-                    } else {
-                        HStack(spacing: 5) {
-                            Image(systemName: doodleStore.hasStrokes ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-                                .font(.subheadline.weight(.medium))
-                                .accessibilityHidden(true)
-                            Text("涂鸦")
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(doodleStore.hasStrokes ? palette.accent : palette.ink)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("涂鸦")
+                        .accessibilityValue(doodleStore.hasStrokes ? "已有 \(doodleStore.strokeCount) 笔涂鸦" : "未涂鸦")
+                        .accessibilityHint("直接在精读正文上手写或荧光笔涂鸦")
                     }
                 }
-                .hoverEffect(.highlight)
-                .accessibilityLabel(isDoodleMode ? "退出涂鸦" : "涂鸦")
-                .accessibilityHint(isDoodleMode ? "保存涂鸦并返回正常精读" : "直接在精读正文上手写或荧光笔涂鸦")
 
-                // 2. Unified Settings Popover ("设置": 柔白/墨夜 · A-/标准/A+ · 专注阅读)
-                StudioAppearanceButton()
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    StudioAppearanceButton()
+                }
+            } else {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        toggleDoodleMode()
+                    } label: {
+                        if isDoodleMode {
+                            HStack(spacing: 4) {
+                                Image(systemName: "pencil.tip")
+                                    .font(.caption.weight(.bold))
+                                    .accessibilityHidden(true)
+                                Text("完成")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(palette.accentForeground)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(palette.accent, in: Capsule())
+                            .fixedSize(horizontal: true, vertical: false)
+                        } else {
+                            Image(systemName: "pencil.tip")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(doodleStore.hasStrokes ? palette.accent : palette.ink)
+                        }
+                    }
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel(isDoodleMode ? "退出涂鸦" : "涂鸦")
+                    .accessibilityValue(doodleStore.hasStrokes ? "已有 \(doodleStore.strokeCount) 笔涂鸦" : "未涂鸦")
+                    .accessibilityHint(isDoodleMode ? "保存涂鸦并返回正常精读" : "直接在精读正文上手写或荧光笔涂鸦")
+
+                    StudioAppearanceButton()
+                }
             }
         }
     }
@@ -2098,7 +2136,6 @@ private struct ReaderScrollCanvasView: View {
                             canShowMediaDiptych: canShowMediaDiptych,
                             hasSavedScratchpad: hasSavedScratchpad,
                             scrollState: scrollState,
-                            inkScrollBridge: inkScrollBridge,
                             sectionHighlightState: sectionHighlightState,
                             onOpenScratchpad: onOpenScratchpad,
                             onNavigateChapter: onNavigateChapter,
@@ -2117,6 +2154,7 @@ private struct ReaderScrollCanvasView: View {
                 .padding(.top, isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18))
                 .padding(.bottom, 120)
                 .frame(maxWidth: .infinity)
+                .modifier(LegacyInkOffsetTracker(inkScrollBridge: inkScrollBridge))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if !isDoodleMode {
@@ -2135,26 +2173,29 @@ private struct ReaderScrollCanvasView: View {
             )
             .modifier(ReaderSoftScrollEdgeModifier())
             .overlay {
-                // 120fps viewport-culled persisted inline ink layer (short-circuits to 0 work when empty)
-                ReaderPersistedInkLayer(
-                    doodleStore: doodleStore,
-                    scrollBridge: inkScrollBridge,
-                    isDark: palette.isDark
-                )
-            }
-            .overlay {
-                // Viewport-sized 120fps live capture layer mounted ONLY while inline doodle mode is active
-                if isDoodleMode {
-                    ReaderLiveDoodleOverlay(
+                ZStack {
+                    // 120fps viewport-culled persisted inline ink layer (short-circuits to 0 work when empty)
+                    ReaderPersistedInkLayer(
                         doodleStore: doodleStore,
                         scrollBridge: inkScrollBridge,
-                        isDark: palette.isDark,
-                        tool: doodleStore.selectedTool,
-                        colorId: doodleStore.selectedColor,
-                        allowsFingerDrawing: doodleStore.allowsFingerDrawing
+                        isDark: palette.isDark
                     )
-                    .accessibilityLabel("精读正文实时涂鸦层")
+
+                    // Viewport-sized 120fps live capture layer mounted ONLY while inline doodle mode is active
+                    if isDoodleMode {
+                        ReaderLiveDoodleOverlay(
+                            doodleStore: doodleStore,
+                            scrollBridge: inkScrollBridge,
+                            isDark: palette.isDark,
+                            tool: doodleStore.selectedTool,
+                            colorId: doodleStore.selectedColor,
+                            customHex: doodleStore.customColorHex,
+                            allowsFingerDrawing: doodleStore.allowsFingerDrawing
+                        )
+                        .accessibilityLabel("精读正文实时涂鸦层")
+                    }
                 }
+                .clipped()
             }
             .onChange(of: scrollTargetSectionId) { _, targetId in
                 guard let targetId, !targetId.isEmpty else { return }
@@ -2252,7 +2293,6 @@ private struct ReaderFlatBlockRow: View {
     let canShowMediaDiptych: Bool
     let hasSavedScratchpad: Bool
     let scrollState: ReaderScrollState
-    let inkScrollBridge: ReaderInkScrollBridge
     let sectionHighlightState: ReaderSectionHighlightState
     let onOpenScratchpad: () -> Void
     let onNavigateChapter: (Int) -> Void
@@ -2263,7 +2303,6 @@ private struct ReaderFlatBlockRow: View {
         case .topAnchor:
             Color.clear
                 .frame(height: 1)
-                .modifier(LegacyInkOffsetTracker(inkScrollBridge: inkScrollBridge))
 
         case .opener(let opener):
             MonographOpenerView(opener: opener, fontScale: fontScale, isWideDetail: isWideDetail)

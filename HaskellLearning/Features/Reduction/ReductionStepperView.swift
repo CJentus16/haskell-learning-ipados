@@ -17,6 +17,8 @@ public struct ReductionStepperView: View {
     public var compact: Bool
 
     // Optional studio-mode bindings & metadata (unused when embedded in ChapterReaderView)
+    private let externalPrepared: PreparedReductionScenario?
+    private let lockedCanvasWidth: CGFloat?
     private let categoryTitle: String?
     private let resetNonce: Int
     private let relatedChapterTitle: String?
@@ -38,7 +40,7 @@ public struct ReductionStepperView: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
-    @State private var prepared: PreparedReductionScenario
+    @State private var fallbackPrepared: PreparedReductionScenario?
     @State private var selectedVariantIndex: Int = 0
     @State private var currentStepIndex: Int = 0
     @State private var stepDirection: Int = 1
@@ -61,6 +63,8 @@ public struct ReductionStepperView: View {
     public init(scenario: ReductionScenario, compact: Bool = false) {
         self.scenario = scenario
         self.compact = compact
+        self.externalPrepared = nil
+        self.lockedCanvasWidth = nil
         self.categoryTitle = nil
         self.resetNonce = 0
         self.relatedChapterTitle = nil
@@ -74,14 +78,18 @@ public struct ReductionStepperView: View {
         self.onStepPredicted = nil
         self.onJumpToChapter = nil
         self.onJumpToTypeclass = nil
-        self._prepared = State(initialValue: PreparedReductionScenarioCache.prepared(for: scenario))
+        self._fallbackPrepared = State(initialValue: PreparedReductionScenarioCache.prepared(for: scenario))
     }
 
     /// Studio workspace initializer used by `ReductionDetailView` for full-width 3-tier hierarchy.
+    /// Accepts an off-main-thread `prepared` model and viewport-locked `lockedCanvasWidth` so
+    /// mounting performs ZERO parsing and expanding sibling drawers causes 0.0pt geometry change.
     internal init(
         scenario: ReductionScenario,
+        prepared: PreparedReductionScenario,
         categoryTitle: String?,
         resetNonce: Int,
+        lockedCanvasWidth: CGFloat? = nil,
         relatedChapterTitle: String?,
         relatedTypeclassId: String?,
         relatedTypeclassKind: String?,
@@ -96,6 +104,8 @@ public struct ReductionStepperView: View {
     ) {
         self.scenario = scenario
         self.compact = false
+        self.externalPrepared = prepared
+        self.lockedCanvasWidth = lockedCanvasWidth
         self.categoryTitle = categoryTitle
         self.resetNonce = resetNonce
         self.relatedChapterTitle = relatedChapterTitle
@@ -109,10 +119,30 @@ public struct ReductionStepperView: View {
         self.onStepPredicted = onStepPredicted
         self.onJumpToChapter = onJumpToChapter
         self.onJumpToTypeclass = onJumpToTypeclass
-        self._prepared = State(initialValue: PreparedReductionScenarioCache.prepared(for: scenario))
+        self._fallbackPrepared = State(initialValue: nil)
+        if let lockedCanvasWidth, lockedCanvasWidth > 0 {
+            self._canvasWidth = State(initialValue: lockedCanvasWidth)
+        }
     }
 
     // MARK: - Derived Safe State
+
+    private var prepared: PreparedReductionScenario {
+        if let externalPrepared {
+            return externalPrepared
+        }
+        if let fallbackPrepared, fallbackPrepared.scenarioId == scenario.id {
+            return fallbackPrepared
+        }
+        return PreparedReductionScenarioCache.prepared(for: scenario)
+    }
+
+    private var effectiveCanvasWidth: CGFloat {
+        if let lockedCanvasWidth, lockedCanvasWidth > 0 {
+            return lockedCanvasWidth
+        }
+        return canvasWidth
+    }
 
     private var safeVariantIndex: Int {
         guard !prepared.variants.isEmpty else { return 0 }
@@ -194,20 +224,20 @@ public struct ReductionStepperView: View {
     }
 
     private var isLandscapeWorkbench: Bool {
-        !compact && canvasWidth >= 920
+        !compact && effectiveCanvasWidth >= 920
     }
 
     private var isHeaderInlineRow: Bool {
-        !compact && canvasWidth >= 780
+        !compact && effectiveCanvasWidth >= 780
     }
 
     private var isWideTierThree: Bool {
-        !compact && canvasWidth >= 680
+        !compact && effectiveCanvasWidth >= 680
     }
 
     private var stageColumnWidth: CGFloat {
-        guard isLandscapeWorkbench else { return canvasWidth }
-        let usable = max(canvasWidth - 29, 320)
+        guard isLandscapeWorkbench else { return effectiveCanvasWidth }
+        let usable = max(effectiveCanvasWidth - 29, 320)
         return floor(usable * 0.58)
     }
 
@@ -244,7 +274,7 @@ public struct ReductionStepperView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         HairlineDivider()
 
-                        HStack(alignment: .top, spacing: 0) {
+                        HStack(alignment: .top, spacing: 28.5) {
                             // Left Column (58%): Sculpted Hero Stage + Scrubber + Transport + Prediction Deck
                             VStack(alignment: .leading, spacing: 16) {
                                 heroStageView(
@@ -270,13 +300,6 @@ public struct ReductionStepperView: View {
                                 }
                             }
                             .frame(width: stageColumnWidth, alignment: .topLeading)
-
-                            // Crisp 0.5pt architectural vertical rule separating the workbench columns
-                            Rectangle()
-                                .fill(palette.hairline)
-                                .frame(width: 0.5)
-                                .padding(.horizontal, 14)
-                                .accessibilityHidden(true)
 
                             // Right Column (42%): Open Hairline-Ruled Step Explanation + Clickable Proof Ledger
                             VStack(alignment: .leading, spacing: 20) {
@@ -314,6 +337,14 @@ public struct ReductionStepperView: View {
                                 }
                             }
                             .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                        .overlay(alignment: .leading) {
+                            // Crisp 0.5pt architectural vertical rule placed via overlay so the HStack has 0 vertical flexibility
+                            Rectangle()
+                                .fill(palette.hairline)
+                                .frame(width: 0.5)
+                                .offset(x: stageColumnWidth + 14)
+                                .accessibilityHidden(true)
                         }
                     }
                 } else {
@@ -365,16 +396,20 @@ public struct ReductionStepperView: View {
                 emptyScenarioPlaceholder
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
+            guard lockedCanvasWidth == nil else { return }
             guard width > 0, abs(canvasWidth - width) >= 2 else { return }
             canvasWidth = width
         }
         .onChange(of: scenario.id) { _, _ in
             stopAutoPlay()
             cancelAutoAdvance()
-            prepared = PreparedReductionScenarioCache.prepared(for: scenario)
+            if externalPrepared == nil {
+                fallbackPrepared = PreparedReductionScenarioCache.prepared(for: scenario)
+            }
             selectedVariantIndex = 0
             currentStepIndex = 0
             stepDirection = 1
@@ -748,18 +783,18 @@ public struct ReductionStepperView: View {
             VStack(alignment: .leading, spacing: 18) {
                 HairlineDivider()
 
-                HStack(alignment: .top, spacing: 0) {
+                HStack(alignment: .top, spacing: 36.5) {
                     insightColumn
                         .frame(maxWidth: .infinity, alignment: .topLeading)
 
+                    ledgerColumn
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                }
+                .overlay(alignment: .center) {
                     Rectangle()
                         .fill(palette.hairline)
                         .frame(width: 0.5)
-                        .padding(.horizontal, 18)
                         .accessibilityHidden(true)
-
-                    ledgerColumn
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
         } else {
@@ -1200,50 +1235,87 @@ private enum ReductionSyntaxColors {
     }
 }
 
-// MARK: - Thread-Safe O(1) Scenario Cache (Zero Re-Parse / Re-Highlight on Scenario Switch)
+// MARK: - Thread-Safe O(1) Scenario Cache (Off-Main-Thread Build & Full In-Memory Retention)
 
-private enum PreparedReductionScenarioCache {
+internal enum PreparedReductionScenarioCache {
     private final class Storage: @unchecked Sendable {
         let lock = NSLock()
         var byId: [String: PreparedReductionScenario] = [:]
     }
 
     private static let storage = Storage()
+    /// Holds all 18 scenarios (plus headroom) concurrently in memory so cached switches cost 0ms.
     private static let maxEntries = 32
 
-    static func prepared(for scenario: ReductionScenario) -> PreparedReductionScenario {
+    static func cached(for scenarioId: String) -> PreparedReductionScenario? {
         storage.lock.lock()
-        if let hit = storage.byId[scenario.id] {
-            storage.lock.unlock()
-            return hit
-        }
-        storage.lock.unlock()
+        defer { storage.lock.unlock() }
+        return storage.byId[scenarioId]
+    }
 
-        let built = PreparedReductionScenario(scenario: scenario)
-
+    static func contains(_ scenarioId: String) -> Bool {
         storage.lock.lock()
-        if storage.byId.count >= maxEntries {
+        defer { storage.lock.unlock() }
+        return storage.byId[scenarioId] != nil
+    }
+
+    static func store(_ prepared: PreparedReductionScenario) {
+        storage.lock.lock()
+        if storage.byId.count >= maxEntries && storage.byId[prepared.scenarioId] == nil {
             storage.byId.removeAll(keepingCapacity: true)
         }
-        storage.byId[scenario.id] = built
+        storage.byId[prepared.scenarioId] = prepared
         storage.lock.unlock()
+    }
 
+    static func build(_ scenario: ReductionScenario) -> PreparedReductionScenario {
+        PreparedReductionScenario(scenario: scenario)
+    }
+
+    /// Synchronous lookup/build retained solely for embedded compact initializers.
+    static func prepared(for scenario: ReductionScenario) -> PreparedReductionScenario {
+        if let hit = cached(for: scenario.id) {
+            return hit
+        }
+        let built = build(scenario)
+        store(built)
         return built
+    }
+
+    /// Builds off-main-thread at `.userInitiated` priority on cache miss; returns immediately on hit.
+    static func prepareAsync(for scenario: ReductionScenario) async -> PreparedReductionScenario {
+        if let hit = cached(for: scenario.id) {
+            return hit
+        }
+        let built = await Task.detached(priority: .userInitiated) {
+            PreparedReductionScenario(scenario: scenario)
+        }.value
+        store(built)
+        return built
+    }
+
+    /// Quiet background prewarm at `.utility` priority for neighboring scenarios (`index ± 1`).
+    static func prewarm(_ scenario: ReductionScenario) async {
+        guard !contains(scenario.id) else { return }
+        let built = await Task.detached(priority: .utility) {
+            PreparedReductionScenario(scenario: scenario)
+        }.value
+        store(built)
     }
 }
 
-// MARK: - Precomputed Cache Models (Built Once Per Scenario)
+// MARK: - Precomputed Cache Models (Built Once Per Scenario, Strictly Sendable)
 
-private struct PreparedReductionScenario: Equatable {
-    let scenarioId: String
-    let num: String
-    let title: String
-    let shortTitle: String
-    let enTitle: String
-    let tagline: String
-    let variants: [PreparedReductionVariant]
+internal struct PreparedReductionScenario: Equatable, Sendable {
+    internal let scenarioId: String
+    fileprivate let num: String
+    fileprivate let title: String
+    fileprivate let shortTitle: String
+    fileprivate let enTitle: String
+    fileprivate let tagline: String
+    fileprivate let variants: [PreparedReductionVariant]
 
-    init(scenario: ReductionScenario) {
+    fileprivate init(scenario: ReductionScenario) {
         self.scenarioId = scenario.id
         self.num = scenario.num
         self.title = scenario.title
@@ -1263,7 +1335,7 @@ private struct PreparedReductionScenario: Equatable {
     }
 }
 
-private struct PreparedPredictionOption: Equatable, Identifiable {
+private struct PreparedPredictionOption: Equatable, Identifiable, Sendable {
     let id: String
     let expression: String
     let isCorrect: Bool
@@ -1288,7 +1360,7 @@ private struct PreparedPredictionOption: Equatable, Identifiable {
     }
 }
 
-private struct PreparedReductionVariant: Equatable, Identifiable {
+private struct PreparedReductionVariant: Equatable, Identifiable, Sendable {
     let id: String
     let label: String
     let shortLabel: String
@@ -1666,12 +1738,12 @@ private struct PreparedReductionVariant: Equatable, Identifiable {
     }
 }
 
-private struct RedexContractumDiff: Equatable {
+private struct RedexContractumDiff: Equatable, Sendable {
     let fromRedex: String
     let toContractum: String
 }
 
-private struct PreparedReductionStep: Equatable, Identifiable {
+private struct PreparedReductionStep: Equatable, Identifiable, Sendable {
     let identityKey: String
     let index: Int
     let stepNumberLabel: String
@@ -4203,40 +4275,40 @@ private struct ReductionPredictionDeck: View, Equatable {
 
             // Socratic Constructive Hint (revealed smoothly on wrong guess — encouraging, non-punitive!)
             EditorialFluidReveal(isExpanded: !wrongOptionIds.isEmpty && !isSolved) {
-                HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "lightbulb.max.fill")
+                            .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
+                        Text("苏格拉底提示")
+                            .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.accent)
+                    }
+
+                    Text("提示：当前触发「\(step.rule)」— 思考按需惰性求值会先替换哪一部分")
+                        .font(EditorialFonts.scaled(14, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.ink)
+                        .lineSpacing(4 * fontScale.scaleMultiplier)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let cue = activeMisconceptionHint, !cue.isEmpty {
+                        Text(cue)
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineSpacing(4 * fontScale.scaleMultiplier)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.leading, 17)
+                .padding(.trailing, 14)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
                     Rectangle()
                         .fill(palette.accent)
                         .frame(width: 3)
                         .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "lightbulb.max.fill")
-                                .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
-                                .foregroundStyle(palette.accent)
-                                .accessibilityHidden(true)
-                            Text("苏格拉底提示")
-                                .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
-                                .foregroundStyle(palette.accent)
-                        }
-
-                        Text("提示：当前触发「\(step.rule)」— 思考按需惰性求值会先替换哪一部分")
-                            .font(EditorialFonts.scaled(14, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.ink)
-                            .lineSpacing(4 * fontScale.scaleMultiplier)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        if let cue = activeMisconceptionHint, !cue.isEmpty {
-                            Text(cue)
-                                .font(EditorialFonts.scaledFootnote(fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .lineSpacing(4 * fontScale.scaleMultiplier)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(palette.accentTint)
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -4244,47 +4316,47 @@ private struct ReductionPredictionDeck: View, Equatable {
 
             // Celebratory Jade Bar on Correct Guess (open left-rail architectural callout)
             EditorialFluidReveal(isExpanded: isSolved) {
-                HStack(alignment: .center, spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(EditorialFonts.scaled(18, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(palette.jade)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("预测准确 · 触发「\(step.rule)」")
+                            .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.jade)
+                            .lineLimit(2)
+
+                        Text("正在推进至第 \(step.index + 2) 步，或轻点右侧立即继续")
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        onAdvanceNext()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("下一步")
+                            Image(systemName: "arrow.right")
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                    .fixedSize()
+                }
+                .padding(.leading, 17)
+                .padding(.trailing, 14)
+                .padding(.vertical, 11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .leading) {
                     Rectangle()
                         .fill(palette.jade)
                         .frame(width: 3)
                         .accessibilityHidden(true)
-
-                    HStack(alignment: .center, spacing: 12) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(EditorialFonts.scaled(18, weight: .semibold, scale: fontScale))
-                            .foregroundStyle(palette.jade)
-                            .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("预测准确 · 触发「\(step.rule)」")
-                                .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
-                                .foregroundStyle(palette.jade)
-                                .lineLimit(2)
-
-                            Text("正在推进至第 \(step.index + 2) 步，或轻点右侧立即继续")
-                                .font(EditorialFonts.scaledFootnote(fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        Button {
-                            onAdvanceNext()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("下一步")
-                                Image(systemName: "arrow.right")
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-                        .fixedSize()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(palette.jadeTint.opacity(0.75))
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -4308,67 +4380,68 @@ private struct ReductionPredictCompletionBanner: View {
     var body: some View {
         let totalPredictable = max(variant.steps.count - 1, 1)
 
-        HStack(alignment: .top, spacing: 0) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(EditorialFonts.scaled(20, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.jade)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已推演至最终范式")
+                        .font(EditorialFonts.scaledCardTitle(fontScale))
+                        .foregroundStyle(palette.ink)
+                    Text("本变体已预测掌握 \(predictedIndices.count) / \(totalPredictable) 步")
+                        .font(EditorialFonts.scaledFootnote(fontScale))
+                        .foregroundStyle(palette.secondaryInk)
+                }
+
+                Spacer(minLength: 8)
+            }
+
+            EditorialSegmentedProgressTrack(
+                total: totalPredictable,
+                completedIndices: predictedIndices,
+                activeIndex: nil,
+                compact: false
+            )
+
+            HStack(spacing: 10) {
+                Button {
+                    onReplay()
+                } label: {
+                    Label("再挑战一次", systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+
+                if let onNextVariant, totalVariants > 1 {
+                    Button {
+                        onNextVariant()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("切换对比变体 (\(currentVariantIndex + 1)/\(totalVariants))")
+                            Image(systemName: "arrow.right")
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.leading, 19)
+        .padding(.trailing, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
             Rectangle()
                 .fill(palette.jade)
                 .frame(width: 3)
                 .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(EditorialFonts.scaled(20, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.jade)
-                        .accessibilityHidden(true)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("已推演至最终范式")
-                            .font(EditorialFonts.scaledCardTitle(fontScale))
-                            .foregroundStyle(palette.ink)
-                        Text("本变体已预测掌握 \(predictedIndices.count) / \(totalPredictable) 步")
-                            .font(EditorialFonts.scaledFootnote(fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                    }
-
-                    Spacer(minLength: 8)
-                }
-
-                EditorialSegmentedProgressTrack(
-                    total: totalPredictable,
-                    completedIndices: predictedIndices,
-                    activeIndex: nil,
-                    compact: false
-                )
-
-                HStack(spacing: 10) {
-                    Button {
-                        onReplay()
-                    } label: {
-                        Label("再挑战一次", systemImage: "arrow.counterclockwise")
-                    }
-                    .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-
-                    if let onNextVariant, totalVariants > 1 {
-                        Button {
-                            onNextVariant()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text("切换对比变体 (\(currentVariantIndex + 1)/\(totalVariants))")
-                                Image(systemName: "arrow.right")
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
-                    }
-
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(palette.jadeTint.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -4800,39 +4873,38 @@ private struct ReductionStepInsightPanel: View, Equatable {
                         let accent = style.accentColor(in: palette)
                         let tint = style.tintColor(in: palette)
 
-                        // Quiet open left-rail architectural callout (zero nested box border!)
-                        HStack(alignment: .top, spacing: 0) {
+                        // Quiet open left-rail architectural callout (overlay rail guarantees 0 vertical stretch)
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "memorychip")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(accent)
+                                    .accessibilityHidden(true)
+                                Text("堆与求值状态")
+                                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                                    .foregroundStyle(accent)
+                            }
+
+                            EditorialInlineText(
+                                heapNote,
+                                font: EditorialFonts.scaledCode(13, scale: fontScale),
+                                color: palette.ink,
+                                codePointSize: 13,
+                                lineSpacing: 4,
+                                showCodeBackground: false
+                            )
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.leading, 14.5)
+                        .padding(.trailing, 8)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .overlay(alignment: .leading) {
                             Capsule(style: .continuous)
                                 .fill(accent)
                                 .frame(width: 2.5)
                                 .padding(.vertical, 2)
                                 .accessibilityHidden(true)
-
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "memorychip")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(accent)
-                                        .accessibilityHidden(true)
-                                    Text("堆与求值状态")
-                                        .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
-                                        .foregroundStyle(accent)
-                                }
-
-                                EditorialInlineText(
-                                    heapNote,
-                                    font: EditorialFonts.scaledCode(13, scale: fontScale),
-                                    color: palette.ink,
-                                    codePointSize: 13,
-                                    lineSpacing: 4,
-                                    showCodeBackground: false
-                                )
-                                .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .padding(.leading, 12)
-                            .padding(.trailing, 8)
-                            .padding(.vertical, 6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -5087,7 +5159,7 @@ private struct ReductionLedgerRow: View, Equatable {
 
 // MARK: - Rule Kind Semantic Presentation (Strict 2+1 Studio Palette)
 
-private struct RuleKindPresentation: Equatable {
+private struct RuleKindPresentation: Equatable, Sendable {
     let semanticBadgeTitle: String
     let badgeTone: EditorialBadgeTone
     let systemImage: String

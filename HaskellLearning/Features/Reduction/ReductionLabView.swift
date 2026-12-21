@@ -303,8 +303,12 @@ public struct ReductionSidebarView: View {
     private func selectPlayground(_ kind: InteractivePlaygroundKind) {
         guard store.selectedPlayground != kind || store.reductionSubmode != .playgrounds else { return }
         StudioHaptics.selection()
-        store.reductionSubmode = .playgrounds
-        store.selectedPlayground = kind
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            store.reductionSubmode = .playgrounds
+            store.selectedPlayground = kind
+        }
     }
 
     // MARK: - Actions & Cache
@@ -312,12 +316,20 @@ public struct ReductionSidebarView: View {
     private func selectScenario(_ scenario: ReductionScenario) {
         guard store.selectedReductionId != scenario.id else { return }
         StudioHaptics.selection()
-        store.selectedReductionId = scenario.id
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            store.selectedReductionId = scenario.id
+        }
     }
 
     private func ensureValidSelection() {
         if store.selectedReductionId == nil, let first = repository.reductionScenarios.first {
-            store.selectedReductionId = first.id
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                store.selectedReductionId = first.id
+            }
         }
     }
 
@@ -371,7 +383,9 @@ public struct ReductionDetailView: View {
 
     @State private var resetNonce: Int = 0
     @State private var canReset: Bool = false
-    @State private var isConceptMediaExpanded: Bool = false
+    @State private var preparedScenario: PreparedReductionScenario? = nil
+    @State private var neighborPrewarmTask: Task<Void, Never>? = nil
+    @State private var viewportWidth: CGFloat = 0
 
     public init() {}
 
@@ -381,6 +395,23 @@ public struct ReductionDetailView: View {
             return matched
         }
         return repository.reductionScenarios.first
+    }
+
+    private var activeScenarioId: String? {
+        activeScenario?.id
+    }
+
+    /// Resolves an already-prepared scenario synchronously on Frame 1 when cached (0ms hitch, 0 flash),
+    /// or returns `nil` for a cold/uncached scenario so `EditorialLottieLoadingView` appears immediately.
+    private var resolvedPreparedScenario: PreparedReductionScenario? {
+        guard let scenario = activeScenario else { return nil }
+        if let preparedScenario, preparedScenario.scenarioId == scenario.id {
+            return preparedScenario
+        }
+        if let cached = PreparedReductionScenarioCache.cached(for: scenario.id) {
+            return cached
+        }
+        return nil
     }
 
     private var predictModeBinding: Binding<Bool> {
@@ -422,7 +453,6 @@ public struct ReductionDetailView: View {
                 equationalDetailContent
             }
         }
-        .studioArchitecturalSettle(store.reductionSubmode)
         .toolbar {
             if store.reductionSubmode == .equational {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -445,13 +475,35 @@ public struct ReductionDetailView: View {
         }
         .onAppear {
             applyDebugPredictModeIfNeeded()
+            // Pre-decode our custom Lottie loader asset off-main-thread so cold switches render on frame 1
+            if LottieCache.shared.cachedAnimation(named: "chapter_loading_lambda") == nil {
+                Task.detached(priority: .utility) {
+                    _ = LottieCache.shared.animation(named: "chapter_loading_lambda")
+                }
+            }
+        }
+        .onDisappear {
+            neighborPrewarmTask?.cancel()
+            neighborPrewarmTask = nil
         }
         .onChange(of: store.debugReductionPredictMode) { _, _ in
             applyDebugPredictModeIfNeeded()
         }
         .onChange(of: store.selectedReductionId) { _, _ in
-            canReset = false
-            isConceptMediaExpanded = false
+            neighborPrewarmTask?.cancel()
+            if canReset {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    canReset = false
+                }
+            }
+        }
+        .onChange(of: store.reductionSubmode) { _, newMode in
+            if newMode != .equational {
+                neighborPrewarmTask?.cancel()
+                neighborPrewarmTask = nil
+            }
         }
     }
 
@@ -460,25 +512,80 @@ public struct ReductionDetailView: View {
             // Static Metal 柔白 / 墨夜 studio micro-grain backdrop (applied once behind ScrollView)
             StudioCanvasBackdrop()
 
+            if let scenario = activeScenario {
+                if let prepared = resolvedPreparedScenario {
+                    equationalScrollCanvas(scenario: scenario, prepared: prepared)
+                        .transition(.opacity)
+                } else {
+                    EditorialLottieLoadingView(
+                        title: "等式归约",
+                        subtitle: "正在构建「\(scenario.title)」推导步骤…"
+                    )
+                    .transition(.opacity)
+                }
+            } else if !repository.isCoreLoaded {
+                EditorialLottieLoadingView(
+                    title: "等式归约",
+                    subtitle: "正在载入等式归约模型…"
+                )
+            } else {
+                emptyDetailPlaceholder
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width.rounded()
+        } action: { width in
+            guard width > 0, abs(viewportWidth - width) >= 2 else { return }
+            if viewportWidth == 0 {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    viewportWidth = width
+                }
+            } else {
+                viewportWidth = width
+            }
+        }
+        .task(id: activeScenarioId) {
+            await prepareActiveScenarioIfNeeded()
+        }
+    }
+
+    @ViewBuilder
+    private func equationalScrollCanvas(
+        scenario: ReductionScenario,
+        prepared: PreparedReductionScenario
+    ) -> some View {
+        let horizontalPadding: CGFloat = horizontalSizeClass == .regular ? 28 : 16
+        let lockedContentWidth: CGFloat? = viewportWidth > 0
+            ? min(max(viewportWidth - horizontalPadding * 2, 280), 1240)
+            : nil
+        let category = ReductionScenarioClassifier.category(for: scenario.id)
+        let suggestedTypeclassId = ReductionScenarioClassifier.suggestedTypeclass(for: scenario.id)
+        let relatedChapter = repository.chapter(id: scenario.relatedChapterId)
+        let relatedTypeclass = suggestedTypeclassId.flatMap { repository.typeclassNode(id: $0) }
+        let conceptAnimations = repository.conceptAnimations(forReductionScenarioId: scenario.id)
+        let chapterLinkTitle: String = {
+            if let ch = relatedChapter {
+                return "第 \(ch.formattedNumber) 章 · \(ch.title)"
+            }
+            return scenario.relatedChapterLabel
+        }()
+
+        ScrollViewReader { scrollProxy in
             ScrollView {
-                if let scenario = activeScenario {
-                    let category = ReductionScenarioClassifier.category(for: scenario.id)
-                    let suggestedTypeclassId = ReductionScenarioClassifier.suggestedTypeclass(for: scenario.id)
-                    let relatedChapter = repository.chapter(id: scenario.relatedChapterId)
-                    let relatedTypeclass = suggestedTypeclassId.flatMap { repository.typeclassNode(id: $0) }
-                    let conceptAnimations = repository.conceptAnimations(forReductionScenarioId: scenario.id)
-                    let chapterLinkTitle: String = {
-                        if let ch = relatedChapter {
-                            return "第 \(ch.formattedNumber) 章 · \(ch.title)"
-                        }
-                        return scenario.relatedChapterLabel
-                    }()
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear
+                        .frame(height: 0)
+                        .id("reduction-detail-top")
 
                     VStack(alignment: .leading, spacing: 20) {
                         ReductionStepperView(
                             scenario: scenario,
+                            prepared: prepared,
                             categoryTitle: category.title,
                             resetNonce: resetNonce,
+                            lockedCanvasWidth: lockedContentWidth,
                             relatedChapterTitle: chapterLinkTitle,
                             relatedTypeclassId: relatedTypeclass?.id,
                             relatedTypeclassKind: relatedTypeclass?.kindShort,
@@ -503,23 +610,115 @@ public struct ReductionDetailView: View {
                                 store.jumpToTypeclass(typeclassId)
                             }
                         )
+                        .frame(width: lockedContentWidth, alignment: .leading)
+                        .frame(maxWidth: lockedContentWidth == nil ? 1240 : nil, alignment: .leading)
+                        .id(prepared.scenarioId)
 
                         if !conceptAnimations.isEmpty {
                             ReductionConceptMediaDrawer(
-                                animations: conceptAnimations,
-                                isExpanded: $isConceptMediaExpanded
+                                scenarioId: scenario.id,
+                                animations: conceptAnimations
                             )
+                            .frame(width: lockedContentWidth, alignment: .leading)
+                            .frame(maxWidth: lockedContentWidth == nil ? 1240 : nil, alignment: .leading)
+                            .clipped()
+                            .id("concept-media-\(scenario.id)")
                         }
                     }
-                    .frame(maxWidth: 1240, alignment: .leading)
-                    .padding(.horizontal, horizontalSizeClass == .regular ? 28 : 16)
+                    .frame(width: lockedContentWidth, alignment: .leading)
+                    .frame(maxWidth: lockedContentWidth == nil ? 1240 : nil, alignment: .leading)
+                    .padding(.horizontal, horizontalPadding)
                     .padding(.top, 18)
                     .padding(.bottom, 40)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .studioArchitecturalSettle(scenario.id)
-                } else {
-                    emptyDetailPlaceholder
                 }
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .onChange(of: prepared.scenarioId) { _, _ in
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    scrollProxy.scrollTo("reduction-detail-top", anchor: .top)
+                }
+            }
+        }
+    }
+
+    // MARK: - Off-Main-Thread Scenario Preparation & Neighbor Prewarming
+
+    private func prepareActiveScenarioIfNeeded() async {
+        guard let scenario = activeScenario else { return }
+
+        // Fast path: already cached in memory -> sync instantaneously with zero flash, then prewarm neighbors.
+        if let hit = PreparedReductionScenarioCache.cached(for: scenario.id) {
+            if preparedScenario?.scenarioId != hit.scenarioId {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    preparedScenario = hit
+                }
+            }
+            scheduleNeighborPrewarm(around: scenario.id)
+            return
+        }
+
+        // Cold path: `EditorialLottieLoadingView` is already visible on Frame 1; build AST & highlights off-main-thread.
+        let startUptimeNanos = DispatchTime.now().uptimeNanoseconds
+        let built = await Task.detached(priority: .userInitiated) {
+            PreparedReductionScenarioCache.build(scenario)
+        }.value
+
+        // Cache the completed pure build even if the user switched quickly so revisiting is instant.
+        PreparedReductionScenarioCache.store(built)
+        guard !Task.isCancelled else { return }
+
+        // Calm ~150ms minimum display floor ONLY during cold off-main-thread builds to avoid 1-frame flicker.
+        if !reduceMotion {
+            let elapsedNanos = DispatchTime.now().uptimeNanoseconds - startUptimeNanos
+            let minDisplayNanos: UInt64 = 150_000_000
+            if elapsedNanos < minDisplayNanos {
+                try? await Task.sleep(nanoseconds: minDisplayNanos - elapsedNanos)
+            }
+        }
+
+        guard !Task.isCancelled, activeScenario?.id == scenario.id else { return }
+
+        if reduceMotion {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                preparedScenario = built
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.14)) {
+                preparedScenario = built
+            }
+        }
+
+        scheduleNeighborPrewarm(around: scenario.id)
+    }
+
+    /// Asynchronously prewarms adjacent scenarios (`index + 1`, `index - 1`) at `.utility` priority
+    /// right after the active scenario settles so neighbor switches are 0ms instantaneous.
+    private func scheduleNeighborPrewarm(around scenarioId: String) {
+        neighborPrewarmTask?.cancel()
+        let scenarios = repository.reductionScenarios
+        guard let currentIndex = scenarios.firstIndex(where: { $0.id == scenarioId }) else { return }
+
+        let candidateIndices = [currentIndex + 1, currentIndex - 1].filter { scenarios.indices.contains($0) }
+        let pendingNeighbors: [ReductionScenario] = candidateIndices.compactMap { idx in
+            let item = scenarios[idx]
+            return PreparedReductionScenarioCache.contains(item.id) ? nil : item
+        }
+        guard !pendingNeighbors.isEmpty else { return }
+
+        neighborPrewarmTask = Task { [pendingNeighbors] in
+            // Allow active scenario paint & touch interaction to settle completely first
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+
+            for neighbor in pendingNeighbors {
+                guard !Task.isCancelled else { return }
+                await PreparedReductionScenarioCache.prewarm(neighbor)
             }
         }
     }
@@ -562,8 +761,11 @@ private struct ReductionConceptMediaDrawer: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    let scenarioId: String
     let animations: [AnimationManifestItem]
-    @Binding var isExpanded: Bool
+    /// Strictly isolated local state so expanding/collapsing triggers ZERO `ReductionDetailView`
+    /// or `ReductionStepperView` body re-evaluations and 0.0pt geometry change above the drawer.
+    @State private var isExpanded: Bool = false
 
     private var summarySubtitle: String {
         let hasVideo = animations.contains { $0.isVideo }
@@ -625,10 +827,24 @@ private struct ReductionConceptMediaDrawer: View {
                             showDescription: true,
                             compact: false
                         )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .padding(.top, 8)
                 .padding(.bottom, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .clipped()
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .onChange(of: scenarioId) { _, _ in
+            if isExpanded {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    isExpanded = false
+                }
             }
         }
     }
@@ -808,6 +1024,7 @@ private enum ReductionScenarioClassifier {
         case .cubeComposer: return "高阶函数流水线"
         case .ensoDataflow: return "类型自适应数据流"
         case .strudelRhythm: return "纯函数循环节拍"
+        case .songStudio: return "多乐器编曲工作台"
         }
     }
 

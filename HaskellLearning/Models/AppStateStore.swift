@@ -100,6 +100,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
     case cubeComposer = "cube"
     case ensoDataflow = "enso"
     case strudelRhythm = "strudel"
+    case songStudio = "studio"
 
     public var id: String { rawValue }
 
@@ -108,6 +109,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         case .cubeComposer: return "01"
         case .ensoDataflow: return "02"
         case .strudelRhythm: return "03"
+        case .songStudio: return "04"
         }
     }
 
@@ -116,6 +118,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         case .cubeComposer: return "Cube Composer"
         case .ensoDataflow: return "Enso Dataflow"
         case .strudelRhythm: return "Strudel Rhythm"
+        case .songStudio: return "Strudel Studio"
         }
     }
 
@@ -124,6 +127,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         case .cubeComposer: return "高阶函数流水线拼装与中间状态"
         case .ensoDataflow: return "Maybe / Either 短路数据流管道"
         case .strudelRhythm: return "纯函数循环变换与节奏工坊"
+        case .songStudio: return "多乐器纯函数编曲台 · 自由创作整首曲目"
         }
     }
 
@@ -132,6 +136,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         case .cubeComposer: return "流水线"
         case .ensoDataflow: return "数据流"
         case .strudelRhythm: return "节拍环"
+        case .songStudio: return "编曲台"
         }
     }
 
@@ -140,6 +145,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         case .cubeComposer: return "square.grid.3x1.below.line.grid.1x2"
         case .ensoDataflow: return "point.topleft.down.to.point.bottomright.curvepath"
         case .strudelRhythm: return "metronome"
+        case .songStudio: return "music.note.list"
         }
     }
 
@@ -148,6 +154,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         case .cubeComposer: return 6
         case .ensoDataflow: return 12
         case .strudelRhythm: return 7
+        case .songStudio: return 7
         }
     }
 
@@ -159,6 +166,8 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
             return .ensoDataflow
         case "strudel", "strudelrhythm", "rhythm", "tidal":
             return .strudelRhythm
+        case "studio", "songstudio", "strudelstudio", "song", "daw":
+            return .songStudio
         default:
             return nil
         }

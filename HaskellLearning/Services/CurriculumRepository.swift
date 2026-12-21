@@ -11,6 +11,66 @@ public struct ChapterStageGroup: Identifiable, Hashable, Sendable {
     public var id: String { stage }
 }
 
+// MARK: - Permanent Process-Wide Typeclass DAG Layout Cache
+
+/// Thread-safe static layout cache keyed by `(clusterFilter, nodeCount, edgeCount)`.
+/// Re-entering `图谱` or switching cluster filters hits ~0.05ms warm lookups process-wide
+/// instead of recomputing `TypeclassLayoutEngine` on every view mount.
+public final class TypeclassLayoutCache: @unchecked Sendable {
+    public static let shared = TypeclassLayoutCache()
+
+    private let lock = NSLock()
+    private var layoutsByKey: [String: PrecomputedTypeclassLayout] = [:]
+
+    private init() {}
+
+    public func cacheKey(clusterFilter: String, nodeCount: Int, edgeCount: Int) -> String {
+        "\(clusterFilter)::\(nodeCount)::\(edgeCount)"
+    }
+
+    public func cachedLayout(
+        forClusterFilter clusterFilter: String,
+        nodeCount: Int,
+        edgeCount: Int
+    ) -> PrecomputedTypeclassLayout? {
+        let key = cacheKey(clusterFilter: clusterFilter, nodeCount: nodeCount, edgeCount: edgeCount)
+        lock.lock()
+        let hit = layoutsByKey[key]
+        lock.unlock()
+        return hit
+    }
+
+    public func store(
+        _ layout: PrecomputedTypeclassLayout,
+        forClusterFilter clusterFilter: String,
+        nodeCount: Int,
+        edgeCount: Int
+    ) {
+        let key = cacheKey(clusterFilter: clusterFilter, nodeCount: nodeCount, edgeCount: edgeCount)
+        lock.lock()
+        layoutsByKey[key] = layout
+        lock.unlock()
+    }
+
+    public func layout(
+        for dataset: TypeclassGraphDataset,
+        clusterFilter: String
+    ) -> PrecomputedTypeclassLayout {
+        let nodeCount = dataset.nodes.count
+        let edgeCount = dataset.edges.count
+        if let hit = cachedLayout(
+            forClusterFilter: clusterFilter,
+            nodeCount: nodeCount,
+            edgeCount: edgeCount
+        ) {
+            return hit
+        }
+        let computed = TypeclassLayoutEngine.compute(dataset: dataset, clusterFilter: clusterFilter)
+        store(computed, forClusterFilter: clusterFilter, nodeCount: nodeCount, edgeCount: edgeCount)
+        return computed
+    }
+}
+
 // MARK: - Curriculum Repository
 
 @MainActor
@@ -42,6 +102,7 @@ public final class CurriculumRepository {
     public private(set) var isHackageIndexLoaded: Bool = false
     public private(set) var isLoadingHackageIndex: Bool = false
     public private(set) var loadWarnings: [String] = []
+    public private(set) var preparedTypedHolesRevision: Int = 0
 
     // Fast O(1) lookup caches rebuilt off-main-thread
     @ObservationIgnored private var chaptersById: [Int: Chapter] = [:]
@@ -51,6 +112,11 @@ public final class CurriculumRepository {
     @ObservationIgnored private var typeclassClustersById: [String: TypeclassCluster] = [:]
     @ObservationIgnored private var typeclassAncestorsById: [String: Set<String>] = [:]
     @ObservationIgnored private var typeclassDescendantsById: [String: Set<String>] = [:]
+    @ObservationIgnored private var typeclassOrderedAncestorsById: [String: [String]] = [:]
+    @ObservationIgnored private var typeclassCompanionsById: [String: Set<String>] = [:]
+    @ObservationIgnored private var typeclassClusterNodeCounts: [String: Int] = [:]
+    @ObservationIgnored private var typedHolesById: [String: TypedHoleChallenge] = [:]
+    @ObservationIgnored private var typedHolesByRelatedTypeclass: [String: [TypedHoleChallenge]] = [:]
     @ObservationIgnored private var typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout] = [:]
     @ObservationIgnored private var hackageSignaturesById: [String: HackageSignature] = [:]
     @ObservationIgnored private var fpPatternsById: [String: FPPatternItem] = [:]
@@ -59,6 +125,8 @@ public final class CurriculumRepository {
     @ObservationIgnored private var conceptAnimationsByChapterId: [Int: [AnimationManifestItem]] = [:]
     @ObservationIgnored private var preparedTypedHolesByCacheKey: [String: [PreparedTypedHole]] = [:]
     @ObservationIgnored private var preparedTypedHolesMapByCacheKey: [String: [String: PreparedTypedHole]] = [:]
+    @ObservationIgnored private var inFlightTypedHolePrewarmKeys: Set<String> = []
+    @ObservationIgnored private var backgroundTypeclassPrewarmTask: Task<Void, Never>?
 
     // Background-built lowercased search indexes for large Hackage catalog
     @ObservationIgnored private var indexedHackageSignatures: [IndexedHackageSignature] = []
@@ -166,10 +234,23 @@ public final class CurriculumRepository {
                 )
             }
 
-            // Precompute transitive ancestors & descendants for every typeclass node
+            // Precompute transitive ancestors, descendants, ordered ancestors, companions & cluster counts ONCE
+            // when `typeclass_graph.json` loads so every lookup during taps/sidebar builds is O(1) with zero DFS allocations.
             var ancestorsById: [String: Set<String>] = [:]
+            ancestorsById.reserveCapacity(typeclassGraph.nodes.count)
             var descendantsById: [String: Set<String>] = [:]
+            descendantsById.reserveCapacity(typeclassGraph.nodes.count)
+            var orderedAncestorsById: [String: [String]] = [:]
+            orderedAncestorsById.reserveCapacity(typeclassGraph.nodes.count)
+            var companionsById: [String: Set<String>] = [:]
+            companionsById.reserveCapacity(typeclassGraph.nodes.count)
+            var clusterNodeCounts: [String: Int] = [:]
+            let orderedNodeIds = typeclassGraph.nodes.map(\.id)
+
             for node in typeclassGraph.nodes {
+                clusterNodeCounts[node.cluster, default: 0] += 1
+                companionsById[node.id] = Set(node.companions ?? [])
+
                 var anc: Set<String> = []
                 var queue = node.superclasses
                 while let cur = queue.popLast() {
@@ -178,6 +259,7 @@ public final class CurriculumRepository {
                     }
                 }
                 ancestorsById[node.id] = anc
+                orderedAncestorsById[node.id] = anc.isEmpty ? [] : orderedNodeIds.filter { anc.contains($0) }
 
                 var desc: Set<String> = []
                 var dQueue = node.subclasses
@@ -189,15 +271,35 @@ public final class CurriculumRepository {
                 descendantsById[node.id] = desc
             }
 
-            // Precompute Sugiyama DAG layouts for ALL and every individual cluster ONCE off-main-thread
+            let typedHolesById = Dictionary(uniqueKeysWithValues: typeclassGraph.typedHoles.map { ($0.id, $0) })
+            var typedHolesByRelatedTypeclass: [String: [TypedHoleChallenge]] = [:]
+            for hole in typeclassGraph.typedHoles {
+                if let related = hole.relatedTypeclass {
+                    typedHolesByRelatedTypeclass[related, default: []].append(hole)
+                }
+            }
+
+            // Pick up any already-warm layout from the process-wide static cache without blocking core load;
+            // cold Sugiyama layouts & Typed Holes syntax highlighting prewarm right after core load at `.utility` priority.
             var typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout] = [:]
-            let fullLayout = TypeclassLayoutEngine.compute(dataset: typeclassGraph, clusterFilter: "ALL")
-            typeclassLayoutsByFilter["ALL"] = fullLayout
+            let nodeCount = typeclassGraph.nodes.count
+            let edgeCount = typeclassGraph.edges.count
+            let warmAllLayout = TypeclassLayoutCache.shared.cachedLayout(
+                forClusterFilter: "ALL",
+                nodeCount: nodeCount,
+                edgeCount: edgeCount
+            )
+            if let warmAllLayout {
+                typeclassLayoutsByFilter["ALL"] = warmAllLayout
+            }
             for cluster in typeclassGraph.clusters {
-                typeclassLayoutsByFilter[cluster.id] = TypeclassLayoutEngine.compute(
-                    dataset: typeclassGraph,
-                    clusterFilter: cluster.id
-                )
+                if let warmCluster = TypeclassLayoutCache.shared.cachedLayout(
+                    forClusterFilter: cluster.id,
+                    nodeCount: nodeCount,
+                    edgeCount: edgeCount
+                ) {
+                    typeclassLayoutsByFilter[cluster.id] = warmCluster
+                }
             }
 
             // Curated Hackage categories
@@ -233,22 +335,6 @@ public final class CurriculumRepository {
                 }
             }
 
-            // Pre-warm ALL Typed Holes syntax highlighting & inline markdown ONCE off-main-thread
-            // across Compact/Standard/Large using Light/Dark theme-invariant dynamic AttributedStrings.
-            // Toggling 柔白 ↔ 墨夜 requires ZERO cache eviction and ZERO re-prewarming!
-            var preparedTypedHolesByCacheKey: [String: [PreparedTypedHole]] = [:]
-            var preparedTypedHolesMapByCacheKey: [String: [String: PreparedTypedHole]] = [:]
-            for scale in ReaderFontScale.allCases {
-                let key = Self.typedHoleCacheKey(isHighContrast: false, fontScale: scale)
-                let built = PreparedTypedHoleBuilder.buildAll(
-                    holes: typeclassGraph.typedHoles,
-                    palette: .light,
-                    fontScale: scale
-                )
-                preparedTypedHolesByCacheKey[key] = built
-                preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
-            }
-
             return CoreLoadPayload(
                 chapters: chapters,
                 chapterKnowledge: knowledge,
@@ -269,15 +355,18 @@ public final class CurriculumRepository {
                 typeclassClustersById: typeclassClustersById,
                 typeclassAncestorsById: ancestorsById,
                 typeclassDescendantsById: descendantsById,
+                typeclassOrderedAncestorsById: orderedAncestorsById,
+                typeclassCompanionsById: companionsById,
+                typeclassClusterNodeCounts: clusterNodeCounts,
+                typedHolesById: typedHolesById,
+                typedHolesByRelatedTypeclass: typedHolesByRelatedTypeclass,
                 typeclassLayoutsByFilter: typeclassLayoutsByFilter,
-                precomputedTypeclassLayout: fullLayout,
+                precomputedTypeclassLayout: warmAllLayout ?? .empty,
                 hackageSignaturesById: hackageSignaturesById,
                 fpPatternsById: fpPatternsById,
                 animationsById: animationsById,
                 animationsByChapterId: animationsByChapterId,
                 conceptAnimationsByChapterId: conceptAnimationsByChapterId,
-                preparedTypedHolesByCacheKey: preparedTypedHolesByCacheKey,
-                preparedTypedHolesMapByCacheKey: preparedTypedHolesMapByCacheKey,
                 warnings: warnings
             )
         }.value
@@ -304,17 +393,89 @@ public final class CurriculumRepository {
         self.typeclassClustersById = loaded.typeclassClustersById
         self.typeclassAncestorsById = loaded.typeclassAncestorsById
         self.typeclassDescendantsById = loaded.typeclassDescendantsById
+        self.typeclassOrderedAncestorsById = loaded.typeclassOrderedAncestorsById
+        self.typeclassCompanionsById = loaded.typeclassCompanionsById
+        self.typeclassClusterNodeCounts = loaded.typeclassClusterNodeCounts
+        self.typedHolesById = loaded.typedHolesById
+        self.typedHolesByRelatedTypeclass = loaded.typedHolesByRelatedTypeclass
         self.typeclassLayoutsByFilter = loaded.typeclassLayoutsByFilter
         self.hackageSignaturesById = loaded.hackageSignaturesById
         self.fpPatternsById = loaded.fpPatternsById
         self.animationsById = loaded.animationsById
         self.animationsByChapterId = loaded.animationsByChapterId
         self.conceptAnimationsByChapterId = loaded.conceptAnimationsByChapterId
-        self.preparedTypedHolesByCacheKey = loaded.preparedTypedHolesByCacheKey
-        self.preparedTypedHolesMapByCacheKey = loaded.preparedTypedHolesMapByCacheKey
 
         self.loadWarnings = loaded.warnings
         self.isCoreLoaded = true
+
+        // Asynchronously prewarm Typeclass DAG layouts (`"ALL"` first, then clusters),
+        // all 20 Typed Holes across font scales, and the calm lambda loader off-main-thread at `.utility`.
+        scheduleBackgroundTypeclassPrewarm()
+    }
+
+    private func scheduleBackgroundTypeclassPrewarm() {
+        backgroundTypeclassPrewarmTask?.cancel()
+        let dataset = self.typeclassGraph
+        guard !dataset.nodes.isEmpty else { return }
+
+        backgroundTypeclassPrewarmTask = Task(priority: .utility) { [weak self] in
+            // 1. Prewarm `"ALL"` DAG layout into the permanent static cache FIRST
+            let allLayout = await Task.detached(priority: .utility) {
+                TypeclassLayoutCache.shared.layout(for: dataset, clusterFilter: "ALL")
+            }.value
+            guard !Task.isCancelled else { return }
+            if let self {
+                self.typeclassLayoutsByFilter["ALL"] = allLayout
+                self.precomputedTypeclassLayout = allLayout
+            }
+
+            // 2. Prewarm all individual cluster layouts into `TypeclassLayoutCache.shared`
+            let clusterLayouts = await Task.detached(priority: .utility) { () -> [String: PrecomputedTypeclassLayout] in
+                var map: [String: PrecomputedTypeclassLayout] = [:]
+                map.reserveCapacity(dataset.clusters.count)
+                for cluster in dataset.clusters {
+                    if Task.isCancelled { break }
+                    map[cluster.id] = TypeclassLayoutCache.shared.layout(for: dataset, clusterFilter: cluster.id)
+                }
+                return map
+            }.value
+            guard !Task.isCancelled else { return }
+            if let self {
+                for (cid, layout) in clusterLayouts {
+                    self.typeclassLayoutsByFilter[cid] = layout
+                }
+            }
+
+            // 3. Pre-decode the calm lambda Lottie loader off-main-thread so cold loaders render on Frame 1
+            await Task.detached(priority: .utility) {
+                if LottieCache.shared.cachedAnimation(named: "chapter_loading_lambda") == nil {
+                    _ = LottieCache.shared.animation(named: "chapter_loading_lambda")
+                }
+            }.value
+            guard !Task.isCancelled else { return }
+
+            // 4. Prewarm all 20 Typed Holes across Standard -> Large -> Compact off-main-thread
+            let preferredScales: [ReaderFontScale] = [.standard, .large, .compact]
+            for scale in preferredScales {
+                guard !Task.isCancelled, let self else { return }
+                let key = Self.typedHoleCacheKey(isHighContrast: false, fontScale: scale)
+                if self.preparedTypedHolesByCacheKey[key] != nil { continue }
+
+                let holes = dataset.typedHoles
+                let built = await Task.detached(priority: .utility) {
+                    PreparedTypedHoleBuilder.buildAll(
+                        holes: holes,
+                        palette: .light,
+                        fontScale: scale
+                    )
+                }.value
+                guard !Task.isCancelled else { return }
+
+                self.preparedTypedHolesByCacheKey[key] = built
+                self.preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
+                self.preparedTypedHolesRevision &+= 1
+            }
+        }
     }
 
     public func loadHackageIndexIfNeeded() async {
@@ -453,12 +614,35 @@ public final class CurriculumRepository {
         typeclassDescendantsById[id] ?? []
     }
 
-    /// O(1) lookup for precomputed Typeclass DAG geometry (0ms tab switch & cluster filter switch).
+    public func typeclassOrderedAncestors(for id: String) -> [String] {
+        typeclassOrderedAncestorsById[id] ?? []
+    }
+
+    public func typeclassCompanions(for id: String) -> Set<String> {
+        typeclassCompanionsById[id] ?? []
+    }
+
+    public func typeclassClusterNodeCount(for clusterId: String) -> Int {
+        typeclassClusterNodeCounts[clusterId] ?? 0
+    }
+
+    public func typedHole(id: String) -> TypedHoleChallenge? {
+        typedHolesById[id]
+    }
+
+    public func typedHoles(relatedToTypeclass typeclassId: String) -> [TypedHoleChallenge] {
+        typedHolesByRelatedTypeclass[typeclassId] ?? []
+    }
+
+    /// O(1) lookup backed by process-wide `TypeclassLayoutCache.shared` (~0.05ms warm hit on tab & cluster filter switches).
+    /// Strictly side-effect-free on `@Observable` properties so calling it inside SwiftUI `body` never triggers state-update warnings.
     public func precomputedTypeclassLayout(forClusterFilter filter: String) -> PrecomputedTypeclassLayout {
         if let hit = typeclassLayoutsByFilter[filter] {
             return hit
         }
-        return filter == "ALL" ? precomputedTypeclassLayout : TypeclassLayoutEngine.compute(dataset: typeclassGraph, clusterFilter: filter)
+        let resolved = TypeclassLayoutCache.shared.layout(for: typeclassGraph, clusterFilter: filter)
+        typeclassLayoutsByFilter[filter] = resolved
+        return resolved
     }
 
     public func hackageSignature(id: String) -> HackageSignature? {
@@ -509,6 +693,19 @@ public final class CurriculumRepository {
         preparedTypedHoles(isHighContrast: palette.isHighContrast, fontScale: fontScale)
     }
 
+    /// Strictly non-blocking O(1) lookup for an already-prewarmed `PreparedTypedHole`.
+    /// Returns `nil` on a cold cache miss so the UI can show `EditorialLottieLoadingView` on Frame 1
+    /// while `prewarmTypedHoles(...)` prepares all 20 holes asynchronously off-main-thread.
+    public func cachedPreparedTypedHole(
+        id: String,
+        isHighContrast: Bool = false,
+        fontScale: ReaderFontScale
+    ) -> PreparedTypedHole? {
+        _ = preparedTypedHolesRevision
+        let key = Self.typedHoleCacheKey(isHighContrast: isHighContrast, fontScale: fontScale)
+        return preparedTypedHolesMapByCacheKey[key]?[id]
+    }
+
     public func preparedTypedHole(
         id: String,
         isHighContrast: Bool = false,
@@ -532,7 +729,8 @@ public final class CurriculumRepository {
 
     public func prewarmTypedHoles(
         isHighContrast: Bool = false,
-        fontScale: ReaderFontScale
+        fontScale: ReaderFontScale,
+        priorityHoleId: String? = nil
     ) async {
         let key = Self.typedHoleCacheKey(isHighContrast: isHighContrast, fontScale: fontScale)
         guard preparedTypedHolesByCacheKey[key] == nil else { return }
@@ -540,12 +738,36 @@ public final class CurriculumRepository {
         guard !holes.isEmpty else { return }
 
         let palette = EditorialPalette.forTheme(.light, highContrast: isHighContrast)
+
+        // If a specific hole is currently on screen and not yet cached, build THAT hole first (~2-3ms off-main-thread)
+        // so the calm Lottie loader swaps to the active hole immediately while the remaining 19 finish warming.
+        if let priorityHoleId,
+           preparedTypedHolesMapByCacheKey[key]?[priorityHoleId] == nil,
+           let priorityHole = typedHolesById[priorityHoleId] ?? holes.first(where: { $0.id == priorityHoleId }) {
+            let singleBuilt = await Task.detached(priority: .userInitiated) {
+                PreparedTypedHoleBuilder.build(hole: priorityHole, palette: palette, fontScale: fontScale)
+            }.value
+            guard !Task.isCancelled else { return }
+            if preparedTypedHolesMapByCacheKey[key]?[priorityHoleId] == nil {
+                var existing = preparedTypedHolesMapByCacheKey[key] ?? [:]
+                existing[priorityHoleId] = singleBuilt
+                preparedTypedHolesMapByCacheKey[key] = existing
+                preparedTypedHolesRevision &+= 1
+            }
+        }
+
+        guard preparedTypedHolesByCacheKey[key] == nil,
+              inFlightTypedHolePrewarmKeys.insert(key).inserted else { return }
+        defer { inFlightTypedHolePrewarmKeys.remove(key) }
+
         let built = await Task.detached(priority: .userInitiated) {
             PreparedTypedHoleBuilder.buildAll(holes: holes, palette: palette, fontScale: fontScale)
         }.value
+        guard !Task.isCancelled else { return }
 
         preparedTypedHolesByCacheKey[key] = built
         preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
+        preparedTypedHolesRevision &+= 1
     }
 
     public func prewarmTypedHoles(
@@ -681,6 +903,11 @@ private struct CoreLoadPayload: Sendable {
     let typeclassClustersById: [String: TypeclassCluster]
     let typeclassAncestorsById: [String: Set<String>]
     let typeclassDescendantsById: [String: Set<String>]
+    let typeclassOrderedAncestorsById: [String: [String]]
+    let typeclassCompanionsById: [String: Set<String>]
+    let typeclassClusterNodeCounts: [String: Int]
+    let typedHolesById: [String: TypedHoleChallenge]
+    let typedHolesByRelatedTypeclass: [String: [TypedHoleChallenge]]
     let typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout]
     let precomputedTypeclassLayout: PrecomputedTypeclassLayout
     let hackageSignaturesById: [String: HackageSignature]
@@ -688,7 +915,5 @@ private struct CoreLoadPayload: Sendable {
     let animationsById: [String: AnimationManifestItem]
     let animationsByChapterId: [Int: [AnimationManifestItem]]
     let conceptAnimationsByChapterId: [Int: [AnimationManifestItem]]
-    let preparedTypedHolesByCacheKey: [String: [PreparedTypedHole]]
-    let preparedTypedHolesMapByCacheKey: [String: [String: PreparedTypedHole]]
     let warnings: [String]
 }

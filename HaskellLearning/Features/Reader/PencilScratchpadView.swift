@@ -38,69 +38,106 @@ public enum ReaderDoodleTool: String, Codable, CaseIterable, Identifiable, Senda
     }
 }
 
-/// Four curated theme-adaptive ink colors that automatically harmonize across Light (柔白) and Dark (墨夜).
-public enum ReaderDoodleInkColor: String, Codable, CaseIterable, Identifiable, Sendable {
-    case ink
-    case indigo
-    case sage
-    case rose
+/// Two curated default ink presets (`黑色` & `红色`) plus a user-selected custom RGB color.
+/// Automatically harmonizes across Light (柔白) and Dark (墨夜), and decodes legacy v1 presets gracefully.
+public enum ReaderDoodleInkColor: String, Codable, Hashable, Identifiable, Sendable {
+    case black
+    case red
+    case custom
+
+    public static let defaultPresets: [ReaderDoodleInkColor] = [.black, .red]
+    public static let defaultCustomHex: UInt32 = 0x2B4ACB
 
     public var id: String { rawValue }
 
     public var label: String {
         switch self {
-        case .ink: return "墨色"
-        case .indigo: return "靛蓝"
-        case .sage: return "竹青"
-        case .rose: return "朱砂"
+        case .black: return "黑色"
+        case .red: return "红色"
+        case .custom: return "自选颜色"
         }
     }
 
-    public func swatchColor(for tool: ReaderDoodleTool, isDark: Bool) -> Color {
-        if tool == .highlighter && self == .ink {
-            return isDark ? Color(hex: 0xE2BA64) : Color(hex: 0xD4A238)
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        switch raw {
+        case "black", "ink":
+            self = .black
+        case "red", "rose":
+            self = .red
+        case "custom", "indigo", "sage":
+            self = .custom
+        default:
+            self = .black
         }
+    }
+
+    public func swatchColor(for tool: ReaderDoodleTool, isDark: Bool, customHex: UInt32? = nil) -> Color {
+        _ = tool
         switch self {
-        case .ink:
-            return isDark ? Color(hex: 0xECEDF0) : Color(hex: 0x1C1E26)
-        case .indigo:
-            return isDark ? Color(hex: 0x7C9BFF) : Color(hex: 0x2B4ACB)
-        case .sage:
-            return isDark ? Color(hex: 0x3DC295) : Color(hex: 0x1B7A5E)
-        case .rose:
-            return isDark ? Color(hex: 0xE37079) : Color(hex: 0xBE443D)
+        case .black:
+            return isDark ? Color(hex: 0xF0F2F7) : Color(hex: 0x181B22)
+        case .red:
+            return isDark ? Color(hex: 0xF06868) : Color(hex: 0xC83737)
+        case .custom:
+            return Color(hex: customHex ?? Self.defaultCustomHex)
         }
     }
 
-    public func strokeColor(for tool: ReaderDoodleTool, isDark: Bool) -> Color {
+    public func strokeColor(for tool: ReaderDoodleTool, isDark: Bool, customHex: UInt32? = nil) -> Color {
         switch tool {
         case .highlighter:
             switch self {
-            case .ink:
-                return isDark ? Color(hex: 0xE2BA64, alpha: 0.26) : Color(hex: 0xD4A238, alpha: 0.27)
-            case .indigo:
-                return isDark ? Color(hex: 0x7C9BFF, alpha: 0.26) : Color(hex: 0x3A5FE0, alpha: 0.24)
-            case .sage:
-                return isDark ? Color(hex: 0x3DC295, alpha: 0.25) : Color(hex: 0x1E8C6C, alpha: 0.24)
-            case .rose:
-                return isDark ? Color(hex: 0xE37079, alpha: 0.26) : Color(hex: 0xD4524A, alpha: 0.24)
+            case .black:
+                return isDark ? Color(hex: 0xF0F2F7, alpha: 0.24) : Color(hex: 0x181B22, alpha: 0.18)
+            case .red:
+                return isDark ? Color(hex: 0xF06868, alpha: 0.26) : Color(hex: 0xC83737, alpha: 0.24)
+            case .custom:
+                return Color(hex: customHex ?? Self.defaultCustomHex, alpha: 0.26)
             }
         case .pen, .eraser:
             switch self {
-            case .ink:
-                return isDark ? Color(hex: 0xEDEFF4, alpha: 0.92) : Color(hex: 0x1C1E26, alpha: 0.92)
-            case .indigo:
-                return isDark ? Color(hex: 0x7C9BFF, alpha: 0.95) : Color(hex: 0x2B4ACB, alpha: 0.95)
-            case .sage:
-                return isDark ? Color(hex: 0x3DC295, alpha: 0.95) : Color(hex: 0x1B7A5E, alpha: 0.95)
-            case .rose:
-                return isDark ? Color(hex: 0xE37079, alpha: 0.95) : Color(hex: 0xBE443D, alpha: 0.95)
+            case .black:
+                return isDark ? Color(hex: 0xF0F2F7, alpha: 0.92) : Color(hex: 0x181B22, alpha: 0.92)
+            case .red:
+                return isDark ? Color(hex: 0xF06868, alpha: 0.95) : Color(hex: 0xC83737, alpha: 0.95)
+            case .custom:
+                return Color(hex: customHex ?? Self.defaultCustomHex, alpha: 0.95)
             }
         }
     }
 
-    public func strokeUIColor(for tool: ReaderDoodleTool, isDark: Bool) -> UIColor {
-        UIColor(strokeColor(for: tool, isDark: isDark))
+    public func strokeUIColor(for tool: ReaderDoodleTool, isDark: Bool, customHex: UInt32? = nil) -> UIColor {
+        UIColor(strokeColor(for: tool, isDark: isDark, customHex: customHex))
+    }
+
+    public static func hexFromColor(_ color: Color) -> UInt32 {
+        let uiColor = UIColor(color)
+        if let srgb = CGColorSpace(name: CGColorSpace.sRGB),
+           let converted = uiColor.cgColor.converted(to: srgb, intent: .defaultIntent, options: nil),
+           let comps = converted.components,
+           comps.count >= 3 {
+            let ri = UInt32(min(max((comps[0] * 255.0).rounded(), 0), 255))
+            let gi = UInt32(min(max((comps[1] * 255.0).rounded(), 0), 255))
+            let bi = UInt32(min(max((comps[2] * 255.0).rounded(), 0), 255))
+            return (ri << 16) | (gi << 8) | bi
+        }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 1
+        if uiColor.getRed(&r, green: &g, blue: &b, alpha: &a) {
+            let ri = UInt32(min(max((r * 255.0).rounded(), 0), 255))
+            let gi = UInt32(min(max((g * 255.0).rounded(), 0), 255))
+            let bi = UInt32(min(max((b * 255.0).rounded(), 0), 255))
+            return (ri << 16) | (gi << 8) | bi
+        }
+        var white: CGFloat = 0
+        if uiColor.getWhite(&white, alpha: &a) {
+            let wi = UInt32(min(max((white * 255.0).rounded(), 0), 255))
+            return (wi << 16) | (wi << 8) | wi
+        }
+        return defaultCustomHex
     }
 }
 
@@ -122,6 +159,7 @@ public struct ReaderInkStroke: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let tool: ReaderDoodleTool
     public let colorId: ReaderDoodleInkColor
+    public let customHex: UInt32?
     public let baseWidth: CGFloat
     public let minY: CGFloat
     public let maxY: CGFloat
@@ -133,12 +171,14 @@ public struct ReaderInkStroke: Codable, Identifiable, Equatable, Sendable {
         id: UUID = UUID(),
         tool: ReaderDoodleTool,
         colorId: ReaderDoodleInkColor,
+        customHex: UInt32? = nil,
         baseWidth: CGFloat,
         points: [ReaderInkPoint]
     ) {
         self.id = id
         self.tool = tool
         self.colorId = colorId
+        self.customHex = colorId == .custom ? (customHex ?? ReaderDoodleInkColor.defaultCustomHex) : customHex
         self.baseWidth = baseWidth
         self.points = points
 
@@ -168,21 +208,49 @@ public struct ReaderInkStroke: Codable, Identifiable, Equatable, Sendable {
         }
     }
 
+    public func resolvedStrokeColor(isDark: Bool) -> Color {
+        colorId.strokeColor(for: tool, isDark: isDark, customHex: customHex)
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case id, tool, colorId, baseWidth, minY, maxY, minDX, maxDX, points
+        case id, tool, colorId, customHex, baseWidth, minY, maxY, minDX, maxDX, points
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let id = try c.decode(UUID.self, forKey: .id)
         let tool = try c.decode(ReaderDoodleTool.self, forKey: .tool)
-        let colorId = try c.decode(ReaderDoodleInkColor.self, forKey: .colorId)
+        let rawColor = (try? c.decode(String.self, forKey: .colorId)) ?? "black"
+        let decodedCustomHex = try c.decodeIfPresent(UInt32.self, forKey: .customHex)
+        let resolvedColorId: ReaderDoodleInkColor
+        let resolvedCustomHex: UInt32?
+        switch rawColor {
+        case "black", "ink":
+            resolvedColorId = .black
+            resolvedCustomHex = decodedCustomHex
+        case "red", "rose":
+            resolvedColorId = .red
+            resolvedCustomHex = decodedCustomHex
+        case "indigo":
+            resolvedColorId = .custom
+            resolvedCustomHex = decodedCustomHex ?? 0x2B4ACB
+        case "sage":
+            resolvedColorId = .custom
+            resolvedCustomHex = decodedCustomHex ?? 0x1B7A5E
+        case "custom":
+            resolvedColorId = .custom
+            resolvedCustomHex = decodedCustomHex ?? ReaderDoodleInkColor.defaultCustomHex
+        default:
+            resolvedColorId = .black
+            resolvedCustomHex = decodedCustomHex
+        }
         let baseWidth = try c.decode(CGFloat.self, forKey: .baseWidth)
         let points = try c.decode([ReaderInkPoint].self, forKey: .points)
 
         self.id = id
         self.tool = tool
-        self.colorId = colorId
+        self.colorId = resolvedColorId
+        self.customHex = resolvedCustomHex
         self.baseWidth = baseWidth
         self.points = points
 
@@ -278,7 +346,8 @@ public final class ReaderDoodleStore {
             }
         }
     }
-    public var selectedColor: ReaderDoodleInkColor = .indigo
+    public var selectedColor: ReaderDoodleInkColor = .black
+    public var customColorHex: UInt32 = ReaderDoodleInkColor.defaultCustomHex
     /// When `true` (`手绘`), 1-finger drag and Apple Pencil both draw directly on content.
     /// When `false` (`翻页`), finger touches scroll natively while Apple Pencil STILL draws!
     public var allowsFingerDrawing: Bool = true
@@ -286,7 +355,9 @@ public final class ReaderDoodleStore {
 
     public var hasStrokes: Bool { !strokes.isEmpty }
     public var strokeCount: Int { strokes.count }
+    public var customColor: Color { Color(hex: customColorHex) }
 
+    @ObservationIgnored private static let customColorHexKey = "haskell.reader.doodle.customColorHex"
     @ObservationIgnored public private(set) var lastInkingTool: ReaderDoodleTool = .pen
     @ObservationIgnored private var undoStack: [[ReaderInkStroke]] = []
     @ObservationIgnored private var redoStack: [[ReaderInkStroke]] = []
@@ -296,7 +367,11 @@ public final class ReaderDoodleStore {
     @ObservationIgnored private var hasPushedEraseSnapshot: Bool = false
     @ObservationIgnored private let maxUndoDepth: Int = 40
 
-    public init() {}
+    public init() {
+        if let saved = UserDefaults.standard.object(forKey: Self.customColorHexKey) as? Int, saved >= 0 {
+            self.customColorHex = UInt32(saved & 0xFFFFFF)
+        }
+    }
 
     public func load(chapterId targetId: Int) {
         guard targetId > 0 else { return }
@@ -405,6 +480,18 @@ public final class ReaderDoodleStore {
 
     public func selectColor(_ color: ReaderDoodleInkColor) {
         selectedColor = color
+        if selectedTool == .eraser {
+            selectedTool = lastInkingTool
+        }
+    }
+
+    public func selectCustomColor(_ color: Color) {
+        let hex = ReaderDoodleInkColor.hexFromColor(color)
+        if customColorHex != hex {
+            customColorHex = hex
+            UserDefaults.standard.set(Int(hex), forKey: Self.customColorHexKey)
+        }
+        selectedColor = .custom
         if selectedTool == .eraser {
             selectedTool = lastInkingTool
         }
@@ -592,13 +679,18 @@ public struct ReaderPersistedInkLayer: View {
         // Short-circuit BEFORE reading `scrollBridge.contentOffsetY` when chapter has 0 doodles or ink is hidden,
         // keeping normal prose reading at 0 Canvas redraws per frame!
         if doodleStore.hasStrokes && !doodleStore.isInkHidden {
+            // Read observable scroll & ink-revision state synchronously inside `body` (OUTSIDE the Canvas
+            // closure!) so SwiftUI ObservationTracking redraws at 120Hz on every scroll pixel & stroke edit,
+            // keeping every stroke locked to its exact document position instead of following the viewport!
+            let scrollY = scrollBridge.contentOffsetY
+            let revision = doodleStore.renderRevision
+            let strokes = doodleStore.strokes
+
             Canvas(opaque: false, rendersAsynchronously: false) { context, size in
-                let _ = doodleStore.renderRevision
-                let scrollY = scrollBridge.contentOffsetY
+                _ = revision
                 let minVisibleY = scrollY - 100
                 let maxVisibleY = scrollY + size.height + 100
                 let centerX = size.width * 0.5
-                let strokes = doodleStore.strokes
 
                 // Pass 1: Translucent highlighters underneath prose annotations
                 for stroke in strokes where stroke.tool == .highlighter {
@@ -626,7 +718,7 @@ public struct ReaderPersistedInkLayer: View {
     ) {
         let pts = stroke.points
         guard !pts.isEmpty else { return }
-        let color = stroke.colorId.strokeColor(for: stroke.tool, isDark: isDark)
+        let color = stroke.resolvedStrokeColor(isDark: isDark)
         let shading = GraphicsContext.Shading.color(color)
 
         if pts.count == 1 {
@@ -766,6 +858,7 @@ public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
     public let isDark: Bool
     public let tool: ReaderDoodleTool
     public let colorId: ReaderDoodleInkColor
+    public let customHex: UInt32
     public let allowsFingerDrawing: Bool
 
     public init(
@@ -774,6 +867,7 @@ public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
         isDark: Bool,
         tool: ReaderDoodleTool,
         colorId: ReaderDoodleInkColor,
+        customHex: UInt32 = ReaderDoodleInkColor.defaultCustomHex,
         allowsFingerDrawing: Bool
     ) {
         self.doodleStore = doodleStore
@@ -781,6 +875,7 @@ public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
         self.isDark = isDark
         self.tool = tool
         self.colorId = colorId
+        self.customHex = customHex
         self.allowsFingerDrawing = allowsFingerDrawing
     }
 
@@ -793,6 +888,7 @@ public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
         view.isDarkTheme = isDark
         view.activeTool = tool
         view.activeColor = colorId
+        view.activeCustomHex = customHex
         view.allowsFingerDrawing = allowsFingerDrawing
 
         let pencilInteraction = UIPencilInteraction()
@@ -813,6 +909,9 @@ public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
         }
         if uiView.activeColor != colorId {
             uiView.activeColor = colorId
+        }
+        if uiView.activeCustomHex != customHex {
+            uiView.activeCustomHex = customHex
         }
         if uiView.allowsFingerDrawing != allowsFingerDrawing {
             uiView.allowsFingerDrawing = allowsFingerDrawing
@@ -902,7 +1001,8 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
 
     var isDarkTheme: Bool = false
     var activeTool: ReaderDoodleTool = .pen
-    var activeColor: ReaderDoodleInkColor = .indigo
+    var activeColor: ReaderDoodleInkColor = .black
+    var activeCustomHex: UInt32 = ReaderDoodleInkColor.defaultCustomHex
     var allowsFingerDrawing: Bool = true {
         didSet {
             isUserInteractionEnabled = allowsFingerDrawing
@@ -912,7 +1012,8 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
 
     private var activeTouch: UITouch?
     private var activeStrokeTool: ReaderDoodleTool = .pen
-    private var activeStrokeColor: ReaderDoodleInkColor = .indigo
+    private var activeStrokeColor: ReaderDoodleInkColor = .black
+    private var activeStrokeCustomHex: UInt32?
     private var activeStrokeWidth: CGFloat = 2.4
     private var activePoints: [ReaderInkPoint] = []
     private var lastViewportPoint: CGPoint?
@@ -1050,6 +1151,7 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
 
         activeStrokeTool = activeTool
         activeStrokeColor = activeColor
+        activeStrokeCustomHex = activeColor == .custom ? activeCustomHex : nil
         activeStrokeWidth = activeTool.defaultWidth
 
         if activeStrokeTool == .eraser {
@@ -1129,6 +1231,7 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
             let committed = ReaderInkStroke(
                 tool: activeStrokeTool,
                 colorId: activeStrokeColor,
+                customHex: activeStrokeCustomHex,
                 baseWidth: activeStrokeWidth,
                 points: activePoints
             )
@@ -1187,7 +1290,11 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
 
         let centerX = bounds.width * 0.5
         let scrollY = scrollBridge.contentOffsetY
-        let uiColor = activeStrokeColor.strokeUIColor(for: activeStrokeTool, isDark: isDarkTheme)
+        let uiColor = activeStrokeColor.strokeUIColor(
+            for: activeStrokeTool,
+            isDark: isDarkTheme,
+            customHex: activeStrokeCustomHex
+        )
 
         ctx.saveGState()
         ctx.setLineCap(.round)
@@ -1238,7 +1345,7 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
 // MARK: - WeChat Read-Style Minimal Floating Doodle Dock
 
 /// Translucent floating capsule dock displayed at the bottom of the Reader while inline doodle mode is active.
-/// Replaces `AppleBooksReadingFolioPill` cleanly with `[钢笔 | 荧光笔 | 橡皮] · [4色] · [手绘/翻页] · [撤销] · [清空] · [完成]`.
+/// Replaces `AppleBooksReadingFolioPill` cleanly with `[钢笔 | 荧光笔 | 橡皮] · [黑/红 + 自选色] · [手绘/翻页] · [撤销] · [清空] · [完成]`.
 public struct ReaderDoodleFloatingDock: View {
     public let doodleStore: ReaderDoodleStore
     public let chapterNumber: String
@@ -1302,12 +1409,12 @@ public struct ReaderDoodleFloatingDock: View {
 
             dockDivider
 
-            // 2. 4 Theme-Adaptive Ink Swatch Dots
-            HStack(spacing: isCompactWidth ? 4 : 6) {
+            // 2. 2 Curated Default Swatches (黑色 + 红色) + Native Custom ColorPicker
+            HStack(spacing: isCompactWidth ? 5 : 7) {
                 let effectiveTool = doodleStore.selectedTool == .eraser
                     ? doodleStore.lastInkingTool
                     : doodleStore.selectedTool
-                ForEach(ReaderDoodleInkColor.allCases) { color in
+                ForEach(ReaderDoodleInkColor.defaultPresets) { color in
                     let isSelected = doodleStore.selectedTool != .eraser && doodleStore.selectedColor == color
                     let dotColor = color.swatchColor(for: effectiveTool, isDark: palette.isDark)
                     Button {
@@ -1317,7 +1424,7 @@ public struct ReaderDoodleFloatingDock: View {
                         ZStack {
                             if isSelected {
                                 Circle()
-                                    .strokeBorder(palette.ink.opacity(0.65), lineWidth: 1.5)
+                                    .strokeBorder(palette.ink.opacity(0.72), lineWidth: 1.5)
                                     .frame(width: 24, height: 24)
                             }
                             Circle()
@@ -1334,9 +1441,11 @@ public struct ReaderDoodleFloatingDock: View {
                     .buttonStyle(.plain)
                     .hoverEffect(.highlight)
                     .opacity(doodleStore.selectedTool == .eraser ? 0.45 : 1.0)
-                    .accessibilityLabel("墨色：\(color.label)")
+                    .accessibilityLabel(color.label)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
+
+                customColorSwatch
             }
 
             dockDivider
@@ -1483,6 +1592,37 @@ public struct ReaderDoodleFloatingDock: View {
         } message: {
             Text("清空后可使用撤销恢复，或直接继续书写。")
         }
+    }
+
+    private var customColorBinding: Binding<Color> {
+        Binding(
+            get: { doodleStore.customColor },
+            set: { newColor in
+                doodleStore.selectCustomColor(newColor)
+            }
+        )
+    }
+
+    private var customColorSwatch: some View {
+        let isCustomSelected = doodleStore.selectedTool != .eraser && doodleStore.selectedColor == .custom
+        return ZStack {
+            if isCustomSelected {
+                Circle()
+                    .strokeBorder(palette.ink.opacity(0.72), lineWidth: 1.5)
+                    .frame(width: 28, height: 28)
+                    .allowsHitTesting(false)
+            }
+
+            ColorPicker("", selection: customColorBinding, supportsOpacity: false)
+                .labelsHidden()
+                .scaleEffect(isCompactWidth ? 0.84 : 0.90)
+                .accessibilityLabel("自选颜色")
+                .accessibilityValue(isCustomSelected ? "已选中" : "未选中")
+                .accessibilityHint("打开系统取色器自定义涂鸦颜色")
+                .accessibilityAddTraits(isCustomSelected ? .isSelected : [])
+        }
+        .frame(width: isCompactWidth ? 30 : 32, height: 34)
+        .opacity(doodleStore.selectedTool == .eraser ? 0.45 : 1.0)
     }
 
     private var dockDivider: some View {

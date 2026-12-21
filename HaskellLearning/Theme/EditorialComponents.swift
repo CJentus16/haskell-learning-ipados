@@ -829,6 +829,8 @@ private struct StudioSidebarRowButtonStyle: ButtonStyle {
 }
 
 /// Single unified Settings button (`设置`) shared across Reader, Reduction, Typeclass, Hackage & Patterns.
+/// Styled as a crisp icon-only native iPadOS 26 Liquid Glass toolbar action matching the top-left sidebar toggle
+/// and Reader's sibling `涂鸦` (`pencil.tip`) button.
 /// Opens the minimal `StudioAppearancePopover` (2 curated surfaces `柔白 / 墨夜` + 1 compact `A- / 标准 / A+` scale + Reader Focus toggle).
 public struct StudioAppearanceButton: View {
     @Environment(AppStateStore.self) private var store
@@ -840,18 +842,13 @@ public struct StudioAppearanceButton: View {
 
     public var body: some View {
         Button {
+            StudioHaptics.selection()
             isPresented.toggle()
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "gearshape")
-                    .font(.subheadline.weight(.medium))
-                    .accessibilityHidden(true)
-                Text("设置")
-                    .font(.subheadline.weight(.medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(palette.ink)
-            .fixedSize(horizontal: true, vertical: false)
+            Image(systemName: "gearshape")
+                .font(.body.weight(.medium))
+                .foregroundStyle(isPresented ? palette.accent : palette.ink)
+                .accessibilityHidden(true)
         }
         .hoverEffect(.highlight)
         .accessibilityLabel("设置")
@@ -2941,12 +2938,12 @@ private enum ManimVideoPosterCache {
             if let duration = try? await asset.load(.duration), duration.isNumeric, duration.seconds.isFinite {
                 durationSeconds = max(duration.seconds, 1.0)
             } else {
-                durationSeconds = 21.0
+                durationSeconds = 36.0
             }
 
-            // Sample ~26% into the 3-act educational video (~5.5s, peak of Act 1) so the static poster
-            // immediately presents a crisp, fully formed Chinese title, diagram, and explanatory subtitle.
-            let sampleSeconds = min(max(durationSeconds * 0.26, 2.5), max(durationSeconds - 1.0, 0.5))
+            // Sample ~21% into the 3-act 36s explainer video (~7.6s, right when Act 1's diagram and
+            // numbered ① ② ③ callout badges are fully visible) so the static poster explains at a glance.
+            let sampleSeconds = min(max(durationSeconds * 0.21, 3.0), max(durationSeconds - 1.0, 0.5))
             let targetTime = CMTime(seconds: sampleSeconds, preferredTimescale: 600)
 
             if let cg = try? await generator.image(at: targetTime).image {
@@ -2988,6 +2985,7 @@ public struct EditorialConceptMediaCard: View {
     @State private var lottieSpeedIndex: Int = 1
     @State private var wasLottiePlayingBeforeScrub: Bool = false
     @State private var lottieMeta: LottieAnimationData?
+    @State private var lottieJumpTask: Task<Void, Never>?
 
     // Video lazy-mount state (AVPlayer is strictly nil unless actively playing!)
     @State private var videoPoster: UIImage?
@@ -2997,7 +2995,8 @@ public struct EditorialConceptMediaCard: View {
     @State private var activeStoryBeatId: String?
     @State private var videoSessionToken: Int = 0
 
-    private static let speedOptions: [Double] = [0.5, 1.0, 1.5]
+    // Calm educational playback speeds defaulting to 0.65× so learners can read each moving step unhurriedly
+    private static let speedOptions: [Double] = [0.5, 0.65, 1.0]
 
     public init(
         item: AnimationManifestItem,
@@ -3036,11 +3035,23 @@ public struct EditorialConceptMediaCard: View {
     }
 
     private var lottieSpeedLabel: String {
-        switch lottieSpeed {
-        case 0.5: return "0.5×"
-        case 1.5: return "1.5×"
-        default: return "1×"
+        Self.speedLabel(for: lottieSpeed)
+    }
+
+    private static func speedLabel(for speed: Double) -> String {
+        if abs(speed - 0.5) < 0.01 { return "0.5×" }
+        if abs(speed - 0.65) < 0.01 { return "0.65×" }
+        return "1.0×"
+    }
+
+    private func activeLottieBeatIndex(in beats: [ConceptStoryBeat]) -> Int {
+        guard !beats.isEmpty else { return 0 }
+        let clamped = min(max(lottieProgress, 0.0), 1.0)
+        var matched = 0
+        for (idx, beat) in beats.enumerated() where clamped + 0.005 >= beat.startSeconds {
+            matched = idx
         }
+        return matched
     }
 
     private var lottieAspectRatio: CGFloat {
@@ -3069,6 +3080,9 @@ public struct EditorialConceptMediaCard: View {
                     manimVideoStage
                 } else {
                     lottieFigureStage
+                    if let beats = item.storyBeats, !beats.isEmpty {
+                        lottieSynchronizedCaptionStrip(beats)
+                    }
                     lottieControlsBar
                 }
 
@@ -3114,6 +3128,8 @@ public struct EditorialConceptMediaCard: View {
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
             )
             .task(id: item.id) {
+                lottieJumpTask?.cancel()
+                lottieJumpTask = nil
                 isLottiePlaying = false
                 teardownVideoPlayer()
 
@@ -3136,17 +3152,23 @@ public struct EditorialConceptMediaCard: View {
                 }
             }
             .onDisappear {
+                lottieJumpTask?.cancel()
+                lottieJumpTask = nil
                 isLottiePlaying = false
                 teardownVideoPlayer()
             }
             .onChange(of: isWorkspaceActive) { _, active in
                 if !active {
+                    lottieJumpTask?.cancel()
+                    lottieJumpTask = nil
                     isLottiePlaying = false
                     teardownVideoPlayer()
                 }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
+                    lottieJumpTask?.cancel()
+                    lottieJumpTask = nil
                     isLottiePlaying = false
                     teardownVideoPlayer()
                 }
@@ -3383,6 +3405,94 @@ public struct EditorialConceptMediaCard: View {
             .frame(maxWidth: .infinity, alignment: .center)
     }
 
+    private func lottieSynchronizedCaptionStrip(_ beats: [ConceptStoryBeat]) -> some View {
+        let activeIdx = activeLottieBeatIndex(in: beats)
+        let activeBeat = beats[activeIdx]
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(palette.accent)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+
+                    Text("\(activeBeat.timeRange) / \(beats.count)")
+                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.accent)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(palette.folio.opacity(palette.isDark ? 0.65 : 0.92), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(palette.accent.opacity(0.28), lineWidth: 0.5)
+                )
+
+                Text(isLottiePlaying ? "同步解说中" : "当前画面解说")
+                    .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineLimit(1)
+
+                Spacer(minLength: 6)
+
+                Text("\(Int((lottieProgress * 100).rounded()))%")
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.mutedInk)
+            }
+
+            EditorialInlineText(
+                activeBeat.title,
+                font: EditorialFonts.scaled(
+                    compact ? 13 : 13.5,
+                    weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                    scale: fontScale
+                ),
+                color: palette.accent,
+                codePointSize: compact ? 12.5 : 13,
+                lineSpacing: 2,
+                alignment: .leading,
+                showCodeBackground: false
+            )
+            .fixedSize(horizontal: false, vertical: true)
+
+            EditorialInlineText(
+                activeBeat.explanation,
+                font: EditorialFonts.scaled(compact ? 12 : 12.5, scale: fontScale),
+                color: palette.ink,
+                codePointSize: compact ? 11.5 : 12,
+                lineSpacing: 3,
+                alignment: .leading,
+                showCodeBackground: false
+            )
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(palette.accent)
+                .frame(width: 3)
+                .padding(.vertical, 8)
+                .padding(.leading, 4)
+                .accessibilityHidden(true)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.accentTint.opacity(palette.isDark ? 0.92 : 0.85))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.accent.opacity(palette.isDark ? 0.28 : 0.20), lineWidth: 0.75)
+        )
+        .frame(maxWidth: compact ? .infinity : 676)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("当前动态解说，\(activeBeat.timeRange)，\(activeBeat.title)，\(activeBeat.explanation)")
+    }
+
     private var lottieControlsBar: some View {
         HStack(spacing: 8) {
             Button(action: toggleLottiePlayback) {
@@ -3438,6 +3548,8 @@ public struct EditorialConceptMediaCard: View {
                 in: 0.0...1.0,
                 onEditingChanged: { editing in
                     if editing {
+                        lottieJumpTask?.cancel()
+                        lottieJumpTask = nil
                         wasLottiePlayingBeforeScrub = isLottiePlaying
                         isLottiePlaying = false
                     } else if wasLottiePlayingBeforeScrub && !reduceMotion {
@@ -3449,34 +3561,90 @@ public struct EditorialConceptMediaCard: View {
             .accessibilityLabel("动态图解时间轴")
             .accessibilityValue("\(Int((lottieProgress * 100).rounded()))%")
 
-            Button {
-                StudioHaptics.selection()
-                EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
-                    lottieSpeedIndex = (lottieSpeedIndex + 1) % Self.speedOptions.count
-                }
-            } label: {
-                Text(lottieSpeedLabel)
-                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.secondaryInk)
-                    .contentTransition(.numericText())
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                        value: lottieSpeedIndex
-                    )
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(palette.linen, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(palette.hairline, lineWidth: 0.5)
-                    )
-                    .frame(minHeight: EditorialMetrics.minTapTarget)
-                    .contentShape(Rectangle())
+            ViewThatFits(in: .horizontal) {
+                lottieSpeedSelector
+                lottieCompactSpeedPill
             }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
-            .hoverEffect(.highlight)
-            .accessibilityLabel("切换倍速，当前 \(lottieSpeedLabel)")
         }
+        .frame(maxWidth: compact ? .infinity : 676)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var lottieCompactSpeedPill: some View {
+        Button {
+            StudioHaptics.selection()
+            EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                lottieSpeedIndex = (lottieSpeedIndex + 1) % Self.speedOptions.count
+            }
+        } label: {
+            Text(lottieSpeedLabel)
+                .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                .foregroundStyle(palette.accent)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(palette.linen, in: Capsule(style: .continuous))
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                )
+                .frame(minHeight: EditorialMetrics.minTapTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.88))
+        .hoverEffect(.highlight)
+        .accessibilityLabel("切换倍速，当前 \(lottieSpeedLabel)")
+    }
+
+    private var lottieSpeedSelector: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(Self.speedOptions.enumerated()), id: \.offset) { idx, option in
+                let isSelected = (lottieSpeedIndex % Self.speedOptions.count) == idx
+                let label = Self.speedLabel(for: option)
+
+                Button {
+                    guard lottieSpeedIndex != idx else { return }
+                    StudioHaptics.selection()
+                    EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                        lottieSpeedIndex = idx
+                    }
+                } label: {
+                    Text(label)
+                        .font(
+                            EditorialFonts.scaledCode(
+                                compact ? 10.5 : 11,
+                                weight: isSelected ? .semibold : .medium,
+                                scale: fontScale
+                            ).monospacedDigit()
+                        )
+                        .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
+                        .lineLimit(1)
+                        .padding(.horizontal, compact ? 6 : 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? palette.folio : Color.clear)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(isSelected ? palette.accent.opacity(0.32) : Color.clear, lineWidth: 0.5)
+                        )
+                        .contentShape(Capsule(style: .continuous))
+                }
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.88))
+                .hoverEffect(.highlight)
+                .accessibilityLabel("播放速度 \(label)")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(palette.linen, in: Capsule(style: .continuous))
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 0.5)
+        )
+        .frame(minHeight: EditorialMetrics.minTapTarget)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     // MARK: Synchronized Chinese Key Takeaway & Interactive 3-Act Breakdown
@@ -3518,7 +3686,8 @@ public struct EditorialConceptMediaCard: View {
     }
 
     private func storyBeatsSection(_ beats: [ConceptStoryBeat]) -> some View {
-        let activeIndex = beats.firstIndex { $0.id == activeStoryBeatId }
+        let activeVideoIndex = beats.firstIndex { $0.id == activeStoryBeatId }
+        let activeLottieIndex = activeLottieBeatIndex(in: beats)
 
         return VStack(alignment: .leading, spacing: 0) {
             HairlineDivider()
@@ -3526,12 +3695,12 @@ public struct EditorialConceptMediaCard: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 HStack(spacing: 5) {
-                    Image(systemName: "text.alignleft")
+                    Image(systemName: item.isVideo ? "text.alignleft" : "list.number")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.secondaryInk)
                         .accessibilityHidden(true)
 
-                    Text("分幕文字讲解")
+                    Text(item.isVideo ? "分幕文字讲解" : "分阶段同步讲解")
                         .font(
                             EditorialFonts.scaled(
                                 12,
@@ -3544,15 +3713,22 @@ public struct EditorialConceptMediaCard: View {
 
                 Spacer(minLength: 8)
 
-                if let activeIndex, activePlayer != nil {
-                    Text("播放中 · 第 \(activeIndex + 1)/\(beats.count) 幕")
-                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.accent)
-                        .lineLimit(1)
+                if item.isVideo {
+                    if let activeVideoIndex, activePlayer != nil {
+                        Text("播放中 · 第 \(activeVideoIndex + 1)/\(beats.count) 幕")
+                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(palette.accent)
+                            .lineLimit(1)
+                    } else {
+                        Text("轻点任一幕跳转")
+                            .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.mutedInk)
+                            .lineLimit(1)
+                    }
                 } else {
-                    Text("轻点任一幕跳转")
-                        .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.mutedInk)
+                    Text(isLottiePlaying ? "演示中 · 阶段 \(activeLottieIndex + 1)/\(beats.count)" : "轻点任一阶段定格查看")
+                        .font(EditorialFonts.scaledCode(11, weight: isLottiePlaying ? .semibold : .medium, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(isLottiePlaying ? palette.accent : palette.mutedInk)
                         .lineLimit(1)
                 }
             }
@@ -3560,14 +3736,20 @@ public struct EditorialConceptMediaCard: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Array(beats.enumerated()), id: \.element.id) { idx, beat in
-                    let isActive = (activePlayer != nil) && (activeStoryBeatId == beat.id)
+                    let isActive = item.isVideo
+                        ? ((activePlayer != nil) && (activeStoryBeatId == beat.id))
+                        : (idx == activeLottieIndex)
 
                     if idx > 0 {
                         HairlineDivider()
                     }
 
                     Button {
-                        seekAndPlayVideo(to: beat.startSeconds)
+                        if item.isVideo {
+                            seekAndPlayVideo(to: beat.startSeconds)
+                        } else {
+                            jumpLottie(to: beat)
+                        }
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(alignment: .center, spacing: 6) {
@@ -3583,7 +3765,7 @@ public struct EditorialConceptMediaCard: View {
 
                                 Spacer(minLength: 6)
 
-                                Image(systemName: isActive ? "waveform" : "play.circle")
+                                Image(systemName: isActive ? (item.isVideo || isLottiePlaying ? "waveform" : "scope") : (item.isVideo ? "play.circle" : "arrow.right.circle"))
                                     .font(.system(size: 12.5, weight: .medium))
                                     .foregroundStyle(isActive ? palette.accent : palette.mutedInk.opacity(0.8))
                                     .accessibilityHidden(true)
@@ -3653,10 +3835,10 @@ public struct EditorialConceptMediaCard: View {
                     }
                     .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.90))
                     .hoverEffect(.highlight)
-                    .disabled(!item.isVideo || resolvedVideoURL == nil)
+                    .disabled(item.isVideo && resolvedVideoURL == nil)
                     .accessibilityLabel("\(beat.timeRange)，\(beat.title)")
-                    .accessibilityValue(isActive ? "正在播放" : beat.explanation)
-                    .accessibilityHint("轻点从 \(beat.timeRange) 开始播放本幕")
+                    .accessibilityValue(isActive ? (item.isVideo ? "正在播放" : "当前阶段") : beat.explanation)
+                    .accessibilityHint(item.isVideo ? "轻点从 \(beat.timeRange) 开始播放本幕" : "轻点跳转到\(beat.timeRange)对应画面")
                 }
             }
         }
@@ -3685,6 +3867,8 @@ public struct EditorialConceptMediaCard: View {
 
     private func toggleLottiePlayback() {
         guard !reduceMotion else { return }
+        lottieJumpTask?.cancel()
+        lottieJumpTask = nil
         StudioHaptics.tap()
         if !isLottiePlaying && lottieLoopMode == .playOnce && lottieProgress >= 0.995 {
             lottieProgress = 0.0
@@ -3695,6 +3879,8 @@ public struct EditorialConceptMediaCard: View {
     }
 
     private func stepLottieFrame(delta: Double) {
+        lottieJumpTask?.cancel()
+        lottieJumpTask = nil
         isLottiePlaying = false
         let total = max(1.0, lottieMeta?.totalFrames ?? 240.0)
         let next = lottieProgress + (delta / total)
@@ -3704,6 +3890,32 @@ public struct EditorialConceptMediaCard: View {
             var wrapped = next.truncatingRemainder(dividingBy: 1.0)
             if wrapped < 0.0 { wrapped += 1.0 }
             lottieProgress = wrapped
+        }
+    }
+
+    private func jumpLottie(to beat: ConceptStoryBeat) {
+        guard item.isLottie else { return }
+        StudioHaptics.selection()
+        lottieJumpTask?.cancel()
+        lottieJumpTask = nil
+
+        let wasPlaying = isLottiePlaying && !reduceMotion
+        if wasPlaying {
+            let playStart = min(max(beat.startSeconds, 0.0), 0.96)
+            isLottiePlaying = false
+            lottieJumpTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                lottieProgress = playStart
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                isLottiePlaying = true
+                lottieJumpTask = nil
+            }
+        } else {
+            // Land cleanly inside the peak visual showcase moment of the selected stage while staying paused.
+            let showcaseOffset = 0.14
+            lottieProgress = min(max(beat.startSeconds + showcaseOffset, 0.0), 0.96)
         }
     }
 

@@ -34,6 +34,7 @@ private struct PreparedSidebarSectionMeta: Identifiable, Equatable, Sendable {
     let index: Int
     let indexText: String
     let cleanTitle: String
+    let hasInlineMarkdown: Bool
     let attributedTitle: AttributedString
     let accessibilityLabel: String
     let indexKey: ChapterSidebarIndexKey
@@ -223,18 +224,22 @@ private enum ChapterSidebarPreparedIndexCache {
     ) -> [PreparedSidebarSectionMeta] {
         chapter.sections.enumerated().map { idx, section in
             let cleaned = cleanedSectionOutlineTitle(section.heading)
-            let attributed = EditorialInlineMarkdown.attributedString(
-                cleaned,
-                isHighContrast: indexKey.isHighContrast,
-                codePointSize: codePointSize,
-                showCodeBackground: false
-            )
+            let hasInline = cleaned.contains("`") || cleaned.contains("**")
+            let attributed = hasInline
+                ? EditorialInlineMarkdown.attributedString(
+                    cleaned,
+                    isHighContrast: indexKey.isHighContrast,
+                    codePointSize: codePointSize,
+                    showCodeBackground: false
+                )
+                : AttributedString(cleaned)
             return PreparedSidebarSectionMeta(
                 id: section.id,
                 chapterId: chapter.id,
                 index: idx,
                 indexText: String(format: "%02d", idx + 1),
                 cleanTitle: cleaned,
+                hasInlineMarkdown: hasInline,
                 attributedTitle: attributed,
                 accessibilityLabel: "第 \(idx + 1) 节：\(cleaned)",
                 indexKey: indexKey
@@ -800,7 +805,57 @@ private final class ChapterSidebarActionRouter {
     }
 }
 
-// MARK: - Chapter Sidebar View (120fps Flat ScrollView + Isolated Per-Row State)
+// MARK: - Pre-Blended 100% Opaque Adaptive Sidebar Fills (Zero Transparency Layers During 120Hz Scroll)
+
+private enum SidebarOpaqueColors {
+    private static func dynamicOpaque(light: UInt32, dark: UInt32) -> Color {
+        let l = UIColor(
+            red: CGFloat((light >> 16) & 0xFF) / 255.0,
+            green: CGFloat((light >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(light & 0xFF) / 255.0,
+            alpha: 1.0
+        )
+        let d = UIColor(
+            red: CGFloat((dark >> 16) & 0xFF) / 255.0,
+            green: CGFloat((dark >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(dark & 0xFF) / 255.0,
+            alpha: 1.0
+        )
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? d : l
+        })
+    }
+
+    static let selectedRowStd = dynamicOpaque(light: 0xE2E4EB, dark: 0x1D2436)
+    static let selectedRowHC = dynamicOpaque(light: 0xD5D8E5, dark: 0x2E3649)
+
+    static let activeSectionStd = dynamicOpaque(light: 0xE6E7EC, dark: 0x1A1F2F)
+    static let activeSectionHC = dynamicOpaque(light: 0xDDDEE7, dark: 0x272D3C)
+
+    static let completedBadgeStd = dynamicOpaque(light: 0xE3E9E3, dark: 0x152727)
+    static let completedBadgeHC = dynamicOpaque(light: 0xD5DED7, dark: 0x213A37)
+
+    static let inactiveSectionRailStd = dynamicOpaque(light: 0xDFDEDB, dark: 0x23262C)
+    static let inactiveSectionRailHC = dynamicOpaque(light: 0xBCBBB9, dark: 0x484B51)
+
+    static func selectedRowFill(isHighContrast: Bool) -> Color {
+        isHighContrast ? selectedRowHC : selectedRowStd
+    }
+
+    static func activeSectionFill(isHighContrast: Bool) -> Color {
+        isHighContrast ? activeSectionHC : activeSectionStd
+    }
+
+    static func completedBadgeFill(isHighContrast: Bool) -> Color {
+        isHighContrast ? completedBadgeHC : completedBadgeStd
+    }
+
+    static func inactiveSectionRail(isHighContrast: Bool) -> Color {
+        isHighContrast ? inactiveSectionRailHC : inactiveSectionRailStd
+    }
+}
+
+// MARK: - Chapter Sidebar View (120fps Opaque Flat ScrollView + Isolated Per-Row State)
 
 public struct ChapterSidebarView: View {
     // Kept as a non-tracking `let` solely for backwards-compatible initializer parity;
@@ -811,6 +866,8 @@ public struct ChapterSidebarView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var searchText: String = ""
     @State private var activeFilterId: String = ChapterFilterKind.all.rawValue
@@ -864,23 +921,24 @@ public struct ChapterSidebarView: View {
         let firstGroupId = groups.first?.id
 
         VStack(spacing: 0) {
-            ChapterSidebarSearchBar(text: $searchText)
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
+            // Pinned top header keeps `StudioLiquidFilterChipBar` (offscreen `.mask`, nested horizontal
+            // `ScrollView`, and `.onGeometryChange`) completely outside the vertical scrolling TOC!
+            VStack(alignment: .leading, spacing: 8) {
+                ChapterSidebarSearchBar(text: $searchText)
+
+                ChapterSidebarHeaderPanel(
+                    totalChapters: repository.chapters.count,
+                    activeFilterId: $activeFilterId
+                )
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 8)
 
             HairlineDivider()
 
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 0) {
-                    ChapterSidebarHeaderPanel(
-                        totalChapters: repository.chapters.count,
-                        activeFilterId: $activeFilterId
-                    )
-                    .padding(.horizontal, 12)
-                    .padding(.top, 10)
-                    .padding(.bottom, 8)
-
                     if !repository.isCoreLoaded && groups.isEmpty {
                         HStack(spacing: 10) {
                             ProgressView()
@@ -907,17 +965,25 @@ public struct ChapterSidebarView: View {
                                 group: group,
                                 isFirstGroup: group.id == firstGroupId,
                                 selectionStore: selectionStore,
-                                actionRouter: selectionStore.actionRouter
+                                actionRouter: selectionStore.actionRouter,
+                                palette: palette,
+                                fontScale: fontScale,
+                                legibilityWeight: legibilityWeight,
+                                reduceMotion: reduceMotion
                             )
                         }
                     }
                 }
+                .padding(.top, 4)
                 .padding(.bottom, 24)
                 .background {
-                    SidebarScrollViewProbe(helper: selectionStore.scrollHelper)
+                    SidebarScrollViewProbe(
+                        helper: selectionStore.scrollHelper,
+                        backgroundUIColor: UIColor(palette.sidebarBackground)
+                    )
                 }
             }
-            .scrollContentBackground(.hidden)
+            .background(palette.sidebarBackground)
             .scrollDismissesKeyboard(.interactively)
             .background {
                 // Isolated zero-layout observers keep `store.activeChapterId`,
@@ -1092,7 +1158,7 @@ private final class SidebarScrollAnchorHelper {
         let minY = -topInset
         let maxY = max(minY, contentHeight - viewportHeight + bottomInset)
 
-        let headerHeight: CGFloat = 104
+        let headerHeight: CGFloat = 8
         let usableHeight = max(contentHeight - headerHeight - 24, CGFloat(totalChapters) * 56)
         let estimatedCenterY = headerHeight + (CGFloat(chapterIndex) + 0.5) * (usableHeight / CGFloat(totalChapters))
 
@@ -1115,10 +1181,12 @@ private final class SidebarScrollAnchorHelper {
 
 private struct SidebarScrollViewProbe: UIViewRepresentable {
     let helper: SidebarScrollAnchorHelper
+    let backgroundUIColor: UIColor
 
     func makeUIView(context: Context) -> ProbeView {
         let view = ProbeView()
         view.helper = helper
+        view.backgroundUIColor = backgroundUIColor
         view.isHidden = true
         view.isUserInteractionEnabled = false
         return view
@@ -1126,20 +1194,36 @@ private struct SidebarScrollViewProbe: UIViewRepresentable {
 
     func updateUIView(_ uiView: ProbeView, context: Context) {
         uiView.helper = helper
+        uiView.backgroundUIColor = backgroundUIColor
         uiView.attachIfNeeded()
+        uiView.applyOpaqueScrollStyle()
     }
 
     final class ProbeView: UIView {
         weak var helper: SidebarScrollAnchorHelper?
+        var backgroundUIColor: UIColor = .systemBackground
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             attachIfNeeded()
+            applyOpaqueScrollStyle()
         }
 
         override func didMoveToSuperview() {
             super.didMoveToSuperview()
             attachIfNeeded()
+            applyOpaqueScrollStyle()
+        }
+
+        func applyOpaqueScrollStyle() {
+            guard let scrollView = helper?.scrollView else { return }
+            scrollView.backgroundColor = backgroundUIColor
+            if !scrollView.isOpaque {
+                scrollView.isOpaque = true
+            }
+            if !scrollView.canCancelContentTouches {
+                scrollView.canCancelContentTouches = true
+            }
         }
 
         func attachIfNeeded() {
@@ -1148,6 +1232,9 @@ private struct SidebarScrollViewProbe: UIViewRepresentable {
             while let current = cursor {
                 if let scrollView = current as? UIScrollView {
                     helper.scrollView = scrollView
+                    scrollView.backgroundColor = backgroundUIColor
+                    scrollView.isOpaque = true
+                    scrollView.canCancelContentTouches = true
                     DispatchQueue.main.async { [weak helper] in
                         helper?.flushPendingSnapIfReady()
                     }
@@ -1293,18 +1380,52 @@ private struct ChapterSidebarHeaderPanel: View {
 
 // MARK: - Stage Section & Per-Chapter Isolated Block
 
+/// Zero-`@Environment`, single-pass stage section header (no `.minimumScaleFactor` double-pass text fitting).
+private struct ChapterSidebarStageHeaderLeaf: View, Equatable {
+    let stageLabel: String
+    let countText: String
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(stageLabel)
+                .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                .foregroundStyle(palette.mutedInk)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Text(countText)
+                .font(EditorialFonts.scaledCode(11.5, scale: fontScale).monospacedDigit())
+                .foregroundStyle(palette.mutedInk)
+                .lineLimit(1)
+        }
+    }
+}
+
 private struct ChapterSidebarStageSection: View {
     let group: PreparedSidebarStageGroup
     let isFirstGroup: Bool
     let selectionStore: ChapterSidebarSelectionStore
     let actionRouter: ChapterSidebarActionRouter
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            StudioSidebarSectionHeader(group.stageLabel, countText: group.countText)
-                .padding(.horizontal, 14)
-                .padding(.top, isFirstGroup ? 6 : 16)
-                .padding(.bottom, 4)
+            ChapterSidebarStageHeaderLeaf(
+                stageLabel: group.stageLabel,
+                countText: group.countText,
+                palette: palette,
+                fontScale: fontScale
+            )
+            .equatable()
+            .padding(.horizontal, 14)
+            .padding(.top, isFirstGroup ? 6 : 16)
+            .padding(.bottom, 4)
 
             ForEach(group.chapters) { chapterMeta in
                 ChapterSidebarChapterBlock(
@@ -1315,7 +1436,11 @@ private struct ChapterSidebarStageSection: View {
                     ),
                     statusState: selectionStore.statusState(for: chapterMeta.id),
                     selectionStore: selectionStore,
-                    actionRouter: actionRouter
+                    actionRouter: actionRouter,
+                    palette: palette,
+                    fontScale: fontScale,
+                    legibilityWeight: legibilityWeight,
+                    reduceMotion: reduceMotion
                 )
             }
         }
@@ -1330,11 +1455,10 @@ private struct ChapterSidebarChapterBlock: View {
     let statusState: ChapterStatusState
     let selectionStore: ChapterSidebarSelectionStore
     let actionRouter: ChapterSidebarActionRouter
-
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
 
     var body: some View {
         let isSelected = rowState.isSelected
@@ -1359,7 +1483,10 @@ private struct ChapterSidebarChapterBlock: View {
                     chapterId: meta.id,
                     sections: meta.sections,
                     selectionStore: selectionStore,
-                    actionRouter: actionRouter
+                    actionRouter: actionRouter,
+                    palette: palette,
+                    fontScale: fontScale,
+                    legibilityWeight: legibilityWeight
                 )
                 .transition(
                     reduceMotion
@@ -1430,8 +1557,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                 .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
-            .hoverEffect(.highlight)
+            .buttonStyle(.plain)
             .accessibilityHint("轻点阅读本章，长按或右键打开章节操作菜单")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -1446,21 +1572,24 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                         .frame(width: 30, height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.78))
+                .buttonStyle(.plain)
                 .accessibilityLabel(isExpanded ? "折叠本章小节目录" : "展开本章小节目录")
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                .fill(isSelected ? palette.accentTint : Color.clear)
-        )
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                    .fill(SidebarOpaqueColors.selectedRowFill(isHighContrast: palette.isHighContrast))
+            }
+        }
         .overlay(alignment: .leading) {
-            Capsule()
-                .fill(palette.accent)
-                .frame(width: 2.5, height: 18)
-                .padding(.leading, 2.5)
-                .opacity(isSelected ? 1 : 0)
-                .accessibilityHidden(true)
+            if isSelected {
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 2.5, height: 18)
+                    .padding(.leading, 2.5)
+                    .accessibilityHidden(true)
+            }
         }
         .contextMenu {
             ChapterSidebarContextMenuContent(
@@ -1504,7 +1633,6 @@ private struct ChapterSidebarChapterTitleColumn: View, Equatable {
                 .font(EditorialFonts.scaled(12, scale: fontScale))
                 .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
                 .lineLimit(1)
-                .minimumScaleFactor(0.90)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -1537,7 +1665,9 @@ private struct ChapterSidebarNumberBadge: View {
                     .fill(
                         isSelected
                             ? palette.accent
-                            : (isCompleted ? palette.verifiedTint : palette.linen)
+                            : (isCompleted
+                                ? SidebarOpaqueColors.completedBadgeFill(isHighContrast: palette.isHighContrast)
+                                : palette.linen)
                     )
             )
             .accessibilityHidden(true)
@@ -1619,6 +1749,9 @@ private struct ChapterSidebarSectionList: View {
     let sections: [PreparedSidebarSectionMeta]
     let selectionStore: ChapterSidebarSelectionStore
     let actionRouter: ChapterSidebarActionRouter
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -1630,7 +1763,10 @@ private struct ChapterSidebarSectionList: View {
                         chapterId: chapterId,
                         sectionId: section.id
                     ),
-                    actionRouter: actionRouter
+                    actionRouter: actionRouter,
+                    palette: palette,
+                    fontScale: fontScale,
+                    legibilityWeight: legibilityWeight
                 )
             }
         }
@@ -1646,10 +1782,9 @@ private struct ChapterSidebarSectionRow: View {
     let section: PreparedSidebarSectionMeta
     let rowState: SectionRowState
     let actionRouter: ChapterSidebarActionRouter
-
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.legibilityWeight) private var legibilityWeight
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
 
     var body: some View {
         let isActive = rowState.isActive
@@ -1666,7 +1801,7 @@ private struct ChapterSidebarSectionRow: View {
             )
             .equatable()
         }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.84))
+        .buttonStyle(.plain)
         .accessibilityLabel(section.accessibilityLabel)
         .accessibilityHint("轻点跳转至正文对应小节")
         .accessibilityAddTraits(isActive ? .isSelected : [])
@@ -1691,7 +1826,11 @@ private struct ChapterSidebarSectionRowContent: View, Equatable {
     var body: some View {
         HStack(alignment: .center, spacing: 7) {
             RoundedRectangle(cornerRadius: 1.25, style: .continuous)
-                .fill(isActive ? palette.accent : palette.hairline)
+                .fill(
+                    isActive
+                        ? palette.accent
+                        : SidebarOpaqueColors.inactiveSectionRail(isHighContrast: palette.isHighContrast)
+                )
                 .frame(width: isActive ? 2.5 : 1.5, height: 18)
                 .accessibilityHidden(true)
 
@@ -1701,31 +1840,39 @@ private struct ChapterSidebarSectionRowContent: View, Equatable {
                 .frame(minWidth: 16, alignment: .leading)
                 .accessibilityHidden(true)
 
-            Text(section.attributedTitle)
-                .font(
-                    EditorialFonts.scaled(
-                        12.5,
-                        weight: EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isActive ? .semibold : .regular,
-                            bold: .bold
-                        ),
-                        scale: fontScale
-                    )
+            Group {
+                if section.hasInlineMarkdown {
+                    Text(section.attributedTitle)
+                } else {
+                    Text(section.cleanTitle)
+                }
+            }
+            .font(
+                EditorialFonts.scaled(
+                    12.5,
+                    weight: EditorialFonts.weight(
+                        for: legibilityWeight,
+                        regular: isActive ? .semibold : .regular,
+                        bold: .bold
+                    ),
+                    scale: fontScale
                 )
-                .foregroundStyle(isActive ? palette.accent : palette.secondaryInk)
-                .lineSpacing(1.5 * fontScale.scaleMultiplier)
-                .lineLimit(2)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            )
+            .foregroundStyle(isActive ? palette.accent : palette.secondaryInk)
+            .lineSpacing(1.5 * fontScale.scaleMultiplier)
+            .lineLimit(2)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                .fill(isActive ? palette.accentTint.opacity(0.75) : Color.clear)
-        )
+        .background {
+            if isActive {
+                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                    .fill(SidebarOpaqueColors.activeSectionFill(isHighContrast: palette.isHighContrast))
+            }
+        }
         .contentShape(Rectangle())
     }
 }

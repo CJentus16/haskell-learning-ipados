@@ -110,10 +110,21 @@ private enum TypeclassRowRelation: Int, Equatable {
 private final class TypeclassSidebarRowState {
     var isSelected: Bool
     var relation: TypeclassRowRelation
+    /// Retains the most recent non-empty lineage label (`超类` / `子类` / `关联`) so the pill
+    /// never flashes a placeholder label while smoothly scaling/fading out.
+    var lastRelationLabel: String
+    /// One-shot selection pulse counter incremented only on animated user selection / re-focus.
+    var selectionPulseToken: Int
 
-    init(isSelected: Bool = false, relation: TypeclassRowRelation = .none) {
+    init(
+        isSelected: Bool = false,
+        relation: TypeclassRowRelation = .none,
+        selectionPulseToken: Int = 0
+    ) {
         self.isSelected = isSelected
         self.relation = relation
+        self.lastRelationLabel = relation.label ?? "超类"
+        self.selectionPulseToken = selectionPulseToken
     }
 }
 
@@ -124,10 +135,13 @@ private final class TypeclassSidebarRowState {
 private final class TypedHoleSidebarRowState {
     var isSelected: Bool
     var isSolved: Bool
+    /// One-shot selection halo counter incremented only on animated user selection.
+    var selectionPulseToken: Int
 
-    init(isSelected: Bool = false, isSolved: Bool = false) {
+    init(isSelected: Bool = false, isSolved: Bool = false, selectionPulseToken: Int = 0) {
         self.isSelected = isSelected
         self.isSolved = isSolved
+        self.selectionPulseToken = selectionPulseToken
     }
 }
 
@@ -219,8 +233,26 @@ private final class TypeclassSidebarSelectionStore {
         return .none
     }
 
-    func syncGraphSelection(to newSelectedId: String?) {
-        guard newSelectedId != currentSelectedNodeId || (newSelectedId != nil && activeAffectedNodeIds.isEmpty) else {
+    private func performRowUpdate(animated: Bool, _ updates: () -> Void) {
+        var transaction = Transaction()
+        if animated {
+            transaction.disablesAnimations = false
+            transaction.animation = TypeclassSidebarMotion.selectionSpring
+        } else {
+            transaction.disablesAnimations = true
+        }
+        withTransaction(transaction, updates)
+    }
+
+    func syncGraphSelection(
+        to newSelectedId: String?,
+        animated: Bool = false,
+        pulseIfAlreadySelected: Bool = false
+    ) {
+        if newSelectedId == currentSelectedNodeId && !(newSelectedId != nil && activeAffectedNodeIds.isEmpty) {
+            if pulseIfAlreadySelected, animated, let id = newSelectedId, let box = graphRowStates[id] {
+                box.selectionPulseToken &+= 1
+            }
             return
         }
 
@@ -235,18 +267,23 @@ private final class TypeclassSidebarSelectionStore {
         }
 
         let deltaIds = activeAffectedNodeIds.union(nextAffected)
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
+        performRowUpdate(animated: animated) {
             for id in deltaIds {
                 guard let box = graphRowStates[id] else { continue }
+                let wasSelected = box.isSelected
                 let nextSelected = (id == newSelectedId)
                 let nextRelation = computeRelation(for: id, relativeTo: newSelectedId)
+                if let label = nextRelation.label, box.lastRelationLabel != label {
+                    box.lastRelationLabel = label
+                }
                 if box.isSelected != nextSelected {
                     box.isSelected = nextSelected
                 }
                 if box.relation != nextRelation {
                     box.relation = nextRelation
+                }
+                if animated && nextSelected && !wasSelected {
+                    box.selectionPulseToken &+= 1
                 }
             }
         }
@@ -255,20 +292,27 @@ private final class TypeclassSidebarSelectionStore {
         activeAffectedNodeIds = nextAffected
     }
 
-    func syncHoleSelection(to newSelectedId: String?, solvedIds: Set<String>) {
+    func syncHoleSelection(
+        to newSelectedId: String?,
+        solvedIds: Set<String>,
+        animated: Bool = false
+    ) {
         let selectionChanged = (newSelectedId != currentSelectedHoleId)
         let solvedDelta = currentSolvedHoleIds.symmetricDifference(solvedIds)
         guard selectionChanged || !solvedDelta.isEmpty else { return }
 
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
+        performRowUpdate(animated: animated) {
             if selectionChanged {
                 if let oldId = currentSelectedHoleId, let oldBox = holeRowStates[oldId], oldBox.isSelected {
                     oldBox.isSelected = false
                 }
-                if let newId = newSelectedId, let newBox = holeRowStates[newId], !newBox.isSelected {
-                    newBox.isSelected = true
+                if let newId = newSelectedId, let newBox = holeRowStates[newId] {
+                    if !newBox.isSelected {
+                        newBox.isSelected = true
+                    }
+                    if animated {
+                        newBox.selectionPulseToken &+= 1
+                    }
                 }
             }
             for changedHoleId in solvedDelta {
@@ -339,8 +383,8 @@ private final class TypeclassSwitchController {
 }
 
 /// Pure-GPU keep-alive cross-fade wrapper for sub-tab panes.
-/// Animates ONLY its own outer `.opacity` and optional `.scaleEffect` layers in an isolated
-/// `.easeOut` transaction so child `List`s, `ScrollView`s, and `Canvas` layers receive ZERO
+/// Animates ONLY its own outer `.opacity` and optional `.scaleEffect` / `.offset` layers in an isolated
+/// transaction so child `List`s, `ScrollView`s, and `Canvas` layers receive ZERO
 /// layout-diff animation churn even when `store.typeclassSubmode` mutates inside a non-animated transaction.
 private struct TypeclassCrossfadeLayer<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -348,6 +392,8 @@ private struct TypeclassCrossfadeLayer<Content: View>: View {
     let isActive: Bool
     let duration: Double
     let inactiveScale: CGFloat
+    let inactiveOffsetY: CGFloat
+    let useSpringSettle: Bool
     let disableWhenInactive: Bool
     let animateInitialAppear: Bool
     private let content: Content
@@ -358,6 +404,8 @@ private struct TypeclassCrossfadeLayer<Content: View>: View {
         isActive: Bool,
         duration: Double = 0.16,
         inactiveScale: CGFloat = 0.992,
+        inactiveOffsetY: CGFloat = 0,
+        useSpringSettle: Bool = false,
         disableWhenInactive: Bool = false,
         animateInitialAppear: Bool = false,
         @ViewBuilder content: () -> Content
@@ -365,15 +413,22 @@ private struct TypeclassCrossfadeLayer<Content: View>: View {
         self.isActive = isActive
         self.duration = duration
         self.inactiveScale = inactiveScale
+        self.inactiveOffsetY = inactiveOffsetY
+        self.useSpringSettle = useSpringSettle
         self.disableWhenInactive = disableWhenInactive
         self.animateInitialAppear = animateInitialAppear
         self.content = content()
         self._animatedActive = State(initialValue: animateInitialAppear ? false : isActive)
     }
 
+    private var transitionAnimation: Animation {
+        useSpringSettle ? TypeclassSidebarMotion.filterSettleSpring : .easeOut(duration: duration)
+    }
+
     var body: some View {
         content
             .scaleEffect(reduceMotion || inactiveScale == 1.0 ? 1.0 : (animatedActive ? 1.0 : inactiveScale))
+            .offset(y: reduceMotion || inactiveOffsetY == 0 ? 0 : (animatedActive ? 0 : inactiveOffsetY))
             .opacity(animatedActive ? 1 : 0)
             .allowsHitTesting(isActive)
             .disabled(disableWhenInactive && !isActive)
@@ -384,7 +439,7 @@ private struct TypeclassCrossfadeLayer<Content: View>: View {
                 if reduceMotion {
                     animatedActive = true
                 } else {
-                    withAnimation(.easeOut(duration: duration)) {
+                    withAnimation(transitionAnimation) {
                         animatedActive = true
                     }
                 }
@@ -394,7 +449,7 @@ private struct TypeclassCrossfadeLayer<Content: View>: View {
                 if reduceMotion {
                     animatedActive = next
                 } else {
-                    withAnimation(.easeOut(duration: duration)) {
+                    withAnimation(transitionAnimation) {
                         animatedActive = next
                     }
                 }
@@ -452,6 +507,219 @@ private enum TypeclassClusterStyle {
     }
 }
 
+// MARK: - Calibrated 120fps Sidebar Motion Tokens, Tactile Row Style & One-Shot Pulse Ring
+
+private enum TypeclassSidebarMotion {
+    /// Crisp pure-GPU press-down / release spring for sidebar rows.
+    static let pressSpring: Animation = .spring(response: 0.18, dampingFraction: 0.82)
+
+    /// Fluid per-row selection highlight, leading rail bloom, lineage pill & checkmark spring.
+    static let selectionSpring: Animation = .spring(response: 0.28, dampingFraction: 0.84)
+
+    /// Subtle editorial settle spring for cluster filter swaps and sub-tab cross-glides.
+    static let filterSettleSpring: Animation = .spring(response: 0.26, dampingFraction: 0.88)
+
+    /// One-shot concentric ring expansion curve (~300ms, 0% idle CPU after completion).
+    static let pulseEase: Animation = .easeOut(duration: 0.30)
+}
+
+/// Lightweight pure-GPU tactile press-down detent for Typeclass & Typed Holes sidebar rows.
+/// Zero bounds shift and zero layout diffing: animates strictly GPU `scaleEffect` + `opacity`.
+private struct TypeclassSidebarRowButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(
+                reduceMotion ? nil : TypeclassSidebarMotion.pressSpring,
+                value: configuration.isPressed
+            )
+    }
+}
+
+/// Pure-GPU one-shot concentric expanding ring wave mounted only during the ~300ms pulse
+/// so settled rows retain zero running animations and 0% idle CPU.
+private struct TypeclassOneShotRingWave: View {
+    let color: Color
+    let baseSize: CGFloat
+
+    @State private var expanded: Bool = false
+
+    var body: some View {
+        Circle()
+            .strokeBorder(color, lineWidth: expanded ? 0.5 : 1.5)
+            .frame(width: baseSize, height: baseSize)
+            .scaleEffect(expanded ? 2.35 : 0.65)
+            .opacity(expanded ? 0.0 : 0.68)
+            .onAppear {
+                withAnimation(TypeclassSidebarMotion.pulseEase) {
+                    expanded = true
+                }
+            }
+    }
+}
+
+/// Architectural one-shot selection pulse around the active Typeclass node dot.
+/// Uses optional bundled `sidebar_select_pulse.json` via `LottieAnimationView` when present,
+/// with an automatic zero-dependency pure-GPU concentric ring fallback. Strictly 0% idle CPU when settled.
+private struct TypeclassSelectionPulseRing: View {
+    let pulseToken: Int
+    let color: Color
+    let baseSize: CGFloat
+    let reduceMotion: Bool
+
+    @State private var activeWaveId: Int = 0
+    @State private var isVisible: Bool = false
+    @State private var cleanupTask: Task<Void, Never>? = nil
+
+    static let hasBundledPulseLottie: Bool = {
+        let bundle = Bundle.main
+        return bundle.url(forResource: "sidebar_select_pulse", withExtension: "json", subdirectory: "Lottie") != nil
+            || bundle.url(forResource: "sidebar_select_pulse", withExtension: "json", subdirectory: "Resources/Lottie") != nil
+            || bundle.url(forResource: "sidebar_select_pulse", withExtension: "json") != nil
+    }()
+
+    var body: some View {
+        ZStack {
+            if isVisible && !reduceMotion {
+                if Self.hasBundledPulseLottie {
+                    LottieAnimationView(
+                        name: "sidebar_select_pulse",
+                        loopMode: .playOnce,
+                        speed: 1.0,
+                        isPlaying: true,
+                        targetFPS: 60
+                    )
+                    .id(activeWaveId)
+                    .frame(width: baseSize * 2.2, height: baseSize * 2.2)
+                } else {
+                    TypeclassOneShotRingWave(color: color, baseSize: baseSize)
+                        .id(activeWaveId)
+                }
+            }
+        }
+        .frame(width: baseSize, height: baseSize)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: pulseToken) { _, newToken in
+            guard newToken > 0, !reduceMotion else { return }
+            triggerPulse(token: newToken)
+        }
+        .onDisappear {
+            cleanupTask?.cancel()
+            cleanupTask = nil
+            isVisible = false
+        }
+    }
+
+    private func triggerPulse(token: Int) {
+        cleanupTask?.cancel()
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            activeWaveId = token
+            isVisible = true
+        }
+        let teardownNanoseconds: UInt64 = Self.hasBundledPulseLottie ? 360_000_000 : 340_000_000
+        cleanupTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: teardownNanoseconds)
+            guard !Task.isCancelled, activeWaveId == token else { return }
+            var clearTx = Transaction()
+            clearTx.disablesAnimations = true
+            withTransaction(clearTx) {
+                isVisible = false
+            }
+            cleanupTask = nil
+        }
+    }
+}
+
+/// Pure-GPU one-shot rounded halo behind `StudioSidebarIndexBadge` on Typed Hole selection.
+/// Adapts automatically to `StudioSidebarIndexBadge` bounds across all `studioFontScale` settings
+/// and unmounts immediately after ~340ms for strictly 0% idle CPU when settled.
+private struct TypedHoleOneShotHaloWave: View {
+    let color: Color
+
+    @State private var expanded: Bool = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .strokeBorder(color, lineWidth: expanded ? 0.5 : 1.4)
+            .scaleEffect(expanded ? 1.26 : 0.96)
+            .opacity(expanded ? 0.0 : 0.56)
+            .onAppear {
+                withAnimation(TypeclassSidebarMotion.pulseEase) {
+                    expanded = true
+                }
+            }
+    }
+}
+
+private struct TypedHoleSelectionPulseHalo: View {
+    let pulseToken: Int
+    let color: Color
+    let reduceMotion: Bool
+
+    @State private var activeWaveId: Int = 0
+    @State private var isVisible: Bool = false
+    @State private var cleanupTask: Task<Void, Never>? = nil
+
+    var body: some View {
+        ZStack {
+            if isVisible && !reduceMotion {
+                if TypeclassSelectionPulseRing.hasBundledPulseLottie {
+                    LottieAnimationView(
+                        name: "sidebar_select_pulse",
+                        loopMode: .playOnce,
+                        speed: 1.0,
+                        isPlaying: true,
+                        targetFPS: 60
+                    )
+                    .id(activeWaveId)
+                    .frame(width: 48, height: 44)
+                } else {
+                    TypedHoleOneShotHaloWave(color: color)
+                        .id(activeWaveId)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: pulseToken) { _, newToken in
+            guard newToken > 0, !reduceMotion else { return }
+            triggerPulse(token: newToken)
+        }
+        .onDisappear {
+            cleanupTask?.cancel()
+            cleanupTask = nil
+            isVisible = false
+        }
+    }
+
+    private func triggerPulse(token: Int) {
+        cleanupTask?.cancel()
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            activeWaveId = token
+            isVisible = true
+        }
+        let teardownNanoseconds: UInt64 = TypeclassSelectionPulseRing.hasBundledPulseLottie ? 360_000_000 : 340_000_000
+        cleanupTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: teardownNanoseconds)
+            guard !Task.isCancelled, activeWaveId == token else { return }
+            var clearTx = Transaction()
+            clearTx.disablesAnimations = true
+            withTransaction(clearTx) {
+                isVisible = false
+            }
+            cleanupTask = nil
+        }
+    }
+}
+
 // MARK: - Layout-Stable Tactile Button Styles (Zero Bounds Shift)
 
 private struct ConstellationTactileButtonStyle: ButtonStyle {
@@ -501,6 +769,7 @@ public struct TypeclassSidebarView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var studio = TypeclassStudioCoordinator.shared
     @State private var switchController = TypeclassSwitchController()
@@ -508,6 +777,8 @@ public struct TypeclassSidebarView: View {
     @State private var localClusterFilter: String = TypeclassStudioCoordinator.shared.selectedClusterFilter
     @State private var graphSearchQuery: String = ""
     @State private var holeSearchQuery: String = ""
+    @State private var graphListFilterSettled: Bool = true
+    @State private var filterSettleTask: Task<Void, Never>? = nil
 
     // Pre-indexed sidebar caches updated strictly once on mount & on debounced search changes
     // (NEVER filtered inside `var body`; cluster chip switching is O(1) dictionary lookup < 0.05ms)
@@ -738,6 +1009,30 @@ public struct TypeclassSidebarView: View {
         }
     }
 
+    private func triggerGraphListFilterSettle() {
+        filterSettleTask?.cancel()
+        filterSettleTask = nil
+        guard !reduceMotion else {
+            if !graphListFilterSettled {
+                graphListFilterSettled = true
+            }
+            return
+        }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            graphListFilterSettled = false
+        }
+        filterSettleTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 12_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(TypeclassSidebarMotion.filterSettleSpring) {
+                graphListFilterSettled = true
+            }
+            filterSettleTask = nil
+        }
+    }
+
     private func selectClusterFilter(_ newFilter: String) {
         guard localClusterFilter != newFilter else { return }
         let result = fastGraphGroups(forClusterFilter: newFilter, query: graphSearchQuery)
@@ -752,6 +1047,7 @@ public struct TypeclassSidebarView: View {
             lastAppliedGraphQuery = graphSearchQuery
             lastAppliedGraphTaskKey = nextTaskKey
         }
+        triggerGraphListFilterSettle()
         switchController.scheduleClusterFilter(newFilter, studio: studio)
     }
 
@@ -873,12 +1169,14 @@ public struct TypeclassSidebarView: View {
             .background(palette.sidebarBackground)
 
             // Keep-alive sub-tab ZStack: both `代数图谱` and `Typed Holes` sidebar Lists stay
-            // mounted permanently and cross-fade purely on GPU (0.15s .easeOut, zero List teardown!).
+            // mounted permanently and glide purely on GPU (opacity + 4pt vertical settle, zero List teardown!).
             ZStack {
                 TypeclassCrossfadeLayer(
                     isActive: isGraphSubmode,
-                    duration: 0.15,
+                    duration: 0.20,
                     inactiveScale: 1.0,
+                    inactiveOffsetY: 4.0,
+                    useSpringSettle: true,
                     disableWhenInactive: true
                 ) {
                     VStack(spacing: 0) {
@@ -887,13 +1185,17 @@ public struct TypeclassSidebarView: View {
                         List {
                             graphDirectorySections(groups: filteredNodeGroups)
                         }
+                        .opacity(reduceMotion ? 1.0 : (graphListFilterSettled ? 1.0 : 0.35))
+                        .offset(y: reduceMotion ? 0 : (graphListFilterSettled ? 0 : 4))
                     }
                 }
 
                 TypeclassCrossfadeLayer(
                     isActive: !isGraphSubmode,
-                    duration: 0.15,
+                    duration: 0.20,
                     inactiveScale: 1.0,
+                    inactiveOffsetY: 4.0,
+                    useSpringSettle: true,
                     disableWhenInactive: true
                 ) {
                     VStack(spacing: 0) {
@@ -917,9 +1219,18 @@ public struct TypeclassSidebarView: View {
         }
         .onAppear {
             rebuildInitialSidebarCache()
+            if TypeclassSelectionPulseRing.hasBundledPulseLottie,
+               LottieCache.shared.cachedAnimation(named: "sidebar_select_pulse") == nil {
+                Task.detached(priority: .utility) {
+                    _ = LottieCache.shared.animation(named: "sidebar_select_pulse")
+                }
+            }
         }
         .onDisappear {
             switchController.cancelAll()
+            filterSettleTask?.cancel()
+            filterSettleTask = nil
+            graphListFilterSettled = true
         }
         .task(id: graphFilterTaskKey) {
             await applyDebouncedGraphFilter()
@@ -941,6 +1252,7 @@ public struct TypeclassSidebarView: View {
                 lastAppliedGraphQuery = graphSearchQuery
                 lastAppliedGraphTaskKey = nextTaskKey
             }
+            triggerGraphListFilterSettle()
         }
     }
 
@@ -958,6 +1270,11 @@ public struct TypeclassSidebarView: View {
                     .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.secondaryInk)
                     .lineLimit(1)
+                    .contentTransition(.numericText())
+                    .animation(
+                        reduceMotion ? nil : TypeclassSidebarMotion.filterSettleSpring,
+                        value: filteredVisibleGraphCount
+                    )
             }
 
             if !cachedClusterFilterOptions.isEmpty {
@@ -994,6 +1311,11 @@ public struct TypeclassSidebarView: View {
                 .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
                 .foregroundStyle(palette.secondaryInk)
                 .lineLimit(1)
+                .contentTransition(.numericText())
+                .animation(
+                    reduceMotion ? nil : TypeclassSidebarMotion.filterSettleSpring,
+                    value: visible
+                )
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 10)
@@ -1030,6 +1352,7 @@ public struct TypeclassSidebarView: View {
                         lastAppliedGraphQuery = ""
                         lastAppliedGraphTaskKey = "|ALL|\(dataset.nodes.count)"
                     }
+                    triggerGraphListFilterSettle()
                 }
             }
         } else {
@@ -1128,6 +1451,7 @@ public struct TypeclassSidebarView: View {
 private struct TypeclassSidebarSelectionBridge: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let selectionStore: TypeclassSidebarSelectionStore
     let defaultNodeId: String?
@@ -1145,22 +1469,30 @@ private struct TypeclassSidebarSelectionBridge: View {
             .accessibilityHidden(true)
             .onAppear {
                 selectionStore.prepareAdjacencyIfNeeded(dataset: repository.typeclassGraph, repository: repository)
-                selectionStore.syncGraphSelection(to: resolvedNodeId)
-                selectionStore.syncHoleSelection(to: resolvedHoleId, solvedIds: solvedIds)
+                selectionStore.syncGraphSelection(to: resolvedNodeId, animated: false)
+                selectionStore.syncHoleSelection(to: resolvedHoleId, solvedIds: solvedIds, animated: false)
             }
             .onChange(of: datasetNodeCount) { _, _ in
                 selectionStore.prepareAdjacencyIfNeeded(dataset: repository.typeclassGraph, repository: repository)
-                selectionStore.syncGraphSelection(to: resolvedNodeId)
-                selectionStore.syncHoleSelection(to: resolvedHoleId, solvedIds: solvedIds)
+                selectionStore.syncGraphSelection(to: resolvedNodeId, animated: false)
+                selectionStore.syncHoleSelection(to: resolvedHoleId, solvedIds: solvedIds, animated: false)
             }
             .onChange(of: resolvedNodeId) { _, nextNodeId in
-                selectionStore.syncGraphSelection(to: nextNodeId)
+                selectionStore.syncGraphSelection(to: nextNodeId, animated: !reduceMotion)
             }
             .onChange(of: resolvedHoleId) { _, nextHoleId in
-                selectionStore.syncHoleSelection(to: nextHoleId, solvedIds: store.solvedTypedHoleIds)
+                selectionStore.syncHoleSelection(
+                    to: nextHoleId,
+                    solvedIds: store.solvedTypedHoleIds,
+                    animated: !reduceMotion
+                )
             }
             .onChange(of: solvedIds) { _, nextSolved in
-                selectionStore.syncHoleSelection(to: store.selectedTypedHoleId ?? defaultHoleId, solvedIds: nextSolved)
+                selectionStore.syncHoleSelection(
+                    to: store.selectedTypedHoleId ?? defaultHoleId,
+                    solvedIds: nextSolved,
+                    animated: !reduceMotion
+                )
             }
     }
 }
@@ -1172,25 +1504,42 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
     let kindShort: String
     let isSelected: Bool
     let relation: TypeclassRowRelation
+    let lastRelationLabel: String
+    let selectionPulseToken: Int
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
 
     var body: some View {
         let relationLabel = relation.label
         let hasRelation = relationLabel != nil
+        let selectionAnimation: Animation? = reduceMotion ? nil : TypeclassSidebarMotion.selectionSpring
+        let selectedBorderColor = palette.accent.opacity(palette.isDark ? 0.28 : 0.22)
 
         HStack(alignment: .center, spacing: 9) {
-            // Fixed 3pt frame with pure-GPU horizontal scale avoids horizontal row relayout on selection
-            RoundedRectangle(cornerRadius: 1.25, style: .continuous)
-                .fill(
-                    isSelected
-                        ? palette.accent
-                        : (hasRelation ? palette.secondaryInk.opacity(0.60) : palette.structuralRule.opacity(0.65))
+            // Fixed-frame architectural node dot + one-shot concentric pulse ring (pure GPU, zero relayout)
+            ZStack {
+                TypeclassSelectionPulseRing(
+                    pulseToken: selectionPulseToken,
+                    color: palette.accent,
+                    baseSize: 11,
+                    reduceMotion: reduceMotion
                 )
-                .frame(width: 3.0, height: max(14, round(14 * fontScale.scaleMultiplier)))
-                .scaleEffect(x: isSelected ? 1.0 : (2.0 / 3.0), y: 1.0, anchor: .center)
-                .accessibilityHidden(true)
+
+                Circle()
+                    .fill(
+                        isSelected
+                            ? palette.accent
+                            : (hasRelation ? palette.secondaryInk.opacity(0.76) : palette.structuralRule.opacity(0.72))
+                    )
+                    .frame(width: 6.5, height: 6.5)
+                    .scaleEffect(isSelected ? 1.0 : (hasRelation ? 0.84 : 0.68))
+                    .animation(selectionAnimation, value: isSelected)
+                    .animation(selectionAnimation, value: hasRelation)
+            }
+            .frame(width: 12, height: max(14, round(14 * fontScale.scaleMultiplier)))
+            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2.5) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -1209,6 +1558,7 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                         .minimumScaleFactor(0.80)
                         .allowsTightening(true)
                         .layoutPriority(2)
+                        .animation(selectionAnimation, value: isSelected)
 
                     Spacer(minLength: 4)
 
@@ -1220,10 +1570,13 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
                             .allowsTightening(true)
+                            .scaleEffect(reduceMotion ? 1.0 : (hasRelation ? 0.92 : 1.0), anchor: .trailing)
                             .opacity(hasRelation ? 0 : 1)
+                            .animation(selectionAnimation, value: hasRelation)
+                            .animation(selectionAnimation, value: isSelected)
                             .accessibilityHidden(hasRelation)
 
-                        Text(relationLabel ?? "超类")
+                        Text(relationLabel ?? lastRelationLabel)
                             .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
                             .foregroundStyle(palette.secondaryInk)
                             .lineLimit(1)
@@ -1232,7 +1585,10 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                             .padding(.vertical, 1.5)
                             .background(Capsule().fill(palette.linen))
                             .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
+                            .scaleEffect(reduceMotion ? 1.0 : (hasRelation ? 1.0 : 0.84), anchor: .trailing)
+                            .offset(x: reduceMotion ? 0 : (hasRelation ? 0 : 3))
                             .opacity(hasRelation ? 1 : 0)
+                            .animation(selectionAnimation, value: hasRelation)
                             .accessibilityHidden(!hasRelation)
                     }
                     .layoutPriority(1)
@@ -1244,6 +1600,7 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                     .lineLimit(1)
                     .minimumScaleFactor(0.74)
                     .allowsTightening(true)
+                    .animation(selectionAnimation, value: isSelected)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1254,14 +1611,25 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
         .background(
             RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
                 .fill(isSelected ? palette.accentTint : Color.clear)
+                .animation(selectionAnimation, value: isSelected)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                .strokeBorder(
+                    isSelected ? selectedBorderColor : Color.clear,
+                    lineWidth: palette.isHighContrast ? 1.0 : 0.75
+                )
+                .animation(selectionAnimation, value: isSelected)
         )
         .overlay(alignment: .leading) {
-            // Always mounted with pure-GPU opacity so cell tree topology stays 100% invariant
+            // Always mounted pure-GPU vertical rail bloom: smooth scaleY + opacity, zero layout diff
             Capsule()
                 .fill(palette.accent)
                 .frame(width: 2.5, height: 18)
                 .padding(.leading, 2.5)
+                .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
                 .opacity(isSelected ? 1 : 0)
+                .animation(selectionAnimation, value: isSelected)
                 .accessibilityHidden(true)
         }
         .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
@@ -1274,6 +1642,7 @@ private struct TypeclassGraphSidebarRow: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let node: TypeclassNode
     let compactModule: String
@@ -1284,14 +1653,20 @@ private struct TypeclassGraphSidebarRow: View {
     var body: some View {
         let isSelected = rowState.isSelected
         let relation = rowState.relation
+        let lastRelationLabel = rowState.lastRelationLabel
+        let selectionPulseToken = rowState.selectionPulseToken
         let relationLabel = relation.label
 
         Button {
-            StudioHaptics.selection()
+            StudioHaptics.tap()
+            selectionStore.syncGraphSelection(
+                to: node.id,
+                animated: !reduceMotion,
+                pulseIfAlreadySelected: true
+            )
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                selectionStore.syncGraphSelection(to: node.id)
                 if store.selectedTypeclassId != node.id {
                     store.selectedTypeclassId = node.id
                 }
@@ -1305,13 +1680,16 @@ private struct TypeclassGraphSidebarRow: View {
                 kindShort: node.kindShort,
                 isSelected: isSelected,
                 relation: relation,
+                lastRelationLabel: lastRelationLabel,
+                selectionPulseToken: selectionPulseToken,
                 palette: palette,
                 fontScale: fontScale,
-                legibilityWeight: legibilityWeight
+                legibilityWeight: legibilityWeight,
+                reduceMotion: reduceMotion
             )
             .equatable()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TypeclassSidebarRowButtonStyle())
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
@@ -1328,17 +1706,31 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
     let allowsTwoLineSignature: Bool
     let isSelected: Bool
     let isSolved: Bool
+    let selectionPulseToken: Int
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
 
     var body: some View {
+        let selectionAnimation: Animation? = reduceMotion ? nil : TypeclassSidebarMotion.selectionSpring
+        let selectedBorderColor = palette.accent.opacity(palette.isDark ? 0.28 : 0.22)
+
         HStack(alignment: .center, spacing: 8) {
             StudioSidebarIndexBadge(
                 indexText,
                 isSelected: isSelected,
                 isCompleted: isSolved
             )
+            .animation(selectionAnimation, value: isSelected)
+            .animation(selectionAnimation, value: isSolved)
+            .background {
+                TypedHoleSelectionPulseHalo(
+                    pulseToken: selectionPulseToken,
+                    color: palette.accent,
+                    reduceMotion: reduceMotion
+                )
+            }
 
             VStack(alignment: .leading, spacing: 2.5) {
                 Text(displayTitle)
@@ -1355,6 +1747,7 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
                     .lineLimit(1)
                     .minimumScaleFactor(0.76)
                     .allowsTightening(true)
+                    .animation(selectionAnimation, value: isSelected)
 
                 Text(compactSignature)
                     .font(EditorialFonts.scaledCode(11.0, weight: .regular, scale: fontScale))
@@ -1363,15 +1756,20 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
                     .minimumScaleFactor(allowsTwoLineSignature ? 0.82 : 0.70)
                     .allowsTightening(true)
                     .fixedSize(horizontal: false, vertical: allowsTwoLineSignature)
+                    .animation(selectionAnimation, value: isSelected)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if isSolved {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isSelected ? palette.accent : palette.verified)
-                    .accessibilityHidden(true)
-            }
+            // Always mounted constant-slot completion checkmark for smooth pure-GPU pop without row reflow
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isSelected ? palette.accent : palette.verified)
+                .frame(width: 14, alignment: .trailing)
+                .scaleEffect(reduceMotion ? 1.0 : (isSolved ? 1.0 : 0.45))
+                .opacity(isSolved ? 1.0 : 0.0)
+                .animation(selectionAnimation, value: isSolved)
+                .animation(selectionAnimation, value: isSelected)
+                .accessibilityHidden(true)
         }
         .padding(.leading, 9)
         .padding(.trailing, 8)
@@ -1380,13 +1778,25 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
         .background(
             RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
                 .fill(isSelected ? palette.accentTint : Color.clear)
+                .animation(selectionAnimation, value: isSelected)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                .strokeBorder(
+                    isSelected ? selectedBorderColor : Color.clear,
+                    lineWidth: palette.isHighContrast ? 1.0 : 0.75
+                )
+                .animation(selectionAnimation, value: isSelected)
         )
         .overlay(alignment: .leading) {
+            // Always mounted pure-GPU vertical rail bloom: smooth scaleY + opacity
             Capsule()
                 .fill(palette.accent)
                 .frame(width: 2.5, height: 18)
                 .padding(.leading, 2.5)
+                .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
                 .opacity(isSelected ? 1 : 0)
+                .animation(selectionAnimation, value: isSelected)
                 .accessibilityHidden(true)
         }
         .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
@@ -1398,6 +1808,7 @@ private struct TypedHoleSidebarRow: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let item: IndexedTypedHoleSidebarItem
     let rowState: TypedHoleSidebarRowState
@@ -1406,14 +1817,19 @@ private struct TypedHoleSidebarRow: View {
     var body: some View {
         let isSelected = rowState.isSelected
         let isSolved = rowState.isSolved
+        let selectionPulseToken = rowState.selectionPulseToken
 
         Button {
             guard !isSelected else { return }
-            StudioHaptics.selection()
+            StudioHaptics.tap()
+            selectionStore.syncHoleSelection(
+                to: item.holeId,
+                solvedIds: store.solvedTypedHoleIds,
+                animated: !reduceMotion
+            )
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                selectionStore.syncHoleSelection(to: item.holeId, solvedIds: store.solvedTypedHoleIds)
                 store.selectedTypedHoleId = item.holeId
             }
         } label: {
@@ -1424,13 +1840,15 @@ private struct TypedHoleSidebarRow: View {
                 allowsTwoLineSignature: item.allowsTwoLineSignature,
                 isSelected: isSelected,
                 isSolved: isSolved,
+                selectionPulseToken: selectionPulseToken,
                 palette: palette,
                 fontScale: fontScale,
-                legibilityWeight: legibilityWeight
+                legibilityWeight: legibilityWeight,
+                reduceMotion: reduceMotion
             )
             .equatable()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TypeclassSidebarRowButtonStyle())
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)

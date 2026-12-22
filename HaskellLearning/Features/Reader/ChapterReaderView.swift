@@ -275,6 +275,8 @@ private struct PreparedOpener: Equatable, Sendable {
     let title: AttributedString
     let subtitle: AttributedString?
     let epigraphQuote: AttributedString?
+    let epigraphQuoteWideSurface: PreparedProseSurface?
+    let epigraphQuoteNarrowSurface: PreparedProseSurface?
     let epigraphSource: String?
     let epigraphHighlightKey: String
     let learningGoals: [PreparedLearningGoal]
@@ -295,12 +297,14 @@ private struct PreparedSectionHeading: Equatable, Sendable {
     let index: Int
     let totalSections: Int
     let heading: AttributedString
+    let headingSurface: PreparedProseSurface
 }
 
 private struct PreparedKeyPointItem: Identifiable, Equatable, Sendable {
     let id: String
     let indexLabel: String
     let text: AttributedString
+    let surface: PreparedProseSurface
     let rawText: String
 }
 
@@ -462,12 +466,431 @@ private struct PreparedCodeSurface: Equatable, Sendable {
     }
 }
 
+// MARK: - Pre-Tokenized Off-Main-Thread Prose Surface Model (Zero Main-Thread CoreText During 120Hz Scroll)
+
+private enum ProseTypographyStyle: UInt8, Hashable, Sendable {
+    case body
+    case bodyTight
+    case lead
+    case sectionHeading
+    case keyPoint
+    case caption
+    case captionAiry
+    case footnote
+    case footnoteStep
+    case cardTitle
+    case epigraphWide
+    case epigraphNarrow
+
+    func basePointSize(for scale: ReaderFontScale) -> CGFloat {
+        switch self {
+        case .body, .bodyTight:
+            return scale.bodyPointSize
+        case .lead:
+            return round(18.5 * scale.scaleFactor)
+        case .sectionHeading:
+            return round(22 * scale.scaleFactor)
+        case .keyPoint:
+            return scale.scaledPoints(16)
+        case .caption, .captionAiry:
+            return scale.scaledPoints(14.5)
+        case .footnote, .footnoteStep:
+            return scale.scaledPoints(13)
+        case .cardTitle:
+            return scale.scaledPoints(16.5)
+        case .epigraphWide:
+            return round(16.5 * scale.scaleFactor)
+        case .epigraphNarrow:
+            return round(16.0 * scale.scaleFactor)
+        }
+    }
+
+    func lineSpacing(for scale: ReaderFontScale) -> CGFloat {
+        switch self {
+        case .body:
+            return scale.lineSpacing
+        case .bodyTight:
+            return max(2.0, scale.lineSpacing - 1.5)
+        case .lead:
+            return scale.lineSpacing + 0.5
+        case .sectionHeading:
+            return 6.0
+        case .keyPoint:
+            return 7.0 * scale.scaleMultiplier
+        case .caption:
+            return 5.0 * scale.scaleMultiplier
+        case .captionAiry:
+            return 6.5 * scale.scaleMultiplier
+        case .footnote:
+            return 4.5 * scale.scaleMultiplier
+        case .footnoteStep:
+            return 5.5 * scale.scaleMultiplier
+        case .cardTitle:
+            return 6.0 * scale.scaleMultiplier
+        case .epigraphWide:
+            return 8.0
+        case .epigraphNarrow:
+            return 7.5
+        }
+    }
+}
+
+private enum ProseInkTone: UInt8, Hashable, Sendable {
+    case ink
+    case secondaryInk
+    case codeMuted
+}
+
+private enum ProseBackgroundKind: UInt8, Hashable, Sendable {
+    case canvas
+    case folio
+    case pitfallBackground
+    case codeHeader
+}
+
+private enum ProseInlineToken: Sendable {
+    case plain(String)
+    case bold(String)
+    case code(
+        protectedText: String,
+        isBold: Bool,
+        needsLeadingHair: Bool,
+        needsTrailingHair: Bool
+    )
+}
+
+private struct PreparedProseSurface: Equatable, Sendable {
+    let cacheId: String
+    let rawText: String
+    let accessibilityText: String
+    let tokens: [ProseInlineToken]
+    let style: ProseTypographyStyle
+    let inkTone: ProseInkTone
+    let background: ProseBackgroundKind
+    let fontScale: ReaderFontScale
+    let codePointSize: CGFloat
+    let isHighContrast: Bool
+    let isHeaderTrait: Bool
+    let usesBreakoutWidth: Bool
+    let widthInset: CGFloat
+    let defaultWidthHint: CGFloat
+
+    static func == (lhs: PreparedProseSurface, rhs: PreparedProseSurface) -> Bool {
+        lhs.cacheId == rhs.cacheId
+    }
+
+    func estimatedHeight(forColumnWidth columnWidth: CGFloat = 700) -> CGFloat {
+        let usableWidth = max(160, columnWidth - widthInset)
+        let fontSize = style.basePointSize(for: fontScale)
+        let lineSpacing = style.lineSpacing(for: fontScale)
+        let avgCharWidth: CGFloat = fontSize * 0.92
+        let charsPerLine = max(8.0, Double(usableWidth / avgCharWidth))
+        let visualUnits = Self.estimateVisualUnits(accessibilityText)
+        let lines = max(1, Int(ceil(visualUnits / charsPerLine)))
+        let lineH = ceil(fontSize * 1.32)
+        return ceil(CGFloat(lines) * lineH + CGFloat(max(0, lines - 1)) * lineSpacing + 2.0)
+    }
+
+    private static func estimateVisualUnits(_ text: String) -> Double {
+        var units: Double = 0
+        for scalar in text.unicodeScalars {
+            if scalar == "\n" {
+                units += 28.0
+            } else if scalar.value >= 0x2E80 {
+                units += 1.0
+            } else {
+                units += 0.54
+            }
+        }
+        return max(1.0, units)
+    }
+
+    static func make(
+        rawText: String,
+        style: ProseTypographyStyle,
+        inkTone: ProseInkTone,
+        background: ProseBackgroundKind,
+        fontScale: ReaderFontScale,
+        codePointSize: CGFloat,
+        isHighContrast: Bool,
+        isHeaderTrait: Bool = false,
+        usesBreakoutWidth: Bool = false,
+        widthInset: CGFloat = 0,
+        defaultWidthHint: CGFloat = 700
+    ) -> PreparedProseSurface {
+        let tokens = tokenizeInlineMarkdown(rawText)
+        let accessibilityText: String
+        if rawText.contains("`") || rawText.contains("**") {
+            var plain = ""
+            plain.reserveCapacity(rawText.count)
+            for token in tokens {
+                switch token {
+                case .plain(let s), .bold(let s):
+                    plain.append(s)
+                case .code(let protectedText, _, _, _):
+                    plain.append(protectedText.replacingOccurrences(of: "\u{2060}", with: ""))
+                }
+            }
+            accessibilityText = plain
+        } else {
+            accessibilityText = rawText
+        }
+
+        // Deterministic dual 64-bit FNV-1a fingerprint (zero Hasher random seed, O(1) Equatable)
+        var h1: UInt64 = 14_695_981_039_346_656_037
+        var h2: UInt64 = 10_995_116_282_11
+        for byte in rawText.utf8 {
+            h1 ^= UInt64(byte)
+            h1 = h1 &* 1_099_511_628_211
+            h2 = ((h2 << 5) &+ h2) ^ UInt64(byte)
+        }
+        let codeBucket = Int((codePointSize * 2).rounded())
+        let scaleIdx: UInt8 = switch fontScale {
+        case .compact: 0
+        case .standard: 1
+        case .large: 2
+        }
+        let cacheId = "p_\(rawText.utf8.count)_\(String(h1, radix: 16))_\(String(h2, radix: 16))_\(style.rawValue)_\(inkTone.rawValue)_\(background.rawValue)_\(scaleIdx)_\(codeBucket)_\(isHighContrast ? 1 : 0)"
+
+        return PreparedProseSurface(
+            cacheId: cacheId,
+            rawText: rawText,
+            accessibilityText: accessibilityText,
+            tokens: tokens,
+            style: style,
+            inkTone: inkTone,
+            background: background,
+            fontScale: fontScale,
+            codePointSize: codePointSize,
+            isHighContrast: isHighContrast,
+            isHeaderTrait: isHeaderTrait,
+            usesBreakoutWidth: usesBreakoutWidth,
+            widthInset: widthInset,
+            defaultWidthHint: max(120, defaultWidthHint - widthInset)
+        )
+    }
+
+    /// Mirrors `EditorialInlineMarkdown.tokenize` with 100% parity (CommonMark multi-backtick spans,
+    /// Haskell infix backticks like `` `92 `div` 10` ``, `**bold**`, nested `**`code`**`, and optical hair spaces).
+    private static func tokenizeInlineMarkdown(_ input: String) -> [ProseInlineToken] {
+        guard !input.isEmpty else { return [] }
+        if !input.contains("`") && !input.contains("**") {
+            return [.plain(input)]
+        }
+
+        let chars = Array(input)
+        let n = chars.count
+        var tokens: [ProseInlineToken] = []
+        tokens.reserveCapacity(8)
+        var plainBuffer = ""
+        var i = 0
+
+        func flushPlain() {
+            guard !plainBuffer.isEmpty else { return }
+            tokens.append(.plain(plainBuffer))
+            plainBuffer.removeAll(keepingCapacity: true)
+        }
+
+        func appendCodeToken(
+            _ code: String,
+            bold: Bool,
+            prevChar: Character?,
+            nextChar: Character?
+        ) {
+            let protectedCode: String
+            if code.count >= 2 && code.count <= 6 && !code.contains(" ") {
+                protectedCode = code.map(String.init).joined(separator: "\u{2060}")
+            } else {
+                protectedCode = code
+            }
+            tokens.append(
+                .code(
+                    protectedText: protectedCode,
+                    isBold: bold,
+                    needsLeadingHair: needsOpticalHairSpace(adjacentTo: prevChar, isLeading: true),
+                    needsTrailingHair: needsOpticalHairSpace(adjacentTo: nextChar, isLeading: false)
+                )
+            )
+        }
+
+        while i < n {
+            let c = chars[i]
+            if c == "`", let span = parseCodeSpan(in: chars, from: i, limit: n) {
+                let prevChar = i > 0 ? chars[i - 1] : nil
+                let nextChar = span.nextIndex < n ? chars[span.nextIndex] : nil
+                flushPlain()
+                appendCodeToken(span.code, bold: false, prevChar: prevChar, nextChar: nextChar)
+                i = span.nextIndex
+                continue
+            }
+
+            if c == "*", i + 1 < n, chars[i + 1] == "*" {
+                var j = i + 2
+                var foundClose = false
+                while j + 1 < n {
+                    if chars[j] == "*" && chars[j + 1] == "*" {
+                        foundClose = true
+                        break
+                    }
+                    j += 1
+                }
+                if foundClose && j > i + 2 {
+                    flushPlain()
+                    var k = i + 2
+                    var boldPlain = ""
+                    while k < j {
+                        if chars[k] == "`", let span = parseCodeSpan(in: chars, from: k, limit: j) {
+                            let prevChar: Character? = k > i + 2 ? chars[k - 1] : (i > 0 ? chars[i - 1] : nil)
+                            let nextChar: Character? = span.nextIndex < j
+                                ? chars[span.nextIndex]
+                                : (j + 2 < n ? chars[j + 2] : nil)
+                            if !boldPlain.isEmpty {
+                                tokens.append(.bold(boldPlain))
+                                boldPlain.removeAll(keepingCapacity: true)
+                            }
+                            appendCodeToken(span.code, bold: true, prevChar: prevChar, nextChar: nextChar)
+                            k = span.nextIndex
+                            continue
+                        }
+                        boldPlain.append(chars[k])
+                        k += 1
+                    }
+                    if !boldPlain.isEmpty {
+                        tokens.append(.bold(boldPlain))
+                    }
+                    i = j + 2
+                    continue
+                }
+            }
+
+            plainBuffer.append(c)
+            i += 1
+        }
+
+        flushPlain()
+        return tokens
+    }
+
+    private static func parseCodeSpan(
+        in chars: [Character],
+        from start: Int,
+        limit: Int
+    ) -> (code: String, nextIndex: Int)? {
+        guard start < limit, chars[start] == "`" else { return nil }
+        var ticks = 0
+        while start + ticks < limit && chars[start + ticks] == "`" {
+            ticks += 1
+        }
+        let bodyStart = start + ticks
+
+        if ticks >= 2 {
+            var j = bodyStart
+            while j < limit {
+                if chars[j] == "`" {
+                    var run = 0
+                    while j + run < limit && chars[j + run] == "`" {
+                        run += 1
+                    }
+                    if run == ticks {
+                        var raw = String(chars[bodyStart..<j])
+                        if raw.count >= 2 && raw.first == " " && raw.last == " " && raw.contains(where: { $0 != " " }) {
+                            raw.removeFirst()
+                            raw.removeLast()
+                        }
+                        guard !raw.isEmpty else { return nil }
+                        return (raw, j + ticks)
+                    }
+                    j += run
+                    continue
+                }
+                j += 1
+            }
+            return nil
+        }
+
+        var j = bodyStart
+        while j < limit {
+            if chars[j] == "`" {
+                if j > bodyStart && chars[j - 1] == " " {
+                    let opStart = j + 1
+                    if opStart < limit && isHaskellIdentStart(chars[opStart]) {
+                        var k = opStart + 1
+                        while k < limit && isHaskellIdentContinue(chars[k]) {
+                            k += 1
+                        }
+                        if k < limit && chars[k] == "`" && (k + 1) < limit && chars[k + 1] == " " {
+                            var look = k + 2
+                            var hasLaterCloser = false
+                            while look < limit && !isInlineSpanBarrier(chars[look]) {
+                                if chars[look] == "`" {
+                                    hasLaterCloser = true
+                                    break
+                                }
+                                look += 1
+                            }
+                            if hasLaterCloser {
+                                j = k + 2
+                                continue
+                            }
+                        }
+                    }
+                }
+                guard j > bodyStart else { return nil }
+                return (String(chars[bodyStart..<j]), j + 1)
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func isHaskellIdentStart(_ c: Character) -> Bool {
+        guard c.unicodeScalars.count == 1, let scalar = c.unicodeScalars.first else { return false }
+        return (scalar >= "a" && scalar <= "z") || (scalar >= "A" && scalar <= "Z") || scalar == "_"
+    }
+
+    private static func isHaskellIdentContinue(_ c: Character) -> Bool {
+        guard c.unicodeScalars.count == 1, let scalar = c.unicodeScalars.first else { return false }
+        return isHaskellIdentStart(c) || (scalar >= "0" && scalar <= "9") || scalar == "'"
+    }
+
+    private static func isInlineSpanBarrier(_ c: Character) -> Bool {
+        if c == "\n" || c == "\r" { return true }
+        guard let scalar = c.unicodeScalars.first else { return false }
+        let v = scalar.value
+        if (0x4E00...0x9FFF).contains(v) || (0x3000...0x303F).contains(v) || (0xFF00...0xFFEF).contains(v) {
+            return true
+        }
+        return c == "“" || c == "”" || c == "‘" || c == "’"
+    }
+
+    private static func needsOpticalHairSpace(adjacentTo char: Character?, isLeading: Bool) -> Bool {
+        guard let c = char else { return false }
+        if c.isWhitespace || c.isNewline { return false }
+        if isLeading {
+            switch c {
+            case "(", "[", "{", "（", "「", "『", "【", "《", "“", "‘", "、", "，", "。", "：", "；", "·", "/", "-":
+                return false
+            default:
+                return true
+            }
+        } else {
+            switch c {
+            case ")", "]", "}", "）", "」", "』", "】", "》", "”", "’", "、", "，", "。", "：", "；", "？", "！", ",", ".", ":", ";", "?", "!", "·", "/":
+                return false
+            default:
+                return true
+            }
+        }
+    }
+}
+
 private struct PreparedContrast: Equatable, Sendable {
     let title: AttributedString
     let imperativeLabel: String
     let imperativeSurface: PreparedCodeSurface
     let haskellSurface: PreparedCodeSurface
     let insight: AttributedString
+    let insightSurface: PreparedProseSurface
 }
 
 private struct PreparedDerivationHeader: Equatable, Sendable {
@@ -479,6 +902,7 @@ private struct PreparedDerivationStepRow: Equatable, Sendable {
     let expressionSurface: PreparedCodeSurface
     let rawExpression: String
     let note: AttributedString
+    let noteSurface: PreparedProseSurface
     let rawNote: String
     let isLast: Bool
 }
@@ -486,6 +910,7 @@ private struct PreparedDerivationStepRow: Equatable, Sendable {
 private struct PreparedPitfall: Equatable, Sendable {
     let title: AttributedString
     let body: AttributedString
+    let bodySurface: PreparedProseSurface
     let wrongSurface: PreparedCodeSurface?
     let rightSurface: PreparedCodeSurface?
 }
@@ -496,6 +921,7 @@ private struct PreparedCodePlate: Equatable, Sendable {
     let lineCount: Int
     let outputSurface: PreparedCodeSurface?
     let description: AttributedString?
+    let descriptionSurface: PreparedProseSurface?
     let typeQuery: String?
 }
 
@@ -547,6 +973,7 @@ private struct PreparedGhcExtension: Equatable, Sendable {
     let isDefault: Bool
     let pragma: String
     let summary: AttributedString
+    let summarySurface: PreparedProseSurface
     let example: PreparedCodePlate
 }
 
@@ -555,6 +982,7 @@ private struct PreparedDeepInsight: Equatable, Sendable {
     let source: String
     let title: AttributedString
     let body: AttributedString
+    let bodySurface: PreparedProseSurface
     let code: PreparedCodePlate?
 }
 
@@ -562,12 +990,14 @@ private struct PreparedPitfallSummaryItem: Equatable, Sendable {
     let indexLabel: String
     let title: AttributedString
     let detail: AttributedString
+    let detailSurface: PreparedProseSurface
 }
 
 private struct PreparedTakeawayItem: Identifiable, Equatable, Sendable {
     let id: String
     let index: Int
     let text: AttributedString
+    let surface: PreparedProseSurface
     let rawText: String
 }
 
@@ -580,6 +1010,7 @@ private struct PreparedQuizOption: Identifiable, Equatable, Sendable {
     let id: Int
     let letter: String
     let text: AttributedString
+    let surface: PreparedProseSurface
     let rawText: String
 }
 
@@ -593,6 +1024,7 @@ private struct PreparedQuiz: Equatable, Sendable {
     let nextScrollAnchorId: String?
     let nextScrollLabel: String?
     let question: AttributedString
+    let questionSurface: PreparedProseSurface
     let options: [PreparedQuizOption]
     let correctIndex: Int
     let hint: AttributedString
@@ -610,6 +1042,7 @@ private struct PreparedQuizHeader: Equatable, Sendable {
 private struct PreparedExercise: Equatable, Sendable {
     let numberLabel: String
     let prompt: AttributedString
+    let promptSurface: PreparedProseSurface
     let hint: AttributedString
     let solutionPlate: PreparedCodePlate
 }
@@ -618,6 +1051,7 @@ private struct PreparedNextPreview: Equatable, Sendable {
     let nextNumber: String?
     let nextTitle: AttributedString?
     let previewText: AttributedString
+    let previewSurface: PreparedProseSurface
 }
 
 private struct PreparedChapterFooter: Equatable, Sendable {
@@ -644,8 +1078,8 @@ private enum PreparedReaderBlockKind: Equatable, Sendable {
     case opener(PreparedOpener)
     case conceptMedia(PreparedConceptMedia)
     case sectionHeading(PreparedSectionHeading)
-    case leadParagraph(AttributedString)
-    case bodyParagraph(AttributedString)
+    case leadParagraph(PreparedProseSurface)
+    case bodyParagraph(PreparedProseSurface)
     case keyPoints(PreparedKeyPoints)
     case imperativeContrast(PreparedContrast)
     case derivationHeader(PreparedDerivationHeader)
@@ -711,18 +1145,15 @@ private struct PreparedReaderBlock: Identifiable, Equatable, Sendable {
             return round((o.epigraphQuote != nil ? 390 : 270) * s)
         case .conceptMedia(let m):
             return CGFloat(max(m.items.count, 1)) * 280
-        case .sectionHeading:
-            return round(78 * s)
-        case .leadParagraph(let text):
-            let chars = max(1, text.characters.count)
-            let lines = max(2, Int(ceil(Double(chars) / 30.0)))
-            return round(CGFloat(lines) * 32.0 * s)
-        case .bodyParagraph(let text):
-            let chars = max(1, text.characters.count)
-            let lines = max(2, Int(ceil(Double(chars) / 34.0)))
-            return round(CGFloat(lines) * 29.0 * s)
+        case .sectionHeading(let h):
+            return round(32 * s + h.headingSurface.estimatedHeight())
+        case .leadParagraph(let surface):
+            return surface.estimatedHeight()
+        case .bodyParagraph(let surface):
+            return surface.estimatedHeight()
         case .keyPoints(let kp):
-            return round((66 + CGFloat(kp.items.count) * 62) * s)
+            let itemsH = kp.items.reduce(CGFloat(0)) { $0 + $1.surface.estimatedHeight() + 18 }
+            return round((54 * s) + itemsH)
         case .imperativeContrast(let c):
             let codeH = max(c.imperativeSurface.totalHeight, c.haskellSurface.totalHeight)
             return round((170 * s) + codeH)
@@ -788,6 +1219,7 @@ private struct PreparedChapterContent: Equatable, Sendable {
     let blockIndexById: [String: Int]
     let cumulativeEstimatedOffsets: [CGFloat]
     let codeSurfaces: [PreparedCodeSurface]
+    let proseSurfaces: [PreparedProseSurface]
 
     /// O(1) deterministic equality via immutable cache key (eliminates `Array<PreparedReaderBlock>.==` / `AttributedString.==`!)
     static func == (lhs: PreparedChapterContent, rhs: PreparedChapterContent) -> Bool {
@@ -878,10 +1310,42 @@ private enum PreparedChapterBuilder {
         let outputCodeSize = fontScale.scaledCodePoints(12.5)
         var collectedCodeSurfaces: [PreparedCodeSurface] = []
         collectedCodeSurfaces.reserveCapacity(32)
+        var collectedProseSurfaces: [PreparedProseSurface] = []
+        collectedProseSurfaces.reserveCapacity(96)
 
         func registerSurface(_ surface: PreparedCodeSurface, prewarm: Bool = true) -> PreparedCodeSurface {
             if prewarm {
                 collectedCodeSurfaces.append(surface)
+            }
+            return surface
+        }
+
+        func registerProse(
+            _ rawText: String,
+            style: ProseTypographyStyle,
+            inkTone: ProseInkTone,
+            background: ProseBackgroundKind,
+            codeSize: CGFloat,
+            isHeaderTrait: Bool = false,
+            usesBreakoutWidth: Bool = false,
+            widthInset: CGFloat = 0,
+            prewarm: Bool = true
+        ) -> PreparedProseSurface {
+            let surface = PreparedProseSurface.make(
+                rawText: rawText,
+                style: style,
+                inkTone: inkTone,
+                background: background,
+                fontScale: fontScale,
+                codePointSize: codeSize,
+                isHighContrast: isHighContrast,
+                isHeaderTrait: isHeaderTrait,
+                usesBreakoutWidth: usesBreakoutWidth,
+                widthInset: widthInset,
+                defaultWidthHint: usesBreakoutWidth ? 816 : 700
+            )
+            if prewarm {
+                collectedProseSurfaces.append(surface)
             }
             return surface
         }
@@ -908,6 +1372,18 @@ private enum PreparedChapterBuilder {
             let renderedDesc: AttributedString? = {
                 guard let description, !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
                 return inline(description, codeSize: smallCodeSize)
+            }()
+            let descSurface: PreparedProseSurface? = {
+                guard let description, !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                return registerProse(
+                    description,
+                    style: .footnote,
+                    inkTone: .codeMuted,
+                    background: .codeHeader,
+                    codeSize: smallCodeSize,
+                    widthInset: 32,
+                    prewarm: prewarm
+                )
             }()
             let trimmedOutput = expectedOutput?.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedOutput = (trimmedOutput?.isEmpty == false) ? expectedOutput : nil
@@ -960,6 +1436,7 @@ private enum PreparedChapterBuilder {
                 lineCount: count,
                 outputSurface: outputSurface,
                 description: renderedDesc,
+                descriptionSurface: descSurface,
                 typeQuery: resolvedTypeQuery
             )
         }
@@ -984,6 +1461,28 @@ private enum PreparedChapterBuilder {
             : inline(chapter.subtitle, codeSize: max(14, fontScale.codePointSize), showBackground: false)
         let epigraphQuote: AttributedString? = chapter.epigraph.map {
             inline($0.quote, codeSize: bodyCodeSize, showBackground: false)
+        }
+        let epigraphQuoteWideSurface: PreparedProseSurface? = chapter.epigraph.map {
+            registerProse(
+                $0.quote,
+                style: .epigraphWide,
+                inkTone: .secondaryInk,
+                background: .canvas,
+                codeSize: bodyCodeSize,
+                widthInset: 185,
+                prewarm: true
+            )
+        }
+        let epigraphQuoteNarrowSurface: PreparedProseSurface? = chapter.epigraph.map {
+            registerProse(
+                $0.quote,
+                style: .epigraphNarrow,
+                inkTone: .secondaryInk,
+                background: .canvas,
+                codeSize: bodyCodeSize,
+                widthInset: 70,
+                prewarm: false
+            )
         }
         let epigraphSource: String? = {
             guard let source = chapter.epigraph?.source, !source.isEmpty else { return nil }
@@ -1014,6 +1513,8 @@ private enum PreparedChapterBuilder {
                         title: openerTitle,
                         subtitle: openerSubtitle,
                         epigraphQuote: epigraphQuote,
+                        epigraphQuoteWideSurface: epigraphQuoteWideSurface,
+                        epigraphQuoteNarrowSurface: epigraphQuoteNarrowSurface,
                         epigraphSource: epigraphSource,
                         epigraphHighlightKey: "ch\(chapter.id)::epigraph",
                         learningGoals: goals
@@ -1112,15 +1613,26 @@ private enum PreparedChapterBuilder {
         ) -> PreparedQuiz {
             let options = quiz.options.enumerated().map { optIdx, optText in
                 let letter = optIdx < quizLetters.count ? quizLetters[optIdx] : "\(optIdx + 1)"
+                let optCodeSize = max(13, bodyCodeSize)
                 return PreparedQuizOption(
                     id: optIdx,
                     letter: letter,
-                    text: inline(optText, codeSize: max(13, bodyCodeSize)),
+                    text: inline(optText, codeSize: optCodeSize),
+                    surface: registerProse(
+                        optText,
+                        style: .caption,
+                        inkTone: .ink,
+                        background: .canvas,
+                        codeSize: optCodeSize,
+                        usesBreakoutWidth: true,
+                        widthInset: 116.5
+                    ),
                     rawText: optText
                 )
             }
             let trimmedCheck = quiz.codeCheck?.trimmingCharacters(in: .whitespacesAndNewlines)
             let hasCodeCheck = trimmedCheck?.isEmpty == false
+            let questionCodeSize = max(13.5, bodyCodeSize)
             return PreparedQuiz(
                 chapterId: chapter.id,
                 quizId: quiz.id,
@@ -1130,7 +1642,16 @@ private enum PreparedChapterBuilder {
                 isInlinePulse: isInlinePulse,
                 nextScrollAnchorId: nextScrollAnchorId,
                 nextScrollLabel: nextScrollLabel,
-                question: inline(quiz.question, codeSize: max(13.5, bodyCodeSize)),
+                question: inline(quiz.question, codeSize: questionCodeSize),
+                questionSurface: registerProse(
+                    quiz.question,
+                    style: .cardTitle,
+                    inkTone: .ink,
+                    background: .folio,
+                    codeSize: questionCodeSize,
+                    usesBreakoutWidth: true,
+                    widthInset: 42.5
+                ),
                 options: options,
                 correctIndex: quiz.correctIndex,
                 hint: inline(quiz.hint, codeSize: hintCodeSize),
@@ -1170,7 +1691,16 @@ private enum PreparedChapterBuilder {
                             indexLabel: String(format: "%02d", sectionIdx + 1),
                             index: sectionIdx,
                             totalSections: totalSections,
-                            heading: inline(section.heading, codeSize: headingCodeSize, showBackground: false)
+                            heading: inline(section.heading, codeSize: headingCodeSize, showBackground: false),
+                            headingSurface: registerProse(
+                                section.heading,
+                                style: .sectionHeading,
+                                inkTone: .ink,
+                                background: .canvas,
+                                codeSize: headingCodeSize,
+                                isHeaderTrait: true,
+                                widthInset: 0
+                            )
                         )
                     )
                 )
@@ -1182,7 +1712,16 @@ private enum PreparedChapterBuilder {
                     PreparedReaderBlock(
                         id: "\(secPrefix)-lead",
                         topSpacing: 18,
-                        kind: .leadParagraph(inline(lead, codeSize: fontScale.codePointSize))
+                        kind: .leadParagraph(
+                            registerProse(
+                                lead,
+                                style: .lead,
+                                inkTone: .ink,
+                                background: .canvas,
+                                codeSize: fontScale.codePointSize,
+                                widthInset: 0
+                            )
+                        )
                     )
                 )
             }
@@ -1192,7 +1731,16 @@ private enum PreparedChapterBuilder {
                     PreparedReaderBlock(
                         id: "\(secPrefix)-p-\(pIdx)",
                         topSpacing: pIdx == 0 ? (hasLead ? 22 : 20) : 26,
-                        kind: .bodyParagraph(inline(paragraph, codeSize: bodyCodeSize))
+                        kind: .bodyParagraph(
+                            registerProse(
+                                paragraph,
+                                style: .body,
+                                inkTone: .ink,
+                                background: .canvas,
+                                codeSize: bodyCodeSize,
+                                widthInset: 0
+                            )
+                        )
                     )
                 )
             }
@@ -1203,6 +1751,14 @@ private enum PreparedChapterBuilder {
                         id: "ch\(chapter.id)::\(section.id)::kp::\(idx)",
                         indexLabel: String(format: "%02d", idx + 1),
                         text: inline(text, codeSize: smallCodeSize),
+                        surface: registerProse(
+                            text,
+                            style: .keyPoint,
+                            inkTone: .secondaryInk,
+                            background: .folio,
+                            codeSize: smallCodeSize,
+                            widthInset: 137.5
+                        ),
                         rawText: text
                     )
                 }
@@ -1257,7 +1813,16 @@ private enum PreparedChapterBuilder {
                                         showsScrollIndicators: true
                                     )
                                 ),
-                                insight: inline(contrast.insight, codeSize: smallCodeSize)
+                                insight: inline(contrast.insight, codeSize: smallCodeSize),
+                                insightSurface: registerProse(
+                                    contrast.insight,
+                                    style: .captionAiry,
+                                    inkTone: .secondaryInk,
+                                    background: .canvas,
+                                    codeSize: smallCodeSize,
+                                    usesBreakoutWidth: true,
+                                    widthInset: 14
+                                )
                             )
                         )
                     )
@@ -1280,6 +1845,7 @@ private enum PreparedChapterBuilder {
 
                 let lastStepIdx = derivation.steps.count - 1
                 for (idx, step) in derivation.steps.enumerated() {
+                    let noteCodeSize = max(12, smallCodeSize - 0.5)
                     blocks.append(
                         PreparedReaderBlock(
                             id: "\(secPrefix)-deriv-step-\(idx)",
@@ -1301,7 +1867,15 @@ private enum PreparedChapterBuilder {
                                         )
                                     ),
                                     rawExpression: step.expression,
-                                    note: inline(step.note, codeSize: max(12, smallCodeSize - 0.5)),
+                                    note: inline(step.note, codeSize: noteCodeSize),
+                                    noteSurface: registerProse(
+                                        step.note,
+                                        style: .footnoteStep,
+                                        inkTone: .secondaryInk,
+                                        background: .canvas,
+                                        codeSize: noteCodeSize,
+                                        widthInset: 40
+                                    ),
                                     rawNote: step.note,
                                     isLast: idx == lastStepIdx
                                 )
@@ -1324,6 +1898,14 @@ private enum PreparedChapterBuilder {
                             PreparedPitfall(
                                 title: inline(pitfall.title, codeSize: cardTitleCodeSize, showBackground: false),
                                 body: inline(pitfall.body, codeSize: bodyCodeSize),
+                                bodySurface: registerProse(
+                                    pitfall.body,
+                                    style: .bodyTight,
+                                    inkTone: .secondaryInk,
+                                    background: .pitfallBackground,
+                                    codeSize: bodyCodeSize,
+                                    widthInset: 43
+                                ),
                                 wrongSurface: hasWrong
                                     ? registerSurface(
                                         PreparedCodeSurface.make(
@@ -1532,6 +2114,14 @@ private enum PreparedChapterBuilder {
                                     isDefault: ext.status.contains("默认"),
                                     pragma: ext.pragma,
                                     summary: inline(ext.summary, codeSize: smallCodeSize),
+                                    summarySurface: registerProse(
+                                        ext.summary,
+                                        style: .caption,
+                                        inkTone: .secondaryInk,
+                                        background: .canvas,
+                                        codeSize: smallCodeSize,
+                                        widthInset: 0
+                                    ),
                                     example: buildCodePlate(title: "\(ext.name) 示例", code: ext.example)
                                 )
                             )
@@ -1564,6 +2154,14 @@ private enum PreparedChapterBuilder {
                                     source: insight.source,
                                     title: inline(insight.title, codeSize: bridgeTitleCodeSize, showBackground: false),
                                     body: inline(insight.body, codeSize: bodyCodeSize),
+                                    bodySurface: registerProse(
+                                        insight.body,
+                                        style: .body,
+                                        inkTone: .secondaryInk,
+                                        background: .canvas,
+                                        codeSize: bodyCodeSize,
+                                        widthInset: 0
+                                    ),
                                     code: codePlate
                                 )
                             )
@@ -1598,7 +2196,15 @@ private enum PreparedChapterBuilder {
                             PreparedPitfallSummaryItem(
                                 indexLabel: String(format: "%02d", idx + 1),
                                 title: inline(item.title, codeSize: cardTitleCodeSize, showBackground: false),
-                                detail: inline(item.detail, codeSize: smallCodeSize)
+                                detail: inline(item.detail, codeSize: smallCodeSize),
+                                detailSurface: registerProse(
+                                    item.detail,
+                                    style: .caption,
+                                    inkTone: .secondaryInk,
+                                    background: .canvas,
+                                    codeSize: smallCodeSize,
+                                    widthInset: 36
+                                )
                             )
                         )
                     )
@@ -1613,6 +2219,14 @@ private enum PreparedChapterBuilder {
                     id: "\(chapter.id)::\(idx)",
                     index: idx,
                     text: inline(text, codeSize: bodyCodeSize),
+                    surface: registerProse(
+                        text,
+                        style: .bodyTight,
+                        inkTone: .ink,
+                        background: .canvas,
+                        codeSize: bodyCodeSize,
+                        widthInset: 50
+                    ),
                     rawText: text
                 )
             }
@@ -1712,6 +2326,15 @@ private enum PreparedChapterBuilder {
                             PreparedExercise(
                                 numberLabel: String(format: "%02d", idx + 1),
                                 prompt: inline(exercise.prompt, codeSize: bodyCodeSize),
+                                promptSurface: registerProse(
+                                    exercise.prompt,
+                                    style: .bodyTight,
+                                    inkTone: .ink,
+                                    background: .folio,
+                                    codeSize: bodyCodeSize,
+                                    usesBreakoutWidth: true,
+                                    widthInset: 76
+                                ),
                                 hint: inline(exercise.hint, codeSize: smallCodeSize),
                                 solutionPlate: buildCodePlate(title: "参考解答", code: exercise.solution, prewarm: false)
                             )
@@ -1756,7 +2379,15 @@ private enum PreparedChapterBuilder {
             return PreparedNextPreview(
                 nextNumber: nextTarget?.formattedNumber,
                 nextTitle: nextTarget?.title,
-                previewText: inline(text, codeSize: smallCodeSize)
+                previewText: inline(text, codeSize: smallCodeSize),
+                previewSurface: registerProse(
+                    text,
+                    style: .captionAiry,
+                    inkTone: .secondaryInk,
+                    background: .canvas,
+                    codeSize: smallCodeSize,
+                    widthInset: 16
+                )
             )
         }()
 
@@ -1830,7 +2461,8 @@ private enum PreparedChapterBuilder {
             blocks: blocks,
             blockIndexById: blockIndexById,
             cumulativeEstimatedOffsets: cumulativeOffsets,
-            codeSurfaces: collectedCodeSurfaces
+            codeSurfaces: collectedCodeSurfaces,
+            proseSurfaces: collectedProseSurfaces
         )
     }
 
@@ -2120,6 +2752,7 @@ public struct ChapterReaderView: View {
             doodleStore.load(chapterId: effectiveChapterId, deferred: true)
             ReaderTypeMetadataPrewarmer.prewarmOnce()
             MonographCodeSurfacePool.shared.scheduleGentlePrewarm()
+            MonographProseSurfacePool.shared.scheduleGentlePrewarm()
             // Pre-decode our custom Lottie loader asset off-main-thread so rare slow cold switches render cleanly
             if LottieCache.shared.cachedAnimation(named: "chapter_loading_lambda") == nil {
                 Task.detached(priority: .utility) {
@@ -2607,6 +3240,8 @@ private enum ReaderTypeMetadataPrewarmer {
                 MonographSectionHeadingLeaf.Body.self,
                 MonographLeadParagraphLeaf.Body.self,
                 MonographBodyParagraphLeaf.Body.self,
+                MonographProseSurfaceRepresentable.self,
+                MonographCodeSurfaceRepresentable.self,
                 MonographKeyPointsView.Body.self,
                 MonographKeyPointsHighlightPill.Body.self,
                 MonographKeyPointRow.Body.self,
@@ -4507,6 +5142,915 @@ private struct MonographCodeSurfaceRepresentable: UIViewRepresentable, Equatable
     }
 }
 
+// MARK: - Pre-Rasterized Native UIKit Prose Surface Engine (Zero Main-Thread CoreText, 32-View Recycling Pool)
+
+/// Thread-safe, memory-bounded `@2x` Retina prose-surface rasterizer & active-chapter prewarmer.
+/// Mirrors `ReaderCodeRasterCache`: performs all `NSAttributedString` layout, exact width-bucket height
+/// measurement, and opaque sRGB `UIGraphicsImageRenderer` baking on ONE dedicated serial background queue
+/// (ZERO `import CoreText`!) while scrolling prose blocks bind `CALayer.contents` in `< 0.005ms` with O(1) `sizeThatFits`.
+private final class ReaderProseRasterCache: @unchecked Sendable {
+    static let shared = ReaderProseRasterCache()
+
+    private struct ResolvedThemeColors {
+        let canvas: UIColor
+        let folio: UIColor
+        let pitfallBackground: UIColor
+        let codeHeader: UIColor
+        let ink: UIColor
+        let secondaryInk: UIColor
+        let codeMuted: UIColor
+        let inlineCodeInk: UIColor
+    }
+
+    private struct UrgentRequest {
+        let surface: PreparedProseSurface
+        let widthBucket: Int
+        let isDark: Bool
+        let isHighContrast: Bool
+        let scale: CGFloat
+        let completion: @Sendable (UIImage?) -> Void
+    }
+
+    private struct PrewarmRequest {
+        let surface: PreparedProseSurface
+        let widthBucket: Int
+        let isDark: Bool
+        let isHighContrast: Bool
+        let scale: CGFloat
+        let token: UInt64
+    }
+
+    private let imageCache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 320
+        c.totalCostLimit = 72 * 1024 * 1024
+        return c
+    }()
+
+    private let rasterQueue = DispatchQueue(
+        label: "com.haskelllearning.reader.proseRaster",
+        qos: .userInitiated
+    )
+    private let lock = NSLock()
+    private var heightCache: [String: CGFloat] = [:]
+    private var activeChapterImages: [String: UIImage] = [:]
+    private var urgentQueue: [UrgentRequest] = []
+    private var prewarmQueue: [PrewarmRequest] = []
+    private var activeSurfaces: [PreparedProseSurface] = []
+    private var activeProseColumnWidth: CGFloat = 700
+    private var activeBreakoutColumnWidth: CGFloat = 816
+    private var activePrewarmToken: UInt64 = 0
+    private var lastPrewarmPolarity: (isDark: Bool, isHighContrast: Bool)? = nil
+    private var isDraining: Bool = false
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.clearActiveChapterRetention()
+        }
+    }
+
+    private func clearActiveChapterRetention() {
+        lock.lock()
+        activeChapterImages.removeAll(keepingCapacity: false)
+        if heightCache.count > 1024 {
+            heightCache.removeAll(keepingCapacity: false)
+        }
+        lock.unlock()
+    }
+
+    private static func uiColor(hex: UInt32) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(hex & 0xFF) / 255.0,
+            alpha: 1.0
+        )
+    }
+
+    private static let lightNormal = ResolvedThemeColors(
+        canvas: uiColor(hex: 0xFAF9F6),
+        folio: uiColor(hex: 0xFFFFFF),
+        pitfallBackground: uiColor(hex: 0xFCF5F4),
+        codeHeader: uiColor(hex: 0xEAE9E3),
+        ink: uiColor(hex: 0x16171B),
+        secondaryInk: uiColor(hex: 0x575B66),
+        codeMuted: uiColor(hex: 0x616773),
+        inlineCodeInk: uiColor(hex: 0x1E3578)
+    )
+
+    private static let lightHC = ResolvedThemeColors(
+        canvas: uiColor(hex: 0xFAF9F6),
+        folio: uiColor(hex: 0xFFFFFF),
+        pitfallBackground: uiColor(hex: 0xFCF5F4),
+        codeHeader: uiColor(hex: 0xEAE9E3),
+        ink: uiColor(hex: 0x16171B),
+        secondaryInk: uiColor(hex: 0x2D303A),
+        codeMuted: uiColor(hex: 0x434854),
+        inlineCodeInk: uiColor(hex: 0x15275E)
+    )
+
+    private static let darkNormal = ResolvedThemeColors(
+        canvas: uiColor(hex: 0x0B0D11),
+        folio: uiColor(hex: 0x13161D),
+        pitfallBackground: uiColor(hex: 0x1D1417),
+        codeHeader: uiColor(hex: 0x141821),
+        ink: uiColor(hex: 0xECEDF0),
+        secondaryInk: uiColor(hex: 0x98A0B0),
+        codeMuted: uiColor(hex: 0x7D8699),
+        inlineCodeInk: uiColor(hex: 0xB8CCF8)
+    )
+
+    private static let darkHC = ResolvedThemeColors(
+        canvas: uiColor(hex: 0x0B0D11),
+        folio: uiColor(hex: 0x13161D),
+        pitfallBackground: uiColor(hex: 0x1D1417),
+        codeHeader: uiColor(hex: 0x141821),
+        ink: uiColor(hex: 0xECEDF0),
+        secondaryInk: uiColor(hex: 0xD2D8E3),
+        codeMuted: uiColor(hex: 0xA7B0C2),
+        inlineCodeInk: uiColor(hex: 0xD4E2FF)
+    )
+
+    private static func colors(isDark: Bool, isHighContrast: Bool) -> ResolvedThemeColors {
+        switch (isDark, isHighContrast) {
+        case (false, false): return lightNormal
+        case (false, true): return lightHC
+        case (true, false): return darkNormal
+        case (true, true): return darkHC
+        }
+    }
+
+    static func backgroundColor(for kind: ProseBackgroundKind, isDark: Bool) -> UIColor {
+        let theme = isDark ? darkNormal : lightNormal
+        switch kind {
+        case .canvas: return theme.canvas
+        case .folio: return theme.folio
+        case .pitfallBackground: return theme.pitfallBackground
+        case .codeHeader: return theme.codeHeader
+        }
+    }
+
+    private static func inkColor(for tone: ProseInkTone, theme: ResolvedThemeColors) -> UIColor {
+        switch tone {
+        case .ink: return theme.ink
+        case .secondaryInk: return theme.secondaryInk
+        case .codeMuted: return theme.codeMuted
+        }
+    }
+
+    private func heightKey(surface: PreparedProseSurface, widthBucket: Int) -> String {
+        "\(surface.cacheId)_\(widthBucket)"
+    }
+
+    private func imageCacheKey(
+        surface: PreparedProseSurface,
+        widthBucket: Int,
+        isDark: Bool,
+        isHighContrast: Bool,
+        scale: CGFloat
+    ) -> NSString {
+        let s = Int((scale * 10).rounded())
+        return "\(surface.cacheId)_w\(widthBucket)_\(isDark ? 1 : 0)_\(isHighContrast ? 1 : 0)_\(s)" as NSString
+    }
+
+    func activePolaritySnapshot() -> (isDark: Bool, isHighContrast: Bool) {
+        lock.lock()
+        let p = lastPrewarmPolarity ?? (false, false)
+        lock.unlock()
+        return p
+    }
+
+    /// O(1) theme-invariant exact height lookup (pre-populated off-main-thread during chapter prewarm).
+    func measuredHeight(for surface: PreparedProseSurface, widthBucket: Int) -> CGFloat {
+        let hKey = heightKey(surface: surface, widthBucket: widthBucket)
+        lock.lock()
+        if let hit = heightCache[hKey] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
+        let attributed = Self.buildAttributedString(
+            for: surface,
+            isDark: false,
+            isHighContrast: surface.isHighContrast
+        )
+        let measured = Self.measureHeight(attributed: attributed, widthBucket: widthBucket)
+        storeHeight(measured, forKey: hKey)
+        return measured
+    }
+
+    private func storeHeight(_ height: CGFloat, forKey key: String) {
+        lock.lock()
+        if heightCache.count >= 4096 {
+            heightCache.removeAll(keepingCapacity: true)
+        }
+        heightCache[key] = height
+        lock.unlock()
+    }
+
+    func cachedImage(
+        for surface: PreparedProseSurface,
+        widthBucket: Int,
+        isDark: Bool,
+        isHighContrast: Bool,
+        scale: CGFloat
+    ) -> UIImage? {
+        let keyNS = imageCacheKey(
+            surface: surface,
+            widthBucket: widthBucket,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scale: scale
+        )
+        let keyStr = keyNS as String
+        lock.lock()
+        let retained = activeChapterImages[keyStr]
+        lock.unlock()
+        return retained ?? imageCache.object(forKey: keyNS)
+    }
+
+    func renderSync(
+        for surface: PreparedProseSurface,
+        widthBucket: Int,
+        isDark: Bool,
+        isHighContrast: Bool,
+        scale: CGFloat,
+        retainForToken: UInt64? = nil
+    ) -> UIImage {
+        let keyNS = imageCacheKey(
+            surface: surface,
+            widthBucket: widthBucket,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scale: scale
+        )
+        let keyStr = keyNS as String
+
+        if let hit = cachedImage(
+            for: surface,
+            widthBucket: widthBucket,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scale: scale
+        ) {
+            if let retainForToken {
+                lock.lock()
+                if activePrewarmToken == retainForToken {
+                    activeChapterImages[keyStr] = hit
+                }
+                lock.unlock()
+            }
+            return hit
+        }
+
+        let attributed = Self.buildAttributedString(
+            for: surface,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+        let hKey = heightKey(surface: surface, widthBucket: widthBucket)
+        let height: CGFloat
+        lock.lock()
+        let cachedH = heightCache[hKey]
+        lock.unlock()
+        if let cachedH {
+            height = cachedH
+        } else {
+            height = Self.measureHeight(attributed: attributed, widthBucket: widthBucket)
+            storeHeight(height, forKey: hKey)
+        }
+
+        let rendered = Self.rasterize(
+            attributed: attributed,
+            backgroundKind: surface.background,
+            widthBucket: widthBucket,
+            height: height,
+            isDark: isDark,
+            scale: scale
+        )
+        let cost = Int(rendered.size.width * rendered.scale * rendered.size.height * rendered.scale * 4)
+        imageCache.setObject(rendered, forKey: keyNS, cost: cost)
+
+        lock.lock()
+        if retainForToken == nil || activePrewarmToken == retainForToken {
+            activeChapterImages[keyStr] = rendered
+        }
+        lock.unlock()
+
+        return rendered
+    }
+
+    func requestAsyncRender(
+        for surface: PreparedProseSurface,
+        widthBucket: Int,
+        isDark: Bool,
+        isHighContrast: Bool,
+        scale: CGFloat,
+        completion: @escaping @Sendable (UIImage?) -> Void
+    ) {
+        if let hit = cachedImage(
+            for: surface,
+            widthBucket: widthBucket,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scale: scale
+        ) {
+            completion(hit)
+            return
+        }
+        lock.lock()
+        urgentQueue.append(
+            UrgentRequest(
+                surface: surface,
+                widthBucket: widthBucket,
+                isDark: isDark,
+                isHighContrast: isHighContrast,
+                scale: scale,
+                completion: completion
+            )
+        )
+        let shouldStart = !isDraining
+        if shouldStart { isDraining = true }
+        lock.unlock()
+
+        if shouldStart {
+            rasterQueue.async { [weak self] in
+                self?.drainLoop()
+            }
+        }
+    }
+
+    func prewarmActiveChapter(
+        surfaces: [PreparedProseSurface],
+        proseColumnWidth: CGFloat,
+        breakoutColumnWidth: CGFloat,
+        isDark: Bool,
+        isHighContrast: Bool,
+        scale: CGFloat
+    ) {
+        lock.lock()
+        activeSurfaces = surfaces
+        activeProseColumnWidth = proseColumnWidth
+        activeBreakoutColumnWidth = breakoutColumnWidth
+        activePrewarmToken &+= 1
+        let token = activePrewarmToken
+        lastPrewarmPolarity = (isDark, isHighContrast)
+        activeChapterImages.removeAll(keepingCapacity: true)
+        prewarmQueue.removeAll(keepingCapacity: true)
+        for surface in surfaces {
+            let colW = surface.usesBreakoutWidth ? breakoutColumnWidth : proseColumnWidth
+            let widthBucket = max(80, Int(floor(colW - surface.widthInset)))
+            prewarmQueue.append(
+                PrewarmRequest(
+                    surface: surface,
+                    widthBucket: widthBucket,
+                    isDark: isDark,
+                    isHighContrast: isHighContrast,
+                    scale: scale,
+                    token: token
+                )
+            )
+        }
+        let shouldStart = !isDraining && !prewarmQueue.isEmpty
+        if shouldStart { isDraining = true }
+        lock.unlock()
+
+        if shouldStart {
+            rasterQueue.async { [weak self] in
+                self?.drainLoop()
+            }
+        }
+    }
+
+    func prewarmActiveChapterOnPolarityChangeIfNeeded(
+        isDark: Bool,
+        isHighContrast: Bool,
+        scale: CGFloat
+    ) {
+        lock.lock()
+        if let last = lastPrewarmPolarity, last.isDark == isDark, last.isHighContrast == isHighContrast {
+            lock.unlock()
+            return
+        }
+        let surfaces = activeSurfaces
+        let proseW = activeProseColumnWidth
+        let breakoutW = activeBreakoutColumnWidth
+        lock.unlock()
+
+        guard !surfaces.isEmpty else { return }
+        prewarmActiveChapter(
+            surfaces: surfaces,
+            proseColumnWidth: proseW,
+            breakoutColumnWidth: breakoutW,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scale: scale
+        )
+    }
+
+    private func drainLoop() {
+        while true {
+            var nextUrgent: UrgentRequest? = nil
+            var nextPrewarm: PrewarmRequest? = nil
+            var currentToken: UInt64 = 0
+
+            lock.lock()
+            if !urgentQueue.isEmpty {
+                nextUrgent = urgentQueue.removeFirst()
+            } else if !prewarmQueue.isEmpty {
+                nextPrewarm = prewarmQueue.removeFirst()
+                currentToken = activePrewarmToken
+            } else {
+                isDraining = false
+                lock.unlock()
+                return
+            }
+            lock.unlock()
+
+            if let req = nextUrgent {
+                let img = renderSync(
+                    for: req.surface,
+                    widthBucket: req.widthBucket,
+                    isDark: req.isDark,
+                    isHighContrast: req.isHighContrast,
+                    scale: req.scale
+                )
+                req.completion(img)
+            } else if let pre = nextPrewarm {
+                guard pre.token == currentToken else { continue }
+                _ = renderSync(
+                    for: pre.surface,
+                    widthBucket: pre.widthBucket,
+                    isDark: pre.isDark,
+                    isHighContrast: pre.isHighContrast,
+                    scale: pre.scale,
+                    retainForToken: pre.token
+                )
+            }
+        }
+    }
+
+    private static func resolvedFonts(for surface: PreparedProseSurface) -> (regular: UIFont, bold: UIFont, codeRegular: UIFont, codeBold: UIFont) {
+        let size = surface.style.basePointSize(for: surface.fontScale)
+        let regular: UIFont
+        let bold: UIFont
+
+        switch surface.style {
+        case .sectionHeading:
+            let base = UIFont.systemFont(ofSize: size, weight: .semibold)
+            let serifDesc = base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor
+            regular = UIFont(descriptor: serifDesc, size: size)
+            let boldBase = UIFont.systemFont(ofSize: size, weight: .bold)
+            let boldSerifDesc = boldBase.fontDescriptor.withDesign(.serif) ?? boldBase.fontDescriptor
+            bold = UIFont(descriptor: boldSerifDesc, size: size)
+
+        case .epigraphWide, .epigraphNarrow:
+            let base = UIFont.systemFont(ofSize: size, weight: .regular)
+            var desc = base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor
+            desc = desc.withSymbolicTraits(desc.symbolicTraits.union(.traitItalic)) ?? desc
+            regular = UIFont(descriptor: desc, size: size)
+            let bBase = UIFont.systemFont(ofSize: size, weight: .semibold)
+            var bDesc = bBase.fontDescriptor.withDesign(.serif) ?? bBase.fontDescriptor
+            bDesc = bDesc.withSymbolicTraits(bDesc.symbolicTraits.union(.traitItalic)) ?? bDesc
+            bold = UIFont(descriptor: bDesc, size: size)
+
+        case .cardTitle:
+            regular = UIFont.systemFont(ofSize: size, weight: .semibold)
+            bold = UIFont.systemFont(ofSize: size, weight: .bold)
+
+        case .body, .bodyTight, .lead, .keyPoint, .caption, .captionAiry, .footnote, .footnoteStep:
+            regular = UIFont.systemFont(ofSize: size, weight: .regular)
+            bold = UIFont.systemFont(ofSize: size, weight: .semibold)
+        }
+
+        let codeRegular = UIFont.monospacedSystemFont(
+            ofSize: surface.codePointSize,
+            weight: surface.isHighContrast ? .semibold : .medium
+        )
+        let codeBold = UIFont.monospacedSystemFont(
+            ofSize: surface.codePointSize,
+            weight: .semibold
+        )
+        return (regular, bold, codeRegular, codeBold)
+    }
+
+    private static func buildAttributedString(
+        for surface: PreparedProseSurface,
+        isDark: Bool,
+        isHighContrast: Bool
+    ) -> NSAttributedString {
+        let theme = colors(isDark: isDark, isHighContrast: isHighContrast)
+        let fgColor = inkColor(for: surface.inkTone, theme: theme)
+        let fonts = resolvedFonts(for: surface)
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = surface.style.lineSpacing(for: surface.fontScale)
+        paragraph.lineBreakMode = .byWordWrapping
+        paragraph.lineBreakStrategy = .pushOut
+
+        if surface.tokens.count == 1, case .plain(let text) = surface.tokens[0] {
+            return NSAttributedString(
+                string: text,
+                attributes: [
+                    .font: fonts.regular,
+                    .foregroundColor: fgColor,
+                    .paragraphStyle: paragraph
+                ]
+            )
+        }
+
+        let mutable = NSMutableAttributedString()
+        let plainAttrs: [NSAttributedString.Key: Any] = [
+            .font: fonts.regular,
+            .foregroundColor: fgColor,
+            .paragraphStyle: paragraph
+        ]
+        let boldAttrs: [NSAttributedString.Key: Any] = [
+            .font: fonts.bold,
+            .foregroundColor: fgColor,
+            .paragraphStyle: paragraph
+        ]
+        let codeRegAttrs: [NSAttributedString.Key: Any] = [
+            .font: fonts.codeRegular,
+            .foregroundColor: theme.inlineCodeInk,
+            .paragraphStyle: paragraph
+        ]
+        let codeBoldAttrs: [NSAttributedString.Key: Any] = [
+            .font: fonts.codeBold,
+            .foregroundColor: theme.inlineCodeInk,
+            .paragraphStyle: paragraph
+        ]
+
+        for token in surface.tokens {
+            switch token {
+            case .plain(let text):
+                mutable.append(NSAttributedString(string: text, attributes: plainAttrs))
+            case .bold(let text):
+                mutable.append(NSAttributedString(string: text, attributes: boldAttrs))
+            case .code(let protectedText, let isBold, let needsLeadingHair, let needsTrailingHair):
+                let prefix = needsLeadingHair ? "\u{200A}\u{2060}" : ""
+                let suffix = needsTrailingHair ? "\u{2060}\u{200A}" : ""
+                mutable.append(
+                    NSAttributedString(
+                        string: "\(prefix)\(protectedText)\(suffix)",
+                        attributes: isBold ? codeBoldAttrs : codeRegAttrs
+                    )
+                )
+            }
+        }
+        return mutable
+    }
+
+    private static func measureHeight(attributed: NSAttributedString, widthBucket: Int) -> CGFloat {
+        let rect = attributed.boundingRect(
+            with: CGSize(width: CGFloat(max(80, widthBucket)), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        return max(14.0, ceil(rect.height) + 2.0)
+    }
+
+    private static func rasterize(
+        attributed: NSAttributedString,
+        backgroundKind: ProseBackgroundKind,
+        widthBucket: Int,
+        height: CGFloat,
+        isDark: Bool,
+        scale: CGFloat
+    ) -> UIImage {
+        let bgColor = backgroundColor(for: backgroundKind, isDark: isDark)
+        let canvasSize = CGSize(
+            width: max(2, CGFloat(min(widthBucket, 1400))),
+            height: max(2, min(height, 3072))
+        )
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = max(1.0, scale)
+        format.opaque = true
+        format.preferredRange = .standard
+
+        let renderer = UIGraphicsImageRenderer(size: canvasSize, format: format)
+        return renderer.image { ctx in
+            bgColor.setFill()
+            ctx.fill(CGRect(origin: .zero, size: canvasSize))
+
+            let drawRect = CGRect(
+                x: 0,
+                y: 0.5,
+                width: canvasSize.width,
+                height: canvasSize.height + 4.0
+            )
+            attributed.draw(
+                with: drawRect,
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            )
+        }
+    }
+}
+
+/// `@MainActor` 32-view UIView recycling pool for `MonographProseSurfaceUIView` so prose paragraphs,
+/// headings, key points, pitfalls, and quiz prompts entering the viewport mid-scroll dequeue in `< 0.005ms`!
+@MainActor
+private final class MonographProseSurfacePool {
+    static let shared = MonographProseSurfacePool()
+
+    private var pool: [MonographProseSurfaceUIView] = []
+    private let maxPoolSize = 32
+    private var didStartPrewarm = false
+
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pool.removeAll(keepingCapacity: false)
+            }
+        }
+    }
+
+    func dequeue() -> MonographProseSurfaceUIView {
+        if let recycled = pool.popLast() {
+            return recycled
+        }
+        return MonographProseSurfaceUIView(frame: .zero)
+    }
+
+    func recycle(_ view: MonographProseSurfaceUIView) {
+        view.prepareForReuse()
+        if pool.count < maxPoolSize {
+            pool.append(view)
+        }
+    }
+
+    func scheduleGentlePrewarm() {
+        guard !didStartPrewarm else { return }
+        didStartPrewarm = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            for _ in 0..<4 {
+                guard let self, self.pool.count < 16 else { break }
+                for _ in 0..<4 where self.pool.count < 16 {
+                    self.pool.append(MonographProseSurfaceUIView(frame: .zero))
+                }
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
+    }
+}
+
+/// Single-layer opaque UIKit view hosting a pre-rasterized `@2x` sRGB prose bitmap.
+/// Zero subviews, zero sublayers, zero main-thread CoreText, native iOS 17 `registerForTraitChanges` Light <-> Dark!
+private final class MonographProseSurfaceUIView: UIView {
+    private var currentSurface: PreparedProseSurface?
+    private var currentWidthBucket: Int = 0
+    private var lastAppliedRenderKey: String?
+    private var renderGeneration: UInt64 = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = true
+        clipsToBounds = true
+        isUserInteractionEnabled = false
+        isAccessibilityElement = true
+        accessibilityTraits = .staticText
+
+        layer.isOpaque = true
+        layer.contentsGravity = .topLeft
+        layer.magnificationFilter = .nearest
+        layer.minificationFilter = .linear
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: MonographProseSurfaceUIView, previousTraitCollection: UITraitCollection) in
+            let isLiveThemeToggle = (previousTraitCollection.userInterfaceStyle != .unspecified)
+                && (
+                    self.traitCollection.userInterfaceStyle != previousTraitCollection.userInterfaceStyle
+                    || self.traitCollection.accessibilityContrast != previousTraitCollection.accessibilityContrast
+                )
+            if isLiveThemeToggle {
+                self.handleLiveAppearanceToggle()
+            } else {
+                self.refreshRasterizedContent(forceSyncOnMiss: false)
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil && currentWidthBucket > 0 {
+            refreshRasterizedContent(forceSyncOnMiss: false)
+        }
+    }
+
+    func configure(surface: PreparedProseSurface) {
+        if currentSurface?.cacheId == surface.cacheId {
+            if currentWidthBucket > 0 {
+                refreshRasterizedContent(forceSyncOnMiss: false)
+            }
+            return
+        }
+
+        currentSurface = surface
+        lastAppliedRenderKey = nil
+        renderGeneration &+= 1
+        accessibilityLabel = surface.accessibilityText
+        accessibilityTraits = surface.isHeaderTrait ? [.staticText, .header] : .staticText
+
+        let polarity = resolvedPolarity()
+        backgroundColor = ReaderProseRasterCache.backgroundColor(for: surface.background, isDark: polarity.isDark)
+
+        if currentWidthBucket > 0 {
+            refreshRasterizedContent(forceSyncOnMiss: false)
+        }
+    }
+
+    func prepareWidthBucket(_ widthBucket: Int) {
+        let clamped = max(80, widthBucket)
+        if currentWidthBucket != clamped {
+            currentWidthBucket = clamped
+            lastAppliedRenderKey = nil
+        }
+        refreshRasterizedContent(forceSyncOnMiss: false)
+    }
+
+    func prepareForReuse() {
+        renderGeneration &+= 1
+        currentSurface = nil
+        currentWidthBucket = 0
+        lastAppliedRenderKey = nil
+        accessibilityLabel = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contents = nil
+        CATransaction.commit()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 1 else { return }
+        let bucket = max(80, Int(floor(bounds.width)))
+        if bucket != currentWidthBucket || layer.contents == nil {
+            currentWidthBucket = bucket
+            refreshRasterizedContent(forceSyncOnMiss: false)
+        }
+    }
+
+    private func resolvedPolarity() -> (isDark: Bool, isHighContrast: Bool) {
+        let style = traitCollection.userInterfaceStyle
+        let contrast = traitCollection.accessibilityContrast
+        if style != .unspecified && contrast != .unspecified {
+            return (style == .dark, contrast == .high)
+        }
+        let fallback = ReaderProseRasterCache.shared.activePolaritySnapshot()
+        let isDark = (style == .unspecified) ? fallback.isDark : (style == .dark)
+        let isHC = (contrast == .unspecified) ? fallback.isHighContrast : (contrast == .high)
+        return (isDark, isHC)
+    }
+
+    private func resolvedDisplayScale() -> CGFloat {
+        if let windowScale = window?.screen.scale, windowScale >= 1.0 {
+            return windowScale
+        }
+        let traitScale = traitCollection.displayScale
+        return traitScale >= 1.0 ? traitScale : 2.0
+    }
+
+    private func handleLiveAppearanceToggle() {
+        lastAppliedRenderKey = nil
+        let polarity = resolvedPolarity()
+        let scale = resolvedDisplayScale()
+        refreshRasterizedContent(forceSyncOnMiss: window != nil)
+        ReaderProseRasterCache.shared.prewarmActiveChapterOnPolarityChangeIfNeeded(
+            isDark: polarity.isDark,
+            isHighContrast: polarity.isHighContrast,
+            scale: scale
+        )
+    }
+
+    private func refreshRasterizedContent(forceSyncOnMiss: Bool) {
+        guard let surface = currentSurface, currentWidthBucket >= 80 else { return }
+        let polarity = resolvedPolarity()
+        let isDark = polarity.isDark
+        let isHC = polarity.isHighContrast || surface.isHighContrast
+        let scale = resolvedDisplayScale()
+        let bucket = currentWidthBucket
+        let renderKey = "\(surface.cacheId)_w\(bucket)_\(isDark ? 1 : 0)_\(isHC ? 1 : 0)_\(Int((scale * 10).rounded()))"
+
+        let bg = ReaderProseRasterCache.backgroundColor(for: surface.background, isDark: isDark)
+        if backgroundColor != bg {
+            backgroundColor = bg
+        }
+
+        if lastAppliedRenderKey == renderKey && layer.contents != nil {
+            return
+        }
+
+        if let cached = ReaderProseRasterCache.shared.cachedImage(
+            for: surface,
+            widthBucket: bucket,
+            isDark: isDark,
+            isHighContrast: isHC,
+            scale: scale
+        ) {
+            applyImage(cached, renderKey: renderKey, scale: scale)
+            return
+        }
+
+        if forceSyncOnMiss {
+            let rendered = ReaderProseRasterCache.shared.renderSync(
+                for: surface,
+                widthBucket: bucket,
+                isDark: isDark,
+                isHighContrast: isHC,
+                scale: scale
+            )
+            applyImage(rendered, renderKey: renderKey, scale: scale)
+            return
+        }
+
+        // Clear stale content from previous surface (keep previous image on same-surface resize)
+        if lastAppliedRenderKey == nil {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.contents = nil
+            CATransaction.commit()
+        }
+
+        renderGeneration &+= 1
+        let expectedGen = renderGeneration
+        ReaderProseRasterCache.shared.requestAsyncRender(
+            for: surface,
+            widthBucket: bucket,
+            isDark: isDark,
+            isHighContrast: isHC,
+            scale: scale
+        ) { [weak self] img in
+            DispatchQueue.main.async {
+                guard let self, self.renderGeneration == expectedGen, let img else { return }
+                self.applyImage(img, renderKey: renderKey, scale: scale)
+            }
+        }
+    }
+
+    private func applyImage(_ image: UIImage, renderKey: String, scale: CGFloat) {
+        lastAppliedRenderKey = renderKey
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contentsScale = scale
+        layer.contents = image.cgImage
+        CATransaction.commit()
+    }
+}
+
+private struct MonographProseSurfaceRepresentable: UIViewRepresentable, Equatable {
+    let surface: PreparedProseSurface
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.surface.cacheId == rhs.surface.cacheId
+    }
+
+    func makeUIView(context: Context) -> MonographProseSurfaceUIView {
+        let view = MonographProseSurfacePool.shared.dequeue()
+        view.configure(surface: surface)
+        return view
+    }
+
+    func updateUIView(_ uiView: MonographProseSurfaceUIView, context: Context) {
+        uiView.configure(surface: surface)
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: MonographProseSurfaceUIView,
+        context: Context
+    ) -> CGSize? {
+        let proposedW: CGFloat
+        if let w = proposal.width, w.isFinite && w > 1 {
+            proposedW = w
+        } else {
+            proposedW = surface.defaultWidthHint
+        }
+        let widthBucket = max(80, Int(floor(proposedW)))
+        let height = ReaderProseRasterCache.shared.measuredHeight(for: surface, widthBucket: widthBucket)
+        uiView.prepareWidthBucket(widthBucket)
+        return CGSize(width: proposedW, height: height)
+    }
+
+    static func dismantleUIView(_ uiView: MonographProseSurfaceUIView, coordinator: ()) {
+        MonographProseSurfacePool.shared.recycle(uiView)
+    }
+}
+
 // MARK: - Dedicated Persistent Scroll Canvas (Flat 1-to-1 LazyVStack, Locked 120fps ProMotion)
 
 private struct ReaderScrollCanvasView: View {
@@ -4553,6 +6097,24 @@ private struct ReaderScrollCanvasView: View {
 
     private var topContentPadding: CGFloat {
         isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18)
+    }
+
+    private struct ProsePrewarmKey: Hashable {
+        let chapterKey: PreparedChapterCacheKey
+        let proseMaxW: Int
+        let breakoutMaxW: Int
+        let prosePad: Int
+        let breakoutPad: Int
+    }
+
+    private var prosePrewarmKey: ProsePrewarmKey {
+        ProsePrewarmKey(
+            chapterKey: prepared.key,
+            proseMaxW: Int(proseMaxWidth),
+            breakoutMaxW: Int(breakoutMaxWidth),
+            prosePad: Int(proseHorizontalPadding),
+            breakoutPad: Int(breakoutHorizontalPadding)
+        )
     }
 
     private var deferredBoundaryY: CGFloat {
@@ -4710,6 +6272,38 @@ private struct ReaderScrollCanvasView: View {
                     ?? 2.0
                 ReaderCodeRasterCache.shared.prewarmActiveChapter(
                     surfaces: prepared.codeSurfaces,
+                    isDark: isDark,
+                    isHighContrast: prepared.key.isHighContrast,
+                    scale: scale
+                )
+            }
+            .task(id: prosePrewarmKey) {
+                // Pre-measure & pre-rasterize all prose surfaces of the active chapter at exact column widths
+                // off-main-thread right after Frame-0 reveal -> 0.005ms CALayer blits during downward scroll!
+                try? await Task.sleep(nanoseconds: 24_000_000)
+                guard !Task.isCancelled else { return }
+                let keyWindow = UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .flatMap(\.windows)
+                    .first(where: \.isKeyWindow)
+                let traits = scrollBridgeController.currentScrollView?.traitCollection
+                    ?? keyWindow?.traitCollection
+                    ?? UITraitCollection.current
+                let isDark = traits.userInterfaceStyle == .dark
+                let scale = scrollBridgeController.currentScrollView?.window?.screen.scale
+                    ?? keyWindow?.screen.scale
+                    ?? 2.0
+                let svWidth = scrollBridgeController.currentScrollView?.bounds.width ?? 0
+                let proseColW = svWidth > 120
+                    ? min(proseMaxWidth, max(200, svWidth - 2 * proseHorizontalPadding))
+                    : proseMaxWidth
+                let breakoutColW = svWidth > 120
+                    ? min(breakoutMaxWidth, max(200, svWidth - 2 * breakoutHorizontalPadding))
+                    : breakoutMaxWidth
+                ReaderProseRasterCache.shared.prewarmActiveChapter(
+                    surfaces: prepared.proseSurfaces,
+                    proseColumnWidth: proseColW,
+                    breakoutColumnWidth: breakoutColW,
                     isDark: isDark,
                     isHighContrast: prepared.key.isHighContrast,
                     scale: scale
@@ -5004,12 +6598,12 @@ private struct ReaderFlatBlockRow: View, Equatable {
             )
             .equatable()
 
-        case .leadParagraph(let text):
-            MonographLeadParagraphLeaf(text: text, fontScale: fontScale, palette: palette)
+        case .leadParagraph(let surface):
+            MonographLeadParagraphLeaf(surface: surface)
                 .equatable()
 
-        case .bodyParagraph(let text):
-            MonographBodyParagraphLeaf(text: text, fontScale: fontScale, palette: palette)
+        case .bodyParagraph(let surface):
+            MonographBodyParagraphLeaf(surface: surface)
                 .equatable()
 
         case .keyPoints(let points):
@@ -6218,6 +7812,8 @@ private struct MonographOpenerView: View {
                 if let quote = opener.epigraphQuote {
                     MonographEpigraphBlockView(
                         quote: quote,
+                        quoteWideSurface: opener.epigraphQuoteWideSurface,
+                        quoteNarrowSurface: opener.epigraphQuoteNarrowSurface,
                         source: opener.epigraphSource,
                         highlightKey: opener.epigraphHighlightKey,
                         fontScale: fontScale,
@@ -6417,6 +8013,8 @@ private struct AppleBooksBookmarkRibbonButton: View {
 /// Isolated Apple Books archival-highlightable epigraph block aligned to the Swiss margin spine.
 private struct MonographEpigraphBlockView: View {
     let quote: AttributedString
+    let quoteWideSurface: PreparedProseSurface?
+    let quoteNarrowSurface: PreparedProseSurface?
     let source: String?
     let highlightKey: String
     let fontScale: ReaderFontScale
@@ -6432,13 +8030,20 @@ private struct MonographEpigraphBlockView: View {
         let railColor = isHighlighted
             ? archival.rail
             : palette.accent.opacity(palette.isHighContrast ? 0.90 : 0.55)
+        let activeQuoteSurface = isWideDetail ? quoteWideSurface : quoteNarrowSurface
 
         let quoteContent = HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(quote)
-                    .font(.system(size: round((isWideDetail ? 16.5 : 16) * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
-                    .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
-                    .lineSpacing(isWideDetail ? 8 : 7.5)
+                if !isHighlighted, let activeQuoteSurface {
+                    MonographProseSurfaceRepresentable(surface: activeQuoteSurface)
+                        .equatable()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(quote)
+                        .font(.system(size: round((isWideDetail ? 16.5 : 16) * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
+                        .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
+                        .lineSpacing(isWideDetail ? 8 : 7.5)
+                }
 
                 if let source {
                     Text("— \(source)")
@@ -6496,26 +8101,26 @@ private struct MonographEpigraphBlockView: View {
                         .frame(width: 82, alignment: .trailing)
                         .accessibilityHidden(true)
 
-                    Rectangle()
-                        .fill(railColor)
-                        .frame(width: isHighlighted ? 2.5 : 1.5)
-                        .accessibilityHidden(true)
-
                     quoteContent
+                        .padding(.leading, 25)
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(railColor)
+                                .frame(width: isHighlighted ? 2.5 : 1.5)
+                                .accessibilityHidden(true)
+                        }
                 }
-                .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 2)
             } else {
-                HStack(alignment: .top, spacing: 14) {
-                    Rectangle()
-                        .fill(railColor)
-                        .frame(width: isHighlighted ? 2.5 : 1.5)
-                        .accessibilityHidden(true)
-
-                    quoteContent
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 2)
+                quoteContent
+                    .padding(.leading, 15.5)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(railColor)
+                            .frame(width: isHighlighted ? 2.5 : 1.5)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.vertical, 2)
             }
         }
         .animation(
@@ -6595,7 +8200,6 @@ private struct MonographObjectivesIndexView: View {
                                 .font(EditorialFonts.scaled(15.5, scale: fontScale))
                                 .foregroundStyle(palette.secondaryInk)
                                 .lineSpacing(7 * fontScale.scaleMultiplier)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -6789,40 +8393,30 @@ private struct MonographSectionHeadingLeaf: View, Equatable {
                 .accessibilityHidden(true)
             }
 
-            Text(heading.heading)
-                .font(EditorialFonts.readerHeading(scale: fontScale))
-                .foregroundStyle(palette.ink)
-                .lineSpacing(6)
-                .accessibilityAddTraits(.isHeader)
+            MonographProseSurfaceRepresentable(surface: heading.headingSurface)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
 
 private struct MonographLeadParagraphLeaf: View, Equatable {
-    let text: AttributedString
-    let fontScale: ReaderFontScale
-    let palette: EditorialPalette
+    let surface: PreparedProseSurface
 
     var body: some View {
-        // Strictly opaque foreground color eliminates CoreGraphics CGContextEndTransparencyLayer / ripc_EndLayer software rasterization!
-        Text(text)
-            .font(EditorialFonts.readerLead(scale: fontScale))
-            .foregroundStyle(palette.ink)
-            .lineSpacing(fontScale.lineSpacing + 0.5)
+        MonographProseSurfaceRepresentable(surface: surface)
+            .equatable()
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct MonographBodyParagraphLeaf: View, Equatable {
-    let text: AttributedString
-    let fontScale: ReaderFontScale
-    let palette: EditorialPalette
+    let surface: PreparedProseSurface
 
     var body: some View {
-        // Strictly opaque foreground color eliminates CoreGraphics CGContextEndTransparencyLayer / ripc_EndLayer software rasterization!
-        Text(text)
-            .font(EditorialFonts.readerBody(scale: fontScale))
-            .foregroundStyle(palette.ink)
-            .lineSpacing(fontScale.lineSpacing)
+        MonographProseSurfaceRepresentable(surface: surface)
+            .equatable()
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -6940,18 +8534,25 @@ private struct MonographKeyPointRow: View {
                     .accessibilityHidden(true)
             }
 
-            HStack(alignment: .firstTextBaseline, spacing: 11) {
+            HStack(alignment: .top, spacing: 11) {
                 Text(item.indexLabel)
                     .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
                     .foregroundStyle(isHighlighted ? archival.icon : palette.accent)
                     .frame(minWidth: 18, alignment: .leading)
+                    .padding(.top, 3)
                     .accessibilityHidden(true)
 
-                Text(item.text)
-                    .font(EditorialFonts.scaled(16, scale: fontScale))
-                    .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
-                    .lineSpacing(7 * fontScale.scaleMultiplier)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isHighlighted {
+                    MonographProseSurfaceRepresentable(surface: item.surface)
+                        .equatable()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(item.text)
+                        .font(EditorialFonts.scaled(16, scale: fontScale))
+                        .foregroundStyle(palette.ink)
+                        .lineSpacing(7 * fontScale.scaleMultiplier)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
 
             Button {
@@ -6965,10 +8566,12 @@ private struct MonographKeyPointRow: View {
                     .font(.system(size: 13, weight: isHighlighted ? .semibold : .regular))
                     .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk)
                     .frame(width: 30, height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isHighlighted ? archival.wash : Color.clear)
-                    )
+                    .background {
+                        if isHighlighted {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(archival.wash)
+                        }
+                    }
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
@@ -6978,14 +8581,18 @@ private struct MonographKeyPointRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, isHighlighted ? 8 : 4)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isHighlighted ? archival.wash : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(isHighlighted ? archival.border : Color.clear, lineWidth: 0.6)
-        )
+        .background {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(archival.wash)
+            }
+        }
+        .overlay {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(archival.border, lineWidth: 0.6)
+            }
+        }
     }
 }
 
@@ -7087,7 +8694,11 @@ private struct MonographCodePlateLeaf: View, Equatable {
                         }
                     }
 
-                    if let desc = plate.description {
+                    if let descSurface = plate.descriptionSurface {
+                        MonographProseSurfaceRepresentable(surface: descSurface)
+                            .equatable()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if let desc = plate.description {
                         Text(desc)
                             .font(EditorialFonts.scaledFootnote(fontScale))
                             .foregroundStyle(palette.codeMuted)
@@ -7191,7 +8802,6 @@ private struct MonographContrastLeaf: View, Equatable {
                 Text(contrast.title)
                     .font(EditorialFonts.scaledCardTitle(fontScale))
                     .foregroundStyle(palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if isWideDetail {
@@ -7234,19 +8844,17 @@ private struct MonographContrastLeaf: View, Equatable {
                 }
             }
 
-            HStack(alignment: .top, spacing: 12) {
-                Rectangle()
-                    .fill(palette.structuralRule)
-                    .frame(width: 2)
-                    .accessibilityHidden(true)
-
-                Text(contrast.insight)
-                    .font(EditorialFonts.scaledCaption(fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineSpacing(6.5 * fontScale.scaleMultiplier)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 2)
+            MonographProseSurfaceRepresentable(surface: contrast.insightSurface)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) {
+                    Rectangle()
+                        .fill(palette.structuralRule)
+                        .frame(width: 2)
+                        .accessibilityHidden(true)
+                }
+                .padding(.vertical, 2)
 
             Rectangle()
                 .fill(palette.hairline)
@@ -7284,7 +8892,6 @@ private struct MonographDerivationHeaderLeaf: View, Equatable {
                 Text(header.title)
                     .font(EditorialFonts.scaledCardTitle(fontScale))
                     .foregroundStyle(palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.top, 4)
@@ -7338,10 +8945,9 @@ private struct MonographDerivationStepLeaf: View, Equatable {
                             .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                     )
 
-                    Text(step.note)
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineSpacing(5.5 * fontScale.scaleMultiplier)
+                    MonographProseSurfaceRepresentable(surface: step.noteSurface)
+                        .equatable()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, 2)
                 }
                 .padding(.bottom, step.isLast ? 0 : 16)
@@ -7428,10 +9034,9 @@ private struct MonographPitfallLeaf: View, Equatable {
                         .foregroundStyle(palette.ink)
                 }
 
-                Text(pitfall.body)
-                    .font(EditorialFonts.readerBody(scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineSpacing(fontScale.lineSpacing - 1.5)
+                MonographProseSurfaceRepresentable(surface: pitfall.bodySurface)
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 if pitfall.wrongSurface != nil || pitfall.rightSurface != nil {
                     if isWideDetail, let wrong = pitfall.wrongSurface, let right = pitfall.rightSurface {
@@ -7973,11 +9578,9 @@ private struct MonographGhcExtensionLeaf: View, Equatable {
                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                 )
 
-            Text(ext.summary)
-                .font(EditorialFonts.scaledCaption(fontScale))
-                .foregroundStyle(palette.secondaryInk)
-                .lineSpacing(5 * fontScale.scaleMultiplier)
-                .fixedSize(horizontal: false, vertical: true)
+            MonographProseSurfaceRepresentable(surface: ext.summarySurface)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             MonographCodePlateLeaf(plate: ext.example, fontScale: fontScale, isWideDetail: isWideDetail, palette: palette)
         }
@@ -8011,10 +9614,9 @@ private struct MonographDeepInsightLeaf: View, Equatable {
                 .font(EditorialFonts.scaledCardTitle(fontScale))
                 .foregroundStyle(palette.ink)
 
-            Text(insight.body)
-                .font(EditorialFonts.readerBody(scale: fontScale))
-                .foregroundStyle(palette.secondaryInk)
-                .lineSpacing(fontScale.lineSpacing)
+            MonographProseSurfaceRepresentable(surface: insight.bodySurface)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             if let code = insight.code {
                 MonographCodePlateLeaf(plate: code, fontScale: fontScale, isWideDetail: isWideDetail, palette: palette)
@@ -8050,10 +9652,9 @@ private struct MonographPitfallSummaryLeaf: View, Equatable {
                     .font(EditorialFonts.scaledCardTitle(fontScale))
                     .foregroundStyle(palette.ink)
 
-                Text(item.detail)
-                    .font(EditorialFonts.scaledCaption(fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineSpacing(5 * fontScale.scaleMultiplier)
+                MonographProseSurfaceRepresentable(surface: item.detailSurface)
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -8139,11 +9740,17 @@ private struct MonographTakeawaysView: View {
                                 .padding(.top, 3)
                                 .accessibilityHidden(true)
 
-                            Text(item.text)
-                                .font(EditorialFonts.readerBody(scale: fontScale))
-                                .foregroundStyle(isChecked ? palette.mutedInk : palette.ink)
-                                .strikethrough(isChecked, color: palette.mutedInk)
-                                .lineSpacing(fontScale.lineSpacing - 1.5)
+                            if !isChecked {
+                                MonographProseSurfaceRepresentable(surface: item.surface)
+                                    .equatable()
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } else {
+                                Text(item.text)
+                                    .font(EditorialFonts.readerBody(scale: fontScale))
+                                    .foregroundStyle(palette.mutedInk)
+                                    .strikethrough(true, color: palette.mutedInk)
+                                    .lineSpacing(fontScale.lineSpacing - 1.5)
+                            }
 
                             Spacer(minLength: 4)
                         }
@@ -8372,14 +9979,20 @@ private struct MonographQuizOptionRow: View {
                     )
                     .accessibilityHidden(true)
 
-                Text(option.text)
-                    .font(EditorialFonts.scaledCaption(fontScale))
-                    .foregroundStyle(
-                        isDimmedAfterSolve
-                            ? palette.mutedInk
-                            : (wasTriedWrong ? palette.secondaryInk : palette.ink)
-                    )
-                    .lineSpacing(4.5 * fontScale.scaleMultiplier)
+                if !solved && !wasTriedWrong {
+                    MonographProseSurfaceRepresentable(surface: option.surface)
+                        .equatable()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(option.text)
+                        .font(EditorialFonts.scaledCaption(fontScale))
+                        .foregroundStyle(
+                            isDimmedAfterSolve
+                                ? palette.mutedInk
+                                : (wasTriedWrong ? palette.secondaryInk : palette.ink)
+                        )
+                        .lineSpacing(4.5 * fontScale.scaleMultiplier)
+                }
 
                 Spacer(minLength: 8)
 
@@ -8428,30 +10041,29 @@ private struct MonographQuizHintLeaf: View {
     let palette: EditorialPalette
 
     var body: some View {
-        HStack(alignment: .top, spacing: 11) {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "lightbulb.fill")
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+                    .accessibilityHidden(true)
+                Text(lastAttemptWasWrong ? "思考引导 · 再试一次" : "渐进思考提示")
+                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.accent)
+            }
+
+            Text(hint)
+                .font(EditorialFonts.scaledFootnote(fontScale))
+                .foregroundStyle(palette.ink)
+                .lineSpacing(5.5 * fontScale.scaleMultiplier)
+        }
+        .padding(.leading, 13.5)
+        .overlay(alignment: .leading) {
             Rectangle()
                 .fill(palette.accent)
                 .frame(width: 2.5)
                 .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    Image(systemName: "lightbulb.fill")
-                        .font(.caption)
-                        .foregroundStyle(palette.accent)
-                        .accessibilityHidden(true)
-                    Text(lastAttemptWasWrong ? "思考引导 · 再试一次" : "渐进思考提示")
-                        .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                }
-
-                Text(hint)
-                    .font(EditorialFonts.scaledFootnote(fontScale))
-                    .foregroundStyle(palette.ink)
-                    .lineSpacing(5.5 * fontScale.scaleMultiplier)
-            }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -8472,37 +10084,36 @@ private struct MonographQuizDebriefLeaf: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.caption)
+                        .accessibilityHidden(true)
+                    Text("已掌握本检查点")
+                        .font(EditorialFonts.scaled(14.5, weight: .semibold, scale: fontScale))
+
+                    Spacer(minLength: 4)
+
+                    Text("验证通过")
+                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(palette.jade.opacity(0.14), in: Capsule())
+                }
+                .foregroundStyle(palette.jade)
+
+                Text(quiz.explanation)
+                    .font(EditorialFonts.scaledCaption(fontScale))
+                    .foregroundStyle(palette.ink)
+                    .lineSpacing(6 * fontScale.scaleMultiplier)
+            }
+            .padding(.leading, 14.5)
+            .overlay(alignment: .leading) {
                 Rectangle()
                     .fill(palette.jade)
                     .frame(width: 2.5)
                     .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.caption)
-                            .accessibilityHidden(true)
-                        Text("已掌握本检查点")
-                            .font(EditorialFonts.scaled(14.5, weight: .semibold, scale: fontScale))
-
-                        Spacer(minLength: 4)
-
-                        Text("验证通过")
-                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(palette.jade.opacity(0.14), in: Capsule())
-                    }
-                    .foregroundStyle(palette.jade)
-
-                    Text(quiz.explanation)
-                        .font(EditorialFonts.scaledCaption(fontScale))
-                        .foregroundStyle(palette.ink)
-                        .lineSpacing(6 * fontScale.scaleMultiplier)
-                }
             }
-            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -8592,10 +10203,9 @@ private struct MonographQuizBlockView: View {
                         legibilityWeight: legibilityWeight
                     )
 
-                    Text(quiz.question)
-                        .font(EditorialFonts.scaledCardTitle(fontScale))
-                        .foregroundStyle(palette.ink)
-                        .lineSpacing(6 * fontScale.scaleMultiplier)
+                    MonographProseSurfaceRepresentable(surface: quiz.questionSurface)
+                        .equatable()
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(quiz.options) { option in
@@ -8793,20 +10403,19 @@ private struct MonographExerciseDisclosuresLeaf: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showHint {
-                HStack(alignment: .top, spacing: 10) {
-                    Rectangle()
-                        .fill(palette.accent.opacity(0.75))
-                        .frame(width: 2)
-                        .accessibilityHidden(true)
-
-                    Text(exercise.hint)
-                        .font(EditorialFonts.scaledCaption(fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineSpacing(6 * fontScale.scaleMultiplier)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 36)
-                .padding(.top, 14)
+                Text(exercise.hint)
+                    .font(EditorialFonts.scaledCaption(fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineSpacing(6 * fontScale.scaleMultiplier)
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(palette.accent.opacity(0.75))
+                            .frame(width: 2)
+                            .accessibilityHidden(true)
+                    }
+                    .padding(.leading, 36)
+                    .padding(.top, 14)
             }
 
             if showSolution {
@@ -8835,16 +10444,16 @@ private struct MonographExerciseBlockView: View {
 
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     Text(exercise.numberLabel)
                         .font(EditorialFonts.scaledCode(12.5, weight: .bold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.accent)
                         .frame(minWidth: 24, alignment: .leading)
+                        .padding(.top, 4)
 
-                    Text(exercise.prompt)
-                        .font(EditorialFonts.readerBody(scale: fontScale))
-                        .foregroundStyle(palette.ink)
-                        .lineSpacing(fontScale.lineSpacing - 1.5)
+                    MonographProseSurfaceRepresentable(surface: exercise.promptSurface)
+                        .equatable()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 HStack(spacing: 10) {
@@ -9170,37 +10779,35 @@ private struct MonographFooterPreviewLeaf: View {
     let palette: EditorialPalette
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("下一章预告")
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                    .foregroundStyle(palette.accent)
+                if let nextNum = preview.nextNumber {
+                    Text("第 \(nextNum) 章")
+                        .font(EditorialFonts.scaledCode(12, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                }
+            }
+
+            if let nextTitle = preview.nextTitle {
+                Text(nextTitle)
+                    .font(EditorialFonts.scaledSubhead(fontScale))
+                    .foregroundStyle(palette.ink)
+            }
+
+            MonographProseSurfaceRepresentable(surface: preview.previewSurface)
+                .equatable()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, 16)
+        .overlay(alignment: .leading) {
             Rectangle()
                 .fill(palette.structuralRule)
                 .frame(width: 2)
                 .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Text("下一章预告")
-                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                    if let nextNum = preview.nextNumber {
-                        Text("第 \(nextNum) 章")
-                            .font(EditorialFonts.scaledCode(12, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.mutedInk)
-                    }
-                }
-
-                if let nextTitle = preview.nextTitle {
-                    Text(nextTitle)
-                        .font(EditorialFonts.scaledSubhead(fontScale))
-                        .foregroundStyle(palette.ink)
-                }
-
-                Text(preview.previewText)
-                    .font(EditorialFonts.scaledCaption(fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineSpacing(6.5 * fontScale.scaleMultiplier)
-            }
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

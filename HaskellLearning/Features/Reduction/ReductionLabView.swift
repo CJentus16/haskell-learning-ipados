@@ -31,14 +31,16 @@ public struct ReductionSidebarView: View {
             // Keep-alive submode panes: BOTH equational (liquid category chip bar + List) and
             // playgrounds (badge header + List) stay permanently mounted in isolated subviews so
             // switching `等式归约 ↔ 交互工坊` triggers ZERO `List` teardown/rebuild, ZERO row diffing,
-            // and ZERO vertical list jumps — strictly a pure-GPU 0.15s .easeOut cross-fade!
+            // and ZERO vertical list jumps — strictly a pure-GPU spring directional glide & crossfade!
             ZStack {
                 ReductionEquationalSidebarPane(searchQuery: $searchQuery)
                     .modifier(
                         ReductionSubmodeVisibilityModifier(
                             owningSubmode: .equational,
-                            duration: 0.15,
-                            inactiveScale: 0.994,
+                            duration: 0.24,
+                            inactiveScale: 0.988,
+                            slideOffsetX: -10,
+                            useSpring: true,
                             scaleAnchor: .top,
                             fadeInOnAppear: false
                         )
@@ -48,8 +50,10 @@ public struct ReductionSidebarView: View {
                     .modifier(
                         ReductionSubmodeVisibilityModifier(
                             owningSubmode: .playgrounds,
-                            duration: 0.15,
-                            inactiveScale: 0.994,
+                            duration: 0.24,
+                            inactiveScale: 0.988,
+                            slideOffsetX: 10,
+                            useSpring: true,
                             scaleAnchor: .top,
                             fadeInOnAppear: false
                         )
@@ -58,6 +62,13 @@ public struct ReductionSidebarView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(palette.sidebarBackground.ignoresSafeArea())
+        .onAppear {
+            if LottieCache.shared.cachedAnimation(named: "sidebar_select_pulse") == nil {
+                Task.detached(priority: .utility) {
+                    _ = LottieCache.shared.animation(named: "sidebar_select_pulse")
+                }
+            }
+        }
     }
 }
 
@@ -121,15 +132,22 @@ private struct ReductionSidebarTopHeader: View {
 }
 
 /// Isolated Equational Reduction keep-alive sidebar pane (`StudioLiquidFilterChipBar` + pre-indexed O(1) `List`).
-/// Does NOT read `store.reductionSubmode`, guaranteeing 0ms list diffing when switching `等式归约 ↔ 交互工坊`.
+/// Does NOT read `store.reductionSubmode` OR `store.selectedReductionId` in `body`, guaranteeing:
+/// - 0ms list diffing when switching `等式归约 ↔ 交互工坊`
+/// - Per-row state isolation: tapping a scenario updates ONLY the 2 transitioning rows (zero whole-sidebar lag!)
 private struct ReductionEquationalSidebarPane: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Binding var searchQuery: String
     @State private var selectedCategory: ReductionScenarioCategory = .all
+
+    // Pure-GPU category-switch settle state (never animates `List` layout diffing)
+    @State private var listFilterOffsetY: CGFloat = 0
+    @State private var listFilterOpacity: Double = 1.0
 
     // Cached index & pre-bucketed category groups rebuilt ONLY when dataset changes (never inside `body`)
     @State private var indexedScenarios: [IndexedReductionScenario] = []
@@ -138,12 +156,13 @@ private struct ReductionEquationalSidebarPane: View {
     @State private var searchHaystacksById: [String: String] = [:]
     @State private var totalVariantCount: Int = 0
 
-    private var activeScenarioId: String? {
-        store.selectedReductionId ?? repository.reductionScenarios.first?.id
+    private var visibleScenarioCount: Int {
+        filteredGroups.reduce(0) { $0 + $1.items.count }
     }
 
     /// Decouples 120fps liquid category chip glide from `List` updates via an O(1) pre-indexed lookup
-    /// committed inside a single non-animated `Transaction` (<0.05ms, zero `List` row diff animation).
+    /// committed inside a single non-animated `Transaction` (<0.05ms, zero `List` row diff animation),
+    /// paired with a subtle pure-GPU compositor settle glide on the `List` wrapper.
     private func selectCategory(_ category: ReductionScenarioCategory) {
         guard selectedCategory != category else { return }
         var tx = Transaction()
@@ -151,6 +170,16 @@ private struct ReductionEquationalSidebarPane: View {
         withTransaction(tx) {
             selectedCategory = category
             rebuildFilteredGroups(for: category, disableAnimation: false)
+            if !reduceMotion {
+                listFilterOffsetY = 6
+                listFilterOpacity = 0.84
+            }
+        }
+        if !reduceMotion {
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                listFilterOffsetY = 0
+                listFilterOpacity = 1.0
+            }
         }
     }
 
@@ -225,10 +254,19 @@ private struct ReductionEquationalSidebarPane: View {
                     }
                 )
 
-                Text("\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体")
-                    .font(EditorialFonts.scaledFootnote(fontScale))
+                let summaryText: String = selectedCategory == .all && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体"
+                    : "\(visibleScenarioCount) 组「\(selectedCategory.title)」· 共 \(indexedScenarios.count) 组"
+
+                Text(summaryText)
+                    .font(EditorialFonts.scaledFootnote(fontScale).monospacedDigit())
                     .foregroundStyle(palette.mutedInk)
                     .lineLimit(1)
+                    .contentTransition(.numericText())
+                    .animation(
+                        reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86),
+                        value: summaryText
+                    )
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
@@ -239,6 +277,8 @@ private struct ReductionEquationalSidebarPane: View {
                 equationalDirectorySections
             }
             .studioSidebarStyle()
+            .offset(y: reduceMotion ? 0 : listFilterOffsetY)
+            .opacity(reduceMotion ? 1.0 : listFilterOpacity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -282,27 +322,15 @@ private struct ReductionEquationalSidebarPane: View {
                 selectCategory(.all)
             }
         } else {
+            let defaultScenarioId = indexedScenarios.first?.id
             ForEach(groups) { group in
                 Section {
                     ForEach(group.items) { entry in
-                        let item = entry.scenario
-                        let isSelected = activeScenarioId == item.id
-
-                        StudioSidebarRow(
-                            title: item.shortTitle,
-                            subtitle: entry.compactSubtitle,
-                            isSelected: isSelected,
-                            action: {
-                                selectScenario(item)
-                            },
-                            leading: {
-                                StudioSidebarIndexBadge(item.num, isSelected: isSelected)
-                            },
-                            trailing: {
-                                Text(entry.trailingMetric)
-                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                    .fixedSize()
+                        ReductionEquationalSidebarRowCell(
+                            entry: entry,
+                            defaultScenarioId: defaultScenarioId,
+                            onSelect: {
+                                selectScenario(entry.scenario)
                             }
                         )
                     }
@@ -395,7 +423,8 @@ private struct ReductionEquationalSidebarPane: View {
 }
 
 /// Isolated Interactive Playgrounds keep-alive sidebar pane.
-/// Does NOT read `store.reductionSubmode`, guaranteeing 0ms list diffing when switching `等式归约 ↔ 交互工坊`.
+/// Does NOT read `store.reductionSubmode` OR `store.selectedPlayground` in `body`, guaranteeing
+/// 0ms list diffing on sub-tab switches and O(2) per-row isolation on playground selection.
 private struct ReductionPlaygroundsSidebarPane: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
@@ -440,55 +469,33 @@ private struct ReductionPlaygroundsSidebarPane: View {
     @ViewBuilder
     private var playgroundsDirectorySections: some View {
         let trimmed = playgroundSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matched = trimmed.isEmpty ? InteractivePlaygroundKind.allCases : filteredPlaygrounds
 
-        if trimmed.isEmpty {
+        if matched.isEmpty {
+            StudioSidebarEmptyState(
+                systemImage: "magnifyingglass",
+                title: "未找到匹配的交互工坊",
+                message: "尝试搜索 Cube Composer、Enso Dataflow 或 Strudel Rhythm。",
+                resetLabel: "清空搜索"
+            ) {
+                playgroundSearchQuery = ""
+            }
+        } else {
             Section {
-                InteractivePlaygroundSidebarRows()
+                ForEach(matched) { kind in
+                    ReductionPlaygroundSidebarRowCell(
+                        kind: kind,
+                        showShortMetric: !trimmed.isEmpty,
+                        onSelect: {
+                            selectPlayground(kind)
+                        }
+                    )
+                }
             } header: {
                 StudioSidebarSectionHeader(
                     "交互式纯函数仪器",
-                    countText: "\(InteractivePlaygroundKind.allCases.count)"
+                    countText: "\(matched.count)"
                 )
-            }
-        } else {
-            let matched = filteredPlaygrounds
-            if matched.isEmpty {
-                StudioSidebarEmptyState(
-                    systemImage: "magnifyingglass",
-                    title: "未找到匹配的交互工坊",
-                    message: "尝试搜索 Cube Composer、Enso Dataflow 或 Strudel Rhythm。",
-                    resetLabel: "清空搜索"
-                ) {
-                    playgroundSearchQuery = ""
-                }
-            } else {
-                Section {
-                    ForEach(matched) { kind in
-                        let isSelected = store.selectedPlayground == kind
-                        StudioSidebarRow(
-                            title: kind.title,
-                            subtitle: ReductionScenarioClassifier.compactPlaygroundSubtitle(for: kind),
-                            isSelected: isSelected,
-                            action: {
-                                selectPlayground(kind)
-                            },
-                            leading: {
-                                StudioSidebarIndexBadge(kind.indexNumber, isSelected: isSelected)
-                            },
-                            trailing: {
-                                Text(kind.shortLabel)
-                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                    .fixedSize()
-                            }
-                        )
-                    }
-                } header: {
-                    StudioSidebarSectionHeader(
-                        "交互式纯函数仪器",
-                        countText: "\(matched.count)"
-                    )
-                }
             }
         }
     }
@@ -501,6 +508,323 @@ private struct ReductionPlaygroundsSidebarPane: View {
         withTransaction(transaction) {
             store.reductionSubmode = .playgrounds
             store.selectedPlayground = kind
+        }
+    }
+}
+
+// MARK: - Per-Row Isolated Fluid 120fps Sidebar Cells (Zero Whole-Sidebar Invalidation, Zero matchedGeometryEffect)
+
+/// Thin selection-observer leaf for an equational scenario row.
+/// Evaluates `isSelected` and forwards to `.equatable()` `ReductionFluidSidebarRow` so ONLY the
+/// 2 transitioning rows animate when tapping a scenario.
+private struct ReductionEquationalSidebarRowCell: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let entry: IndexedReductionScenario
+    let defaultScenarioId: String?
+    let onSelect: () -> Void
+
+    var body: some View {
+        let isSelected = (store.selectedReductionId ?? defaultScenarioId) == entry.id
+
+        ReductionFluidSidebarRow(
+            rowId: entry.id,
+            indexText: entry.scenario.num,
+            title: entry.scenario.shortTitle,
+            subtitle: entry.compactSubtitle,
+            trailingText: entry.trailingMetric,
+            isSelected: isSelected,
+            palette: palette,
+            fontScale: fontScale,
+            legibilityWeight: legibilityWeight,
+            reduceMotion: reduceMotion,
+            action: onSelect
+        )
+        .equatable()
+    }
+}
+
+/// Thin selection-observer leaf for an interactive playground row.
+private struct ReductionPlaygroundSidebarRowCell: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let kind: InteractivePlaygroundKind
+    let showShortMetric: Bool
+    let onSelect: () -> Void
+
+    private var trailingLabel: String {
+        if showShortMetric {
+            return kind.shortLabel
+        }
+        switch kind {
+        case .cubeComposer: return "5 关"
+        case .ensoDataflow: return "4 节点"
+        case .strudelRhythm: return "16 步"
+        case .songStudio: return "5 乐器"
+        }
+    }
+
+    var body: some View {
+        let isSelected = store.selectedPlayground == kind
+
+        ReductionFluidSidebarRow(
+            rowId: kind.rawValue,
+            indexText: kind.indexNumber,
+            title: kind.title,
+            subtitle: ReductionScenarioClassifier.compactPlaygroundSubtitle(for: kind),
+            trailingText: trailingLabel,
+            isSelected: isSelected,
+            palette: palette,
+            fontScale: fontScale,
+            legibilityWeight: legibilityWeight,
+            reduceMotion: reduceMotion,
+            action: onSelect
+        )
+        .equatable()
+    }
+}
+
+/// Fluid 120fps tactile press detent button style for Reduction sidebar rows.
+private struct ReductionSidebarRowButtonStyle: ButtonStyle {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = configuration.isPressed
+        configuration.label
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                    .fill(isSelected ? palette.accentTint.opacity(isPressed ? 0.55 : 0.0) : palette.linen.opacity(isPressed ? 0.72 : 0.0))
+            )
+            .scaleEffect(reduceMotion ? 1.0 : (isPressed ? 0.985 : 1.0))
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.82),
+                value: isPressed
+            )
+    }
+}
+
+/// Studio-grade pure-GPU Reduction sidebar row matching `StudioSidebarRow` metrics 1:1 while adding:
+/// - Smooth press-down detent (`scaleEffect(0.985)`, spring `response: 0.18, dampingFraction: 0.82`)
+/// - Fluid GPU selection highlight fill & leading accent rail bloom (`scaleY` + `opacity`, spring `response: 0.28, dampingFraction: 0.84`)
+/// - One-shot custom vector Lottie architectural node ring (`sidebar_select_pulse.json`, ~283ms, 0% idle CPU!)
+/// - Local `visualSelected` state so disabled-animation store transactions never flatten row motion.
+private struct ReductionFluidSidebarRow: View, Equatable {
+    let rowId: String
+    let indexText: String
+    let title: String
+    let subtitle: String?
+    let trailingText: String
+    let isSelected: Bool
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
+    let action: () -> Void
+
+    @State private var visualSelected: Bool
+    @State private var pulsePlayId: Int = 0
+    @State private var showSelectPulse: Bool = false
+    @State private var pulseDismissTask: Task<Void, Never>? = nil
+
+    init(
+        rowId: String,
+        indexText: String,
+        title: String,
+        subtitle: String?,
+        trailingText: String,
+        isSelected: Bool,
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale,
+        legibilityWeight: LegibilityWeight?,
+        reduceMotion: Bool,
+        action: @escaping () -> Void
+    ) {
+        self.rowId = rowId
+        self.indexText = indexText
+        self.title = title
+        self.subtitle = subtitle
+        self.trailingText = trailingText
+        self.isSelected = isSelected
+        self.palette = palette
+        self.fontScale = fontScale
+        self.legibilityWeight = legibilityWeight
+        self.reduceMotion = reduceMotion
+        self.action = action
+        self._visualSelected = State(initialValue: isSelected)
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rowId == rhs.rowId
+            && lhs.indexText == rhs.indexText
+            && lhs.title == rhs.title
+            && lhs.subtitle == rhs.subtitle
+            && lhs.trailingText == rhs.trailingText
+            && lhs.isSelected == rhs.isSelected
+            && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
+            && lhs.legibilityWeight == rhs.legibilityWeight
+            && lhs.reduceMotion == rhs.reduceMotion
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 8) {
+                // Index badge + optional subtle one-shot vector Lottie architectural node ring on selection
+                Text(indexText)
+                    .font(EditorialFonts.monoNumeral)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(visualSelected ? palette.accentForeground : palette.mutedInk)
+                    .frame(minWidth: 26, minHeight: 24)
+                    .padding(.horizontal, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(visualSelected ? palette.accent : palette.linen)
+                    )
+                    .scaleEffect(reduceMotion ? 1.0 : (visualSelected ? 1.0 : 0.965))
+                    .overlay {
+                        if showSelectPulse && !reduceMotion {
+                            LottieAnimationView(
+                                name: "sidebar_select_pulse",
+                                loopMode: .playOnce,
+                                speed: 1.0,
+                                isPlaying: true,
+                                isDarkTheme: palette.isDark,
+                                targetFPS: 60.0
+                            )
+                            .id(pulsePlayId)
+                            .frame(width: 34, height: 34)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                    }
+
+                VStack(alignment: .leading, spacing: 2.5) {
+                    EditorialInlineText(
+                        title,
+                        font: EditorialFonts.scaled(
+                            14,
+                            weight: EditorialFonts.weight(
+                                for: legibilityWeight,
+                                regular: visualSelected ? .semibold : .medium,
+                                bold: .bold
+                            ),
+                            scale: fontScale
+                        ),
+                        color: visualSelected ? palette.accent : palette.ink,
+                        codePointSize: 12.5,
+                        lineSpacing: 1.5,
+                        lineLimit: 2,
+                        showCodeBackground: false
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    if let subtitle, !subtitle.isEmpty {
+                        EditorialInlineText(
+                            subtitle,
+                            font: EditorialFonts.scaled(12, scale: fontScale),
+                            color: visualSelected ? palette.secondaryInk : palette.mutedInk,
+                            codePointSize: 11.5,
+                            lineSpacing: 1,
+                            lineLimit: 1,
+                            showCodeBackground: false
+                        )
+                        .minimumScaleFactor(0.90)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Text(trailingText)
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                    .foregroundStyle(visualSelected ? palette.accent : palette.mutedInk)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+            .background {
+                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                    .fill(palette.accentTint)
+                    .scaleEffect(x: (reduceMotion || visualSelected) ? 1.0 : 0.985, y: 1.0, anchor: .leading)
+                    .opacity(visualSelected ? 1.0 : 0.0)
+            }
+            .overlay(alignment: .leading) {
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 2.5, height: 18)
+                    .padding(.leading, 2.5)
+                    .scaleEffect(x: 1.0, y: (reduceMotion || visualSelected) ? 1.0 : 0.20, anchor: .center)
+                    .opacity(visualSelected ? 1.0 : 0.0)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+        }
+        .buttonStyle(ReductionSidebarRowButtonStyle(isSelected: visualSelected))
+        .hoverEffect(.highlight)
+        .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .onAppear {
+            if visualSelected != isSelected {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    visualSelected = isSelected
+                }
+            }
+        }
+        .onChange(of: isSelected) { _, newValue in
+            if reduceMotion {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    visualSelected = newValue
+                    showSelectPulse = false
+                }
+                pulseDismissTask?.cancel()
+                pulseDismissTask = nil
+                return
+            }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                visualSelected = newValue
+            }
+            if newValue {
+                triggerSelectPulse()
+            } else {
+                pulseDismissTask?.cancel()
+                pulseDismissTask = nil
+                showSelectPulse = false
+            }
+        }
+        .onDisappear {
+            pulseDismissTask?.cancel()
+            pulseDismissTask = nil
+            showSelectPulse = false
+        }
+    }
+
+    private func triggerSelectPulse() {
+        pulsePlayId &+= 1
+        showSelectPulse = true
+        pulseDismissTask?.cancel()
+        pulseDismissTask = Task { @MainActor in
+            // Cleanly unmount right after the 17-frame (283ms) one-shot animation completes -> 0% idle CPU
+            try? await Task.sleep(nanoseconds: 310_000_000)
+            guard !Task.isCancelled else { return }
+            showSelectPulse = false
+            pulseDismissTask = nil
         }
     }
 }
@@ -686,9 +1010,9 @@ private struct ReductionPlaygroundsPrewarmTrigger: View {
     }
 }
 
-/// Pure-GPU keep-alive visibility modifier driving `.opacity` + subtle `.scaleEffect` strictly on the
-/// compositor wrapper (`withAnimation(.easeOut(duration:))`), NEVER animating child layouts and NEVER
-/// suppressed when `store.reductionSubmode` mutates inside a non-animated `Transaction`.
+/// Pure-GPU keep-alive visibility modifier driving `.opacity` + subtle `.scaleEffect` + optional directional
+/// `.offset(x:)` strictly on the compositor wrapper, NEVER animating child layouts and NEVER suppressed when
+/// `store.reductionSubmode` mutates inside a non-animated `Transaction`.
 private struct ReductionSubmodeVisibilityModifier: ViewModifier {
     @Environment(AppStateStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -696,6 +1020,8 @@ private struct ReductionSubmodeVisibilityModifier: ViewModifier {
     let owningSubmode: ReductionSubmode
     let duration: Double
     let inactiveScale: CGFloat
+    let slideOffsetX: CGFloat
+    let useSpring: Bool
     let scaleAnchor: UnitPoint
     let fadeInOnAppear: Bool
 
@@ -705,15 +1031,25 @@ private struct ReductionSubmodeVisibilityModifier: ViewModifier {
         owningSubmode: ReductionSubmode,
         duration: Double,
         inactiveScale: CGFloat,
+        slideOffsetX: CGFloat = 0,
+        useSpring: Bool = false,
         scaleAnchor: UnitPoint = .center,
         fadeInOnAppear: Bool = false
     ) {
         self.owningSubmode = owningSubmode
         self.duration = duration
         self.inactiveScale = inactiveScale
+        self.slideOffsetX = slideOffsetX
+        self.useSpring = useSpring
         self.scaleAnchor = scaleAnchor
         self.fadeInOnAppear = fadeInOnAppear
         self._visualActive = State(initialValue: fadeInOnAppear ? false : nil)
+    }
+
+    private var transitionAnimation: Animation {
+        useSpring
+            ? .spring(response: 0.28, dampingFraction: 0.86)
+            : .easeOut(duration: duration)
     }
 
     func body(content: Content) -> some View {
@@ -725,13 +1061,14 @@ private struct ReductionSubmodeVisibilityModifier: ViewModifier {
                 (!reduceMotion && inactiveScale != 1.0 && !shown) ? inactiveScale : 1.0,
                 anchor: scaleAnchor
             )
+            .offset(x: (!reduceMotion && slideOffsetX != 0 && !shown) ? slideOffsetX : 0)
             .opacity(shown ? 1.0 : 0.0)
             .allowsHitTesting(isActive)
             .accessibilityHidden(!isActive)
             .zIndex(isActive ? 1 : 0)
             .onAppear {
                 if fadeInOnAppear && isActive && !reduceMotion {
-                    withAnimation(.easeOut(duration: duration)) {
+                    withAnimation(transitionAnimation) {
                         visualActive = true
                     }
                 } else if visualActive != isActive {
@@ -751,7 +1088,7 @@ private struct ReductionSubmodeVisibilityModifier: ViewModifier {
                         visualActive = active
                     }
                 } else {
-                    withAnimation(.easeOut(duration: duration)) {
+                    withAnimation(transitionAnimation) {
                         visualActive = active
                     }
                 }

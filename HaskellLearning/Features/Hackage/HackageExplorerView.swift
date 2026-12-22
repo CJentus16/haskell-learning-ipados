@@ -257,7 +257,185 @@ private final class HackageJumpCoordinator {
     }
 }
 
-// MARK: - Hackage Sidebar View (120fps Keep-Alive Scope Lists + Instant Default Cache)
+// MARK: - Per-Row @Observable Selection & Bookmark Isolation (120fps O(1) Invalidation)
+
+/// Narrowly-scoped per-row `@Observable` leaf box for Hackage sidebar rows.
+/// Tapping row B while row A is selected mutates ONLY 2 leaf boxes out of 60–1,500 rows,
+/// guaranteeing O(1) SwiftUI invalidation and locked 120fps scrolling/selection.
+@MainActor
+@Observable
+private final class HackageSidebarRowState {
+    var isSelected: Bool
+    var isBookmarked: Bool
+    /// Incremented strictly on live interactive selection (`false -> true`) so the one-shot
+    /// concentric architectural pulse fires on tap without re-triggering on cell reuse.
+    var selectionPulseToken: UInt64 = 0
+    /// Incremented strictly on live bookmark addition (`false -> true`) so the bookmark glyph
+    /// plays its crisp micro-bounce spring without bouncing during scroll reuse.
+    var bookmarkBounceToken: UInt64 = 0
+
+    init(isSelected: Bool = false, isBookmarked: Bool = false) {
+        self.isSelected = isSelected
+        self.isBookmarked = isBookmarked
+    }
+}
+
+/// Non-observable Hackage sidebar selection & bookmark coordinator.
+/// Never triggers `HackageSidebarView.body` or scope `List` re-evaluation on row tap or bookmark toggle;
+/// pushes O(1) delta updates strictly to affected `HackageSidebarRowState` leaf boxes.
+@MainActor
+private final class HackageSidebarSelectionStore {
+    private var rowStates: [String: HackageSidebarRowState] = [:]
+    private var selectedKeyByScope: [HackageBrowseScope: String] = [:]
+    private var syncedBookmarks: Set<String> = []
+    private var hasHydratedBookmarks: Bool = false
+
+    static func namespacedKey(scope: HackageBrowseScope, id: String) -> String {
+        switch scope {
+        case .curated:
+            return HackageBookmarkKey.curated(id)
+        case .indexSignatures:
+            return HackageBookmarkKey.indexSignature(id)
+        case .packages:
+            return HackageBookmarkKey.package(id)
+        }
+    }
+
+    func rowState(scope: HackageBrowseScope, id: String) -> HackageSidebarRowState {
+        let key = Self.namespacedKey(scope: scope, id: id)
+        if let existing = rowStates[key] {
+            return existing
+        }
+        let created = HackageSidebarRowState(
+            isSelected: selectedKeyByScope[scope] == key,
+            isBookmarked: syncedBookmarks.contains(key)
+        )
+        rowStates[key] = created
+        return created
+    }
+
+    func syncSelection(scope: HackageBrowseScope, id: String?, emitPulse: Bool) {
+        let nextKey = id.map { Self.namespacedKey(scope: scope, id: $0) }
+        let prevKey = selectedKeyByScope[scope]
+
+        if prevKey == nextKey {
+            if let nextKey, let box = rowStates[nextKey], !box.isSelected {
+                if !emitPulse {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        box.isSelected = true
+                    }
+                } else {
+                    box.isSelected = true
+                }
+            }
+            return
+        }
+
+        selectedKeyByScope[scope] = nextKey
+
+        let applyDelta = {
+            if let prevKey, let prevBox = self.rowStates[prevKey], prevBox.isSelected {
+                prevBox.isSelected = false
+            }
+            if let nextKey, let nextBox = self.rowStates[nextKey] {
+                if !nextBox.isSelected {
+                    nextBox.isSelected = true
+                }
+                if emitPulse {
+                    nextBox.selectionPulseToken &+= 1
+                }
+            }
+        }
+
+        if emitPulse {
+            applyDelta()
+        } else {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                applyDelta()
+            }
+        }
+    }
+
+    func syncBookmarks(_ nextBookmarks: Set<String>, emitBounce: Bool) {
+        if !hasHydratedBookmarks {
+            syncedBookmarks = nextBookmarks
+            hasHydratedBookmarks = true
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                for (key, box) in rowStates {
+                    let bookmarked = nextBookmarks.contains(key)
+                    if box.isBookmarked != bookmarked {
+                        box.isBookmarked = bookmarked
+                    }
+                }
+            }
+            return
+        }
+
+        let delta = syncedBookmarks.symmetricDifference(nextBookmarks)
+        guard !delta.isEmpty else { return }
+        syncedBookmarks = nextBookmarks
+
+        for key in delta {
+            guard let box = rowStates[key] else { continue }
+            let nowBookmarked = nextBookmarks.contains(key)
+            if box.isBookmarked != nowBookmarked {
+                box.isBookmarked = nowBookmarked
+            }
+            if emitBounce && nowBookmarked {
+                box.bookmarkBounceToken &+= 1
+            }
+        }
+    }
+}
+
+/// Zero-layout bridge observing `AppStateStore` Hackage selections & bookmarks so
+/// `HackageSidebarView.body` and its 3 keep-alive `List`s NEVER invalidate on row tap.
+private struct HackageSidebarSelectionBridge: View {
+    @Environment(AppStateStore.self) private var store
+
+    let selectionStore: HackageSidebarSelectionStore
+    let defaultCuratedId: String?
+    let defaultIndexSignatureId: String?
+    let defaultIndexPackageId: String?
+
+    var body: some View {
+        let resolvedCuratedId = store.selectedCuratedSignatureId ?? defaultCuratedId
+        let resolvedIndexSignatureId = store.selectedIndexSignature?.id ?? defaultIndexSignatureId
+        let resolvedIndexPackageId = store.selectedIndexPackage?.id ?? defaultIndexPackageId
+        let bookmarks = store.bookmarkedHackageIds
+
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                selectionStore.syncBookmarks(bookmarks, emitBounce: false)
+                selectionStore.syncSelection(scope: .curated, id: resolvedCuratedId, emitPulse: false)
+                selectionStore.syncSelection(scope: .indexSignatures, id: resolvedIndexSignatureId, emitPulse: false)
+                selectionStore.syncSelection(scope: .packages, id: resolvedIndexPackageId, emitPulse: false)
+            }
+            .onChange(of: resolvedCuratedId) { _, nextId in
+                selectionStore.syncSelection(scope: .curated, id: nextId, emitPulse: true)
+            }
+            .onChange(of: resolvedIndexSignatureId) { _, nextId in
+                selectionStore.syncSelection(scope: .indexSignatures, id: nextId, emitPulse: true)
+            }
+            .onChange(of: resolvedIndexPackageId) { _, nextId in
+                selectionStore.syncSelection(scope: .packages, id: nextId, emitPulse: true)
+            }
+            .onChange(of: bookmarks) { _, nextBookmarks in
+                selectionStore.syncBookmarks(nextBookmarks, emitBounce: true)
+            }
+    }
+}
+
+// MARK: - Hackage Sidebar View (120fps Keep-Alive Scope Lists + Per-Row Selection Isolation)
 
 public struct HackageSidebarView: View {
     @Environment(AppStateStore.self) private var store
@@ -267,6 +445,7 @@ public struct HackageSidebarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var jumpCoordinator = HackageJumpCoordinator.shared
+    @State private var selectionStore = HackageSidebarSelectionStore()
     @State private var lastHandledSidebarSyncToken: Int = 0
     @State private var mountedSidebarScopes: Set<HackageBrowseScope> = [.curated]
 
@@ -278,6 +457,13 @@ public struct HackageSidebarView: View {
     @State private var selectedPackageCategory: String = "ALL"
     @State private var indexSignatureVisibleLimit: Int = 60
     @State private var indexPackageVisibleLimit: Int = 60
+
+    // One-shot GPU filter-settle tokens & incremental `+60` pagination entrance ranks
+    @State private var curatedFilterSettleToken: UInt64 = 0
+    @State private var indexSignatureFilterSettleToken: UInt64 = 0
+    @State private var indexPackageFilterSettleToken: UInt64 = 0
+    @State private var indexSignaturePaginationRevealRanks: [String: Int] = [:]
+    @State private var indexPackagePaginationRevealRanks: [String: Int] = [:]
 
     // Pre-cached default unfiltered first-60 pages populated immediately upon `isHackageIndexLoaded`
     @State private var defaultIndexSignaturesPage: [HackageIndexSignature] = []
@@ -566,15 +752,23 @@ public struct HackageSidebarView: View {
 
             HairlineDivider()
 
-            // Keep-alive 3-scope Lists: zero UITableView teardown/rebuild stutter, <1ms 0.15s pure-GPU cross-fade
+            // Keep-alive 3-scope Lists: zero UITableView teardown/rebuild stutter, fluid pure-GPU cross-fade + editorial settle
             ZStack {
                 if mountedSidebarScopes.contains(.curated) || store.hackageScope == .curated {
                     HackageCuratedScopeList(
                         results: curatedResults,
                         selectedCategory: selectedCuratedCategory,
                         searchText: searchText,
+                        selectionStore: selectionStore,
+                        filterSettleToken: curatedFilterSettleToken,
                         onSelect: { selectCuratedSignature($0) },
-                        onResetCategory: { selectedCuratedCategory = "ALL" },
+                        onToggleBookmark: { id, name in
+                            toggleSidebarBookmark(key: HackageBookmarkKey.curated(id), displayName: name)
+                        },
+                        onResetCategory: {
+                            selectedCuratedCategory = "ALL"
+                            curatedFilterSettleToken &+= 1
+                        },
                         onSwitchToFullIndex: { commitScopeChange(.indexSignatures) }
                     )
                     .modifier(HackageScopeVisibilityModifier(scope: .curated, isDetail: false))
@@ -587,17 +781,27 @@ public struct HackageSidebarView: View {
                         totalCount: indexSignatureTotalCount,
                         selectedPackage: selectedIndexPackage,
                         searchText: searchText,
+                        selectionStore: selectionStore,
+                        filterSettleToken: indexSignatureFilterSettleToken,
+                        paginationRevealRanks: indexSignaturePaginationRevealRanks,
                         onSelect: { selectIndexSignature($0) },
+                        onToggleBookmark: { id, name in
+                            toggleSidebarBookmark(key: HackageBookmarkKey.indexSignature(id), displayName: name)
+                        },
                         onLoadMore: {
-                            StudioHaptics.selection()
+                            StudioHaptics.tap()
                             indexSignatureVisibleLimit += Self.pageSize
                         },
-                        onResetBookmarks: { selectedIndexPackage = "ALL" },
+                        onResetBookmarks: {
+                            selectedIndexPackage = "ALL"
+                            indexSignatureFilterSettleToken &+= 1
+                        },
                         onResetFilters: {
                             searchText = ""
                             store.clearHackageSearchQuery()
                             selectedIndexPackage = "ALL"
                             selectedIndexKind = "ALL"
+                            indexSignatureFilterSettleToken &+= 1
                         }
                     )
                     .modifier(HackageScopeVisibilityModifier(scope: .indexSignatures, isDetail: false))
@@ -610,16 +814,26 @@ public struct HackageSidebarView: View {
                         totalCount: indexPackageTotalCount,
                         selectedCategory: selectedPackageCategory,
                         searchText: searchText,
+                        selectionStore: selectionStore,
+                        filterSettleToken: indexPackageFilterSettleToken,
+                        paginationRevealRanks: indexPackagePaginationRevealRanks,
                         onSelect: { selectIndexPackage($0) },
+                        onToggleBookmark: { id, name in
+                            toggleSidebarBookmark(key: HackageBookmarkKey.package(id), displayName: name)
+                        },
                         onLoadMore: {
-                            StudioHaptics.selection()
+                            StudioHaptics.tap()
                             indexPackageVisibleLimit += Self.pageSize
                         },
-                        onResetBookmarks: { selectedPackageCategory = "ALL" },
+                        onResetBookmarks: {
+                            selectedPackageCategory = "ALL"
+                            indexPackageFilterSettleToken &+= 1
+                        },
                         onResetFilters: {
                             searchText = ""
                             store.clearHackageSearchQuery()
                             selectedPackageCategory = "ALL"
+                            indexPackageFilterSettleToken &+= 1
                         }
                     )
                     .modifier(HackageScopeVisibilityModifier(scope: .packages, isDetail: false))
@@ -628,6 +842,14 @@ public struct HackageSidebarView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(palette.sidebarBackground.ignoresSafeArea())
+        .background(
+            HackageSidebarSelectionBridge(
+                selectionStore: selectionStore,
+                defaultCuratedId: searchText.isEmpty ? curatedResults.first?.id : nil,
+                defaultIndexSignatureId: searchText.isEmpty ? indexSignatureResults.first?.id : nil,
+                defaultIndexPackageId: searchText.isEmpty ? indexPackageResults.first?.id : nil
+            )
+        )
         .onAppear {
             if !mountedSidebarScopes.contains(store.hackageScope) {
                 var tx = Transaction()
@@ -714,47 +936,61 @@ public struct HackageSidebarView: View {
 
     @ViewBuilder
     private var headerAccessory: some View {
-        if repository.isLoadingHackageIndex {
-            ProgressView()
-                .controlSize(.small)
-                .tint(palette.accent)
-        } else if store.hackageScope == .indexSignatures {
-            Menu {
-                ForEach(["ALL", "function", "typeclass", "data"], id: \.self) { kind in
-                    Button {
-                        StudioHaptics.selection()
-                        selectedIndexKind = kind
-                    } label: {
-                        if selectedIndexKind == kind {
-                            Label(kindLabel(kind), systemImage: "checkmark")
-                        } else {
-                            Text(kindLabel(kind))
+        ZStack(alignment: .trailing) {
+            if repository.isLoadingHackageIndex {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(palette.accent)
+                    .transition(.opacity)
+            } else if store.hackageScope == .indexSignatures {
+                Menu {
+                    ForEach(["ALL", "function", "typeclass", "data"], id: \.self) { kind in
+                        Button {
+                            guard selectedIndexKind != kind else { return }
+                            StudioHaptics.selection()
+                            selectedIndexKind = kind
+                            indexSignatureFilterSettleToken &+= 1
+                        } label: {
+                            if selectedIndexKind == kind {
+                                Label(kindLabel(kind), systemImage: "checkmark")
+                            } else {
+                                Text(kindLabel(kind))
+                            }
                         }
                     }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(kindLabel(selectedIndexKind))
+                            .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(selectedIndexKind == "ALL" ? palette.secondaryInk : palette.accent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(selectedIndexKind == "ALL" ? palette.linen : palette.accentTint)
+                    )
+                    .frame(minHeight: 30, alignment: .trailing)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(kindLabel(selectedIndexKind))
-                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .accessibilityHidden(true)
-                }
-                .foregroundStyle(selectedIndexKind == "ALL" ? palette.secondaryInk : palette.accent)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(selectedIndexKind == "ALL" ? palette.linen : palette.accentTint)
-                )
-                .frame(minHeight: 30, alignment: .trailing)
-                .contentShape(Rectangle())
+                .buttonStyle(HackageTactileRowButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                .hoverEffect(.highlight)
+                .accessibilityLabel("按符号种类筛选")
+                .accessibilityValue(kindLabel(selectedIndexKind))
+                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
             }
-            .buttonStyle(.plain)
-            .hoverEffect(.highlight)
-            .accessibilityLabel("按符号种类筛选")
-            .accessibilityValue(kindLabel(selectedIndexKind))
         }
+        .animation(
+            EditorialMotion.resolve(.spring(response: 0.24, dampingFraction: 0.86), reduceMotion: reduceMotion),
+            value: store.hackageScope
+        )
+        .animation(
+            EditorialMotion.resolve(.spring(response: 0.24, dampingFraction: 0.86), reduceMotion: reduceMotion),
+            value: selectedIndexKind
+        )
     }
 
     private var contextualFilterStrip: some View {
@@ -769,9 +1005,11 @@ public struct HackageSidebarView: View {
                 onSelect: { option in
                     guard selectedCuratedCategory != option.id else { return }
                     selectedCuratedCategory = option.id
+                    curatedFilterSettleToken &+= 1
                 }
             )
             .opacity(store.hackageScope == .curated ? 1 : 0)
+            .offset(y: (!reduceMotion && store.hackageScope != .curated) ? 3 : 0)
             .allowsHitTesting(store.hackageScope == .curated)
             .accessibilityHidden(store.hackageScope != .curated)
             .zIndex(store.hackageScope == .curated ? 1 : 0)
@@ -786,9 +1024,11 @@ public struct HackageSidebarView: View {
                 onSelect: { option in
                     guard selectedIndexPackage != option.id else { return }
                     selectedIndexPackage = option.id
+                    indexSignatureFilterSettleToken &+= 1
                 }
             )
             .opacity(store.hackageScope == .indexSignatures ? 1 : 0)
+            .offset(y: (!reduceMotion && store.hackageScope != .indexSignatures) ? 3 : 0)
             .allowsHitTesting(store.hackageScope == .indexSignatures)
             .accessibilityHidden(store.hackageScope != .indexSignatures)
             .zIndex(store.hackageScope == .indexSignatures ? 1 : 0)
@@ -803,9 +1043,11 @@ public struct HackageSidebarView: View {
                 onSelect: { option in
                     guard selectedPackageCategory != option.id else { return }
                     selectedPackageCategory = option.id
+                    indexPackageFilterSettleToken &+= 1
                 }
             )
             .opacity(store.hackageScope == .packages ? 1 : 0)
+            .offset(y: (!reduceMotion && store.hackageScope != .packages) ? 3 : 0)
             .allowsHitTesting(store.hackageScope == .packages)
             .accessibilityHidden(store.hackageScope != .packages)
             .zIndex(store.hackageScope == .packages ? 1 : 0)
@@ -815,29 +1057,44 @@ public struct HackageSidebarView: View {
                 tx.animation = nil
             } else {
                 tx.disablesAnimations = false
-                tx.animation = .easeOut(duration: 0.15)
+                tx.animation = .spring(response: 0.24, dampingFraction: 0.88)
             }
         }
     }
 
-    // MARK: - Explicit Row Selection
+    // MARK: - Explicit Row Selection & Quick Bookmark Toggle
 
     private func selectCuratedSignature(_ id: String) {
+        StudioHaptics.tap()
+        selectionStore.syncSelection(scope: .curated, id: id, emitPulse: true)
         guard store.selectedCuratedSignatureId != id else { return }
-        StudioHaptics.selection()
         store.selectedCuratedSignatureId = id
     }
 
     private func selectIndexSignature(_ item: HackageIndexSignature) {
+        StudioHaptics.tap()
+        selectionStore.syncSelection(scope: .indexSignatures, id: item.id, emitPulse: true)
         guard store.selectedIndexSignature?.id != item.id else { return }
-        StudioHaptics.selection()
         store.selectedIndexSignature = item
     }
 
     private func selectIndexPackage(_ pkg: HackageIndexPackage) {
+        StudioHaptics.tap()
+        selectionStore.syncSelection(scope: .packages, id: pkg.id, emitPulse: true)
         guard store.selectedIndexPackage?.id != pkg.id else { return }
-        StudioHaptics.selection()
         store.selectedIndexPackage = pkg
+    }
+
+    private func toggleSidebarBookmark(key: String, displayName: String) {
+        StudioHaptics.tap()
+        store.toggleHackageBookmark(key)
+        let nowBookmarked = store.isHackageBookmarked(key)
+        selectionStore.syncBookmarks(store.bookmarkedHackageIds, emitBounce: true)
+        store.showHud(
+            icon: nowBookmarked ? "bookmark.fill" : "bookmark",
+            message: nowBookmarked ? "已收藏 \(displayName)" : "已取消收藏 \(displayName)",
+            tone: nowBookmarked ? .accent : .neutral
+        )
     }
 
     // MARK: - Off-Main-Thread Pre-Indexed Debounced Search (180ms Typing, <1ms Cached Default)
@@ -899,6 +1156,7 @@ public struct HackageSidebarView: View {
                 withTransaction(tx) {
                     indexSignatureResults = page
                     indexSignatureTotalCount = total
+                    indexSignaturePaginationRevealRanks = [:]
                     lastAppliedIndexSignatureKey = taskKey
                     lastAppliedIndexSignatureBaseKey = indexSignatureFilterBaseKey
                     lastDebouncedSearchText = ""
@@ -962,11 +1220,24 @@ public struct HackageSidebarView: View {
                     : HackageJumpCoordinator.bestIndexSignatureMatch(for: trimmed, in: result.items)
             }()
 
+            let previousSignatureCount = indexSignatureResults.count
+            let nextSignatureRevealRanks: [String: Int] = {
+                guard isPaginationOnly, result.items.count > previousSignatureCount else { return [:] }
+                let addedCount = min(16, result.items.count - previousSignatureCount)
+                var ranks: [String: Int] = [:]
+                ranks.reserveCapacity(addedCount)
+                for offset in 0..<addedCount {
+                    ranks[result.items[previousSignatureCount + offset].id] = offset
+                }
+                return ranks
+            }()
+
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 indexSignatureResults = result.items
                 indexSignatureTotalCount = result.totalCount
+                indexSignaturePaginationRevealRanks = nextSignatureRevealRanks
                 lastAppliedIndexSignatureKey = taskKey
                 lastAppliedIndexSignatureBaseKey = baseKey
                 lastDebouncedSearchText = trimmed
@@ -995,6 +1266,7 @@ public struct HackageSidebarView: View {
                 withTransaction(tx) {
                     indexPackageResults = page
                     indexPackageTotalCount = total
+                    indexPackagePaginationRevealRanks = [:]
                     lastAppliedIndexPackageKey = taskKey
                     lastAppliedIndexPackageBaseKey = indexPackageFilterBaseKey
                     lastDebouncedSearchText = ""
@@ -1055,11 +1327,24 @@ public struct HackageSidebarView: View {
                     : HackageJumpCoordinator.bestPackageMatch(for: trimmed, in: result.items)
             }()
 
+            let previousPackageCount = indexPackageResults.count
+            let nextPackageRevealRanks: [String: Int] = {
+                guard isPaginationOnly, result.items.count > previousPackageCount else { return [:] }
+                let addedCount = min(16, result.items.count - previousPackageCount)
+                var ranks: [String: Int] = [:]
+                ranks.reserveCapacity(addedCount)
+                for offset in 0..<addedCount {
+                    ranks[result.items[previousPackageCount + offset].id] = offset
+                }
+                return ranks
+            }()
+
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 indexPackageResults = result.items
                 indexPackageTotalCount = result.totalCount
+                indexPackagePaginationRevealRanks = nextPackageRevealRanks
                 lastAppliedIndexPackageKey = taskKey
                 lastAppliedIndexPackageBaseKey = baseKey
                 lastDebouncedSearchText = trimmed
@@ -1118,7 +1403,7 @@ public struct HackageSidebarView: View {
     }
 }
 
-// MARK: - Isolated Pure-GPU Scope Visibility Modifier (Sidebar 0.15s / Detail 0.16s + Subtle Scale)
+// MARK: - Isolated Pure-GPU Scope Visibility, Filter Settle & Tactile Motion Primitives
 
 private struct HackageScopeVisibilityModifier: ViewModifier {
     @Environment(AppStateStore.self) private var store
@@ -1129,11 +1414,11 @@ private struct HackageScopeVisibilityModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let isActive = store.hackageScope == scope
-        let duration: Double = isDetail ? 0.16 : 0.15
 
         content
             .opacity(isActive ? 1 : 0)
             .scaleEffect(isDetail && !reduceMotion ? (isActive ? 1.0 : 0.992) : 1.0)
+            .offset(y: (!isDetail && !reduceMotion) ? (isActive ? 0 : 4) : 0)
             .allowsHitTesting(isActive)
             .accessibilityHidden(!isActive)
             .zIndex(isActive ? 1 : 0)
@@ -1142,27 +1427,215 @@ private struct HackageScopeVisibilityModifier: ViewModifier {
                     tx.animation = nil
                 } else {
                     tx.disablesAnimations = false
-                    tx.animation = .easeOut(duration: duration)
+                    tx.animation = isDetail
+                        ? .easeOut(duration: 0.16)
+                        : .spring(response: 0.25, dampingFraction: 0.88)
                 }
             }
     }
 }
 
-// MARK: - Isolated Keep-Alive Scope Lists (Zero Cross-Scope Selection Invalidation)
+private struct HackageFilterSettleKeyframe {
+    var opacity: Double = 1.0
+    var offsetY: CGFloat = 0.0
+}
+
+/// Pure-GPU editorial cross-fade + 4pt vertical settle triggered strictly when switching
+/// category, package, kind, or bookmark filters — zero `UITableView` row-diff jitter and
+/// 0% idle CPU after the ~240ms one-shot curve completes.
+private struct HackageFilterSettleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let trigger: UInt64
+
+    func body(content: Content) -> some View {
+        content
+            .keyframeAnimator(
+                initialValue: HackageFilterSettleKeyframe(),
+                trigger: reduceMotion ? 0 : trigger
+            ) { view, frame in
+                view
+                    .opacity(frame.opacity)
+                    .offset(y: frame.offsetY)
+            } keyframes: { _ in
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(0.78, duration: 0.001)
+                    CubicKeyframe(1.0, duration: 0.20)
+                }
+                KeyframeTrack(\.offsetY) {
+                    LinearKeyframe(4.0, duration: 0.001)
+                    SpringKeyframe(0.0, duration: 0.24, spring: Spring(response: 0.24, dampingRatio: 0.88))
+                }
+            }
+    }
+}
+
+/// Smooth one-shot GPU entrance fade + 5pt rise strictly for newly appended `+60` paginated rows.
+/// Uses a capped micro-stagger (<= 150ms) and settles to 0% idle CPU immediately after appearing.
+private struct HackagePaginationEntranceModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let revealRank: Int?
+    @State private var isRevealed: Bool
+
+    init(revealRank: Int?) {
+        self.revealRank = revealRank
+        self._isRevealed = State(initialValue: revealRank == nil)
+    }
+
+    func body(content: Content) -> some View {
+        let visible = isRevealed || reduceMotion || revealRank == nil
+
+        content
+            .opacity(visible ? 1 : 0)
+            .offset(y: visible ? 0 : 5)
+            .onAppear {
+                guard !isRevealed else { return }
+                guard !reduceMotion, let rank = revealRank else {
+                    isRevealed = true
+                    return
+                }
+                let delay = Double(min(rank, 10)) * 0.015
+                withAnimation(.easeOut(duration: 0.22).delay(delay)) {
+                    isRevealed = true
+                }
+            }
+    }
+}
+
+/// Pure-GPU tactile press-down detent (`scaleEffect(0.985)` spring `response: 0.18, dampingFraction: 0.82`).
+private struct HackageTactileRowButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var pressedScale: CGFloat = 0.985
+    var pressedOpacity: Double = 0.93
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
+            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.82),
+                value: configuration.isPressed
+            )
+    }
+}
+
+private struct HackagePulseKeyframe {
+    var innerScale: CGFloat = 0.65
+    var innerOpacity: Double = 0.0
+    var outerScale: CGFloat = 0.82
+    var outerOpacity: Double = 0.0
+}
+
+/// One-shot ~280ms architectural concentric pulse ring centered on the active row's leading indicator.
+/// Pure GPU vector keyframes, 0% idle CPU when settled, inert under Reduce Motion.
+private struct HackageLeadingPulseRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let pulseToken: UInt64
+    let accent: Color
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(accent, lineWidth: 1.1)
+                .frame(width: 9, height: 9)
+                .keyframeAnimator(
+                    initialValue: HackagePulseKeyframe(),
+                    trigger: reduceMotion ? 0 : pulseToken
+                ) { view, frame in
+                    view
+                        .scaleEffect(frame.innerScale)
+                        .opacity(frame.innerOpacity)
+                } keyframes: { _ in
+                    KeyframeTrack(\.innerScale) {
+                        CubicKeyframe(1.92, duration: 0.26)
+                    }
+                    KeyframeTrack(\.innerOpacity) {
+                        LinearKeyframe(0.56, duration: 0.045)
+                        CubicKeyframe(0.0, duration: 0.215)
+                    }
+                }
+
+            Circle()
+                .strokeBorder(accent, lineWidth: 0.75)
+                .frame(width: 9, height: 9)
+                .keyframeAnimator(
+                    initialValue: HackagePulseKeyframe(),
+                    trigger: reduceMotion ? 0 : pulseToken
+                ) { view, frame in
+                    view
+                        .scaleEffect(frame.outerScale)
+                        .opacity(frame.outerOpacity)
+                } keyframes: { _ in
+                    KeyframeTrack(\.outerScale) {
+                        LinearKeyframe(0.82, duration: 0.035)
+                        CubicKeyframe(2.15, duration: 0.245)
+                    }
+                    KeyframeTrack(\.outerOpacity) {
+                        LinearKeyframe(0.0, duration: 0.035)
+                        LinearKeyframe(0.30, duration: 0.045)
+                        CubicKeyframe(0.0, duration: 0.20)
+                    }
+                }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct HackageBookmarkBounceKeyframe {
+    var scale: CGFloat = 1.0
+    var rotationDegrees: Double = 0.0
+}
+
+private struct HackageRowBookmarkGlyph: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let accent: Color
+    let bounceToken: UInt64
+
+    var body: some View {
+        Image(systemName: "bookmark.fill")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(accent.opacity(0.88))
+            .keyframeAnimator(
+                initialValue: HackageBookmarkBounceKeyframe(),
+                trigger: reduceMotion ? 0 : bounceToken
+            ) { view, frame in
+                view
+                    .scaleEffect(frame.scale)
+                    .rotationEffect(.degrees(frame.rotationDegrees))
+            } keyframes: { _ in
+                KeyframeTrack(\.scale) {
+                    CubicKeyframe(1.34, duration: 0.10)
+                    CubicKeyframe(0.88, duration: 0.09)
+                    CubicKeyframe(1.06, duration: 0.07)
+                    CubicKeyframe(1.0, duration: 0.06)
+                }
+                KeyframeTrack(\.rotationDegrees) {
+                    CubicKeyframe(-10.0, duration: 0.09)
+                    CubicKeyframe(6.0, duration: 0.09)
+                    CubicKeyframe(0.0, duration: 0.14)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Isolated Keep-Alive Scope Lists (Zero Cross-Scope & Zero Full-List Selection Invalidation)
 
 private struct HackageCuratedScopeList: View {
-    @Environment(AppStateStore.self) private var store
-
     let results: [HackageSignature]
     let selectedCategory: String
     let searchText: String
+    let selectionStore: HackageSidebarSelectionStore
+    let filterSettleToken: UInt64
     let onSelect: (String) -> Void
+    let onToggleBookmark: (String, String) -> Void
     let onResetCategory: () -> Void
     let onSwitchToFullIndex: () -> Void
-
-    private var activeCuratedId: String? {
-        store.selectedCuratedSignatureId ?? (searchText.isEmpty ? results.first?.id : nil)
-    }
 
     private func curatedSubtitle(for sig: HackageSignature) -> String {
         if let complexity = sig.complexity, !complexity.isEmpty {
@@ -1203,15 +1676,14 @@ private struct HackageCuratedScopeList: View {
             } else {
                 Section {
                     ForEach(results) { sig in
-                        let isSelected = activeCuratedId == sig.id
-                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.curated(sig.id))
                         HackageSidebarRow(
                             title: sig.name,
                             subtitle: curatedSubtitle(for: sig),
                             trailingText: (sig.laws?.count ?? 0) > 0 ? "\(sig.laws?.count ?? 0) 定律" : nil,
-                            isSelected: isSelected,
-                            isBookmarked: isBookmarked,
-                            action: { onSelect(sig.id) }
+                            rowState: selectionStore.rowState(scope: .curated, id: sig.id),
+                            paginationRevealRank: nil,
+                            action: { onSelect(sig.id) },
+                            onToggleBookmark: { onToggleBookmark(sig.id, sig.name) }
                         )
                     }
                 } header: {
@@ -1227,11 +1699,11 @@ private struct HackageCuratedScopeList: View {
             }
         }
         .studioSidebarStyle()
+        .modifier(HackageFilterSettleModifier(trigger: filterSettleToken))
     }
 }
 
 private struct HackageIndexSignaturesScopeList: View {
-    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
 
@@ -1240,14 +1712,14 @@ private struct HackageIndexSignaturesScopeList: View {
     let totalCount: Int
     let selectedPackage: String
     let searchText: String
+    let selectionStore: HackageSidebarSelectionStore
+    let filterSettleToken: UInt64
+    let paginationRevealRanks: [String: Int]
     let onSelect: (HackageIndexSignature) -> Void
+    let onToggleBookmark: (String, String) -> Void
     let onLoadMore: () -> Void
     let onResetBookmarks: () -> Void
     let onResetFilters: () -> Void
-
-    private var activeIndexSignatureId: String? {
-        store.selectedIndexSignature?.id ?? (searchText.isEmpty ? results.first?.id : nil)
-    }
 
     private func indexSignatureSubtitle(for item: HackageIndexSignature) -> String {
         if item.typeSignature.isEmpty {
@@ -1300,15 +1772,14 @@ private struct HackageIndexSignaturesScopeList: View {
             } else {
                 Section {
                     ForEach(results) { item in
-                        let isSelected = activeIndexSignatureId == item.id
-                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.indexSignature(item.id))
                         HackageSidebarRow(
                             title: item.symbolName,
                             subtitle: indexSignatureSubtitle(for: item),
                             trailingText: shortKindTag(item.kind),
-                            isSelected: isSelected,
-                            isBookmarked: isBookmarked,
-                            action: { onSelect(item) }
+                            rowState: selectionStore.rowState(scope: .indexSignatures, id: item.id),
+                            paginationRevealRank: paginationRevealRanks[item.id],
+                            action: { onSelect(item) },
+                            onToggleBookmark: { onToggleBookmark(item.id, item.symbolName) }
                         )
                     }
 
@@ -1332,11 +1803,11 @@ private struct HackageIndexSignaturesScopeList: View {
             }
         }
         .studioSidebarStyle()
+        .modifier(HackageFilterSettleModifier(trigger: filterSettleToken))
     }
 }
 
 private struct HackagePackagesScopeList: View {
-    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
 
@@ -1345,14 +1816,14 @@ private struct HackagePackagesScopeList: View {
     let totalCount: Int
     let selectedCategory: String
     let searchText: String
+    let selectionStore: HackageSidebarSelectionStore
+    let filterSettleToken: UInt64
+    let paginationRevealRanks: [String: Int]
     let onSelect: (HackageIndexPackage) -> Void
+    let onToggleBookmark: (String, String) -> Void
     let onLoadMore: () -> Void
     let onResetBookmarks: () -> Void
     let onResetFilters: () -> Void
-
-    private var activeIndexPackageId: String? {
-        store.selectedIndexPackage?.id ?? (searchText.isEmpty ? results.first?.id : nil)
-    }
 
     var body: some View {
         List {
@@ -1389,15 +1860,14 @@ private struct HackagePackagesScopeList: View {
             } else {
                 Section {
                     ForEach(results) { pkg in
-                        let isSelected = activeIndexPackageId == pkg.id
-                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.package(pkg.id))
                         HackageSidebarRow(
                             title: pkg.name,
                             subtitle: pkg.synopsis.isEmpty ? pkg.category : pkg.synopsis,
                             trailingText: "v\(pkg.version)",
-                            isSelected: isSelected,
-                            isBookmarked: isBookmarked,
-                            action: { onSelect(pkg) }
+                            rowState: selectionStore.rowState(scope: .packages, id: pkg.id),
+                            paginationRevealRank: paginationRevealRanks[pkg.id],
+                            action: { onSelect(pkg) },
+                            onToggleBookmark: { onToggleBookmark(pkg.id, pkg.name) }
                         )
                     }
 
@@ -1421,6 +1891,7 @@ private struct HackagePackagesScopeList: View {
             }
         }
         .studioSidebarStyle()
+        .modifier(HackageFilterSettleModifier(trigger: filterSettleToken))
     }
 }
 
@@ -1478,7 +1949,7 @@ private struct HackageLoadMoreRow: View {
             )
             .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HackageTactileRowButtonStyle())
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 8, trailing: 8))
         .listRowBackground(Color.clear)
@@ -1487,76 +1958,152 @@ private struct HackageLoadMoreRow: View {
     }
 }
 
-private struct HackageSidebarRow: View {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
+private struct HackageSidebarRowContent: View, Equatable {
     let title: String
     let subtitle: String
     let trailingText: String?
     let isSelected: Bool
     let isBookmarked: Bool
-    let action: () -> Void
+    let selectionPulseToken: UInt64
+    let bookmarkBounceToken: UInt64
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
 
     var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text(title)
-                        .font(EditorialFonts.scaledCode(
-                            14,
-                            weight: EditorialFonts.weight(
-                                for: legibilityWeight,
-                                regular: isSelected ? .semibold : .medium,
-                                bold: .bold
-                            ),
-                            scale: fontScale
-                        ))
-                        .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                        .lineLimit(1)
+        let selectionSpring: Animation? = reduceMotion
+            ? nil
+            : .spring(response: 0.28, dampingFraction: 0.84)
 
-                    Text(subtitle)
-                        .font(EditorialFonts.scaled(12, scale: fontScale))
-                        .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(title)
+                    .font(EditorialFonts.scaledCode(
+                        14,
+                        weight: EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isSelected ? .semibold : .medium,
+                            bold: .bold
+                        ),
+                        scale: fontScale
+                    ))
+                    .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                    .lineLimit(1)
+                    .animation(selectionSpring, value: isSelected)
 
-                if isBookmarked {
-                    Image(systemName: "bookmark.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(palette.accent.opacity(0.88))
-                        .accessibilityHidden(true)
-                }
-
-                if let trailingText, !trailingText.isEmpty {
-                    Text(trailingText)
-                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                        .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                        .fixedSize()
-                }
+                Text(subtitle)
+                    .font(EditorialFonts.scaled(12, scale: fontScale))
+                    .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                    .lineLimit(1)
+                    .animation(selectionSpring, value: isSelected)
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                    .fill(isSelected ? palette.accentTint : Color.clear)
-            )
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(width: 2.5, height: 18)
-                        .padding(.leading, 2.5)
-                        .accessibilityHidden(true)
-                }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isBookmarked {
+                HackageRowBookmarkGlyph(
+                    accent: palette.accent,
+                    bounceToken: bookmarkBounceToken
+                )
+                .transition(.scale(scale: 0.35).combined(with: .opacity))
             }
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+
+            if let trailingText, !trailingText.isEmpty {
+                Text(trailingText)
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                    .fixedSize()
+                    .animation(selectionSpring, value: isSelected)
+            }
         }
-        .buttonStyle(.plain)
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.56),
+            value: isBookmarked
+        )
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                .fill(palette.accentTint)
+                .overlay(
+                    RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            palette.accent.opacity(palette.isDark ? 0.22 : 0.14),
+                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                        )
+                )
+                .opacity(isSelected ? 1 : 0)
+                .animation(selectionSpring, value: isSelected)
+        )
+        .overlay(alignment: .leading) {
+            // Always mounted for invariant cell topology; pure-GPU vertical rail bloom + one-shot concentric pulse
+            ZStack {
+                HackageLeadingPulseRing(
+                    pulseToken: selectionPulseToken,
+                    accent: palette.accent
+                )
+
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 2.5, height: 18)
+                    .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
+                    .opacity(isSelected ? 1 : 0)
+                    .animation(selectionSpring, value: isSelected)
+            }
+            .frame(width: 2.5, height: 18)
+            .padding(.leading, 2.5)
+            .accessibilityHidden(true)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+    }
+}
+
+private struct HackageSidebarRow: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let title: String
+    let subtitle: String
+    let trailingText: String?
+    let rowState: HackageSidebarRowState
+    let paginationRevealRank: Int?
+    let action: () -> Void
+    let onToggleBookmark: () -> Void
+
+    var body: some View {
+        let isSelected = rowState.isSelected
+        let isBookmarked = rowState.isBookmarked
+
+        Button(action: action) {
+            HackageSidebarRowContent(
+                title: title,
+                subtitle: subtitle,
+                trailingText: trailingText,
+                isSelected: isSelected,
+                isBookmarked: isBookmarked,
+                selectionPulseToken: rowState.selectionPulseToken,
+                bookmarkBounceToken: rowState.bookmarkBounceToken,
+                palette: palette,
+                fontScale: fontScale,
+                legibilityWeight: legibilityWeight,
+                reduceMotion: reduceMotion
+            )
+            .equatable()
+        }
+        .buttonStyle(HackageTactileRowButtonStyle())
         .hoverEffect(.highlight)
+        .modifier(HackagePaginationEntranceModifier(revealRank: paginationRevealRank))
+        .contextMenu {
+            Button(action: onToggleBookmark) {
+                Label(
+                    isBookmarked ? "取消收藏" : "收藏到已收藏",
+                    systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
+                )
+            }
+        }
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
@@ -2108,20 +2655,48 @@ private struct HackageEmptyDetailView: View {
 
 private struct HackageBookmarkButton: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let isBookmarked: Bool
     let itemName: String
     let action: () -> Void
 
+    @State private var bounceToken: UInt64 = 0
+
     var body: some View {
+        let toggleSpring: Animation? = reduceMotion
+            ? nil
+            : .spring(response: 0.28, dampingFraction: 0.80)
+
         Button(action: action) {
             Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(isBookmarked ? palette.accent : palette.secondaryInk)
+                .keyframeAnimator(
+                    initialValue: HackageBookmarkBounceKeyframe(),
+                    trigger: reduceMotion ? 0 : bounceToken
+                ) { view, frame in
+                    view
+                        .scaleEffect(frame.scale)
+                        .rotationEffect(.degrees(frame.rotationDegrees))
+                } keyframes: { _ in
+                    KeyframeTrack(\.scale) {
+                        CubicKeyframe(1.30, duration: 0.10)
+                        CubicKeyframe(0.90, duration: 0.09)
+                        CubicKeyframe(1.06, duration: 0.07)
+                        CubicKeyframe(1.0, duration: 0.06)
+                    }
+                    KeyframeTrack(\.rotationDegrees) {
+                        CubicKeyframe(-9.0, duration: 0.09)
+                        CubicKeyframe(5.0, duration: 0.09)
+                        CubicKeyframe(0.0, duration: 0.14)
+                    }
+                }
                 .frame(width: 36, height: 36)
                 .background(
                     Circle()
                         .fill(isBookmarked ? palette.accentTint : palette.folio)
+                        .animation(toggleSpring, value: isBookmarked)
                 )
                 .overlay(
                     Circle()
@@ -2129,12 +2704,18 @@ private struct HackageBookmarkButton: View {
                             isBookmarked ? palette.accent.opacity(0.35) : palette.hairline,
                             lineWidth: palette.isHighContrast ? 1.0 : 0.5
                         )
+                        .animation(toggleSpring, value: isBookmarked)
                 )
                 .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HackageTactileRowButtonStyle(pressedScale: 0.92, pressedOpacity: 0.86))
         .hoverEffect(.highlight)
+        .onChange(of: isBookmarked) { oldValue, newValue in
+            if !oldValue && newValue {
+                bounceToken &+= 1
+            }
+        }
         .accessibilityLabel(isBookmarked ? "取消收藏 \(itemName)" : "收藏 \(itemName)")
         .accessibilityAddTraits(isBookmarked ? .isSelected : [])
     }

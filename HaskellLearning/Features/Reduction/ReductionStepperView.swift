@@ -42,6 +42,7 @@ public struct ReductionStepperView: View {
     @State private var selectedVariantIndex: Int = 0
     @State private var currentStepIndex: Int = 0
     @State private var stepDirection: Int = 1
+    @State private var redexTapSparkNonce: Int = 0
     @State private var isAutoPlaying: Bool = false
     @State private var playbackSpeed: PlaybackSpeed = .normal
     @State private var autoPlayTask: Task<Void, Never>? = nil
@@ -166,7 +167,7 @@ public struct ReductionStepperView: View {
     }
 
     private var stepAnimation: Animation? {
-        EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion)
+        EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion)
     }
 
     private var isPredictModeActive: Bool {
@@ -452,6 +453,13 @@ public struct ReductionStepperView: View {
                 cancelAutoAdvance()
             }
         }
+        .onAppear {
+            if LottieCache.shared.cachedAnimation(named: "redex_tap_spark") == nil {
+                Task.detached(priority: .utility) {
+                    _ = LottieCache.shared.animation(named: "redex_tap_spark")
+                }
+            }
+        }
         .onDisappear {
             stopAutoPlay()
             cancelAutoAdvance()
@@ -497,6 +505,7 @@ public struct ReductionStepperView: View {
             step: step,
             previousStep: previousStep,
             stepDirection: stepDirection,
+            redexTapSparkNonce: redexTapSparkNonce,
             compact: compact,
             hideContractumSpoiler: hideContractumSpoiler,
             isPredictMode: isPredictModeActive,
@@ -1050,7 +1059,7 @@ public struct ReductionStepperView: View {
         }
         cancelAutoAdvance()
         stepDirection = clamped >= safeStepIndex ? 1 : -1
-        if reduceMotion || fromScrub || activeFadingLevel != .code {
+        if reduceMotion || fromScrub {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -1072,7 +1081,7 @@ public struct ReductionStepperView: View {
         guard safeStepIndex != 0 || needsPredictionReset else { return }
         StudioHaptics.tap()
         stepDirection = -1
-        if reduceMotion || activeFadingLevel != .code {
+        if reduceMotion {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -1095,7 +1104,7 @@ public struct ReductionStepperView: View {
         guard safeStepIndex > 0 else { return }
         StudioHaptics.selection()
         stepDirection = -1
-        if reduceMotion || activeFadingLevel != .code {
+        if reduceMotion {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -1116,7 +1125,7 @@ public struct ReductionStepperView: View {
         guard safeStepIndex < steps.count - 1 else { return }
         StudioHaptics.selection()
         stepDirection = 1
-        if reduceMotion || activeFadingLevel != .code {
+        if reduceMotion {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -1136,9 +1145,15 @@ public struct ReductionStepperView: View {
         stopAutoPlay()
         cancelAutoAdvance()
         guard safeStepIndex < steps.count - 1 else { return }
-        StudioHaptics.impact()
+        // Beat 1: Crisp light physical haptic (`UIImpactFeedbackGenerator(style: .light)`)
+        StudioHaptics.tap()
         stepDirection = 1
-        if reduceMotion || activeFadingLevel != .code {
+        // Beat 2: Trigger one-shot custom vector Lottie β-reduction spark at tapped redex anchor
+        redexTapSparkNonce &+= 1
+        // Beat 3: Fluid expression metamorphosis + synchronized scrubber/rail/ledger glide
+        // (`ReductVisualExpressionView` remains insulated via `.transaction { $0.animation = nil }`
+        // and runs a single-tree pure-GPU spring so A10X never hits software transparency layers.)
+        if reduceMotion {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -2020,6 +2035,19 @@ private enum HaskellExpressionHighlighter {
     }
 }
 
+// MARK: - Calibrated Reduction Tactile Choreography Constants (120fps Pure-GPU)
+
+private enum ReductionChoreography {
+    /// Beat 1: Immediate tactile press-down compression & luminous accent ring pulse.
+    static let redexPress: Animation = .spring(response: 0.16, dampingFraction: 0.78)
+    /// Beat 3: Fluid expression metamorphosis & synchronized scrubber/rail/ledger glide.
+    static let stepMorph: Animation = .spring(response: 0.30, dampingFraction: 0.82)
+    /// Soft luminous settle wash dissolve after a newly reduced expression lands.
+    static let settleGlowFade: Animation = .easeOut(duration: 0.34)
+    /// Coordinate space anchoring the one-shot Lottie β-reduction spark directly over the tapped redex.
+    static let stageCoordinateSpace = "reductionHeroStageArea"
+}
+
 // MARK: - Tier 1: Hero Equational Stage (Clean Architectural Recessed Tonal Plate + Reduct Fading)
 
 private struct ReductionHeroStage: View, Equatable {
@@ -2027,6 +2055,7 @@ private struct ReductionHeroStage: View, Equatable {
     let step: PreparedReductionStep
     let previousStep: PreparedReductionStep?
     let stepDirection: Int
+    let redexTapSparkNonce: Int
     let compact: Bool
     let hideContractumSpoiler: Bool
     let isPredictMode: Bool
@@ -2037,11 +2066,23 @@ private struct ReductionHeroStage: View, Equatable {
     let onSelectFadingLevel: ((ReductFadingLevel) -> Void)?
     let onTapRedex: (() -> Void)?
 
+    // Beat 2 (Lottie β-reduction spark) & Beat 3 (pure-GPU expression settle) local compositor state
+    @State private var redexAnchorCenter: CGPoint? = nil
+    @State private var stageBoundsSize: CGSize = CGSize(width: 320, height: 120)
+    @State private var sparkOrigin: CGPoint = CGPoint(x: 128, y: 64)
+    @State private var activeSparkId: Int = 0
+    @State private var showSparkOverlay: Bool = false
+    @State private var sparkDismissTask: Task<Void, Never>? = nil
+    @State private var visualSettleScale: CGFloat = 1.0
+    @State private var visualSettleOffsetY: CGFloat = 0.0
+    @State private var stageSettleGlow: Double = 0.0
+
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.variantId == rhs.variantId
             && lhs.step == rhs.step
             && lhs.previousStep?.index == rhs.previousStep?.index
             && lhs.stepDirection == rhs.stepDirection
+            && lhs.redexTapSparkNonce == rhs.redexTapSparkNonce
             && lhs.compact == rhs.compact
             && lhs.hideContractumSpoiler == rhs.hideContractumSpoiler
             && lhs.isPredictMode == rhs.isPredictMode
@@ -2111,10 +2152,28 @@ private struct ReductionHeroStage: View, Equatable {
                         }
                         .accessibilityLabel("上一步表达式：\(prev.fullExpression)")
                     } else if !compact {
-                        Text("STEP \(step.stepNumberLabel)")
-                            .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.codeMuted.opacity(0.85))
-                            .lineLimit(1)
+                        HStack(spacing: 8) {
+                            Text("STEP \(step.stepNumberLabel)")
+                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                                .foregroundStyle(palette.codeMuted.opacity(0.85))
+                                .lineLimit(1)
+
+                            if canTapRedex && fadingLevel == .code {
+                                HStack(spacing: 3.5) {
+                                    Image(systemName: "hand.tap")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                        .accessibilityHidden(true)
+                                    Text("轻点归约")
+                                        .font(EditorialFonts.scaled(10.5, weight: .semibold, scale: fontScale))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(redexAccent)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(redexAccent.opacity(palette.isDark ? 0.16 : 0.09)))
+                                .fixedSize()
+                            }
+                        }
                     }
 
                     Spacer(minLength: 8)
@@ -2149,20 +2208,26 @@ private struct ReductionHeroStage: View, Equatable {
                                 palette: palette,
                                 fontScale: fontScale,
                                 reduceMotion: reduceMotion,
-                                onTapRedex: onTapRedex
+                                onTapRedex: onTapRedex,
+                                onReportRedexCenter: { pt in
+                                    updateRedexAnchorCenter(pt)
+                                }
                             )
                             .equatable()
                             .transaction { $0.animation = nil }
+                            .scaleEffect(reduceMotion ? 1.0 : visualSettleScale, anchor: .leading)
+                            .offset(y: reduceMotion ? 0 : visualSettleOffsetY)
                         } else {
                             pureCodeExpressionRow(
                                 redexAccent: redexAccent,
                                 canTapRedex: canTapRedex
                             )
-                            .studioDirectionalSlide(
-                                "\(variantId)-step-\(step.index)",
-                                direction: stepDirection,
-                                distance: 14,
-                                animation: EditorialMotion.heroMorph
+                            .modifier(
+                                RedexMetamorphosisModifier(
+                                    key: "\(variantId)-step-\(step.index)",
+                                    direction: stepDirection,
+                                    reduceMotion: reduceMotion
+                                )
                             )
                         }
                     }
@@ -2170,20 +2235,62 @@ private struct ReductionHeroStage: View, Equatable {
                     .padding(.top, showTopBar ? (compact ? 14 : 20) : (compact ? 24 : 32))
                     .padding(.bottom, compact ? 24 : 28)
                 }
+                .coordinateSpace(name: ReductionChoreography.stageCoordinateSpace)
                 .frame(maxWidth: .infinity, minHeight: compact ? 76 : 120, alignment: .leading)
+                .onGeometryChange(for: CGSize.self) { proxy in
+                    proxy.size
+                } action: { newSize in
+                    guard newSize.width > 0, newSize.height > 0 else { return }
+                    stageBoundsSize = newSize
+                }
+                .overlay {
+                    // Beat 2: Custom One-Shot Vector Lottie β-Reduction Spark (`redex_tap_spark.json`)
+                    // Mounted strictly for ~390ms on redex tap -> 0% idle CPU, 0 layout shift, Reduce-Motion aware.
+                    if showSparkOverlay && !reduceMotion {
+                        LottieAnimationView(
+                            name: "redex_tap_spark",
+                            loopMode: .playOnce,
+                            speed: 1.0,
+                            isPlaying: true,
+                            isDarkTheme: palette.isDark,
+                            targetFPS: 60.0
+                        )
+                        .id(activeSparkId)
+                        .frame(width: compact ? 74 : 96, height: compact ? 74 : 96)
+                        .position(sparkOrigin)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
                 .onChange(of: step.index) { _, _ in
+                    triggerExpressionMetamorphosisSettle()
                     guard !step.redex.isEmpty else { return }
-                    if reduceMotion || fadingLevel != .code {
+                    if reduceMotion {
                         var tx = Transaction()
                         tx.disablesAnimations = true
                         withTransaction(tx) {
                             proxy.scrollTo("activeRedexAnchor", anchor: .center)
                         }
                     } else {
-                        withAnimation(EditorialMotion.heroMorph) {
+                        withAnimation(ReductionChoreography.stepMorph) {
                             proxy.scrollTo("activeRedexAnchor", anchor: .center)
                         }
                     }
+                }
+                .onChange(of: redexTapSparkNonce) { _, newNonce in
+                    guard newNonce > 0 else { return }
+                    triggerRedexTapSpark()
+                }
+                .onChange(of: variantId) { _, _ in
+                    sparkDismissTask?.cancel()
+                    sparkDismissTask = nil
+                    showSparkOverlay = false
+                    redexAnchorCenter = nil
+                }
+                .onDisappear {
+                    sparkDismissTask?.cancel()
+                    sparkDismissTask = nil
+                    showSparkOverlay = false
                 }
             }
 
@@ -2262,6 +2369,11 @@ private struct ReductionHeroStage: View, Equatable {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .studioArchitecturalSettle(
+                    "\(variantId)-diff-\(step.index)-\(hideContractumSpoiler)",
+                    offsetY: 3.5,
+                    animation: ReductionChoreography.stepMorph
+                )
 
                 // Disciplined 2+1 semantic rule kind indicator (neutral slate for structural rules)
                 HStack(spacing: 5) {
@@ -2284,6 +2396,10 @@ private struct ReductionHeroStage: View, Equatable {
                     Capsule()
                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                 )
+                .animation(
+                    EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion),
+                    value: step.index
+                )
                 .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, compact ? 16 : 22)
@@ -2293,15 +2409,28 @@ private struct ReductionHeroStage: View, Equatable {
         .padding(.leading, 2.5)
         .background(palette.codeWell)
         .overlay(alignment: .leading) {
-            // Refined 2.5pt semantic vertical left rail (zero circular rings or distracting target graphics)
-            Rectangle()
-                .fill(stageRailColor)
-                .frame(width: 2.5)
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
-                    value: step.index
+            // Refined 2.5pt semantic vertical left rail + subtle Beat 3 luminous settle wash
+            ZStack(alignment: .leading) {
+                LinearGradient(
+                    colors: [
+                        stageRailColor.opacity(stageSettleGlow * (palette.isDark ? 0.14 : 0.09)),
+                        Color.clear
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
                 )
-                .accessibilityHidden(true)
+                .frame(width: 110)
+                .allowsHitTesting(false)
+
+                Rectangle()
+                    .fill(stageRailColor)
+                    .frame(width: 2.5)
+                    .animation(
+                        EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion),
+                        value: step.index
+                    )
+            }
+            .accessibilityHidden(true)
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
@@ -2311,9 +2440,76 @@ private struct ReductionHeroStage: View, Equatable {
                     lineWidth: palette.isHighContrast ? 1.25 : 0.5
                 )
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(
+                    stageRailColor.opacity(stageSettleGlow * (palette.isDark ? 0.52 : 0.36)),
+                    lineWidth: 1.25
+                )
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        )
         .draggable(step.fullExpression)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
+    }
+
+    private func updateRedexAnchorCenter(_ point: CGPoint) {
+        guard point.x.isFinite, point.y.isFinite, point.x > 0, point.y > 0 else { return }
+        let rounded = CGPoint(x: point.x.rounded(), y: point.y.rounded())
+        if let prev = redexAnchorCenter, abs(prev.x - rounded.x) < 1.5, abs(prev.y - rounded.y) < 1.5 {
+            return
+        }
+        redexAnchorCenter = rounded
+    }
+
+    private func triggerRedexTapSpark() {
+        guard !reduceMotion else { return }
+        let safeW = max(stageBoundsSize.width, 120)
+        let safeH = max(stageBoundsSize.height, 76)
+        let rawOrigin = redexAnchorCenter ?? CGPoint(x: min(safeW * 0.36, 150), y: safeH * 0.5)
+        let clampedX = min(max(rawOrigin.x, 42), max(safeW - 42, 42))
+        let clampedY = min(max(rawOrigin.y, 34), max(safeH - 34, 34))
+
+        sparkOrigin = CGPoint(x: clampedX, y: clampedY)
+        activeSparkId &+= 1
+        showSparkOverlay = true
+
+        sparkDismissTask?.cancel()
+        sparkDismissTask = Task { @MainActor in
+            // Slightly past the 22-frame (367ms) one-shot animation so final transparent frame settles cleanly
+            try? await Task.sleep(nanoseconds: 390_000_000)
+            guard !Task.isCancelled else { return }
+            showSparkOverlay = false
+            sparkDismissTask = nil
+        }
+    }
+
+    private func triggerExpressionMetamorphosisSettle() {
+        guard !reduceMotion else {
+            visualSettleScale = 1.0
+            visualSettleOffsetY = 0.0
+            stageSettleGlow = 0.0
+            return
+        }
+        var snapTx = Transaction()
+        snapTx.disablesAnimations = true
+        withTransaction(snapTx) {
+            if !compact && fadingLevel != .code {
+                visualSettleScale = 0.97
+                visualSettleOffsetY = stepDirection >= 0 ? 5.0 : -5.0
+            }
+            stageSettleGlow = 1.0
+        }
+        if !compact && fadingLevel != .code {
+            withAnimation(ReductionChoreography.stepMorph) {
+                visualSettleScale = 1.0
+                visualSettleOffsetY = 0.0
+            }
+        }
+        withAnimation(ReductionChoreography.settleGlowFade) {
+            stageSettleGlow = 0.0
+        }
     }
 
     @ViewBuilder
@@ -2333,7 +2529,14 @@ private struct ReductionHeroStage: View, Equatable {
                     .padding(.vertical, compact ? 3.5 : 5)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(redexAccent.opacity(palette.isDark ? 0.18 : 0.10))
+                            .fill(redexAccent.opacity(palette.isDark ? 0.19 : 0.11))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                redexAccent.opacity(canTapRedex ? (palette.isDark ? 0.38 : 0.26) : 0.0),
+                                lineWidth: 0.75
+                            )
                     )
                     .overlay(alignment: .bottom) {
                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
@@ -2347,8 +2550,20 @@ private struct ReductionHeroStage: View, Equatable {
                     Button(action: onTapRedex) {
                         redexPill
                     }
-                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                    .buttonStyle(
+                        RedexTactileButtonStyle(
+                            accentColor: redexAccent,
+                            cornerRadius: 7,
+                            pressedScale: 0.96
+                        )
+                    )
                     .hoverEffect(.highlight)
+                    .onGeometryChange(for: CGPoint.self) { proxy in
+                        let frame = proxy.frame(in: .named(ReductionChoreography.stageCoordinateSpace))
+                        return CGPoint(x: frame.midX, y: frame.midY)
+                    } action: { center in
+                        updateRedexAnchorCenter(center)
+                    }
                     .padding(.horizontal, (step.before.isEmpty && step.after.isEmpty) ? 0 : 2)
                     .id("activeRedexAnchor")
                     .accessibilityLabel("轻点直接归约：\(step.redex)")
@@ -2367,6 +2582,106 @@ private struct ReductionHeroStage: View, Equatable {
         }
         .textSelection(.enabled)
         .fixedSize()
+    }
+}
+
+/// Beat 3 pure-GPU expression metamorphosis transition for `纯代码` mode:
+/// Gentle outgoing micro-lift/dissolve paired with a crisp spring-in (`scale 0.97 -> 1.0`, `opacity`, subtle vertical glide).
+private struct RedexMetamorphosisTransition: Transition {
+    let direction: Int
+    let reduceMotion: Bool
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        let sign: CGFloat = direction < 0 ? -1.0 : 1.0
+        let yOffset: CGFloat = {
+            guard !reduceMotion else { return 0 }
+            switch phase {
+            case .willAppear:
+                return sign * 5.5
+            case .identity:
+                return 0
+            case .didDisappear:
+                return -sign * 4.0
+            }
+        }()
+        let scale: CGFloat = {
+            guard !reduceMotion else { return 1.0 }
+            switch phase {
+            case .willAppear:
+                return 0.97
+            case .identity:
+                return 1.0
+            case .didDisappear:
+                return 0.985
+            }
+        }()
+
+        content
+            .scaleEffect(scale, anchor: .leading)
+            .offset(y: yOffset)
+            .opacity(phase.isIdentity ? 1.0 : 0.0)
+    }
+}
+
+private struct RedexMetamorphosisModifier<Key: Hashable>: ViewModifier {
+    let key: Key
+    let direction: Int
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        ZStack(alignment: .topLeading) {
+            content
+                .id(key)
+                .transition(
+                    RedexMetamorphosisTransition(
+                        direction: direction,
+                        reduceMotion: reduceMotion
+                    )
+                )
+        }
+        .animation(
+            EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion),
+            value: key
+        )
+    }
+}
+
+/// Beat 1 tactile button style for tappable redex pills & capsules (`纯代码` / `图形块` / `混合`):
+/// Immediate `0.96` spring press compression + expanding soft luminous accent ring pulse (0% idle CPU, zero layout shift).
+private struct RedexTactileButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let accentColor: Color
+    let cornerRadius: CGFloat
+    var pressedScale: CGFloat = 0.96
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isPressed = configuration.isPressed
+        configuration.label
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(accentColor.opacity(isPressed ? 0.12 : 0.0))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius + 2.5, style: .continuous)
+                    .strokeBorder(
+                        accentColor.opacity(isPressed ? 0.68 : 0.0),
+                        lineWidth: isPressed ? 2.0 : 0.75
+                    )
+                    .padding(-3.5)
+                    .scaleEffect(reduceMotion ? 1.0 : (isPressed ? 1.045 : 0.96))
+                    .opacity(isPressed ? 1.0 : 0.0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .scaleEffect(reduceMotion ? 1.0 : (isPressed ? pressedScale : 1.0))
+            .opacity(isPressed ? 0.94 : 1.0)
+            .animation(
+                EditorialMotion.resolve(ReductionChoreography.redexPress, reduceMotion: reduceMotion),
+                value: isPressed
+            )
     }
 }
 
@@ -3638,6 +3953,7 @@ private struct ReductVisualRenderContext {
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
     let onTapRedex: (() -> Void)?
+    let onReportRedexCenter: ((CGPoint) -> Void)?
 
     var isHybrid: Bool {
         fadingLevel == .hybrid
@@ -3675,6 +3991,7 @@ private struct ReductVisualExpressionView: View, Equatable {
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
     let onTapRedex: (() -> Void)?
+    let onReportRedexCenter: ((CGPoint) -> Void)?
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.rootNode == rhs.rootNode
@@ -3699,7 +4016,8 @@ private struct ReductVisualExpressionView: View, Equatable {
                 palette: palette,
                 fontScale: fontScale,
                 reduceMotion: reduceMotion,
-                onTapRedex: onTapRedex
+                onTapRedex: onTapRedex,
+                onReportRedexCenter: onReportRedexCenter
             )
         )
         .fixedSize()
@@ -4267,8 +4585,20 @@ private struct ReductTappableRedexWrapperView<Content: View>: View {
             Button(action: onTapRedex) {
                 capsuleBody
             }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.968, pressedOpacity: 0.90))
+            .buttonStyle(
+                RedexTactileButtonStyle(
+                    accentColor: accentColor,
+                    cornerRadius: isHybrid ? 10 : 12,
+                    pressedScale: 0.96
+                )
+            )
             .hoverEffect(.highlight)
+            .onGeometryChange(for: CGPoint.self) { proxy in
+                let frame = proxy.frame(in: .named(ReductionChoreography.stageCoordinateSpace))
+                return CGPoint(x: frame.midX, y: frame.midY)
+            } action: { center in
+                context.onReportRedexCenter?(center)
+            }
             .id("activeRedexAnchor")
             .accessibilityLabel("当前可归约红框：\(context.redexText)，轻点执行下一步归约")
         } else {
@@ -4784,7 +5114,7 @@ private struct ReductionProgressScrubber: View, Equatable {
                         )
                 }
             }
-            .animation(EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion), value: currentIndex)
+            .animation(EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion), value: currentIndex)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 max(proxy.size.width, 1)
             } action: { width in
@@ -5163,7 +5493,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
                         .accessibilityLabel("堆与求值状态：\(heapNote)")
                     }
                 }
-                .studioArchitecturalSettle("\(step.index)-\(hideSpoiler)", offsetY: 5, animation: EditorialMotion.heroMorph)
+                .studioArchitecturalSettle("\(step.index)-\(hideSpoiler)", offsetY: 5, animation: ReductionChoreography.stepMorph)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -5301,12 +5631,12 @@ private struct ReductionLedgerRow: View, Equatable {
 
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 10) {
-                // Crisp 3pt pure-GPU active indicator rail
+                // Crisp 3pt pure-GPU active indicator rail synced with step metamorphosis spring
                 Capsule()
                     .fill(indicatorColor)
-                    .scaleEffect(y: (!reduceMotion && !isCurrent) ? 0.35 : 1.0, anchor: .center)
+                    .scaleEffect(y: (!reduceMotion && !isCurrent) ? 0.26 : 1.0, anchor: .center)
                     .opacity(isCurrent ? 1.0 : 0.0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCurrent)
+                    .animation(EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion), value: isCurrent)
                     .frame(width: 3, height: 22)
                     .padding(.top, 1)
                     .accessibilityHidden(true)
@@ -5357,8 +5687,9 @@ private struct ReductionLedgerRow: View, Equatable {
             .background {
                 RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
                     .fill(palette.accentTint)
+                    .scaleEffect(x: (!reduceMotion && !isCurrent) ? 0.985 : 1.0, y: 1.0, anchor: .leading)
                     .opacity(isCurrent ? 1.0 : 0.0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCurrent)
+                    .animation(EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion), value: isCurrent)
             }
         }
         .buttonStyle(ReductionLedgerRowButtonStyle(isCurrent: isCurrent))

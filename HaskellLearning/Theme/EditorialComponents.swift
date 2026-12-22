@@ -802,6 +802,962 @@ private struct OptionalAccessibilityLabelModifier: ViewModifier {
     }
 }
 
+// MARK: - 120fps Pure-GPU Liquid Sub-Tab Controls (Zero matchedGeometryEffect)
+
+private struct StudioLiquidSegmentRectSnapshot: Equatable {
+    let minX: CGFloat
+    let width: CGFloat
+}
+
+/// Pure-GPU `Animatable` liquid-stretch sliding capsule thumb for `StudioLiquidSegmentedControl`.
+/// Physically elongates along velocity (`scaleX` up to `1.14`, `scaleY` down to `0.94`) during
+/// both tap-flight glides and interactive finger drag-scrubbing, settling crisply back to `1.0`.
+private struct StudioLiquidSegmentedThumb: View, Animatable {
+    var centerX: CGFloat
+    var width: CGFloat
+    var stretchFactor: CGFloat
+
+    let height: CGFloat
+    let travelFromX: CGFloat
+    let travelToX: CGFloat
+    let fillColor: Color
+    let borderColor: Color
+    let isDark: Bool
+    let isHighContrast: Bool
+    let reduceMotion: Bool
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get {
+            AnimatablePair(AnimatablePair(centerX, width), stretchFactor)
+        }
+        set {
+            centerX = newValue.first.first
+            width = newValue.first.second
+            stretchFactor = newValue.second
+        }
+    }
+
+    private var effectiveStretch: CGFloat {
+        guard !reduceMotion else { return 0 }
+        let travelSpan = abs(travelToX - travelFromX)
+        let glideStretch: CGFloat
+        if travelSpan > 2.0 {
+            let rawProgress = (centerX - travelFromX) / (travelToX - travelFromX)
+            let clamped = min(max(rawProgress, 0.0), 1.0)
+            let bell = CGFloat(sin(Double.pi * Double(clamped)))
+            let distanceWeight = min(max(travelSpan / 130.0, 0.54), 1.0)
+            glideStretch = bell * distanceWeight
+        } else {
+            glideStretch = 0
+        }
+        return min(max(glideStretch, stretchFactor), 1.0)
+    }
+
+    var body: some View {
+        let stretch = effectiveStretch
+        let scaleX = 1.0 + 0.14 * stretch
+        let scaleY = 1.0 - 0.06 * stretch
+        let safeWidth = max(width, 28)
+
+        Capsule(style: .continuous)
+            .fill(fillColor)
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: isHighContrast
+                                ? [borderColor, borderColor]
+                                : [
+                                    isDark ? Color.white.opacity(0.16) : Color.white.opacity(0.85),
+                                    borderColor,
+                                    borderColor.opacity(0.75)
+                                ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: isHighContrast ? 1.0 : 0.6
+                    )
+            )
+            .shadow(
+                color: Color.black.opacity(isDark ? 0.30 : 0.08),
+                radius: 3.5,
+                x: 0,
+                y: 1.0
+            )
+            .frame(width: safeWidth, height: height)
+            .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
+            .offset(x: centerX - safeWidth * 0.5)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// 120fps pure-GPU liquid-stretch segmented sub-tab control matching `StudioModeSwitcherCapsule`.
+/// Supports instant tap-flight glide AND 1:1 interactive finger drag-scrubbing with rubber-band
+/// edge resistance, boundary haptic ticks (`UISelectionFeedbackGenerator`), and decoupled
+/// non-animated downstream `onSelect` dispatch so heavy `List`/detail mutations never hitch the pill.
+public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    public let options: [Option]
+    public let selection: Option
+    private let titleProvider: (Option) -> String
+    private let accessibilityIdProvider: ((Option) -> String)?
+    private let onSelect: (Option) -> Void
+
+    private static var trackPadding: CGFloat { 3 }
+    private static var segmentSpacing: CGFloat { 2 }
+    private static var pillHeight: CGFloat { 34 }
+    private static var liquidSpring: Animation { .interactiveSpring(response: 0.30, dampingFraction: 0.80) }
+    private static var scrubSpring: Animation { .interactiveSpring(response: 0.12, dampingFraction: 0.85) }
+
+    private struct ThumbAnimKey: Equatable {
+        let selectionId: Option.ID
+        let isScrubbing: Bool
+        let dragCenterX: CGFloat
+        let dragWidth: CGFloat
+        let dragStretch: CGFloat
+    }
+
+    @State private var visualSelection: Option
+    @State private var trackSpaceId: UUID = UUID()
+    @State private var segmentRects: [Option.ID: CGRect] = [:]
+    @State private var measuredTrackWidth: CGFloat = 0
+
+    // Interactive drag-scrub & tap-flight physics state
+    @State private var isScrubbing: Bool = false
+    @State private var scrubbingOption: Option? = nil
+    @State private var pressedOption: Option? = nil
+    @State private var dragStartLocation: CGPoint? = nil
+    @State private var dragCancelledByVerticalScroll: Bool = false
+    @State private var dragCenterX: CGFloat = 0
+    @State private var dragWidth: CGFloat = 64
+    @State private var dragStretch: CGFloat = 0
+    @State private var lastDragSampleX: CGFloat = 0
+    @State private var lastDragSampleTime: TimeInterval = 0
+    @State private var travelFromX: CGFloat = 0
+    @State private var travelToX: CGFloat = 0
+
+    public init(
+        options: [Option],
+        selection: Option,
+        title: @escaping (Option) -> String,
+        accessibilityId: ((Option) -> String)? = nil,
+        onSelect: @escaping (Option) -> Void
+    ) {
+        self.options = options
+        self.selection = selection
+        self.titleProvider = title
+        self.accessibilityIdProvider = accessibilityId
+        self.onSelect = onSelect
+        self._visualSelection = State(initialValue: selection)
+    }
+
+    private var highlightedOption: Option {
+        isScrubbing ? (scrubbingOption ?? visualSelection) : visualSelection
+    }
+
+    private var trackFill: Color {
+        palette.isDark ? Color(hex: 0x11151D) : palette.linen
+    }
+
+    private var thumbFill: Color {
+        palette.isDark ? Color(hex: 0x222938) : palette.folio
+    }
+
+    private var thumbBorder: Color {
+        if palette.isHighContrast {
+            return palette.accent
+        }
+        return palette.isDark ? palette.plateTopRim : palette.hairline
+    }
+
+    public var body: some View {
+        let thumbAnimKey = ThumbAnimKey(
+            selectionId: visualSelection.id,
+            isScrubbing: isScrubbing,
+            dragCenterX: dragCenterX,
+            dragWidth: dragWidth,
+            dragStretch: dragStretch
+        )
+
+        HStack(spacing: Self.segmentSpacing) {
+            ForEach(options) { option in
+                segmentLabel(for: option)
+            }
+        }
+        .padding(Self.trackPadding)
+        .coordinateSpace(name: trackSpaceId)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            updateTrackWidthIfNeeded(newWidth)
+        }
+        .background(alignment: .leading) {
+            GeometryReader { proxy in
+                let trackWidth = proxy.size.width
+                let restingRect = resolvedRect(for: visualSelection, trackWidth: trackWidth)
+                let thumbCenterX = isScrubbing ? dragCenterX : restingRect.midX
+                let thumbWidth = isScrubbing ? dragWidth : restingRect.width
+                let thumbStretch = isScrubbing ? dragStretch : 0
+
+                if !options.isEmpty && thumbWidth > 1 {
+                    StudioLiquidSegmentedThumb(
+                        centerX: thumbCenterX,
+                        width: thumbWidth,
+                        stretchFactor: thumbStretch,
+                        height: Self.pillHeight,
+                        travelFromX: isScrubbing ? 0 : travelFromX,
+                        travelToX: isScrubbing ? 0 : travelToX,
+                        fillColor: thumbFill,
+                        borderColor: thumbBorder,
+                        isDark: palette.isDark,
+                        isHighContrast: palette.isHighContrast,
+                        reduceMotion: reduceMotion
+                    )
+                    .frame(maxHeight: .infinity, alignment: .center)
+                    .transaction(value: thumbAnimKey) { tx in
+                        if reduceMotion {
+                            tx.animation = nil
+                        } else {
+                            tx.disablesAnimations = false
+                            tx.animation = isScrubbing ? Self.scrubSpring : Self.liquidSpring
+                        }
+                    }
+                }
+            }
+        }
+        .background(
+            Capsule(style: .continuous)
+                .fill(trackFill)
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(
+                    palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                )
+                .allowsHitTesting(false)
+        )
+        .frame(minHeight: EditorialMetrics.minTapTarget)
+        .contentShape(Capsule(style: .continuous))
+        .gesture(liquidScrubGesture)
+        .accessibilityElement(children: .contain)
+        .onAppear {
+            if visualSelection != selection {
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) {
+                    visualSelection = selection
+                }
+            }
+        }
+        .onChange(of: selection) { _, newSelection in
+            guard !isScrubbing, visualSelection != newSelection else { return }
+            let fromRect = resolvedRect(for: visualSelection, trackWidth: measuredTrackWidth)
+            let toRect = resolvedRect(for: newSelection, trackWidth: measuredTrackWidth)
+            travelFromX = fromRect.midX
+            travelToX = toRect.midX
+            if reduceMotion {
+                visualSelection = newSelection
+            } else {
+                withAnimation(Self.liquidSpring) {
+                    visualSelection = newSelection
+                }
+            }
+        }
+        .onDisappear {
+            isScrubbing = false
+            scrubbingOption = nil
+            pressedOption = nil
+            dragStartLocation = nil
+            dragCancelledByVerticalScroll = false
+        }
+    }
+
+    private func segmentLabel(for option: Option) -> some View {
+        let isHighlighted = highlightedOption == option
+        let isPressed = !isScrubbing && pressedOption == option && !isHighlighted
+        let labelText = titleProvider(option)
+        let resolvedId = accessibilityIdProvider?(option)
+
+        return ZStack {
+            // Invisible semibold reference locks horizontal width so selection swaps cause 0.0pt jitter.
+            Text(labelText)
+                .font(
+                    EditorialFonts.scaled(
+                        13,
+                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                        scale: fontScale
+                    )
+                )
+                .lineLimit(1)
+                .minimumScaleFactor(0.84)
+                .opacity(0)
+                .accessibilityHidden(true)
+
+            Text(labelText)
+                .font(
+                    EditorialFonts.scaled(
+                        13,
+                        weight: EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isHighlighted ? .semibold : .medium,
+                            bold: .bold
+                        ),
+                        scale: fontScale
+                    )
+                )
+                .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.84)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHighlighted)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: Self.pillHeight)
+        .scaleEffect(reduceMotion ? 1.0 : (isPressed ? 0.97 : 1.0))
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+            value: isPressed
+        )
+        .onGeometryChange(for: StudioLiquidSegmentRectSnapshot.self) { proxy in
+            let frame = proxy.frame(in: .named(trackSpaceId))
+            return StudioLiquidSegmentRectSnapshot(minX: frame.minX, width: frame.width)
+        } action: { snapshot in
+            updateMeasuredRectIfNeeded(id: option.id, snapshot: snapshot)
+        }
+        .contentShape(Capsule(style: .continuous))
+        .hoverEffect(.highlight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(labelText)
+        .modifier(OptionalAccessibilityIdentifierModifier(identifier: resolvedId))
+        .accessibilityAddTraits(visualSelection == option ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction {
+            commitSelection(option, fromScrub: false)
+        }
+    }
+
+    // MARK: - Unified Tap + 1:1 Interactive Finger Drag-Scrub Gesture
+
+    private var liquidScrubGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(trackSpaceId))
+            .onChanged { value in
+                guard !options.isEmpty else { return }
+                let x = value.location.x
+                let now = value.time.timeIntervalSinceReferenceDate
+
+                if dragStartLocation == nil {
+                    dragStartLocation = value.startLocation
+                    dragCancelledByVerticalScroll = false
+                    lastDragSampleX = x
+                    lastDragSampleTime = now
+                    pressedOption = option(atX: value.startLocation.x)
+                }
+
+                guard !dragCancelledByVerticalScroll else { return }
+
+                let startLocation = dragStartLocation ?? value.startLocation
+                let dx = abs(x - startLocation.x)
+                let dy = abs(value.location.y - startLocation.y)
+
+                if !isScrubbing && dy > 16.0 && dy > dx * 1.35 {
+                    dragCancelledByVerticalScroll = true
+                    pressedOption = nil
+                    return
+                }
+
+                let startOption = option(atX: startLocation.x)
+                let currentOption = option(atX: x)
+
+                if !isScrubbing && (dx > 6.5 || currentOption != startOption) {
+                    let initialRect = resolvedRect(for: visualSelection, trackWidth: measuredTrackWidth)
+                    dragCenterX = initialRect.midX
+                    dragWidth = initialRect.width
+                    scrubbingOption = visualSelection
+                    pressedOption = nil
+                    isScrubbing = true
+                }
+
+                guard isScrubbing else { return }
+
+                let dt = max(now - lastDragSampleTime, 1.0 / 240.0)
+                let instantSpeed = abs(x - lastDragSampleX) / CGFloat(dt)
+                lastDragSampleX = x
+                lastDragSampleTime = now
+
+                let clamped = clampedThumbPosition(forFingerX: x)
+                let velocityStretch = min(instantSpeed / 780.0, 1.0)
+                let edgeStretch = clamped.overshootRatio * 0.65
+                let nextStretch = reduceMotion ? 0 : min(max(0.24, max(velocityStretch, edgeStretch)), 1.0)
+
+                if currentOption != scrubbingOption {
+                    scrubbingOption = currentOption
+                    StudioHaptics.selection()
+                }
+
+                if reduceMotion {
+                    dragCenterX = clamped.centerX
+                    dragWidth = interpolatedWidth(atX: clamped.centerX)
+                    dragStretch = 0
+                } else {
+                    withAnimation(Self.scrubSpring) {
+                        dragCenterX = clamped.centerX
+                        dragWidth = interpolatedWidth(atX: clamped.centerX)
+                        dragStretch = nextStretch
+                    }
+                }
+            }
+            .onEnded { value in
+                let wasScrubbing = isScrubbing
+                let wasCancelled = dragCancelledByVerticalScroll
+                let finalOption = wasScrubbing
+                    ? (scrubbingOption ?? option(atX: value.location.x))
+                    : option(atX: value.location.x)
+
+                dragStartLocation = nil
+                dragCancelledByVerticalScroll = false
+                pressedOption = nil
+                scrubbingOption = nil
+
+                guard !wasCancelled, !options.isEmpty else { return }
+                commitSelection(finalOption, fromScrub: wasScrubbing)
+            }
+    }
+
+    private func commitSelection(_ targetOption: Option, fromScrub: Bool) {
+        let targetRect = resolvedRect(for: targetOption, trackWidth: measuredTrackWidth)
+
+        if fromScrub {
+            travelFromX = dragCenterX
+            travelToX = targetRect.midX
+
+            if reduceMotion {
+                isScrubbing = false
+                dragStretch = 0
+                visualSelection = targetOption
+            } else {
+                withAnimation(Self.liquidSpring) {
+                    isScrubbing = false
+                    dragStretch = 0
+                    visualSelection = targetOption
+                }
+            }
+            dispatchSelectIfNeeded(targetOption)
+            return
+        }
+
+        if visualSelection != targetOption {
+            StudioHaptics.selection()
+            let fromRect = resolvedRect(for: visualSelection, trackWidth: measuredTrackWidth)
+            travelFromX = fromRect.midX
+            travelToX = targetRect.midX
+
+            if reduceMotion {
+                visualSelection = targetOption
+            } else {
+                withAnimation(Self.liquidSpring) {
+                    visualSelection = targetOption
+                }
+            }
+        }
+        dispatchSelectIfNeeded(targetOption)
+    }
+
+    private func dispatchSelectIfNeeded(_ targetOption: Option) {
+        guard selection != targetOption else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            onSelect(targetOption)
+        }
+    }
+
+    // MARK: - Geometry & Rubber-Band Helpers
+
+    private func fallbackRect(for option: Option, trackWidth: CGFloat) -> CGRect {
+        let count = max(options.count, 1)
+        let effectiveTrack = max(trackWidth, CGFloat(count) * 56.0)
+        let usableWidth = max(
+            effectiveTrack - Self.trackPadding * 2 - Self.segmentSpacing * CGFloat(count - 1),
+            1
+        )
+        let segmentWidth = usableWidth / CGFloat(count)
+        let idx = options.firstIndex(of: option) ?? 0
+        let minX = Self.trackPadding + CGFloat(idx) * (segmentWidth + Self.segmentSpacing)
+        return CGRect(x: minX, y: 0, width: segmentWidth, height: Self.pillHeight)
+    }
+
+    private func resolvedRect(for option: Option, trackWidth: CGFloat) -> CGRect {
+        if let measured = segmentRects[option.id], measured.width > 1 {
+            return measured
+        }
+        return fallbackRect(for: option, trackWidth: trackWidth)
+    }
+
+    private func updateTrackWidthIfNeeded(_ width: CGFloat) {
+        guard width >= 1, !isScrubbing else { return }
+        guard abs(measuredTrackWidth - width) >= 0.5 else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            measuredTrackWidth = width
+        }
+    }
+
+    private func updateMeasuredRectIfNeeded(id: Option.ID, snapshot: StudioLiquidSegmentRectSnapshot) {
+        guard !isScrubbing, snapshot.width >= 1 else { return }
+        let measured = CGRect(x: snapshot.minX, y: 0, width: snapshot.width, height: Self.pillHeight)
+        if let existing = segmentRects[id],
+           abs(existing.minX - measured.minX) < 0.5 && abs(existing.width - measured.width) < 0.5 {
+            return
+        }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            segmentRects[id] = measured
+        }
+    }
+
+    private func option(atX x: CGFloat) -> Option {
+        guard let first = options.first, let last = options.last else { return visualSelection }
+        if x <= resolvedRect(for: first, trackWidth: measuredTrackWidth).maxX { return first }
+        if x >= resolvedRect(for: last, trackWidth: measuredTrackWidth).minX { return last }
+
+        var nearest = visualSelection
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for candidate in options {
+            let rect = resolvedRect(for: candidate, trackWidth: measuredTrackWidth)
+            if x >= rect.minX && x <= rect.maxX {
+                return candidate
+            }
+            let distance = abs(x - rect.midX)
+            if distance < bestDistance {
+                bestDistance = distance
+                nearest = candidate
+            }
+        }
+        return nearest
+    }
+
+    private func clampedThumbPosition(forFingerX x: CGFloat) -> (centerX: CGFloat, overshootRatio: CGFloat) {
+        guard let first = options.first, let last = options.last else {
+            return (x, 0)
+        }
+        let minCenter = resolvedRect(for: first, trackWidth: measuredTrackWidth).midX
+        let maxCenter = resolvedRect(for: last, trackWidth: measuredTrackWidth).midX
+        let maxRubber: CGFloat = 8.0
+
+        if x < minCenter {
+            let excess = minCenter - x
+            let damped = maxRubber * (1.0 - exp(-excess / 26.0))
+            return (minCenter - damped, min(damped / maxRubber, 1.0))
+        } else if x > maxCenter {
+            let excess = x - maxCenter
+            let damped = maxRubber * (1.0 - exp(-excess / 26.0))
+            return (maxCenter + damped, min(damped / maxRubber, 1.0))
+        }
+        return (x, 0)
+    }
+
+    private func interpolatedWidth(atX x: CGFloat) -> CGFloat {
+        guard let first = options.first else { return 64 }
+        var prevRect = resolvedRect(for: first, trackWidth: measuredTrackWidth)
+        if x <= prevRect.midX { return prevRect.width }
+
+        for idx in 1..<options.count {
+            let nextRect = resolvedRect(for: options[idx], trackWidth: measuredTrackWidth)
+            if x <= nextRect.midX {
+                let span = max(nextRect.midX - prevRect.midX, 1.0)
+                let t = (x - prevRect.midX) / span
+                return prevRect.width + (nextRect.width - prevRect.width) * t
+            }
+            prevRect = nextRect
+        }
+        return prevRect.width
+    }
+}
+
+/// Pure-GPU `Animatable` sliding capsule pill behind horizontal filter chips (`AnimatablePair<CGFloat, CGFloat>`
+/// for `minX` & `width`) with subtle organic velocity stretch along its spring glide arc.
+private struct StudioLiquidChipThumb: View, Animatable {
+    var minX: CGFloat
+    var width: CGFloat
+
+    let height: CGFloat
+    let travelFromMinX: CGFloat
+    let travelToMinX: CGFloat
+    let accentColor: Color
+    let isDark: Bool
+    let reduceMotion: Bool
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(minX, width) }
+        set {
+            minX = newValue.first
+            width = newValue.second
+        }
+    }
+
+    private var effectiveStretch: CGFloat {
+        guard !reduceMotion else { return 0 }
+        let travelSpan = abs(travelToMinX - travelFromMinX)
+        guard travelSpan > 2.0 else { return 0 }
+        let rawProgress = (minX - travelFromMinX) / (travelToMinX - travelFromMinX)
+        let clamped = min(max(rawProgress, 0.0), 1.0)
+        let bell = CGFloat(sin(Double.pi * Double(clamped)))
+        let distanceWeight = min(max(travelSpan / 130.0, 0.48), 1.0)
+        return bell * distanceWeight
+    }
+
+    var body: some View {
+        let stretch = effectiveStretch
+        let scaleX = 1.0 + 0.13 * stretch
+        let scaleY = 1.0 - 0.06 * stretch
+        let safeWidth = max(width, 24)
+
+        Capsule(style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        accentColor.opacity(isDark ? 1.0 : 0.96),
+                        accentColor
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.30 : 0.40),
+                                Color.white.opacity(0.05),
+                                Color.clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.7
+                    )
+            )
+            .shadow(
+                color: Color.black.opacity(isDark ? 0.26 : 0.10),
+                radius: 3.5,
+                x: 0,
+                y: 1.0
+            )
+            .frame(width: safeWidth, height: height)
+            .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
+            .offset(x: minX)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// 120fps pure-GPU liquid-glide horizontal filter chip bar (`0` `matchedGeometryEffect`, `0` `.numericText()` churn).
+/// Features a 22pt trailing alpha fade mask, `28pt` compact editorial chips, optional icon & count badge,
+/// lightweight `.onGeometryChange` frame tracking, `ScrollViewReader` active-chip centering, and decoupled
+/// non-animated `onSelect` dispatch so filtering never stutters the gliding pill.
+public struct StudioLiquidFilterChipBar<Item: Hashable & Identifiable>: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    public let items: [Item]
+    public let selection: Item.ID
+    private let titleProvider: (Item) -> String
+    private let badgeCountProvider: ((Item) -> Int?)?
+    private let iconProvider: ((Item) -> String?)?
+    private let accessibilityIdProvider: ((Item) -> String)?
+    private let onSelect: (Item) -> Void
+
+    private static var chipHeight: CGFloat { 28 }
+    private static var chipSpacing: CGFloat { 6 }
+    private static var chipSpring: Animation { .interactiveSpring(response: 0.28, dampingFraction: 0.82) }
+
+    @State private var visualSelection: Item.ID
+    @State private var chipSpaceId: UUID = UUID()
+    @State private var chipFrames: [Item.ID: CGRect] = [:]
+    @State private var travelFromMinX: CGFloat = 0
+    @State private var travelToMinX: CGFloat = 0
+
+    public init(
+        items: [Item],
+        selection: Item.ID,
+        title: @escaping (Item) -> String,
+        badgeCount: ((Item) -> Int?)? = nil,
+        icon: ((Item) -> String?)? = nil,
+        accessibilityId: ((Item) -> String)? = nil,
+        onSelect: @escaping (Item) -> Void
+    ) {
+        self.items = items
+        self.selection = selection
+        self.titleProvider = title
+        self.badgeCountProvider = badgeCount
+        self.iconProvider = icon
+        self.accessibilityIdProvider = accessibilityId
+        self.onSelect = onSelect
+        self._visualSelection = State(initialValue: selection)
+    }
+
+    private var itemIds: [Item.ID] {
+        items.map(\.id)
+    }
+
+    public var body: some View {
+        ScrollViewReader { scrollProxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                ZStack(alignment: .leading) {
+                    // Layer 1: Resting chip capsules behind the gliding liquid pill so the active pill
+                    // always slides cleanly OVER inactive tracks and UNDER foreground labels.
+                    ForEach(items) { item in
+                        if let frame = chipFrames[item.id], frame.width > 1 {
+                            Capsule(style: .continuous)
+                                .fill(palette.linen)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(
+                                            palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                        )
+                                )
+                                .frame(width: frame.width, height: Self.chipHeight)
+                                .offset(x: frame.minX)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+
+                    // Layer 2: Single pure-GPU Animatable liquid-stretch sliding accent capsule.
+                    if let activeFrame = chipFrames[visualSelection], activeFrame.width > 1 {
+                        StudioLiquidChipThumb(
+                            minX: activeFrame.minX,
+                            width: activeFrame.width,
+                            height: Self.chipHeight,
+                            travelFromMinX: travelFromMinX,
+                            travelToMinX: travelToMinX,
+                            accentColor: palette.accent,
+                            isDark: palette.isDark,
+                            reduceMotion: reduceMotion
+                        )
+                        .transaction(value: visualSelection) { tx in
+                            if reduceMotion {
+                                tx.animation = nil
+                            } else {
+                                tx.disablesAnimations = false
+                                tx.animation = Self.chipSpring
+                            }
+                        }
+                    }
+
+                    // Layer 3: Foreground interactive chips.
+                    HStack(spacing: Self.chipSpacing) {
+                        ForEach(items) { item in
+                            chipButton(for: item, scrollProxy: scrollProxy)
+                                .id(item.id)
+                        }
+                    }
+                    .padding(.trailing, 20)
+                }
+                .padding(.vertical, 3)
+                .coordinateSpace(name: chipSpaceId)
+            }
+            .mask(
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 22)
+                }
+            )
+            .onAppear {
+                if visualSelection != selection {
+                    var instant = Transaction()
+                    instant.disablesAnimations = true
+                    withTransaction(instant) {
+                        visualSelection = selection
+                    }
+                }
+            }
+            .onChange(of: selection) { _, newSelection in
+                guard visualSelection != newSelection else { return }
+                let fromX = chipFrames[visualSelection]?.minX ?? chipFrames[newSelection]?.minX ?? 0
+                let toX = chipFrames[newSelection]?.minX ?? fromX
+                travelFromMinX = fromX
+                travelToMinX = toX
+                if reduceMotion {
+                    visualSelection = newSelection
+                } else {
+                    withAnimation(Self.chipSpring) {
+                        visualSelection = newSelection
+                    }
+                }
+                scrollToActiveChip(newSelection, proxy: scrollProxy)
+            }
+            .onChange(of: itemIds) { _, newIds in
+                let valid = Set(newIds)
+                let pruned = chipFrames.filter { valid.contains($0.key) }
+                if pruned.count != chipFrames.count {
+                    var instant = Transaction()
+                    instant.disablesAnimations = true
+                    withTransaction(instant) {
+                        chipFrames = pruned
+                    }
+                }
+            }
+        }
+    }
+
+    private func chipButton(for item: Item, scrollProxy: ScrollViewProxy) -> some View {
+        let isSelected = visualSelection == item.id
+        let labelText = titleProvider(item)
+        let iconName = iconProvider?(item)
+        let count = badgeCountProvider?(item)
+        let resolvedId = accessibilityIdProvider?(item)
+        let hasMeasuredFrame = (chipFrames[item.id]?.width ?? 0) > 1
+
+        return Button {
+            selectChip(item, scrollProxy: scrollProxy)
+        } label: {
+            HStack(spacing: 4) {
+                if let iconName, !iconName.isEmpty {
+                    Image(systemName: iconName)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+
+                ZStack {
+                    // Invisible semibold reference prevents horizontal width jitter when toggled.
+                    Text(labelText)
+                        .font(
+                            EditorialFonts.scaled(
+                                12,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
+                        )
+                        .lineLimit(1)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+
+                    Text(labelText)
+                        .font(
+                            EditorialFonts.scaled(
+                                12,
+                                weight: EditorialFonts.weight(
+                                    for: legibilityWeight,
+                                    regular: isSelected ? .semibold : .medium,
+                                    bold: .bold
+                                ),
+                                scale: fontScale
+                            )
+                        )
+                        .lineLimit(1)
+                }
+
+                if let count {
+                    Text("\(count)")
+                        .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale).monospacedDigit())
+                        .opacity(isSelected ? 0.90 : 0.72)
+                }
+            }
+            .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
+            .padding(.horizontal, 10.5)
+            .frame(height: Self.chipHeight)
+            .background {
+                // Frame-0 fallback strictly before initial `.onGeometryChange` resolves.
+                if !hasMeasuredFrame {
+                    Capsule(style: .continuous)
+                        .fill(isSelected ? palette.accent : palette.linen)
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isSelected
+                                        ? Color.clear
+                                        : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                )
+                        )
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(chipSpaceId))
+            } action: { newFrame in
+                updateChipFrameIfNeeded(id: item.id, newFrame: newFrame)
+            }
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
+        .hoverEffect(.highlight)
+        .accessibilityLabel(count.map { "\(labelText)，\($0) 项" } ?? labelText)
+        .modifier(OptionalAccessibilityIdentifierModifier(identifier: resolvedId))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func selectChip(_ item: Item, scrollProxy: ScrollViewProxy) {
+        if visualSelection != item.id {
+            StudioHaptics.selection()
+            let fromX = chipFrames[visualSelection]?.minX ?? chipFrames[item.id]?.minX ?? 0
+            let toX = chipFrames[item.id]?.minX ?? fromX
+            travelFromMinX = fromX
+            travelToMinX = toX
+
+            if reduceMotion {
+                visualSelection = item.id
+            } else {
+                withAnimation(Self.chipSpring) {
+                    visualSelection = item.id
+                }
+            }
+            scrollToActiveChip(item.id, proxy: scrollProxy)
+        }
+
+        guard selection != item.id else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            onSelect(item)
+        }
+    }
+
+    private func scrollToActiveChip(_ id: Item.ID, proxy: ScrollViewProxy) {
+        if reduceMotion {
+            proxy.scrollTo(id, anchor: .center)
+        } else {
+            withAnimation(.easeOut(duration: 0.22)) {
+                proxy.scrollTo(id, anchor: .center)
+            }
+        }
+    }
+
+    private func updateChipFrameIfNeeded(id: Item.ID, newFrame: CGRect) {
+        guard newFrame.width > 1 else { return }
+        if let existing = chipFrames[id],
+           abs(existing.minX - newFrame.minX) < 0.5 && abs(existing.width - newFrame.width) < 0.5 {
+            return
+        }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            chipFrames[id] = newFrame
+            if id == visualSelection && abs(travelToMinX - travelFromMinX) < 0.5 {
+                travelFromMinX = newFrame.minX
+                travelToMinX = newFrame.minX
+            }
+        }
+    }
+}
+
 // MARK: - Unified Studio Settings Control (Identical Across All 5 Modules)
 
 /// Single unified Settings button (`设置`) shared across Reader, Reduction, Typeclass, Hackage & Patterns.
@@ -1194,8 +2150,9 @@ public extension View {
 /// Lightweight, pinned native Apple-style search field for all 5 workspace sidebars.
 /// Replaces `.searchable` / `UISearchController` so keep-alive tab switches never tear down
 /// navigation search bars and typing never triggers `List` header relayout.
-/// When left idle and unfocused on the active workspace, gently reveals a crisp 16-bit
-/// frosted-rink pixel-art easter egg (`StudioPixelSearchEasterEgg`) that melts away
+/// When left idle and unfocused on the active workspace, gently reveals a crisp 32-bit
+/// frosted-rink pixel-art easter egg (`StudioPixelSearchEasterEgg`) that freezes its 60fps
+/// timeline on Frame 0 and dissolves via pure-GPU alpha (zero `UITextField` live blur!)
 /// immediately on pointer hover, touch-down, focus, typing, or workspace switch.
 public struct StudioSidebarSearchField: View {
     @Environment(\.editorialPalette) private var palette
@@ -1208,7 +2165,11 @@ public struct StudioSidebarSearchField: View {
 
     @State private var isHovered: Bool = false
     @GestureState private var isPointerDown: Bool = false
-    @State private var isEasterEggVisible: Bool = false
+    @State private var isEasterEggMounted: Bool = false
+    @State private var isEasterEggRunning: Bool = false
+    @State private var isDismissingEasterEgg: Bool = false
+    @State private var easterEggOpacity: Double = 0.0
+    @State private var unmountTask: Task<Void, Never>? = nil
     @State private var interactionNonce: Int = 0
 
     @Binding public var text: String
@@ -1269,32 +2230,92 @@ public struct StudioSidebarSearchField: View {
             && scenePhase == .active
     }
 
+    private var isOverlayVisiblyShown: Bool {
+        isEasterEggMounted && !isDismissingEasterEgg && easterEggOpacity > 0.01
+    }
+
     private var idleTriggerKey: IdleTriggerKey {
         IdleTriggerKey(
             canShow: canShowEasterEgg,
             isDebugFast: isDebugFastEasterEgg,
-            nonce: interactionNonce
+            nonce: canShowEasterEgg ? interactionNonce : 0
         )
     }
 
-    private func cancelIdleTimerAndDismiss() {
-        interactionNonce &+= 1
-        if isEasterEggVisible {
-            isEasterEggVisible = false
+    private func unmountEasterEggImmediately(resetTimer: Bool = true) {
+        if resetTimer {
+            interactionNonce &+= 1
+        }
+        unmountTask?.cancel()
+        unmountTask = nil
+        guard isEasterEggMounted || isEasterEggRunning || isDismissingEasterEgg || easterEggOpacity > 0 else {
+            return
+        }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            isEasterEggRunning = false
+            easterEggOpacity = 0.0
+            isEasterEggMounted = false
+            isDismissingEasterEgg = false
         }
     }
 
+    /// Zero-hitch interrupt dismissal:
+    /// 1. Deduplicated via `guard isEasterEggMounted && !isDismissingEasterEgg` so touch-down,
+    ///    hover, focus, and `canShowEasterEgg` never fire competing transactions on the same frame.
+    /// 2. Immediately freezes `isEasterEggRunning = false` (0 more 60fps `TimelineView` ticks).
+    /// 3. Fades ONLY `.opacity(0)` on a `.compositingGroup()` layer over `0.15s .easeOut`
+    ///    (pure GPU alpha, zero CoreAnimation blur on `UITextField`) and unmounts cleanly 180ms later.
     private func dismissEasterEggImmediately(resetTimer: Bool = true) {
         if resetTimer {
             interactionNonce &+= 1
         }
-        guard isEasterEggVisible else { return }
-        if reduceMotion || !isActiveWorkspace || !isStudioSidebarVisible {
-            isEasterEggVisible = false
-        } else {
-            withAnimation(.easeOut(duration: 0.18)) {
-                isEasterEggVisible = false
+
+        let requiresInstantTearDown = reduceMotion
+            || !isActiveWorkspace
+            || !isStudioSidebarVisible
+            || scenePhase != .active
+
+        if requiresInstantTearDown {
+            unmountEasterEggImmediately(resetTimer: false)
+            return
+        }
+
+        guard isEasterEggMounted && !isDismissingEasterEgg else { return }
+
+        if easterEggOpacity <= 0.001 {
+            unmountEasterEggImmediately(resetTimer: false)
+            return
+        }
+
+        unmountTask?.cancel()
+        unmountTask = nil
+
+        // Frame 0: Freeze 60fps TimelineView immediately inside a non-animated transaction,
+        // then start the pure-GPU 0.15s alpha dissolve on the composited overlay layer.
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            isDismissingEasterEgg = true
+            isEasterEggRunning = false
+        }
+        easterEggOpacity = 0.0
+
+        unmountTask = Task { @MainActor in
+            do {
+                try await Task.sleep(nanoseconds: 180_000_000)
+            } catch {
+                return
             }
+            guard !Task.isCancelled, isDismissingEasterEgg else { return }
+            var teardown = Transaction()
+            teardown.disablesAnimations = true
+            withTransaction(teardown) {
+                isEasterEggMounted = false
+                isDismissingEasterEgg = false
+            }
+            unmountTask = nil
         }
     }
 
@@ -1338,50 +2359,77 @@ public struct StudioSidebarSearchField: View {
                 .accessibilityLabel("清除搜索")
             }
         }
-        .blur(radius: isEasterEggVisible ? 1.15 : 0)
-        .opacity(isEasterEggVisible ? 0.68 : 1.0)
+        // Strictly 100% unblurred at all times (zero live CoreAnimation Gaussian blur on UITextField!).
+        // Only pure-GPU opacity softens the resting prompt behind the translucent frosted glass.
+        .opacity(isOverlayVisiblyShown ? 0.42 : 1.0)
+        .transaction(value: isOverlayVisiblyShown) { tx in
+            if reduceMotion {
+                tx.animation = nil
+            } else {
+                tx.disablesAnimations = false
+                tx.animation = isOverlayVisiblyShown
+                    ? .easeOut(duration: 0.45)
+                    : .easeOut(duration: 0.15)
+            }
+        }
         .padding(.horizontal, 10)
         .frame(minHeight: 40)
         .background(
             fieldShape
                 .fill(palette.linen)
         )
+        .overlay(
+            fieldShape
+                .strokeBorder(
+                    isFocused
+                        ? palette.accent.opacity(0.65)
+                        : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                    lineWidth: isFocused ? 1.0 : (palette.isHighContrast ? 1.0 : 0.5)
+                )
+                .allowsHitTesting(false)
+        )
         .overlay {
-            if isEasterEggVisible {
+            if isEasterEggMounted {
                 StudioPixelSearchEasterEgg(
                     isDark: palette.isDark,
                     isHighContrast: palette.isHighContrast,
+                    isRunning: isEasterEggRunning,
                     debugScene: debugEasterEggScene,
                     debugOffset: debugEasterEggOffset
                 )
                 .clipShape(fieldShape)
-                .transition(.opacity)
+                .overlay(
+                    fieldShape
+                        .strokeBorder(
+                            palette.isDark
+                                ? Color(hex: 0xB6E1FF).opacity(palette.isHighContrast ? 0.94 : 0.78)
+                                : Color(hex: 0x7ABAE8).opacity(palette.isHighContrast ? 0.94 : 0.82),
+                            lineWidth: 1.0
+                        )
+                )
+                .compositingGroup()
+                .opacity(easterEggOpacity)
+                .transaction(value: easterEggOpacity) { tx in
+                    if reduceMotion {
+                        tx.animation = nil
+                    } else if easterEggOpacity == 0 {
+                        tx.disablesAnimations = false
+                        tx.animation = .easeOut(duration: 0.15)
+                    } else {
+                        tx.disablesAnimations = false
+                        tx.animation = .easeOut(duration: 0.55)
+                    }
+                }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
         }
-        .overlay(
-            fieldShape
-                .strokeBorder(
-                    isEasterEggVisible
-                        ? (palette.isDark
-                            ? Color(hex: 0xB6E1FF).opacity(palette.isHighContrast ? 0.94 : 0.78)
-                            : Color(hex: 0x7ABAE8).opacity(palette.isHighContrast ? 0.94 : 0.82))
-                        : (isFocused
-                            ? palette.accent.opacity(0.65)
-                            : (palette.isHighContrast ? palette.structuralRule : palette.hairline)),
-                    lineWidth: isEasterEggVisible
-                        ? 1.0
-                        : (isFocused ? 1.0 : (palette.isHighContrast ? 1.0 : 0.5))
-                )
-                .allowsHitTesting(false)
-        )
         .contentShape(fieldShape)
         .onHover { hovering in
             isHovered = hovering
             if hovering {
                 dismissEasterEggImmediately()
-            } else {
+            } else if canShowEasterEgg {
                 interactionNonce &+= 1
             }
         }
@@ -1393,11 +2441,23 @@ public struct StudioSidebarSearchField: View {
                     }
                 }
                 .onEnded { _ in
-                    interactionNonce &+= 1
+                    if canShowEasterEgg {
+                        interactionNonce &+= 1
+                    }
                 }
         )
         .onChange(of: isPointerDown) { _, down in
             if down {
+                dismissEasterEggImmediately()
+            }
+        }
+        .onChange(of: isFocused) { _, focused in
+            if focused {
+                dismissEasterEggImmediately()
+            }
+        }
+        .onChange(of: text) { _, newValue in
+            if !newValue.isEmpty {
                 dismissEasterEggImmediately()
             }
         }
@@ -1407,14 +2467,14 @@ public struct StudioSidebarSearchField: View {
             }
         }
         .onDisappear {
-            cancelIdleTimerAndDismiss()
+            unmountEasterEggImmediately()
         }
         .task(id: idleTriggerKey) {
             guard idleTriggerKey.canShow else {
                 dismissEasterEggImmediately(resetTimer: false)
                 return
             }
-            guard !isEasterEggVisible else { return }
+            guard !isEasterEggMounted || isDismissingEasterEgg else { return }
 
             let delayNanoseconds: UInt64 = idleTriggerKey.isDebugFast
                 ? 150_000_000
@@ -1425,27 +2485,61 @@ public struct StudioSidebarSearchField: View {
                 return
             }
             guard !Task.isCancelled, canShowEasterEgg else { return }
-            withAnimation(.easeOut(duration: 0.55)) {
-                isEasterEggVisible = true
+
+            unmountTask?.cancel()
+            unmountTask = nil
+
+            // Mount invisibly on Frame 0 so the static frosted texture rasterizes once before fade-in.
+            var mountTx = Transaction()
+            mountTx.disablesAnimations = true
+            withTransaction(mountTx) {
+                isDismissingEasterEgg = false
+                isEasterEggRunning = true
+                if !isEasterEggMounted {
+                    easterEggOpacity = 0.0
+                    isEasterEggMounted = true
+                }
             }
+
+            try? await Task.sleep(nanoseconds: 16_000_000)
+            guard !Task.isCancelled, canShowEasterEgg, isEasterEggMounted, !isDismissingEasterEgg else {
+                return
+            }
+            easterEggOpacity = 1.0
         }
     }
 }
 
 // MARK: - 32-Bit Translucent Frosted Glass Winter Diorama Pixel Easter Egg (60fps)
 
+private final class EasterEggFrozenClock: @unchecked Sendable {
+    var lastElapsed: Double = 0
+}
+
 /// Translucent frosted-glacier glass overlay + silky 60fps 32-bit winter story diorama displayed
 /// inside an idle `StudioSidebarSearchField`. Mounts its `TimelineView` strictly while visible
-/// (0.0% idle CPU/GPU when hidden) and cycles across 4 continuous 22-second 4-act short films
-/// (`88.0s` full cycle: Hockey Comeback, Alpine Ski Tumble & Recovery, Ice Fishing Boot-then-Fish,
-/// and Living Crimson-Scarf Snowman) over translucent frosted ice glass.
+/// (0.0% idle CPU/GPU when hidden), pauses instantaneously on interrupt so the exact last frame
+/// stays frozen during pure-GPU opacity dissolve, and cycles across 4 continuous 22-second 4-act
+/// short films (`88.0s` full cycle: Hockey Comeback, Alpine Ski Tumble & Recovery, Ice Fishing
+/// Boot-then-Fish, and Living Crimson-Scarf Snowman) over translucent frosted ice glass.
 private struct StudioPixelSearchEasterEgg: View {
     let isDark: Bool
     let isHighContrast: Bool
+    let isRunning: Bool
     let debugScene: String?
     let debugOffset: Double?
 
     @State private var startDate: Date = .now
+    @State private var clockBox = EasterEggFrozenClock()
+
+    private func resolvedElapsed(for date: Date) -> Double {
+        if isRunning {
+            let elapsed = max(0, date.timeIntervalSince(startDate))
+            clockBox.lastElapsed = elapsed
+            return elapsed
+        }
+        return clockBox.lastElapsed
+    }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1459,13 +2553,13 @@ private struct StudioPixelSearchEasterEgg: View {
                 shape: shape
             )
 
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isRunning)) { timeline in
+                let frameElapsed = resolvedElapsed(for: timeline.date)
                 Canvas(opaque: false, rendersAsynchronously: false) { context, size in
-                    let elapsed = max(0, timeline.date.timeIntervalSince(startDate))
                     PixelWinterDioramaRenderer.draw(
                         in: &context,
                         size: size,
-                        elapsed: elapsed,
+                        elapsed: frameElapsed,
                         isDark: isDark,
                         isHighContrast: isHighContrast,
                         debugScene: debugScene,
@@ -1479,8 +2573,9 @@ private struct StudioPixelSearchEasterEgg: View {
     }
 }
 
-/// Static translucent frosted glacier glass with soft luminous inner-edge rim glow
-/// so softly blurred underlying search text and icons shine cleanly through the ice.
+/// Static translucent frosted glacier glass with soft luminous inner-edge rim glow & subtle static
+/// milky frost diffusion so the unblurred dimmed search icon & prompt shine softly through the ice
+/// with zero live CoreAnimation blur on the underlying `UITextField`.
 private struct StudioFrostedIceBackdrop: View {
     let isDark: Bool
     let isHighContrast: Bool
@@ -1488,17 +2583,17 @@ private struct StudioFrostedIceBackdrop: View {
 
     var body: some View {
         let centerAlpha: Double = isDark
-            ? (isHighContrast ? 0.54 : 0.42)
-            : (isHighContrast ? 0.52 : 0.40)
+            ? (isHighContrast ? 0.60 : 0.48)
+            : (isHighContrast ? 0.58 : 0.48)
         let edgeAlpha: Double = isDark
-            ? (isHighContrast ? 0.68 : 0.58)
-            : (isHighContrast ? 0.66 : 0.58)
+            ? (isHighContrast ? 0.72 : 0.62)
+            : (isHighContrast ? 0.70 : 0.62)
 
         let centerTint = isDark ? Color(hex: 0x0E2236) : Color(hex: 0xCBE4FA)
         let edgeTint = isDark ? Color(hex: 0x1C4264) : Color(hex: 0xA5CDEF)
 
         ZStack {
-            // 1. Vertical translucent glacier wash (more open in center so underlying search prompt shines through)
+            // 1. Vertical translucent glacier wash (calibrated so unblurred dimmed prompt whispers softly through)
             shape.fill(
                 LinearGradient(
                     stops: [
@@ -1509,6 +2604,25 @@ private struct StudioFrostedIceBackdrop: View {
                     ],
                     startPoint: .top,
                     endPoint: .bottom
+                )
+            )
+
+            // 1b. Subtle static milky-ice frost veil (baked into `.drawingGroup()` once — zero runtime blur cost)
+            shape.fill(
+                LinearGradient(
+                    colors: isDark
+                        ? [
+                            Color(hex: 0xB8E2FF).opacity(0.08),
+                            Color(hex: 0x8CCBFF).opacity(0.04),
+                            Color(hex: 0xB8E2FF).opacity(0.07),
+                        ]
+                        : [
+                            Color.white.opacity(0.28),
+                            Color(hex: 0xF2F9FF).opacity(0.18),
+                            Color.white.opacity(0.24),
+                        ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
             )
 

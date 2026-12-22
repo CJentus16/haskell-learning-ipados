@@ -32,6 +32,7 @@ public struct PatternsSidebarView: View {
     @State private var groupedSections: [PatternCategoryGroup] = []
     @State private var filteredCount: Int = 0
     @State private var lastAppliedFilterKey: String = ""
+    @State private var lastAppliedSearchText: String = ""
     @State private var cachedCategoryOptions: [StudioSidebarFilterOption] = [
         StudioSidebarFilterOption(id: "ALL", title: "全部", count: 0)
     ]
@@ -111,9 +112,16 @@ public struct PatternsSidebarView: View {
             VStack(alignment: .leading, spacing: 9) {
                 PatternsSidebarSearchBar(text: $searchText)
 
-                PatternCategoryFilterStrip(
-                    options: cachedCategoryOptions,
-                    selection: $selectedCategory
+                StudioLiquidFilterChipBar(
+                    items: cachedCategoryOptions,
+                    selection: selectedCategory,
+                    title: { $0.title },
+                    badgeCount: { $0.count },
+                    accessibilityId: { "patterns_category_\($0.id)" },
+                    onSelect: { option in
+                        guard selectedCategory != option.id else { return }
+                        selectedCategory = option.id
+                    }
                 )
 
                 Text("生产级纯函数式范式 · \(filteredCount) / \(allPatterns.count) 篇")
@@ -191,10 +199,18 @@ public struct PatternsSidebarView: View {
                 }
             }
         }
+        .task(id: allPatterns.count) {
+            guard !allPatterns.isEmpty else { return }
+            PreparedPatternPresentationCache.prewarmAllIfNeeded(
+                patterns: allPatterns,
+                typeclassNodes: repository.typeclassGraph.nodes
+            )
+        }
         .task(id: filterTaskKey) {
             guard !indexedEntries.isEmpty, filterTaskKey != lastAppliedFilterKey else { return }
             let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
+            let searchChanged = trimmed != lastAppliedSearchText
+            if searchChanged && !trimmed.isEmpty {
                 try? await Task.sleep(nanoseconds: 130_000_000)
                 guard !Task.isCancelled else { return }
             }
@@ -205,11 +221,7 @@ public struct PatternsSidebarView: View {
     private func selectPattern(_ pattern: FPPatternItem) {
         guard store.selectedPatternId != pattern.id else { return }
         StudioHaptics.selection()
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            store.selectedPatternId = pattern.id
-        }
+        store.selectedPatternId = pattern.id
     }
 
     /// Ranks a matched pattern for search auto-sync (lower is stronger):
@@ -232,31 +244,53 @@ public struct PatternsSidebarView: View {
         return 3
     }
 
-    /// Rebuilds grouped sections from pre-lowercased `indexedEntries` inside a non-animated
-    /// transaction, and keeps `store.selectedPatternId` synchronized to the strongest match
-    /// whenever search or category filtering excludes (or strictly outranks) the active pattern.
+    /// Rebuilds grouped sections from pre-indexed entries inside a non-animated transaction
+    /// (so `List` rows never animate chaotically), then cleanly updates `store.selectedPatternId`
+    /// so `PatternsDetailView` performs its pure-GPU `0.15s .easeOut` opacity cross-fade.
     private func rebuildGroups() {
         let taskKey = filterTaskKey
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = trimmed.lowercased()
 
-        // O(1) fast path for default unfiltered mount/reset: reuse pre-bucketed groups directly
-        if selectedCategory == "ALL" && query.isEmpty {
-            let fallbackId = unfilteredGroups.first?.entries.first?.id
+        // O(1) fast path when query is empty: reuse pre-bucketed `unfilteredGroups` directly
+        if query.isEmpty {
+            let nextGroups: [PatternCategoryGroup]
+            let nextCount: Int
+            if selectedCategory == "ALL" {
+                nextGroups = unfilteredGroups
+                nextCount = indexedEntries.count
+            } else if let bucket = unfilteredGroups.first(where: { $0.category == selectedCategory }) {
+                nextGroups = [bucket]
+                nextCount = bucket.entries.count
+            } else {
+                nextGroups = []
+                nextCount = 0
+            }
+
+            let currentId = store.selectedPatternId
+            let currentStillVisible = currentId.map { id in
+                nextGroups.contains { group in
+                    group.entries.contains { $0.id == id }
+                }
+            } ?? false
+            let targetId: String? = currentStillVisible ? nil : nextGroups.first?.entries.first?.id
+
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
-                groupedSections = unfilteredGroups
-                filteredCount = indexedEntries.count
+                groupedSections = nextGroups
+                filteredCount = nextCount
                 lastAppliedFilterKey = taskKey
-                if store.selectedPatternId == nil, let fallbackId {
-                    store.selectedPatternId = fallbackId
-                }
+                lastAppliedSearchText = ""
+            }
+            if let targetId, store.selectedPatternId != targetId {
+                store.selectedPatternId = targetId
             }
             return
         }
 
         // Lazily build lowercased search haystacks ONLY on the first non-empty search query (0ms on Frame 1)
-        if !query.isEmpty && searchHaystacksById.count != indexedEntries.count {
+        if searchHaystacksById.count != indexedEntries.count {
             var map: [String: String] = [:]
             map.reserveCapacity(indexedEntries.count)
             for entry in indexedEntries {
@@ -280,20 +314,19 @@ public struct PatternsSidebarView: View {
             if selectedCategory != "ALL" && entry.pattern.category != selectedCategory {
                 continue
             }
-            if !query.isEmpty {
-                let haystack = searchHaystacksById[entry.id] ?? ""
-                if !haystack.contains(query) {
-                    continue
-                }
-                let rank = Self.searchMatchRank(for: entry.pattern, query: query)
-                if rank < bestRank {
-                    bestRank = rank
-                    bestRankedId = entry.id
-                }
-                if entry.id == currentSelectedId {
-                    currentSelectionRank = rank
-                }
+            let haystack = searchHaystacksById[entry.id] ?? ""
+            if !haystack.contains(query) {
+                continue
             }
+            let rank = Self.searchMatchRank(for: entry.pattern, query: query)
+            if rank < bestRank {
+                bestRank = rank
+                bestRankedId = entry.id
+            }
+            if entry.id == currentSelectedId {
+                currentSelectionRank = rank
+            }
+
             let category = entry.pattern.category
             if buckets[category] == nil {
                 order.append(category)
@@ -310,17 +343,14 @@ public struct PatternsSidebarView: View {
             PatternCategoryGroup(category: cat, entries: buckets[cat] ?? [])
         }
         let targetId: String? = {
-            if !query.isEmpty {
-                guard let bestRankedId else { return nil }
-                if !currentSelectionVisible {
-                    return bestRankedId
-                }
-                if let currentRank = currentSelectionRank, bestRank < currentRank && bestRank <= 2 {
-                    return bestRankedId
-                }
-                return nil
+            guard let bestRankedId else { return nil }
+            if !currentSelectionVisible {
+                return bestRankedId
             }
-            return currentSelectionVisible ? nil : nextGroups.first?.entries.first?.id
+            if let currentRank = currentSelectionRank, bestRank < currentRank && bestRank <= 2 {
+                return bestRankedId
+            }
+            return nil
         }()
 
         var tx = Transaction()
@@ -329,86 +359,15 @@ public struct PatternsSidebarView: View {
             groupedSections = nextGroups
             filteredCount = nextCount
             lastAppliedFilterKey = taskKey
-            if let targetId, store.selectedPatternId != targetId {
-                store.selectedPatternId = targetId
-            }
+            lastAppliedSearchText = trimmed
+        }
+        if let targetId, store.selectedPatternId != targetId {
+            store.selectedPatternId = targetId
         }
     }
 }
 
-// MARK: - Lightweight Zero-Animation Category Filter Pills & Isolated Row
-
-private struct PatternCategoryFilterStrip: View {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
-    let options: [StudioSidebarFilterOption]
-    @Binding var selection: String
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(options) { option in
-                    let isSelected = selection == option.id
-                    Button {
-                        guard !isSelected else { return }
-                        StudioHaptics.selection()
-                        selection = option.id
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(option.title)
-                                .font(EditorialFonts.footnote)
-                                .fontWeight(EditorialFonts.weight(
-                                    for: legibilityWeight,
-                                    regular: isSelected ? .semibold : .medium,
-                                    bold: .bold
-                                ))
-                                .lineLimit(1)
-
-                            if let count = option.count {
-                                Text("\(count)")
-                                    .font(EditorialFonts.monoBadge.monospacedDigit())
-                                    .opacity(isSelected ? 0.92 : 0.78)
-                            }
-                        }
-                        .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(isSelected ? palette.accent : palette.linen)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
-                                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
-                                )
-                        )
-                        .frame(minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-            .padding(.trailing, 18)
-            .padding(.vertical, 1)
-        }
-        .mask(
-            HStack(spacing: 0) {
-                Color.black
-                LinearGradient(
-                    colors: [.black, .clear],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: 22)
-            }
-        )
-    }
-}
+// MARK: - Isolated Pattern Sidebar Row
 
 private struct PatternSidebarRow: View {
     @Environment(\.editorialPalette) private var palette
@@ -557,6 +516,7 @@ private enum PreparedPatternPresentationCache {
     private final class Box: @unchecked Sendable {
         let lock = NSLock()
         var byId: [String: PreparedPatternPresentation] = [:]
+        var prewarmedPatternCount: Int = 0
     }
 
     private static let box = Box()
@@ -576,6 +536,46 @@ private enum PreparedPatternPresentationCache {
         box.byId[presentation.patternId] = presentation
         box.lock.unlock()
     }
+
+    /// Quietly pre-warms ALL 18 patterns' Anti-Pattern + Idiomatic syntax highlights,
+    /// column metrics, related typeclasses, and inline Markdown caches ONCE off-main-thread
+    /// (`< 3ms` total) so switching ANY category or pattern performs 0.0ms main-thread lexing.
+    static func prewarmAllIfNeeded(
+        patterns: [FPPatternItem],
+        typeclassNodes: [TypeclassNode]
+    ) {
+        let total = patterns.count
+        guard total > 0 else { return }
+
+        box.lock.lock()
+        let alreadyScheduled = box.prewarmedPatternCount >= total
+        if !alreadyScheduled {
+            box.prewarmedPatternCount = total
+        }
+        box.lock.unlock()
+
+        guard !alreadyScheduled else { return }
+
+        Task.detached(priority: .utility) {
+            for pattern in patterns {
+                if cached(for: pattern.id) == nil {
+                    let built = PreparedPatternPresentation.build(
+                        pattern: pattern,
+                        typeclassNodes: typeclassNodes
+                    )
+                    store(built)
+                }
+                // Warm theme-invariant inline Markdown caches for zero main-thread tokenization on switch
+                _ = EditorialInlineMarkdown.attributedString(pattern.summary, codePointSize: 16)
+                _ = EditorialInlineMarkdown.attributedString(pattern.title, codePointSize: 26, showCodeBackground: false)
+                _ = EditorialInlineMarkdown.attributedString(pattern.problemStatement, codePointSize: 14.5)
+                _ = EditorialInlineMarkdown.attributedString(pattern.solutionExplanation, codePointSize: 14.5)
+                for takeaway in pattern.keyTakeaways {
+                    _ = EditorialInlineMarkdown.attributedString(takeaway, codePointSize: 14.5)
+                }
+            }
+        }
+    }
 }
 
 // MARK: - Patterns Detail View (Sculptural Swiss-Japanese Editorial Contrast)
@@ -585,8 +585,10 @@ public struct PatternsDetailView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var preparedPresentation: PreparedPatternPresentation? = nil
+    @State private var canvasWidth: CGFloat = 820
 
     public init() {}
 
@@ -618,11 +620,52 @@ public struct PatternsDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let pattern = activePattern {
-                if let presentation = resolvedPresentation {
-                    PatternEditorialArticleView(pattern: pattern, presentation: presentation)
-                } else {
-                    // Building syntax highlights & column metrics off-main-thread (~1ms); 0ms spike on background pre-mount
-                    Color.clear
+                // Keep ScrollView container chrome & measured `canvasWidth` persistent across pattern/category switches!
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Color.clear
+                                .frame(height: 0)
+                                .id("patterns_detail_top")
+
+                            ZStack(alignment: .topLeading) {
+                                if let presentation = resolvedPresentation {
+                                    PatternEditorialArticleView(
+                                        pattern: pattern,
+                                        presentation: presentation,
+                                        canvasWidth: canvasWidth
+                                    )
+                                    .id(pattern.id)
+                                    .transition(.opacity)
+                                } else {
+                                    // Cold-launch background pre-warm in flight (~1ms); keeps background pre-mount at 0ms main thread
+                                    Color.clear
+                                        .frame(maxWidth: .infinity, minHeight: 320)
+                                }
+                            }
+                            .transaction(value: pattern.id) { tx in
+                                if reduceMotion {
+                                    tx.animation = nil
+                                } else {
+                                    tx.disablesAnimations = false
+                                    tx.animation = .easeOut(duration: 0.15)
+                                }
+                            }
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self) { geo in
+                        (geo.size.width / 8).rounded() * 8
+                    } action: { quantizedWidth in
+                        guard quantizedWidth > 0, canvasWidth != quantizedWidth else { return }
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            canvasWidth = quantizedWidth
+                        }
+                    }
+                    .onChange(of: pattern.id) { _, _ in
+                        proxy.scrollTo("patterns_detail_top", anchor: .top)
+                    }
                 }
             } else {
                 ContentUnavailableView {
@@ -632,8 +675,14 @@ public struct PatternsDetailView: View {
                 }
             }
         }
-        .studioArchitecturalSettle(activePattern?.id ?? "empty")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: repository.fpPatterns.count) {
+            guard !repository.fpPatterns.isEmpty else { return }
+            PreparedPatternPresentationCache.prewarmAllIfNeeded(
+                patterns: repository.fpPatterns,
+                typeclassNodes: repository.typeclassGraph.nodes
+            )
+        }
         .task(id: activePattern?.id) {
             await prepareActivePatternIfNeeded()
         }
@@ -675,14 +724,12 @@ public struct PatternsDetailView: View {
 private struct PatternEditorialArticleView: View {
     let pattern: FPPatternItem
     let presentation: PreparedPatternPresentation
+    let canvasWidth: CGFloat
 
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.studioFontScale) private var fontScale
-
-    @State private var canvasWidth: CGFloat = 820
 
     private var isWideCanvas: Bool {
         canvasWidth >= 720
@@ -707,29 +754,17 @@ private struct PatternEditorialArticleView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                detailHeader
-                codeContrastSection
-                problemSolutionSection
-                takeawaysSection
-                crossLinksSection
-            }
-            .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, 32)
-            .frame(maxWidth: isSideBySideCode ? 1080 : EditorialMetrics.breakoutMaxWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .center)
+        VStack(alignment: .leading, spacing: 32) {
+            detailHeader
+            codeContrastSection
+            problemSolutionSection
+            takeawaysSection
+            crossLinksSection
         }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            (proxy.size.width / 8).rounded() * 8
-        } action: { quantizedWidth in
-            guard quantizedWidth > 0, canvasWidth != quantizedWidth else { return }
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                canvasWidth = quantizedWidth
-            }
-        }
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, 32)
+        .frame(maxWidth: isSideBySideCode ? 1080 : EditorialMetrics.breakoutMaxWidth, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     // MARK: Expressive Asymmetric Editorial Opener

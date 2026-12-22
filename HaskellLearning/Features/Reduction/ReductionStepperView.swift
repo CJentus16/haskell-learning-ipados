@@ -181,22 +181,19 @@ public struct ReductionStepperView: View {
 
     private func selectFadingLevel(_ newLevel: ReductFadingLevel) {
         guard activeFadingLevel != newLevel else { return }
-        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-            if let externalFadingLevel {
-                externalFadingLevel.wrappedValue = newLevel
-            } else {
+        if let externalFadingLevel {
+            externalFadingLevel.wrappedValue = newLevel
+        } else if reduceMotion {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                localFadingLevel = newLevel
+            }
+        } else {
+            withAnimation(.easeOut(duration: 0.16)) {
                 localFadingLevel = newLevel
             }
         }
-    }
-
-    private var interactionModeBinding: Binding<ReductionInteractionMode> {
-        Binding(
-            get: { isPredictModeActive ? .predict : .observe },
-            set: { newMode in
-                setPredictMode(newMode == .predict, fireHaptics: false)
-            }
-        )
     }
 
     private var isLandscapeWorkbench: Bool {
@@ -713,15 +710,26 @@ public struct ReductionStepperView: View {
         }
     }
 
+    private var modeToggleWidth: CGFloat {
+        switch fontScale {
+        case .compact: return 176
+        case .standard: return 188
+        case .large: return 208
+        }
+    }
+
     private var modeTogglePicker: some View {
-        StudioSlidingSegmentedControl(
+        StudioLiquidSegmentedControl(
             options: ReductionInteractionMode.allCases,
-            selection: interactionModeBinding,
-            style: .compact,
-            accessibilityTitle: "切换观察推演与预测模式",
-            title: \.title
+            selection: isPredictModeActive ? .predict : .observe,
+            title: \.title,
+            accessibilityId: { "reduction_interaction_mode_\($0.id)" },
+            onSelect: { newMode in
+                setPredictMode(newMode == .predict, fireHaptics: false)
+            }
         )
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(width: modeToggleWidth)
+        .accessibilityLabel("切换观察推演与预测模式")
     }
 
     // MARK: - Studio Tier 3 (Open Hairline-Ruled Insight & Proof Ledger below 920pt)
@@ -872,13 +880,20 @@ public struct ReductionStepperView: View {
         }
         stopAutoPlay()
         cancelAutoAdvance()
-        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+        let applyMode = {
             if let externalPredictMode {
                 externalPredictMode.wrappedValue = enabled
             } else {
                 localPredictMode = enabled
             }
             resetPredictionStateForStep()
+        }
+        if reduceMotion {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx, applyMode)
+        } else {
+            withAnimation(.easeOut(duration: 0.16), applyMode)
         }
     }
 
@@ -1166,6 +1181,11 @@ private struct ReductionStepperAutoPlayGuard: View {
             .accessibilityHidden(true)
             .onChange(of: store?.activeMode) { _, newMode in
                 if let newMode, newMode != .reduction {
+                    onDeactivate()
+                }
+            }
+            .onChange(of: store?.reductionSubmode) { _, newSubmode in
+                if let newSubmode, newSubmode != .equational {
                     onDeactivate()
                 }
             }
@@ -2050,9 +2070,7 @@ private struct ReductionHeroStage: View, Equatable {
                     if !compact, let onSelectFadingLevel {
                         ReductFadingMicroPill(
                             selection: fadingLevel,
-                            palette: palette,
                             fontScale: fontScale,
-                            reduceMotion: reduceMotion,
                             onSelect: onSelectFadingLevel
                         )
                         .equatable()
@@ -2080,15 +2098,17 @@ private struct ReductionHeroStage: View, Equatable {
                                 onTapRedex: onTapRedex
                             )
                             .equatable()
+                            .transition(.opacity)
                         } else {
                             pureCodeExpressionRow(
                                 redexAccent: redexAccent,
                                 canTapRedex: canTapRedex
                             )
+                            .transition(.opacity)
                         }
                     }
                     .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        reduceMotion ? nil : .easeOut(duration: 0.16),
                         value: fadingLevel
                     )
                     .studioDirectionalSlide(
@@ -2301,70 +2321,43 @@ private struct ReductionHeroStage: View, Equatable {
     }
 }
 
-/// Whisper-quiet, ultra-compact minimal Reduct fading selector (`图形块 · 混合 · 纯代码`)
-/// tucked unobtrusively into the top-trailing corner of the Hero Stage without competing
-/// visually with the primary `观察推演 | 预测挑战` mode switch.
+/// Pure-GPU 120fps liquid Reduct fading selector (`图形块 | 混合 | 纯代码`)
+/// tucked cleanly into the top-trailing corner of the Hero Stage, sharing the exact same
+/// rubber-band liquid pill physics as every sub-tab across the Reduction workspace.
 private struct ReductFadingMicroPill: View, Equatable {
     let selection: ReductFadingLevel
-    let palette: EditorialPalette
     let fontScale: ReaderFontScale
-    let reduceMotion: Bool
     let onSelect: (ReductFadingLevel) -> Void
-
-    @Namespace private var microPillNamespace
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.selection == rhs.selection
-            && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
-            && lhs.reduceMotion == rhs.reduceMotion
+    }
+
+    private var controlWidth: CGFloat {
+        switch fontScale {
+        case .compact: return 194
+        case .standard: return 208
+        case .large: return 228
+        }
     }
 
     var body: some View {
-        HStack(spacing: 1) {
-            ForEach(ReductFadingLevel.allCases) { level in
-                let isSelected = level == selection
-
-                Button {
-                    guard level != selection else { return }
-                    StudioHaptics.selection()
-                    onSelect(level)
-                } label: {
-                    Text(level.title)
-                        .font(EditorialFonts.scaled(11, weight: isSelected ? .semibold : .regular, scale: fontScale))
-                        .foregroundStyle(isSelected ? palette.accent : palette.codeMuted)
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background {
-                            if isSelected {
-                                Capsule(style: .continuous)
-                                    .fill(palette.accentTint)
-                                    .matchedGeometryEffect(id: "reductMicroActive", in: microPillNamespace)
-                            }
-                        }
-                        .contentShape(Rectangle())
+        StudioLiquidSegmentedControl(
+            options: ReductFadingLevel.allCases,
+            selection: selection,
+            title: \.title,
+            accessibilityId: { level in
+                switch level {
+                case .visual: return "reduction_fading_visual"
+                case .hybrid: return "reduction_fading_hybrid"
+                case .code: return "reduction_fading_code"
                 }
-                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                .hoverEffect(.highlight)
-                .accessibilityLabel("表达式视图：\(level.title)")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(
-            Capsule(style: .continuous)
-                .fill(palette.canvas.opacity(palette.isDark ? 0.45 : 0.68))
+            },
+            onSelect: onSelect
         )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(palette.hairline.opacity(palette.isHighContrast ? 1.0 : 0.72), lineWidth: 0.5)
-        )
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-            value: selection
-        )
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(width: controlWidth)
+        .accessibilityLabel("切换表达式视图")
     }
 }
 
@@ -4482,7 +4475,6 @@ private struct ReductionProgressScrubber: View, Equatable {
 
     @State private var trackWidth: CGFloat = 1
     @State private var lastScrubbedIndex: Int = -1
-    @Namespace private var scrubberNamespace
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.variantId == rhs.variantId
@@ -4523,13 +4515,18 @@ private struct ReductionProgressScrubber: View, Equatable {
                             .frame(height: 6)
                             .scaleEffect(x: 1.0, y: isCurrent ? 1.18 : 0.72, anchor: .center)
 
-                        if isCurrent {
-                            Capsule()
-                                .strokeBorder(barColor.opacity(0.35), lineWidth: 1.5)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 11)
-                                .matchedGeometryEffect(id: "scrubberActivePulse", in: scrubberNamespace)
-                        }
+                        Capsule()
+                            .strokeBorder(barColor.opacity(0.35), lineWidth: 1.5)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 11)
+                            .scaleEffect(
+                                x: (reduceMotion || isCurrent) ? 1.0 : 0.94,
+                                y: (reduceMotion || isCurrent) ? 1.0 : 0.72,
+                                anchor: .center
+                            )
+                            .opacity(isCurrent ? 1.0 : 0.0)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                     .frame(height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
@@ -4957,7 +4954,6 @@ private struct ReductionStepInsightPanel: View, Equatable {
 
 private struct ReductionProofLedger: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var ledgerHighlightNamespace
 
     let variantId: String
     let steps: [PreparedReductionStep]
@@ -5016,7 +5012,6 @@ private struct ReductionProofLedger: View, Equatable {
                         palette: palette,
                         fontScale: fontScale,
                         reduceMotion: reduceMotion,
-                        highlightNamespace: ledgerHighlightNamespace,
                         onSelect: { onSelectStep(step.index) }
                     )
                     .equatable()
@@ -5027,10 +5022,6 @@ private struct ReductionProofLedger: View, Equatable {
                     }
                 }
             }
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                value: currentIndex
-            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -5044,7 +5035,6 @@ private struct ReductionLedgerRow: View, Equatable {
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
-    let highlightNamespace: Namespace.ID
     let onSelect: () -> Void
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -5063,17 +5053,15 @@ private struct ReductionLedgerRow: View, Equatable {
 
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 10) {
-                // Crisp 3pt active indicator rail gliding smoothly across steps
-                ZStack {
-                    if isCurrent {
-                        Capsule()
-                            .fill(indicatorColor)
-                            .matchedGeometryEffect(id: "reductionLedgerActiveRail", in: highlightNamespace)
-                    }
-                }
-                .frame(width: 3, height: 22)
-                .padding(.top, 1)
-                .accessibilityHidden(true)
+                // Crisp 3pt pure-GPU active indicator rail
+                Capsule()
+                    .fill(indicatorColor)
+                    .scaleEffect(y: (!reduceMotion && !isCurrent) ? 0.35 : 1.0, anchor: .center)
+                    .opacity(isCurrent ? 1.0 : 0.0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCurrent)
+                    .frame(width: 3, height: 22)
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
 
                 Text(step.stepNumberLabel)
                     .font(EditorialFonts.scaledCode(12.5, weight: isCurrent ? .semibold : .regular, scale: fontScale).monospacedDigit())
@@ -5119,11 +5107,10 @@ private struct ReductionLedgerRow: View, Equatable {
             .padding(.vertical, 9)
             .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background {
-                if isCurrent {
-                    RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                        .fill(palette.accentTint)
-                        .matchedGeometryEffect(id: "reductionLedgerActiveFill", in: highlightNamespace)
-                }
+                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                    .fill(palette.accentTint)
+                    .opacity(isCurrent ? 1.0 : 0.0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isCurrent)
             }
         }
         .buttonStyle(ReductionLedgerRowButtonStyle(isCurrent: isCurrent))

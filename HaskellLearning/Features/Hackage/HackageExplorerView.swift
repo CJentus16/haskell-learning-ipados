@@ -144,13 +144,9 @@ private final class HackageJumpCoordinator {
                 )
                 guard !Task.isCancelled else { return }
 
-                var tx = Transaction()
-                tx.disablesAnimations = true
                 if let first = pkgResult.items.first {
-                    withTransaction(tx) {
-                        store.hackageScope = .indexSignatures
-                        store.selectedIndexSignature = first
-                    }
+                    store.hackageScope = .indexSignatures
+                    store.selectedIndexSignature = first
                     publishSidebarSync(searchText: "", indexPackage: pkgName)
                     return
                 }
@@ -163,11 +159,9 @@ private final class HackageJumpCoordinator {
                     limit: 60
                 )
                 guard !Task.isCancelled else { return }
-                withTransaction(tx) {
-                    store.hackageScope = .indexSignatures
-                    if let best = Self.bestIndexSignatureMatch(for: pkgName, in: fallback.items) {
-                        store.selectedIndexSignature = best
-                    }
+                store.hackageScope = .indexSignatures
+                if let best = Self.bestIndexSignatureMatch(for: pkgName, in: fallback.items) {
+                    store.selectedIndexSignature = best
                 }
                 if !fallback.items.isEmpty {
                     publishSidebarSync(searchText: pkgName)
@@ -182,12 +176,8 @@ private final class HackageJumpCoordinator {
         if requestedScope == .curated {
             let curatedHits = repository.searchCuratedSignatures(query: incoming, category: "ALL")
             if let bestCurated = Self.bestCuratedMatch(for: incoming, in: curatedHits) {
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    store.hackageScope = .curated
-                    store.selectedCuratedSignatureId = bestCurated.id
-                }
+                store.hackageScope = .curated
+                store.selectedCuratedSignatureId = bestCurated.id
                 publishSidebarSync(searchText: incoming)
                 return
             }
@@ -197,18 +187,13 @@ private final class HackageJumpCoordinator {
         activeTask = Task { @MainActor [weak self] in
             guard let self else { return }
 
-            var tx = Transaction()
-            tx.disablesAnimations = true
-
             if requestedScope == .curated && repository.hackageSignatures.isEmpty {
                 await repository.ensureCoreSecondaryLoaded()
                 guard !Task.isCancelled else { return }
                 let lateCuratedHits = repository.searchCuratedSignatures(query: incoming, category: "ALL")
                 if let bestCurated = Self.bestCuratedMatch(for: incoming, in: lateCuratedHits) {
-                    withTransaction(tx) {
-                        store.hackageScope = .curated
-                        store.selectedCuratedSignatureId = bestCurated.id
-                    }
+                    store.hackageScope = .curated
+                    store.selectedCuratedSignatureId = bestCurated.id
                     publishSidebarSync(searchText: incoming)
                     return
                 }
@@ -226,11 +211,9 @@ private final class HackageJumpCoordinator {
                     limit: 60
                 )
                 guard !Task.isCancelled else { return }
-                withTransaction(tx) {
-                    store.hackageScope = .packages
-                    if let best = Self.bestPackageMatch(for: incoming, in: pkgResult.items) {
-                        store.selectedIndexPackage = best
-                    }
+                store.hackageScope = .packages
+                if let best = Self.bestPackageMatch(for: incoming, in: pkgResult.items) {
+                    store.selectedIndexPackage = best
                 }
                 publishSidebarSync(searchText: incoming)
                 return
@@ -246,10 +229,8 @@ private final class HackageJumpCoordinator {
             guard !Task.isCancelled else { return }
 
             if let bestSig = Self.bestIndexSignatureMatch(for: incoming, in: idxResult.items) {
-                withTransaction(tx) {
-                    store.hackageScope = .indexSignatures
-                    store.selectedIndexSignature = bestSig
-                }
+                store.hackageScope = .indexSignatures
+                store.selectedIndexSignature = bestSig
                 publishSidebarSync(searchText: incoming)
                 return
             }
@@ -263,24 +244,20 @@ private final class HackageJumpCoordinator {
             guard !Task.isCancelled else { return }
 
             if let bestPkg = Self.bestPackageMatch(for: incoming, in: pkgFallback.items) {
-                withTransaction(tx) {
-                    store.hackageScope = .packages
-                    store.selectedIndexPackage = bestPkg
-                }
+                store.hackageScope = .packages
+                store.selectedIndexPackage = bestPkg
                 publishSidebarSync(searchText: incoming)
                 return
             }
 
             // No matches in any scope: land cleanly on `.indexSignatures` with query visible
-            withTransaction(tx) {
-                store.hackageScope = .indexSignatures
-            }
+            store.hackageScope = .indexSignatures
             publishSidebarSync(searchText: incoming)
         }
     }
 }
 
-// MARK: - Hackage Sidebar View (Zero-Lag Pinned Header + Off-Main-Thread Search)
+// MARK: - Hackage Sidebar View (120fps Keep-Alive Scope Lists + Instant Default Cache)
 
 public struct HackageSidebarView: View {
     @Environment(AppStateStore.self) private var store
@@ -291,24 +268,36 @@ public struct HackageSidebarView: View {
 
     @State private var jumpCoordinator = HackageJumpCoordinator.shared
     @State private var lastHandledSidebarSyncToken: Int = 0
+    @State private var mountedSidebarScopes: Set<HackageBrowseScope> = [.curated]
 
-    // Local search, scope & filter state (keeps keystrokes from invalidating the root store)
-    @State private var segmentedScope: HackageBrowseScope = .curated
+    // Local search & filter state (keeps keystrokes from invalidating the root store)
     @State private var searchText: String = ""
     @State private var selectedCuratedCategory: String = "ALL"
     @State private var selectedIndexPackage: String = "ALL"
     @State private var selectedIndexKind: String = "ALL"
     @State private var selectedPackageCategory: String = "ALL"
-    @State private var visibleLimit: Int = 60
+    @State private var indexSignatureVisibleLimit: Int = 60
+    @State private var indexPackageVisibleLimit: Int = 60
 
-    // Cached search results & filter options (never recomputed synchronously inside body)
+    // Pre-cached default unfiltered first-60 pages populated immediately upon `isHackageIndexLoaded`
+    @State private var defaultIndexSignaturesPage: [HackageIndexSignature] = []
+    @State private var defaultIndexSignaturesTotal: Int = 0
+    @State private var defaultIndexPackagesPage: [HackageIndexPackage] = []
+    @State private var defaultIndexPackagesTotal: Int = 0
+
+    // Per-scope cached results & filter keys (zero cross-scope clobbering or redundant async hops)
     @State private var curatedResults: [HackageSignature] = []
     @State private var indexSignatureResults: [HackageIndexSignature] = []
     @State private var indexSignatureTotalCount: Int = 0
     @State private var indexPackageResults: [HackageIndexPackage] = []
     @State private var indexPackageTotalCount: Int = 0
-    @State private var lastAppliedSearchKey: String = ""
-    @State private var lastAppliedFilterBaseKey: String = ""
+    @State private var lastAppliedCuratedKey: String = ""
+    @State private var lastAppliedIndexSignatureKey: String = ""
+    @State private var lastAppliedIndexSignatureBaseKey: String = ""
+    @State private var lastAppliedIndexPackageKey: String = ""
+    @State private var lastAppliedIndexPackageBaseKey: String = ""
+    @State private var lastDebouncedSearchText: String = ""
+
     @State private var cachedCuratedCategoryOptions: [StudioSidebarFilterOption] = [
         StudioSidebarFilterOption(id: "ALL", title: "全部")
     ]
@@ -325,11 +314,14 @@ public struct HackageSidebarView: View {
 
     private func commitScopeChange(_ newValue: HackageBrowseScope) {
         guard store.hackageScope != newValue else { return }
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            store.hackageScope = newValue
+        if !mountedSidebarScopes.contains(newValue) {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                _ = mountedSidebarScopes.insert(newValue)
+            }
         }
+        store.hackageScope = newValue
     }
 
     private var searchPrompt: String {
@@ -360,11 +352,64 @@ public struct HackageSidebarView: View {
         }
     }
 
-    private var isShowingBookmarksInCurrentScope: Bool {
-        switch store.hackageScope {
-        case .curated: return selectedCuratedCategory == HackageBookmarkKey.filterId
-        case .indexSignatures: return selectedIndexPackage == HackageBookmarkKey.filterId
-        case .packages: return selectedPackageCategory == HackageBookmarkKey.filterId
+    private var isIndexSignatureUnfiltered: Bool {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && selectedIndexPackage == "ALL"
+            && selectedIndexKind == "ALL"
+            && indexSignatureVisibleLimit == Self.pageSize
+    }
+
+    private var isIndexPackageUnfiltered: Bool {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && selectedPackageCategory == "ALL"
+            && indexPackageVisibleLimit == Self.pageSize
+    }
+
+    private func populateDefaultIndexCachesIfNeeded() {
+        guard repository.isHackageIndexLoaded else { return }
+
+        let allSigs = repository.hackageIndex.signatures
+        let allPkgs = repository.hackageIndex.packages
+        let needsCacheBuild = defaultIndexSignaturesPage.isEmpty
+            || defaultIndexSignaturesTotal != allSigs.count
+            || defaultIndexPackagesPage.isEmpty
+            || defaultIndexPackagesTotal != allPkgs.count
+
+        let sigPage = needsCacheBuild ? Array(allSigs.prefix(Self.pageSize)) : defaultIndexSignaturesPage
+        let pkgPage = needsCacheBuild ? Array(allPkgs.prefix(Self.pageSize)) : defaultIndexPackagesPage
+
+        if needsCacheBuild {
+            HackageSyntaxWarmTracker.prewarmIndexSignatureIfNeeded(sigPage.first)
+        }
+
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            if needsCacheBuild {
+                defaultIndexSignaturesPage = sigPage
+                defaultIndexSignaturesTotal = allSigs.count
+                defaultIndexPackagesPage = pkgPage
+                defaultIndexPackagesTotal = allPkgs.count
+            }
+
+            if indexSignatureResults.isEmpty && isIndexSignatureUnfiltered && !sigPage.isEmpty {
+                indexSignatureResults = sigPage
+                indexSignatureTotalCount = allSigs.count
+                lastAppliedIndexSignatureKey = indexSignatureTaskKey
+                lastAppliedIndexSignatureBaseKey = indexSignatureFilterBaseKey
+            }
+
+            if indexPackageResults.isEmpty && isIndexPackageUnfiltered && !pkgPage.isEmpty {
+                indexPackageResults = pkgPage
+                indexPackageTotalCount = allPkgs.count
+                lastAppliedIndexPackageKey = indexPackageTaskKey
+                lastAppliedIndexPackageBaseKey = indexPackageFilterBaseKey
+            }
+
+            // Pre-mount both background scope lists immediately once default 60 rows are cached
+            // so switching 精选 ↔ 全量 ↔ 生态包 is a pure-GPU <1ms cross-fade with 0 UITableView creation!
+            mountedSidebarScopes.insert(.indexSignatures)
+            mountedSidebarScopes.insert(.packages)
         }
     }
 
@@ -379,7 +424,7 @@ public struct HackageSidebarView: View {
                 id: HackageBookmarkKey.filterId,
                 title: "已收藏",
                 count: curatedBookmarkCount > 0 ? curatedBookmarkCount : nil,
-                systemImage: "bookmark"
+                systemImage: "bookmark.fill"
             )
         ]
         for category in repository.hackageCuratedCategories {
@@ -399,7 +444,7 @@ public struct HackageSidebarView: View {
                 id: HackageBookmarkKey.filterId,
                 title: "已收藏",
                 count: indexBookmarkCount > 0 ? indexBookmarkCount : nil,
-                systemImage: "bookmark"
+                systemImage: "bookmark.fill"
             )
         ]
         for name in names {
@@ -420,7 +465,7 @@ public struct HackageSidebarView: View {
                 id: HackageBookmarkKey.filterId,
                 title: "已收藏",
                 count: pkgBookmarkCount > 0 ? pkgBookmarkCount : nil,
-                systemImage: "bookmark"
+                systemImage: "bookmark.fill"
             )
         ]
         for cat in (repository.hackageIndex.categories ?? []).prefix(12) {
@@ -444,35 +489,63 @@ public struct HackageSidebarView: View {
         }
     }
 
-    private var filterBaseKey: String {
-        "\(store.hackageScope.rawValue)|\(searchText)|\(selectedCuratedCategory)|\(selectedIndexPackage)|\(selectedIndexKind)|\(selectedPackageCategory)"
+    private var curatedFilterBaseKey: String {
+        "\(searchText)|\(selectedCuratedCategory)"
     }
 
-    private var searchTaskKey: String {
-        // Curated scope never depends on the 13,336-entry full index, so finishing background index warm-up
-        // will not trigger a redundant curated search rebuild.
-        let indexLoadedFlag = store.hackageScope == .curated ? false : repository.isHackageIndexLoaded
-        let limitToken = store.hackageScope == .curated ? 0 : visibleLimit
-        let bookmarkToken = isShowingBookmarksInCurrentScope ? store.bookmarkedHackageIds.count : 0
-        return "\(filterBaseKey)|\(repository.hackageSignatures.count)|\(indexLoadedFlag)|\(limitToken)|\(bookmarkToken)"
+    private var curatedTaskKey: String {
+        let bookmarkToken = selectedCuratedCategory == HackageBookmarkKey.filterId ? store.bookmarkedHackageIds.count : 0
+        return "\(curatedFilterBaseKey)|\(repository.hackageSignatures.count)|\(bookmarkToken)"
+    }
+
+    private var indexSignatureFilterBaseKey: String {
+        "\(searchText)|\(selectedIndexPackage)|\(selectedIndexKind)"
+    }
+
+    private var indexSignatureTaskKey: String {
+        let bookmarkToken = selectedIndexPackage == HackageBookmarkKey.filterId ? store.bookmarkedHackageIds.count : 0
+        return "\(indexSignatureFilterBaseKey)|\(repository.isHackageIndexLoaded)|\(indexSignatureVisibleLimit)|\(bookmarkToken)"
+    }
+
+    private var indexPackageFilterBaseKey: String {
+        "\(searchText)|\(selectedPackageCategory)"
+    }
+
+    private var indexPackageTaskKey: String {
+        let bookmarkToken = selectedPackageCategory == HackageBookmarkKey.filterId ? store.bookmarkedHackageIds.count : 0
+        return "\(indexPackageFilterBaseKey)|\(repository.isHackageIndexLoaded)|\(indexPackageVisibleLimit)|\(bookmarkToken)"
+    }
+
+    private var activeSearchTaskKey: String {
+        switch store.hackageScope {
+        case .curated:
+            return "c::\(curatedTaskKey)"
+        case .indexSignatures:
+            return "i::\(indexSignatureTaskKey)"
+        case .packages:
+            return "p::\(indexPackageTaskKey)"
+        }
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Stationary top header pinned ABOVE `List` (zero `.searchable`, zero `.numericText()`, zero `matchedGeometryEffect` in scrolling rows)
+            // Stationary top header pinned ABOVE keep-alive `List`s (zero `.searchable`, zero `.numericText()`, zero `matchedGeometryEffect`)
             VStack(alignment: .leading, spacing: 9) {
                 HackageSidebarSearchBar(
                     text: $searchText,
                     prompt: searchPrompt
                 )
 
-                StudioSlidingSegmentedControl(
+                StudioLiquidSegmentedControl(
                     options: HackageBrowseScope.allCases,
-                    selection: $segmentedScope,
-                    style: .fullWidth,
-                    accessibilityTitle: "索引范围",
-                    title: { $0.title }
+                    selection: store.hackageScope,
+                    title: { $0.title },
+                    accessibilityId: { "hackage_scope_\($0.rawValue)" },
+                    onSelect: { nextScope in
+                        commitScopeChange(nextScope)
+                    }
                 )
+                .accessibilityLabel("索引范围")
 
                 contextualFilterStrip
 
@@ -493,36 +566,104 @@ public struct HackageSidebarView: View {
 
             HairlineDivider()
 
-            List {
-                resultsSection
+            // Keep-alive 3-scope Lists: zero UITableView teardown/rebuild stutter, <1ms 0.15s pure-GPU cross-fade
+            ZStack {
+                if mountedSidebarScopes.contains(.curated) || store.hackageScope == .curated {
+                    HackageCuratedScopeList(
+                        results: curatedResults,
+                        selectedCategory: selectedCuratedCategory,
+                        searchText: searchText,
+                        onSelect: { selectCuratedSignature($0) },
+                        onResetCategory: { selectedCuratedCategory = "ALL" },
+                        onSwitchToFullIndex: { commitScopeChange(.indexSignatures) }
+                    )
+                    .modifier(HackageScopeVisibilityModifier(scope: .curated, isDetail: false))
+                }
+
+                if mountedSidebarScopes.contains(.indexSignatures) || store.hackageScope == .indexSignatures {
+                    HackageIndexSignaturesScopeList(
+                        isIndexLoaded: repository.isHackageIndexLoaded,
+                        results: indexSignatureResults,
+                        totalCount: indexSignatureTotalCount,
+                        selectedPackage: selectedIndexPackage,
+                        searchText: searchText,
+                        onSelect: { selectIndexSignature($0) },
+                        onLoadMore: {
+                            StudioHaptics.selection()
+                            indexSignatureVisibleLimit += Self.pageSize
+                        },
+                        onResetBookmarks: { selectedIndexPackage = "ALL" },
+                        onResetFilters: {
+                            searchText = ""
+                            store.clearHackageSearchQuery()
+                            selectedIndexPackage = "ALL"
+                            selectedIndexKind = "ALL"
+                        }
+                    )
+                    .modifier(HackageScopeVisibilityModifier(scope: .indexSignatures, isDetail: false))
+                }
+
+                if mountedSidebarScopes.contains(.packages) || store.hackageScope == .packages {
+                    HackagePackagesScopeList(
+                        isIndexLoaded: repository.isHackageIndexLoaded,
+                        results: indexPackageResults,
+                        totalCount: indexPackageTotalCount,
+                        selectedCategory: selectedPackageCategory,
+                        searchText: searchText,
+                        onSelect: { selectIndexPackage($0) },
+                        onLoadMore: {
+                            StudioHaptics.selection()
+                            indexPackageVisibleLimit += Self.pageSize
+                        },
+                        onResetBookmarks: { selectedPackageCategory = "ALL" },
+                        onResetFilters: {
+                            searchText = ""
+                            store.clearHackageSearchQuery()
+                            selectedPackageCategory = "ALL"
+                        }
+                    )
+                    .modifier(HackageScopeVisibilityModifier(scope: .packages, isDetail: false))
+                }
             }
-            .studioSidebarStyle()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(palette.sidebarBackground.ignoresSafeArea())
         .onAppear {
-            if segmentedScope != store.hackageScope {
+            if !mountedSidebarScopes.contains(store.hackageScope) {
                 var tx = Transaction()
                 tx.disablesAnimations = true
                 withTransaction(tx) {
-                    segmentedScope = store.hackageScope
+                    _ = mountedSidebarScopes.insert(store.hackageScope)
                 }
             }
             rebuildFilterOptions()
+            populateDefaultIndexCachesIfNeeded()
+            if curatedResults.isEmpty && !repository.hackageSignatures.isEmpty {
+                refreshCuratedResults(appliedKey: curatedTaskKey, shouldAutoSync: false)
+            }
+            if !repository.hackageSignatures.isEmpty {
+                HackageSyntaxWarmTracker.prewarmCuratedBatchIfNeeded(signatures: repository.hackageSignatures)
+            }
             jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
             applyPendingSidebarSyncIfNeeded()
         }
-        .onChange(of: segmentedScope) { _, newValue in
-            commitScopeChange(newValue)
-        }
         .onChange(of: store.hackageScope) { _, newValue in
-            guard segmentedScope != newValue else { return }
-            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                segmentedScope = newValue
+            if !mountedSidebarScopes.contains(newValue) {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    _ = mountedSidebarScopes.insert(newValue)
+                }
             }
         }
-        .onChange(of: filterBaseKey) { _, _ in
-            if visibleLimit != Self.pageSize {
-                visibleLimit = Self.pageSize
+        .onChange(of: indexSignatureFilterBaseKey) { _, _ in
+            if indexSignatureVisibleLimit != Self.pageSize {
+                indexSignatureVisibleLimit = Self.pageSize
+            }
+        }
+        .onChange(of: indexPackageFilterBaseKey) { _, _ in
+            if indexPackageVisibleLimit != Self.pageSize {
+                indexPackageVisibleLimit = Self.pageSize
             }
         }
         .onChange(of: selectedIndexPackage) { _, _ in
@@ -539,11 +680,19 @@ public struct HackageSidebarView: View {
                   !repository.isLoadingHackageIndex else { return }
             await repository.loadHackageIndexIfNeeded()
         }
+        .onChange(of: repository.hackageSignatures.count) { _, _ in
+            if !repository.hackageSignatures.isEmpty {
+                HackageSyntaxWarmTracker.prewarmCuratedBatchIfNeeded(signatures: repository.hackageSignatures)
+            }
+        }
         .onChange(of: repository.hackageCuratedCategories.count) { _, _ in
             rebuildFilterOptions()
         }
-        .onChange(of: repository.isHackageIndexLoaded) { _, _ in
+        .onChange(of: repository.isHackageIndexLoaded) { _, loaded in
             rebuildFilterOptions()
+            if loaded {
+                populateDefaultIndexCachesIfNeeded()
+            }
         }
         .onChange(of: store.hackageJumpNonce) { _, _ in
             jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
@@ -556,7 +705,7 @@ public struct HackageSidebarView: View {
         .onChange(of: jumpCoordinator.sidebarSyncToken) { _, _ in
             applyPendingSidebarSyncIfNeeded()
         }
-        .task(id: searchTaskKey) {
+        .task(id: activeSearchTaskKey) {
             await performDebouncedSearch()
         }
     }
@@ -608,289 +757,96 @@ public struct HackageSidebarView: View {
         }
     }
 
-    @ViewBuilder
     private var contextualFilterStrip: some View {
-        switch store.hackageScope {
-        case .curated:
-            HackageFilterPillStrip(
-                options: cachedCuratedCategoryOptions,
-                selection: $selectedCuratedCategory
+        ZStack {
+            StudioLiquidFilterChipBar(
+                items: cachedCuratedCategoryOptions,
+                selection: selectedCuratedCategory,
+                title: { $0.title },
+                badgeCount: { $0.count },
+                icon: { $0.systemImage },
+                accessibilityId: { "hackage_curated_filter_\($0.id)" },
+                onSelect: { option in
+                    guard selectedCuratedCategory != option.id else { return }
+                    selectedCuratedCategory = option.id
+                }
             )
-        case .indexSignatures:
-            HackageFilterPillStrip(
-                options: cachedCorePackageOptions,
-                selection: $selectedIndexPackage
+            .opacity(store.hackageScope == .curated ? 1 : 0)
+            .allowsHitTesting(store.hackageScope == .curated)
+            .accessibilityHidden(store.hackageScope != .curated)
+            .zIndex(store.hackageScope == .curated ? 1 : 0)
+
+            StudioLiquidFilterChipBar(
+                items: cachedCorePackageOptions,
+                selection: selectedIndexPackage,
+                title: { $0.title },
+                badgeCount: { $0.count },
+                icon: { $0.systemImage },
+                accessibilityId: { "hackage_index_filter_\($0.id)" },
+                onSelect: { option in
+                    guard selectedIndexPackage != option.id else { return }
+                    selectedIndexPackage = option.id
+                }
             )
-        case .packages:
-            HackageFilterPillStrip(
-                options: cachedPackageCategoryOptions,
-                selection: $selectedPackageCategory
+            .opacity(store.hackageScope == .indexSignatures ? 1 : 0)
+            .allowsHitTesting(store.hackageScope == .indexSignatures)
+            .accessibilityHidden(store.hackageScope != .indexSignatures)
+            .zIndex(store.hackageScope == .indexSignatures ? 1 : 0)
+
+            StudioLiquidFilterChipBar(
+                items: cachedPackageCategoryOptions,
+                selection: selectedPackageCategory,
+                title: { $0.title },
+                badgeCount: { $0.count },
+                icon: { $0.systemImage },
+                accessibilityId: { "hackage_package_filter_\($0.id)" },
+                onSelect: { option in
+                    guard selectedPackageCategory != option.id else { return }
+                    selectedPackageCategory = option.id
+                }
             )
+            .opacity(store.hackageScope == .packages ? 1 : 0)
+            .allowsHitTesting(store.hackageScope == .packages)
+            .accessibilityHidden(store.hackageScope != .packages)
+            .zIndex(store.hackageScope == .packages ? 1 : 0)
         }
-    }
-
-    // MARK: - Results Sections
-
-    @ViewBuilder
-    private var resultsSection: some View {
-        switch store.hackageScope {
-        case .curated:
-            if curatedResults.isEmpty {
-                Section {
-                    if selectedCuratedCategory == HackageBookmarkKey.filterId {
-                        StudioSidebarEmptyState(
-                            systemImage: "bookmark",
-                            title: "暂无收藏签名",
-                            message: "在右侧详情页点击书签图标，即可固定常用核心签名。",
-                            resetLabel: "查看全部"
-                        ) {
-                            selectedCuratedCategory = "ALL"
-                        }
-                    } else {
-                        StudioSidebarEmptyState(
-                            systemImage: "books.vertical",
-                            title: "未找到精选签名",
-                            message: "可切换到「全量」索引检索 13,000+ 条签名，或清除筛选词。",
-                            resetLabel: searchText.isEmpty ? "显示全部分类" : "转到全量索引"
-                        ) {
-                            if searchText.isEmpty {
-                                selectedCuratedCategory = "ALL"
-                            } else {
-                                commitScopeChange(.indexSignatures)
-                            }
-                        }
-                    }
-                }
+        .transaction(value: store.hackageScope) { tx in
+            if reduceMotion {
+                tx.animation = nil
             } else {
-                Section {
-                    ForEach(curatedResults) { sig in
-                        let isSelected = activeCuratedId == sig.id
-                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.curated(sig.id))
-                        HackageSidebarRow(
-                            title: sig.name,
-                            subtitle: curatedSubtitle(for: sig),
-                            trailingText: (sig.laws?.count ?? 0) > 0 ? "\(sig.laws?.count ?? 0) 定律" : nil,
-                            isSelected: isSelected,
-                            isBookmarked: isBookmarked,
-                            action: {
-                                selectCuratedSignature(sig.id)
-                            }
-                        )
-                    }
-                } header: {
-                    StudioSidebarSectionHeader(
-                        selectedCuratedCategory == "ALL"
-                            ? "精选核心签名"
-                            : (selectedCuratedCategory == HackageBookmarkKey.filterId
-                                ? "已收藏精选签名"
-                                : HackageLabels.curatedCategory(selectedCuratedCategory)),
-                        countText: "\(curatedResults.count)"
-                    )
-                }
-            }
-
-        case .indexSignatures:
-            if !repository.isHackageIndexLoaded {
-                Section {
-                    loadingRow("正在后台解码 Hackage 全量签名索引…")
-                }
-            } else if indexSignatureResults.isEmpty {
-                Section {
-                    if selectedIndexPackage == HackageBookmarkKey.filterId {
-                        StudioSidebarEmptyState(
-                            systemImage: "bookmark",
-                            title: "暂无收藏索引签名",
-                            message: "在右侧详情页点击书签图标，即可收藏任意全量索引签名。",
-                            resetLabel: "查看全部"
-                        ) {
-                            selectedIndexPackage = "ALL"
-                        }
-                    } else {
-                        StudioSidebarEmptyState(
-                            systemImage: "magnifyingglass",
-                            title: "未匹配到类型签名",
-                            message: "尝试缩短关键词或重置包与种类筛选。",
-                            resetLabel: "重置筛选"
-                        ) {
-                            searchText = ""
-                            store.clearHackageSearchQuery()
-                            selectedIndexPackage = "ALL"
-                            selectedIndexKind = "ALL"
-                        }
-                    }
-                }
-            } else {
-                Section {
-                    ForEach(indexSignatureResults) { item in
-                        let isSelected = activeIndexSignatureId == item.id
-                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.indexSignature(item.id))
-                        HackageSidebarRow(
-                            title: item.symbolName,
-                            subtitle: indexSignatureSubtitle(for: item),
-                            trailingText: shortKindTag(item.kind),
-                            isSelected: isSelected,
-                            isBookmarked: isBookmarked,
-                            action: {
-                                selectIndexSignature(item)
-                            }
-                        )
-                    }
-
-                    if indexSignatureResults.count < indexSignatureTotalCount {
-                        HackageLoadMoreRow(
-                            shownCount: indexSignatureResults.count,
-                            totalCount: indexSignatureTotalCount
-                        ) {
-                            StudioHaptics.selection()
-                            visibleLimit += Self.pageSize
-                        }
-                    }
-                } header: {
-                    StudioSidebarSectionHeader(
-                        selectedIndexPackage == HackageBookmarkKey.filterId
-                            ? "已收藏全量签名"
-                            : (indexSignatureTotalCount > indexSignatureResults.count
-                                ? "已显示 \(indexSignatureResults.count) / \(indexSignatureTotalCount)"
-                                : "全量签名结果"),
-                        countText: "\(indexSignatureResults.count)"
-                    )
-                }
-            }
-
-        case .packages:
-            if !repository.isHackageIndexLoaded {
-                Section {
-                    loadingRow("正在后台解码 Hackage 热门包目录…")
-                }
-            } else if indexPackageResults.isEmpty {
-                Section {
-                    if selectedPackageCategory == HackageBookmarkKey.filterId {
-                        StudioSidebarEmptyState(
-                            systemImage: "bookmark",
-                            title: "暂无收藏生态包",
-                            message: "在右侧详情页点击书签图标，即可固定常用 Hackage 生态包。",
-                            resetLabel: "查看全部"
-                        ) {
-                            selectedPackageCategory = "ALL"
-                        }
-                    } else {
-                        StudioSidebarEmptyState(
-                            systemImage: "shippingbox",
-                            title: "未找到匹配生态包",
-                            message: "尝试更换关键词或切换全部分类。",
-                            resetLabel: "重置筛选"
-                        ) {
-                            searchText = ""
-                            store.clearHackageSearchQuery()
-                            selectedPackageCategory = "ALL"
-                        }
-                    }
-                }
-            } else {
-                Section {
-                    ForEach(indexPackageResults) { pkg in
-                        let isSelected = activeIndexPackageId == pkg.id
-                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.package(pkg.id))
-                        HackageSidebarRow(
-                            title: pkg.name,
-                            subtitle: pkg.synopsis.isEmpty ? pkg.category : pkg.synopsis,
-                            trailingText: "v\(pkg.version)",
-                            isSelected: isSelected,
-                            isBookmarked: isBookmarked,
-                            action: {
-                                selectIndexPackage(pkg)
-                            }
-                        )
-                    }
-
-                    if indexPackageResults.count < indexPackageTotalCount {
-                        HackageLoadMoreRow(
-                            shownCount: indexPackageResults.count,
-                            totalCount: indexPackageTotalCount
-                        ) {
-                            StudioHaptics.selection()
-                            visibleLimit += Self.pageSize
-                        }
-                    }
-                } header: {
-                    StudioSidebarSectionHeader(
-                        selectedPackageCategory == HackageBookmarkKey.filterId
-                            ? "已收藏生态包"
-                            : (indexPackageTotalCount > indexPackageResults.count
-                                ? "已显示 \(indexPackageResults.count) / \(indexPackageTotalCount)"
-                                : "热门生态包"),
-                        countText: "\(indexPackageResults.count)"
-                    )
-                }
+                tx.disablesAnimations = false
+                tx.animation = .easeOut(duration: 0.15)
             }
         }
     }
 
-    private func loadingRow(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-                .tint(palette.accent)
-            Text(message)
-                .font(EditorialFonts.scaledFootnote(fontScale))
-                .foregroundStyle(palette.secondaryInk)
-        }
-        .padding(.vertical, 20)
-        .frame(maxWidth: .infinity)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-    }
-
-    // MARK: - Explicit Row Selection (Never Auto-Mutated While Typing)
-
-    private var activeCuratedId: String? {
-        store.selectedCuratedSignatureId ?? (searchText.isEmpty ? curatedResults.first?.id : nil)
-    }
-
-    private var activeIndexSignatureId: String? {
-        store.selectedIndexSignature?.id ?? (searchText.isEmpty ? indexSignatureResults.first?.id : nil)
-    }
-
-    private var activeIndexPackageId: String? {
-        store.selectedIndexPackage?.id ?? (searchText.isEmpty ? indexPackageResults.first?.id : nil)
-    }
+    // MARK: - Explicit Row Selection
 
     private func selectCuratedSignature(_ id: String) {
         guard store.selectedCuratedSignatureId != id else { return }
         StudioHaptics.selection()
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            store.selectedCuratedSignatureId = id
-        }
+        store.selectedCuratedSignatureId = id
     }
 
     private func selectIndexSignature(_ item: HackageIndexSignature) {
         guard store.selectedIndexSignature?.id != item.id else { return }
         StudioHaptics.selection()
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            store.selectedIndexSignature = item
-        }
+        store.selectedIndexSignature = item
     }
 
     private func selectIndexPackage(_ pkg: HackageIndexPackage) {
         guard store.selectedIndexPackage?.id != pkg.id else { return }
         StudioHaptics.selection()
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            store.selectedIndexPackage = pkg
-        }
+        store.selectedIndexPackage = pkg
     }
 
-    // MARK: - Off-Main-Thread Pre-Indexed Debounced Search (180ms, 13,336+ Signatures)
+    // MARK: - Off-Main-Thread Pre-Indexed Debounced Search (180ms Typing, <1ms Cached Default)
 
     private func applyPendingSidebarSyncIfNeeded() {
         guard jumpCoordinator.sidebarSyncToken != lastHandledSidebarSyncToken else { return }
         lastHandledSidebarSyncToken = jumpCoordinator.sidebarSyncToken
 
+        let syncedTrimmed = jumpCoordinator.syncedSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
@@ -899,37 +855,74 @@ public struct HackageSidebarView: View {
             selectedIndexPackage = jumpCoordinator.syncedIndexPackage
             selectedIndexKind = jumpCoordinator.syncedIndexKind
             selectedPackageCategory = jumpCoordinator.syncedPackageCategory
-            visibleLimit = Self.pageSize
-            lastAppliedSearchKey = ""
+            indexSignatureVisibleLimit = Self.pageSize
+            indexPackageVisibleLimit = Self.pageSize
+            lastAppliedCuratedKey = ""
+            lastAppliedIndexSignatureKey = ""
+            lastAppliedIndexPackageKey = ""
+            lastDebouncedSearchText = syncedTrimmed
         }
         rebuildFilterOptions()
     }
 
     private func performDebouncedSearch() async {
-        let taskKey = searchTaskKey
-        guard taskKey != lastAppliedSearchKey else { return }
-
-        let baseKey = filterBaseKey
-        let isPaginationOnly = baseKey == lastAppliedFilterBaseKey
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty && !isPaginationOnly {
-            try? await Task.sleep(nanoseconds: 180_000_000)
-            guard !Task.isCancelled else { return }
-        }
+        let searchChanged = trimmed != lastDebouncedSearchText
 
         switch store.hackageScope {
         case .curated:
-            refreshCuratedResults(appliedKey: taskKey, baseKey: baseKey)
+            let taskKey = curatedTaskKey
+            guard taskKey != lastAppliedCuratedKey else { return }
+            if searchChanged && !trimmed.isEmpty {
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            refreshCuratedResults(appliedKey: taskKey, shouldAutoSync: true)
 
         case .indexSignatures:
+            let taskKey = indexSignatureTaskKey
+            guard taskKey != lastAppliedIndexSignatureKey else { return }
             guard repository.isHackageIndexLoaded else { return }
+
+            // O(1) instant fast path: restore pre-cached default 60 rows with 0 async hops
+            if isIndexSignatureUnfiltered && !defaultIndexSignaturesPage.isEmpty {
+                let page = defaultIndexSignaturesPage
+                let total = defaultIndexSignaturesTotal
+                let currentId = store.selectedIndexSignature?.id
+                let currentStillVisible = currentId.map { id in
+                    page.contains(where: { $0.id == id })
+                } ?? false
+                let targetItem = currentStillVisible ? nil : page.first
+
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    indexSignatureResults = page
+                    indexSignatureTotalCount = total
+                    lastAppliedIndexSignatureKey = taskKey
+                    lastAppliedIndexSignatureBaseKey = indexSignatureFilterBaseKey
+                    lastDebouncedSearchText = ""
+                }
+                if let targetItem, store.selectedIndexSignature?.id != targetItem.id {
+                    store.selectedIndexSignature = targetItem
+                }
+                return
+            }
+
+            let baseKey = indexSignatureFilterBaseKey
+            let isPaginationOnly = baseKey == lastAppliedIndexSignatureBaseKey
+            if searchChanged && !trimmed.isEmpty && !isPaginationOnly {
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                guard !Task.isCancelled else { return }
+            }
+
             let result: (items: [HackageIndexSignature], totalCount: Int)
             if selectedIndexPackage == HackageBookmarkKey.filterId {
                 let bookmarks = store.bookmarkedHackageIds
                 let allSignatures = repository.hackageIndex.signatures
                 let queryLower = trimmed.lowercased()
                 let kindFilter = selectedIndexKind == "ALL" ? nil : selectedIndexKind.lowercased()
-                let limit = visibleLimit
+                let limit = indexSignatureVisibleLimit
                 result = await Task.detached(priority: .userInitiated) {
                     var matches: [HackageIndexSignature] = []
                     var total = 0
@@ -952,38 +945,79 @@ public struct HackageSidebarView: View {
                     query: searchText,
                     package: selectedIndexPackage,
                     kind: selectedIndexKind,
-                    limit: visibleLimit
+                    limit: indexSignatureVisibleLimit
                 )
             }
             guard !Task.isCancelled else { return }
+
+            let targetItem: HackageIndexSignature? = {
+                guard !result.items.isEmpty else { return nil }
+                let currentId = store.selectedIndexSignature?.id
+                let currentStillVisible = currentId.map { id in
+                    result.items.contains(where: { $0.id == id })
+                } ?? false
+                guard !currentStillVisible else { return nil }
+                return trimmed.isEmpty
+                    ? result.items.first
+                    : HackageJumpCoordinator.bestIndexSignatureMatch(for: trimmed, in: result.items)
+            }()
+
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 indexSignatureResults = result.items
                 indexSignatureTotalCount = result.totalCount
-                lastAppliedSearchKey = taskKey
-                lastAppliedFilterBaseKey = baseKey
-                if !result.items.isEmpty {
-                    let currentId = store.selectedIndexSignature?.id
-                    let currentStillVisible = currentId.map { id in
-                        result.items.contains(where: { $0.id == id })
-                    } ?? false
-                    if !currentStillVisible {
-                        store.selectedIndexSignature = trimmed.isEmpty
-                            ? result.items.first
-                            : HackageJumpCoordinator.bestIndexSignatureMatch(for: trimmed, in: result.items)
-                    }
-                }
+                lastAppliedIndexSignatureKey = taskKey
+                lastAppliedIndexSignatureBaseKey = baseKey
+                lastDebouncedSearchText = trimmed
+            }
+            if let targetItem, store.selectedIndexSignature?.id != targetItem.id {
+                store.selectedIndexSignature = targetItem
             }
 
         case .packages:
+            let taskKey = indexPackageTaskKey
+            guard taskKey != lastAppliedIndexPackageKey else { return }
             guard repository.isHackageIndexLoaded else { return }
+
+            // O(1) instant fast path: restore pre-cached default 60 packages with 0 async hops
+            if isIndexPackageUnfiltered && !defaultIndexPackagesPage.isEmpty {
+                let page = defaultIndexPackagesPage
+                let total = defaultIndexPackagesTotal
+                let currentId = store.selectedIndexPackage?.id
+                let currentStillVisible = currentId.map { id in
+                    page.contains(where: { $0.id == id })
+                } ?? false
+                let targetPkg = currentStillVisible ? nil : page.first
+
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    indexPackageResults = page
+                    indexPackageTotalCount = total
+                    lastAppliedIndexPackageKey = taskKey
+                    lastAppliedIndexPackageBaseKey = indexPackageFilterBaseKey
+                    lastDebouncedSearchText = ""
+                }
+                if let targetPkg, store.selectedIndexPackage?.id != targetPkg.id {
+                    store.selectedIndexPackage = targetPkg
+                }
+                return
+            }
+
+            let baseKey = indexPackageFilterBaseKey
+            let isPaginationOnly = baseKey == lastAppliedIndexPackageBaseKey
+            if searchChanged && !trimmed.isEmpty && !isPaginationOnly {
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                guard !Task.isCancelled else { return }
+            }
+
             let result: (items: [HackageIndexPackage], totalCount: Int)
             if selectedPackageCategory == HackageBookmarkKey.filterId {
                 let bookmarks = store.bookmarkedHackageIds
                 let allPackages = repository.hackageIndex.packages
                 let queryLower = trimmed.lowercased()
-                let limit = visibleLimit
+                let limit = indexPackageVisibleLimit
                 result = await Task.detached(priority: .userInitiated) {
                     var matches: [HackageIndexPackage] = []
                     var total = 0
@@ -1004,33 +1038,39 @@ public struct HackageSidebarView: View {
                 result = await repository.searchIndexPackagesAsync(
                     query: searchText,
                     category: selectedPackageCategory,
-                    limit: visibleLimit
+                    limit: indexPackageVisibleLimit
                 )
             }
             guard !Task.isCancelled else { return }
+
+            let targetPkg: HackageIndexPackage? = {
+                guard !result.items.isEmpty else { return nil }
+                let currentId = store.selectedIndexPackage?.id
+                let currentStillVisible = currentId.map { id in
+                    result.items.contains(where: { $0.id == id })
+                } ?? false
+                guard !currentStillVisible else { return nil }
+                return trimmed.isEmpty
+                    ? result.items.first
+                    : HackageJumpCoordinator.bestPackageMatch(for: trimmed, in: result.items)
+            }()
+
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 indexPackageResults = result.items
                 indexPackageTotalCount = result.totalCount
-                lastAppliedSearchKey = taskKey
-                lastAppliedFilterBaseKey = baseKey
-                if !result.items.isEmpty {
-                    let currentId = store.selectedIndexPackage?.id
-                    let currentStillVisible = currentId.map { id in
-                        result.items.contains(where: { $0.id == id })
-                    } ?? false
-                    if !currentStillVisible {
-                        store.selectedIndexPackage = trimmed.isEmpty
-                            ? result.items.first
-                            : HackageJumpCoordinator.bestPackageMatch(for: trimmed, in: result.items)
-                    }
-                }
+                lastAppliedIndexPackageKey = taskKey
+                lastAppliedIndexPackageBaseKey = baseKey
+                lastDebouncedSearchText = trimmed
+            }
+            if let targetPkg, store.selectedIndexPackage?.id != targetPkg.id {
+                store.selectedIndexPackage = targetPkg
             }
         }
     }
 
-    private func refreshCuratedResults(appliedKey: String, baseKey: String) {
+    private func refreshCuratedResults(appliedKey: String, shouldAutoSync: Bool) {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered: [HackageSignature]
         if selectedCuratedCategory == HackageBookmarkKey.filterId {
@@ -1042,41 +1082,29 @@ public struct HackageSidebarView: View {
                 category: selectedCuratedCategory
             )
         }
+
+        let targetId: String? = {
+            guard shouldAutoSync, !filtered.isEmpty else { return nil }
+            let currentId = store.selectedCuratedSignatureId
+            let currentStillVisible = currentId.map { id in
+                filtered.contains(where: { $0.id == id })
+            } ?? false
+            guard !currentStillVisible else { return nil }
+            return trimmed.isEmpty
+                ? filtered.first?.id
+                : HackageJumpCoordinator.bestCuratedMatch(for: trimmed, in: filtered)?.id
+        }()
+
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
             curatedResults = filtered
-            lastAppliedSearchKey = appliedKey
-            lastAppliedFilterBaseKey = baseKey
-            if !filtered.isEmpty {
-                let currentId = store.selectedCuratedSignatureId
-                let currentStillVisible = currentId.map { id in
-                    filtered.contains(where: { $0.id == id })
-                } ?? false
-                if !currentStillVisible {
-                    store.selectedCuratedSignatureId = trimmed.isEmpty
-                        ? filtered.first?.id
-                        : HackageJumpCoordinator.bestCuratedMatch(for: trimmed, in: filtered)?.id
-                }
-            }
+            lastAppliedCuratedKey = appliedKey
+            lastDebouncedSearchText = trimmed
         }
-    }
-
-    // MARK: - Concise 1-Line Metadata Formatters
-
-    private func curatedSubtitle(for sig: HackageSignature) -> String {
-        if let complexity = sig.complexity, !complexity.isEmpty {
-            let shortComplexity = HackageLabels.conciseComplexity(complexity)
-            return "\(sig.module) · \(shortComplexity)"
+        if let targetId, store.selectedCuratedSignatureId != targetId {
+            store.selectedCuratedSignatureId = targetId
         }
-        return sig.module
-    }
-
-    private func indexSignatureSubtitle(for item: HackageIndexSignature) -> String {
-        if item.typeSignature.isEmpty {
-            return "\(item.packageName) · \(item.moduleName)"
-        }
-        return "\(item.packageName) · \(item.typeSignature)"
     }
 
     private func kindLabel(_ kind: String) -> String {
@@ -1088,6 +1116,145 @@ public struct HackageSidebarView: View {
         default: return kind
         }
     }
+}
+
+// MARK: - Isolated Pure-GPU Scope Visibility Modifier (Sidebar 0.15s / Detail 0.16s + Subtle Scale)
+
+private struct HackageScopeVisibilityModifier: ViewModifier {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let scope: HackageBrowseScope
+    let isDetail: Bool
+
+    func body(content: Content) -> some View {
+        let isActive = store.hackageScope == scope
+        let duration: Double = isDetail ? 0.16 : 0.15
+
+        content
+            .opacity(isActive ? 1 : 0)
+            .scaleEffect(isDetail && !reduceMotion ? (isActive ? 1.0 : 0.992) : 1.0)
+            .allowsHitTesting(isActive)
+            .accessibilityHidden(!isActive)
+            .zIndex(isActive ? 1 : 0)
+            .transaction(value: isActive) { tx in
+                if reduceMotion {
+                    tx.animation = nil
+                } else {
+                    tx.disablesAnimations = false
+                    tx.animation = .easeOut(duration: duration)
+                }
+            }
+    }
+}
+
+// MARK: - Isolated Keep-Alive Scope Lists (Zero Cross-Scope Selection Invalidation)
+
+private struct HackageCuratedScopeList: View {
+    @Environment(AppStateStore.self) private var store
+
+    let results: [HackageSignature]
+    let selectedCategory: String
+    let searchText: String
+    let onSelect: (String) -> Void
+    let onResetCategory: () -> Void
+    let onSwitchToFullIndex: () -> Void
+
+    private var activeCuratedId: String? {
+        store.selectedCuratedSignatureId ?? (searchText.isEmpty ? results.first?.id : nil)
+    }
+
+    private func curatedSubtitle(for sig: HackageSignature) -> String {
+        if let complexity = sig.complexity, !complexity.isEmpty {
+            let shortComplexity = HackageLabels.conciseComplexity(complexity)
+            return "\(sig.module) · \(shortComplexity)"
+        }
+        return sig.module
+    }
+
+    var body: some View {
+        List {
+            if results.isEmpty {
+                Section {
+                    if selectedCategory == HackageBookmarkKey.filterId {
+                        StudioSidebarEmptyState(
+                            systemImage: "bookmark",
+                            title: "暂无收藏签名",
+                            message: "在右侧详情页点击书签图标，即可固定常用核心签名。",
+                            resetLabel: "查看全部"
+                        ) {
+                            onResetCategory()
+                        }
+                    } else {
+                        StudioSidebarEmptyState(
+                            systemImage: "books.vertical",
+                            title: "未找到精选签名",
+                            message: "可切换到「全量」索引检索 13,000+ 条签名，或清除筛选词。",
+                            resetLabel: searchText.isEmpty ? "显示全部分类" : "转到全量索引"
+                        ) {
+                            if searchText.isEmpty {
+                                onResetCategory()
+                            } else {
+                                onSwitchToFullIndex()
+                            }
+                        }
+                    }
+                }
+            } else {
+                Section {
+                    ForEach(results) { sig in
+                        let isSelected = activeCuratedId == sig.id
+                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.curated(sig.id))
+                        HackageSidebarRow(
+                            title: sig.name,
+                            subtitle: curatedSubtitle(for: sig),
+                            trailingText: (sig.laws?.count ?? 0) > 0 ? "\(sig.laws?.count ?? 0) 定律" : nil,
+                            isSelected: isSelected,
+                            isBookmarked: isBookmarked,
+                            action: { onSelect(sig.id) }
+                        )
+                    }
+                } header: {
+                    StudioSidebarSectionHeader(
+                        selectedCategory == "ALL"
+                            ? "精选核心签名"
+                            : (selectedCategory == HackageBookmarkKey.filterId
+                                ? "已收藏精选签名"
+                                : HackageLabels.curatedCategory(selectedCategory)),
+                        countText: "\(results.count)"
+                    )
+                }
+            }
+        }
+        .studioSidebarStyle()
+    }
+}
+
+private struct HackageIndexSignaturesScopeList: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let isIndexLoaded: Bool
+    let results: [HackageIndexSignature]
+    let totalCount: Int
+    let selectedPackage: String
+    let searchText: String
+    let onSelect: (HackageIndexSignature) -> Void
+    let onLoadMore: () -> Void
+    let onResetBookmarks: () -> Void
+    let onResetFilters: () -> Void
+
+    private var activeIndexSignatureId: String? {
+        store.selectedIndexSignature?.id ?? (searchText.isEmpty ? results.first?.id : nil)
+    }
+
+    private func indexSignatureSubtitle(for item: HackageIndexSignature) -> String {
+        if item.typeSignature.isEmpty {
+            return "\(item.packageName) · \(item.moduleName)"
+        }
+        return "\(item.packageName) · \(item.typeSignature)"
+    }
 
     private func shortKindTag(_ kind: String) -> String {
         switch kind.lowercased() {
@@ -1097,85 +1264,184 @@ public struct HackageSidebarView: View {
         default: return kind
         }
     }
-}
-
-// MARK: - Lightweight Zero-Animation Hackage Filter Strip & Row
-
-private struct HackageFilterPillStrip: View {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
-    let options: [StudioSidebarFilterOption]
-    @Binding var selection: String
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(options) { option in
-                    let isSelected = selection == option.id
-                    Button {
-                        guard !isSelected else { return }
-                        StudioHaptics.selection()
-                        selection = option.id
-                    } label: {
-                        HStack(spacing: 4) {
-                            if let systemImage = option.systemImage {
-                                Image(systemName: isSelected && systemImage == "bookmark" ? "bookmark.fill" : systemImage)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .accessibilityHidden(true)
-                            }
-
-                            Text(option.title)
-                                .font(EditorialFonts.footnote)
-                                .fontWeight(EditorialFonts.weight(
-                                    for: legibilityWeight,
-                                    regular: isSelected ? .semibold : .medium,
-                                    bold: .bold
-                                ))
-                                .lineLimit(1)
-
-                            if let count = option.count {
-                                Text("\(count)")
-                                    .font(EditorialFonts.monoBadge.monospacedDigit())
-                                    .opacity(isSelected ? 0.92 : 0.78)
-                            }
+        List {
+            if !isIndexLoaded {
+                Section {
+                    HackageSidebarLoadingRow(
+                        message: "正在后台解码 Hackage 全量签名索引…",
+                        palette: palette,
+                        fontScale: fontScale
+                    )
+                }
+            } else if results.isEmpty {
+                Section {
+                    if selectedPackage == HackageBookmarkKey.filterId {
+                        StudioSidebarEmptyState(
+                            systemImage: "bookmark",
+                            title: "暂无收藏索引签名",
+                            message: "在右侧详情页点击书签图标，即可收藏任意全量索引签名。",
+                            resetLabel: "查看全部"
+                        ) {
+                            onResetBookmarks()
                         }
-                        .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(isSelected ? palette.accent : palette.linen)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
-                                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
-                                )
-                        )
-                        .frame(minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
+                    } else {
+                        StudioSidebarEmptyState(
+                            systemImage: "magnifyingglass",
+                            title: "未匹配到类型签名",
+                            message: "尝试缩短关键词或重置包与种类筛选。",
+                            resetLabel: "重置筛选"
+                        ) {
+                            onResetFilters()
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            } else {
+                Section {
+                    ForEach(results) { item in
+                        let isSelected = activeIndexSignatureId == item.id
+                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.indexSignature(item.id))
+                        HackageSidebarRow(
+                            title: item.symbolName,
+                            subtitle: indexSignatureSubtitle(for: item),
+                            trailingText: shortKindTag(item.kind),
+                            isSelected: isSelected,
+                            isBookmarked: isBookmarked,
+                            action: { onSelect(item) }
+                        )
+                    }
+
+                    if results.count < totalCount {
+                        HackageLoadMoreRow(
+                            shownCount: results.count,
+                            totalCount: totalCount,
+                            action: onLoadMore
+                        )
+                    }
+                } header: {
+                    StudioSidebarSectionHeader(
+                        selectedPackage == HackageBookmarkKey.filterId
+                            ? "已收藏全量签名"
+                            : (totalCount > results.count
+                                ? "已显示 \(results.count) / \(totalCount)"
+                                : "全量签名结果"),
+                        countText: "\(results.count)"
+                    )
                 }
             }
-            .padding(.trailing, 18)
-            .padding(.vertical, 1)
         }
-        .mask(
-            HStack(spacing: 0) {
-                Color.black
-                LinearGradient(
-                    colors: [.black, .clear],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-                .frame(width: 22)
+        .studioSidebarStyle()
+    }
+}
+
+private struct HackagePackagesScopeList: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let isIndexLoaded: Bool
+    let results: [HackageIndexPackage]
+    let totalCount: Int
+    let selectedCategory: String
+    let searchText: String
+    let onSelect: (HackageIndexPackage) -> Void
+    let onLoadMore: () -> Void
+    let onResetBookmarks: () -> Void
+    let onResetFilters: () -> Void
+
+    private var activeIndexPackageId: String? {
+        store.selectedIndexPackage?.id ?? (searchText.isEmpty ? results.first?.id : nil)
+    }
+
+    var body: some View {
+        List {
+            if !isIndexLoaded {
+                Section {
+                    HackageSidebarLoadingRow(
+                        message: "正在后台解码 Hackage 热门包目录…",
+                        palette: palette,
+                        fontScale: fontScale
+                    )
+                }
+            } else if results.isEmpty {
+                Section {
+                    if selectedCategory == HackageBookmarkKey.filterId {
+                        StudioSidebarEmptyState(
+                            systemImage: "bookmark",
+                            title: "暂无收藏生态包",
+                            message: "在右侧详情页点击书签图标，即可固定常用 Hackage 生态包。",
+                            resetLabel: "查看全部"
+                        ) {
+                            onResetBookmarks()
+                        }
+                    } else {
+                        StudioSidebarEmptyState(
+                            systemImage: "shippingbox",
+                            title: "未找到匹配生态包",
+                            message: "尝试更换关键词或切换全部分类。",
+                            resetLabel: "重置筛选"
+                        ) {
+                            onResetFilters()
+                        }
+                    }
+                }
+            } else {
+                Section {
+                    ForEach(results) { pkg in
+                        let isSelected = activeIndexPackageId == pkg.id
+                        let isBookmarked = store.isHackageBookmarked(HackageBookmarkKey.package(pkg.id))
+                        HackageSidebarRow(
+                            title: pkg.name,
+                            subtitle: pkg.synopsis.isEmpty ? pkg.category : pkg.synopsis,
+                            trailingText: "v\(pkg.version)",
+                            isSelected: isSelected,
+                            isBookmarked: isBookmarked,
+                            action: { onSelect(pkg) }
+                        )
+                    }
+
+                    if results.count < totalCount {
+                        HackageLoadMoreRow(
+                            shownCount: results.count,
+                            totalCount: totalCount,
+                            action: onLoadMore
+                        )
+                    }
+                } header: {
+                    StudioSidebarSectionHeader(
+                        selectedCategory == HackageBookmarkKey.filterId
+                            ? "已收藏生态包"
+                            : (totalCount > results.count
+                                ? "已显示 \(results.count) / \(totalCount)"
+                                : "热门生态包"),
+                        countText: "\(results.count)"
+                    )
+                }
             }
-        )
+        }
+        .studioSidebarStyle()
+    }
+}
+
+private struct HackageSidebarLoadingRow: View {
+    let message: String
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+                .tint(palette.accent)
+            Text(message)
+                .font(EditorialFonts.scaledFootnote(fontScale))
+                .foregroundStyle(palette.secondaryInk)
+        }
+        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -1298,12 +1564,13 @@ private struct HackageSidebarRow: View {
     }
 }
 
-// MARK: - Process-Wide Thread-Safe Syntax Warm Tracker (Zero Cold Highlight Spike on Pre-Mount)
+// MARK: - Process-Wide Thread-Safe Syntax Warm Tracker (Zero Cold Highlight Spike on Pre-Mount or Category Switch)
 
 private enum HackageSyntaxWarmTracker {
     private final class Box: @unchecked Sendable {
         let lock = NSLock()
         var warmedKeys: Set<String> = []
+        var warmedCuratedBatchCount: Int = 0
     }
 
     private static let box = Box()
@@ -1317,27 +1584,170 @@ private enum HackageSyntaxWarmTracker {
 
     static func markWarm(_ key: String) {
         box.lock.lock()
-        if box.warmedKeys.count > 256 {
+        if box.warmedKeys.count > 512 {
             box.warmedKeys.removeAll(keepingCapacity: true)
         }
         box.warmedKeys.insert(key)
         box.lock.unlock()
     }
+
+    /// Quietly pre-warms curated Hackage syntax highlights (declaration, example code, and laws)
+    /// plus inline Markdown summaries off-main-thread when Hackage opens, prioritizing the first
+    /// visible curated entries so tapping curated items or switching categories never blocks `@MainActor`.
+    static func prewarmCuratedBatchIfNeeded(signatures: [HackageSignature]) {
+        let total = signatures.count
+        guard total > 0 else { return }
+
+        box.lock.lock()
+        let alreadyScheduled = box.warmedCuratedBatchCount >= total
+        if !alreadyScheduled {
+            box.warmedCuratedBatchCount = total
+        }
+        box.lock.unlock()
+
+        guard !alreadyScheduled else { return }
+
+        Task.detached(priority: .utility) {
+            for sig in signatures {
+                let key = "curated-\(sig.id)"
+                if !isWarm(key) {
+                    _ = HaskellSyntaxHighlighter.highlight(sig.signature)
+                    if let example = sig.example, !example.isEmpty {
+                        _ = HaskellSyntaxHighlighter.highlight(example)
+                    }
+                    if let laws = sig.laws {
+                        for law in laws where !law.equation.isEmpty {
+                            _ = HaskellSyntaxHighlighter.highlight(law.equation)
+                        }
+                    }
+                    _ = EditorialInlineMarkdown.attributedString(sig.summary, codePointSize: 16)
+                    if let pitfall = sig.pitfall, !pitfall.isEmpty {
+                        _ = EditorialInlineMarkdown.attributedString(pitfall, codePointSize: 14.5)
+                    }
+                    markWarm(key)
+                }
+            }
+        }
+    }
+
+    /// Quietly pre-warms the default first full-index signature once `hackage_index.json` finishes loading.
+    static func prewarmIndexSignatureIfNeeded(_ item: HackageIndexSignature?) {
+        guard let item else { return }
+        let key = "index-\(item.id)"
+        guard !isWarm(key) else { return }
+
+        let decl = item.typeSignature.isEmpty
+            ? "\(item.kind) \(item.symbolName)"
+            : "\(item.symbolName) :: \(item.typeSignature)"
+        Task.detached(priority: .utility) {
+            _ = HaskellSyntaxHighlighter.highlight(decl)
+            markWarm(key)
+        }
+    }
 }
 
-// MARK: - Hackage Detail View (Swiss-Japanese Studio Reference)
+// MARK: - Hackage Detail View (Keep-Alive Scope ZStack + Pure-GPU 0.16s Cross-Fade)
 
 public struct HackageDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var jumpCoordinator = HackageJumpCoordinator.shared
-    @State private var warmedDetailKey: String? = nil
+    @State private var mountedScopes: Set<HackageBrowseScope> = [.curated]
 
     public init() {}
+
+    public var body: some View {
+        ZStack {
+            if mountedScopes.contains(.curated) || store.hackageScope == .curated {
+                HackageCuratedDetailSlot()
+                    .modifier(HackageScopeVisibilityModifier(scope: .curated, isDetail: true))
+                    .transition(.opacity)
+            }
+
+            if mountedScopes.contains(.indexSignatures) || store.hackageScope == .indexSignatures {
+                HackageIndexSignatureDetailSlot()
+                    .modifier(HackageScopeVisibilityModifier(scope: .indexSignatures, isDetail: true))
+                    .transition(.opacity)
+            }
+
+            if mountedScopes.contains(.packages) || store.hackageScope == .packages {
+                HackagePackageDetailSlot()
+                    .modifier(HackageScopeVisibilityModifier(scope: .packages, isDetail: true))
+                    .transition(.opacity)
+            }
+        }
+        .transaction(value: store.hackageScope) { tx in
+            if reduceMotion {
+                tx.animation = nil
+            } else {
+                tx.disablesAnimations = false
+                tx.animation = .easeOut(duration: 0.16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .toolbar {
+            HackageWebToolbarContent()
+        }
+        .onAppear {
+            if !mountedScopes.contains(store.hackageScope) {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    _ = mountedScopes.insert(store.hackageScope)
+                }
+            }
+            jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
+        }
+        .onChange(of: store.hackageScope) { _, newScope in
+            if !mountedScopes.contains(newScope) {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    _ = mountedScopes.insert(newScope)
+                }
+            }
+        }
+        .onChange(of: store.hackageJumpNonce) { _, _ in
+            jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
+        }
+        .onChange(of: store.hackageSearchQuery) { _, newValue in
+            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
+            }
+        }
+        .task(id: repository.hackageSignatures.count) {
+            guard !repository.hackageSignatures.isEmpty else { return }
+            HackageSyntaxWarmTracker.prewarmCuratedBatchIfNeeded(signatures: repository.hackageSignatures)
+        }
+        .task(id: store.hackageScope) {
+            if store.hackageScope != .curated,
+               !repository.isHackageIndexLoaded,
+               !repository.isLoadingHackageIndex {
+                await repository.loadHackageIndexIfNeeded()
+            }
+        }
+    }
+}
+
+// MARK: - Isolated Keep-Alive Detail Slots (Zero Cross-Scope Invalidation & Persistent Scroll Chrome)
+
+private struct HackageCuratedDetailSlot: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var warmedKey: String? = nil
+
+    private var selectedCurated: HackageSignature? {
+        if let id = store.selectedCuratedSignatureId,
+           let direct = repository.hackageSignature(id: id) {
+            return direct
+        }
+        return repository.hackageSignatures.first
+    }
 
     private func toggleBookmark(key: String, displayName: String) {
         StudioHaptics.selection()
@@ -1350,249 +1760,108 @@ public struct HackageDetailView: View {
         )
     }
 
-    private var selectedCurated: HackageSignature? {
-        if let id = store.selectedCuratedSignatureId,
-           let direct = repository.hackageSignature(id: id) {
-            return direct
-        }
-        return repository.hackageSignatures.first
-    }
-
-    private var selectedIndexSignature: HackageIndexSignature? {
-        store.selectedIndexSignature ?? repository.hackageIndex.signatures.first
-    }
-
-    private var selectedIndexPackage: HackageIndexPackage? {
-        store.selectedIndexPackage ?? repository.hackageIndex.packages.first
-    }
-
-    private var toolbarWebURL: URL? {
-        switch store.hackageScope {
-        case .curated:
-            return selectedCurated.flatMap { URL(string: $0.hackageUrl) }
-        case .indexSignatures:
-            return selectedIndexSignature.flatMap { URL(string: $0.hackageUrl) }
-        case .packages:
-            return selectedIndexPackage.flatMap { URL(string: $0.hackageUrl) }
-        }
-    }
-
-    private var activeDetailTransitionKey: String {
-        switch store.hackageScope {
-        case .curated:
-            return "curated-\(selectedCurated?.id ?? "none")"
-        case .indexSignatures:
-            return "index-\(selectedIndexSignature?.id ?? "none")"
-        case .packages:
-            return "pkg-\(selectedIndexPackage?.id ?? "none")"
-        }
-    }
-
-    private var isDetailHighlightReady: Bool {
-        if store.hackageScope == .packages {
-            return true
-        }
-        let key = activeDetailTransitionKey
-        return warmedDetailKey == key || HackageSyntaxWarmTracker.isWarm(key)
-    }
-
-    public var body: some View {
+    var body: some View {
         Group {
-            switch store.hackageScope {
-            case .curated:
-                if let sig = selectedCurated {
-                    if isDetailHighlightReady {
-                        let bookmarkKey = HackageBookmarkKey.curated(sig.id)
-                        CuratedSignatureDocView(
-                            signature: sig,
-                            isBookmarked: store.isHackageBookmarked(bookmarkKey),
-                            relatedChapters: repository.relatedChapters(forHackageId: sig.id, name: sig.name),
-                            relatedTypeclasses: repository.relatedTypeclasses(forHackageQuery: sig.name),
-                            onToggleBookmark: {
-                                toggleBookmark(key: bookmarkKey, displayName: sig.name)
-                            },
-                            onOpenChapter: { chapterId in
-                                StudioHaptics.tap()
-                                store.jumpToChapter(chapterId)
-                            },
-                            onOpenTypeclass: { nodeId in
-                                StudioHaptics.tap()
-                                store.jumpToTypeclass(nodeId)
-                            },
-                            onExploreFullIndex: {
-                                StudioHaptics.tap()
-                                EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
-                                    store.hackageScope = .indexSignatures
-                                }
-                                store.hackageSearchQuery = sig.name
-                                store.hackageJumpNonce &+= 1
-                                store.showHud(
-                                    icon: "magnifyingglass",
-                                    message: "在全量索引中检索 \(sig.name)",
-                                    tone: .accent
-                                )
-                            }
-                        )
-                    } else {
-                        // Off-main-thread syntax prewarm in flight (~1ms); keeps background pre-mount at 0ms main thread
-                        Color.clear
-                    }
-                } else {
-                    emptyDetailView("从左侧目录选择任意签名以查看类型声明、语义与代数定律。")
-                }
+            if let sig = selectedCurated {
+                let key = "curated-\(sig.id)"
+                let isReady = warmedKey != nil || HackageSyntaxWarmTracker.isWarm(key)
+                if isReady {
+                    let bookmarkKey = HackageBookmarkKey.curated(sig.id)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                Color.clear
+                                    .frame(height: 0)
+                                    .id("hackage_curated_top")
 
-            case .indexSignatures:
-                if let item = selectedIndexSignature {
-                    if isDetailHighlightReady {
-                        let bookmarkKey = HackageBookmarkKey.indexSignature(item.id)
-                        IndexSignatureDocView(
-                            item: item,
-                            isBookmarked: store.isHackageBookmarked(bookmarkKey),
-                            relatedChapters: repository.relatedChapters(forHackageId: item.symbolName, name: item.symbolName),
-                            relatedTypeclasses: repository.relatedTypeclasses(forHackageQuery: item.symbolName),
-                            onToggleBookmark: {
-                                toggleBookmark(key: bookmarkKey, displayName: item.symbolName)
-                            },
-                            onOpenChapter: { chapterId in
-                                StudioHaptics.tap()
-                                store.jumpToChapter(chapterId)
-                            },
-                            onOpenTypeclass: { nodeId in
-                                StudioHaptics.tap()
-                                store.jumpToTypeclass(nodeId)
-                            },
-                            onFilterPackage: { pkgName in
-                                StudioHaptics.tap()
-                                EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
-                                    store.hackageScope = .indexSignatures
+                                ZStack(alignment: .topLeading) {
+                                    CuratedSignatureDocView(
+                                        signature: sig,
+                                        isBookmarked: store.isHackageBookmarked(bookmarkKey),
+                                        relatedChapters: repository.relatedChapters(forHackageId: sig.id, name: sig.name),
+                                        relatedTypeclasses: repository.relatedTypeclasses(forHackageQuery: sig.name),
+                                        onToggleBookmark: {
+                                            toggleBookmark(key: bookmarkKey, displayName: sig.name)
+                                        },
+                                        onOpenChapter: { chapterId in
+                                            StudioHaptics.tap()
+                                            store.jumpToChapter(chapterId)
+                                        },
+                                        onOpenTypeclass: { nodeId in
+                                            StudioHaptics.tap()
+                                            store.jumpToTypeclass(nodeId)
+                                        },
+                                        onExploreFullIndex: {
+                                            StudioHaptics.tap()
+                                            store.hackageScope = .indexSignatures
+                                            store.hackageSearchQuery = sig.name
+                                            store.hackageJumpNonce &+= 1
+                                            store.showHud(
+                                                icon: "magnifyingglass",
+                                                message: "在全量索引中检索 \(sig.name)",
+                                                tone: .accent
+                                            )
+                                        }
+                                    )
+                                    .id(sig.id)
+                                    .transition(.opacity)
                                 }
-                                store.hackageSearchQuery = "pkg:\(pkgName)"
-                                store.hackageJumpNonce &+= 1
-                                store.showHud(
-                                    icon: "line.3.horizontal.decrease.circle",
-                                    message: "已筛选 \(pkgName) 包内签名",
-                                    tone: .accent
-                                )
+                                .transaction(value: sig.id) { tx in
+                                    if reduceMotion {
+                                        tx.animation = nil
+                                    } else {
+                                        tx.disablesAnimations = false
+                                        tx.animation = .easeOut(duration: 0.15)
+                                    }
+                                }
                             }
-                        )
-                    } else {
-                        Color.clear
-                    }
-                } else if !repository.isHackageIndexLoaded {
-                    loadingDetailView("正在后台载入 Hackage 全量签名索引…")
-                } else {
-                    emptyDetailView("未找到匹配的签名记录。")
-                }
-
-            case .packages:
-                if let pkg = selectedIndexPackage {
-                    let bookmarkKey = HackageBookmarkKey.package(pkg.id)
-                    let hasIndexedPackageSigs = repository.hackageIndex.corePackages.contains(where: { $0.name == pkg.name })
-                    IndexPackageDocView(
-                        package: pkg,
-                        isBookmarked: store.isHackageBookmarked(bookmarkKey),
-                        hasIndexedSignatures: hasIndexedPackageSigs,
-                        relatedChapters: repository.relatedChapters(forHackageId: pkg.name, name: pkg.name),
-                        relatedTypeclasses: repository.relatedTypeclasses(forHackageQuery: pkg.name),
-                        onToggleBookmark: {
-                            toggleBookmark(key: bookmarkKey, displayName: pkg.name)
-                        },
-                        onOpenChapter: { chapterId in
-                            StudioHaptics.tap()
-                            store.jumpToChapter(chapterId)
-                        },
-                        onOpenTypeclass: { nodeId in
-                            StudioHaptics.tap()
-                            store.jumpToTypeclass(nodeId)
-                        },
-                        onBrowsePackageSignatures: { pkgName in
-                            StudioHaptics.tap()
-                            EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
-                                store.hackageScope = .indexSignatures
-                            }
-                            store.hackageSearchQuery = "pkg:\(pkgName)"
-                            store.hackageJumpNonce &+= 1
-                            store.showHud(
-                                icon: "function",
-                                message: "已切换至 \(pkgName) 签名列表",
-                                tone: .accent
-                            )
                         }
-                    )
-                } else if !repository.isHackageIndexLoaded {
-                    loadingDetailView("正在后台载入 Hackage 热门生态包目录…")
+                        .onChange(of: sig.id) { _, _ in
+                            proxy.scrollTo("hackage_curated_top", anchor: .top)
+                        }
+                    }
                 } else {
-                    emptyDetailView("未找到匹配的 Hackage 生态包。")
+                    // Cold background pre-mount in flight (~1ms); keeps launch at 0ms main thread
+                    Color.clear
                 }
+            } else {
+                HackageEmptyDetailView(
+                    message: "从左侧目录选择任意签名以查看类型声明、语义与代数定律。",
+                    palette: palette
+                )
             }
         }
-        .studioArchitecturalSettle(activeDetailTransitionKey)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .toolbar {
-            HackageWebToolbarContent(webURL: toolbarWebURL)
-        }
-        .onAppear {
-            jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
-        }
-        .onChange(of: store.hackageJumpNonce) { _, _ in
-            jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
-        }
-        .onChange(of: store.hackageSearchQuery) { _, newValue in
-            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
-            }
-        }
-        .task(id: store.hackageScope) {
-            if store.hackageScope != .curated,
-               !repository.isHackageIndexLoaded,
-               !repository.isLoadingHackageIndex {
-                await repository.loadHackageIndexIfNeeded()
-            }
-        }
-        .task(id: activeDetailTransitionKey) {
-            await prewarmActiveDetailSyntaxIfNeeded()
+        .task(id: selectedCurated?.id) {
+            await prewarmCuratedIfNeeded()
         }
     }
 
-    private func prewarmActiveDetailSyntaxIfNeeded() async {
-        let key = activeDetailTransitionKey
+    private func prewarmCuratedIfNeeded() async {
+        guard let sig = selectedCurated else { return }
+        let key = "curated-\(sig.id)"
         if HackageSyntaxWarmTracker.isWarm(key) {
-            if warmedDetailKey != key {
+            if warmedKey != key {
                 var tx = Transaction()
                 tx.disablesAnimations = true
                 withTransaction(tx) {
-                    warmedDetailKey = key
+                    warmedKey = key
                 }
             }
             return
         }
 
-        var snippets: [String] = []
-        switch store.hackageScope {
-        case .curated:
-            guard let sig = selectedCurated else { return }
-            snippets.append(sig.signature)
-            if let example = sig.example, !example.isEmpty {
-                snippets.append(example)
+        var snippets: [String] = [sig.signature]
+        if let example = sig.example, !example.isEmpty {
+            snippets.append(example)
+        }
+        if let laws = sig.laws {
+            for law in laws where !law.equation.isEmpty {
+                snippets.append(law.equation)
             }
-            if let laws = sig.laws {
-                for law in laws where !law.equation.isEmpty {
-                    snippets.append(law.equation)
-                }
-            }
-        case .indexSignatures:
-            guard let item = selectedIndexSignature else { return }
-            let decl = item.typeSignature.isEmpty
-                ? "\(item.kind) \(item.symbolName)"
-                : "\(item.symbolName) :: \(item.typeSignature)"
-            snippets.append(decl)
-        case .packages:
-            HackageSyntaxWarmTracker.markWarm(key)
-            return
         }
 
-        // Read `store.activeMode` inside async `.task` (NOT in `body`) so background pre-mount runs at `.utility`
-        let isVisible = store.activeMode == .hackage
+        let isVisible = store.activeMode == .hackage && store.hackageScope == .curated
         await Task.detached(priority: isVisible ? .userInitiated : .utility) {
             for snippet in snippets {
                 _ = HaskellSyntaxHighlighter.highlight(snippet)
@@ -1600,15 +1869,215 @@ public struct HackageDetailView: View {
         }.value
 
         HackageSyntaxWarmTracker.markWarm(key)
-        guard !Task.isCancelled, activeDetailTransitionKey == key else { return }
+        guard !Task.isCancelled, selectedCurated?.id == sig.id else { return }
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
-            warmedDetailKey = key
+            warmedKey = key
         }
     }
+}
 
-    private func loadingDetailView(_ message: String) -> some View {
+private struct HackageIndexSignatureDetailSlot: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var selectedIndexSignature: HackageIndexSignature? {
+        store.selectedIndexSignature ?? repository.hackageIndex.signatures.first
+    }
+
+    private func toggleBookmark(key: String, displayName: String) {
+        StudioHaptics.selection()
+        store.toggleHackageBookmark(key)
+        let nowBookmarked = store.isHackageBookmarked(key)
+        store.showHud(
+            icon: nowBookmarked ? "bookmark.fill" : "bookmark",
+            message: nowBookmarked ? "已收藏 \(displayName)" : "已取消收藏 \(displayName)",
+            tone: nowBookmarked ? .accent : .neutral
+        )
+    }
+
+    var body: some View {
+        Group {
+            if let item = selectedIndexSignature {
+                let bookmarkKey = HackageBookmarkKey.indexSignature(item.id)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Color.clear
+                                .frame(height: 0)
+                                .id("hackage_index_top")
+
+                            ZStack(alignment: .topLeading) {
+                                IndexSignatureDocView(
+                                    item: item,
+                                    isBookmarked: store.isHackageBookmarked(bookmarkKey),
+                                    relatedChapters: repository.relatedChapters(forHackageId: item.symbolName, name: item.symbolName),
+                                    relatedTypeclasses: repository.relatedTypeclasses(forHackageQuery: item.symbolName),
+                                    onToggleBookmark: {
+                                        toggleBookmark(key: bookmarkKey, displayName: item.symbolName)
+                                    },
+                                    onOpenChapter: { chapterId in
+                                        StudioHaptics.tap()
+                                        store.jumpToChapter(chapterId)
+                                    },
+                                    onOpenTypeclass: { nodeId in
+                                        StudioHaptics.tap()
+                                        store.jumpToTypeclass(nodeId)
+                                    },
+                                    onFilterPackage: { pkgName in
+                                        StudioHaptics.tap()
+                                        store.hackageScope = .indexSignatures
+                                        store.hackageSearchQuery = "pkg:\(pkgName)"
+                                        store.hackageJumpNonce &+= 1
+                                        store.showHud(
+                                            icon: "line.3.horizontal.decrease.circle",
+                                            message: "已筛选 \(pkgName) 包内签名",
+                                            tone: .accent
+                                        )
+                                    }
+                                )
+                                .id(item.id)
+                                .transition(.opacity)
+                            }
+                            .transaction(value: item.id) { tx in
+                                if reduceMotion {
+                                    tx.animation = nil
+                                } else {
+                                    tx.disablesAnimations = false
+                                    tx.animation = .easeOut(duration: 0.15)
+                                }
+                            }
+                        }
+                    }
+                    .onChange(of: item.id) { _, _ in
+                        proxy.scrollTo("hackage_index_top", anchor: .top)
+                    }
+                }
+            } else if !repository.isHackageIndexLoaded {
+                HackageLoadingDetailView(
+                    message: "正在后台载入 Hackage 全量签名索引…",
+                    palette: palette,
+                    fontScale: fontScale
+                )
+            } else {
+                HackageEmptyDetailView(
+                    message: "未找到匹配的签名记录。",
+                    palette: palette
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct HackagePackageDetailSlot: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var selectedIndexPackage: HackageIndexPackage? {
+        store.selectedIndexPackage ?? repository.hackageIndex.packages.first
+    }
+
+    private func toggleBookmark(key: String, displayName: String) {
+        StudioHaptics.selection()
+        store.toggleHackageBookmark(key)
+        let nowBookmarked = store.isHackageBookmarked(key)
+        store.showHud(
+            icon: nowBookmarked ? "bookmark.fill" : "bookmark",
+            message: nowBookmarked ? "已收藏 \(displayName)" : "已取消收藏 \(displayName)",
+            tone: nowBookmarked ? .accent : .neutral
+        )
+    }
+
+    var body: some View {
+        Group {
+            if let pkg = selectedIndexPackage {
+                let bookmarkKey = HackageBookmarkKey.package(pkg.id)
+                let hasIndexedPackageSigs = repository.hackageIndex.corePackages.contains(where: { $0.name == pkg.name })
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            Color.clear
+                                .frame(height: 0)
+                                .id("hackage_package_top")
+
+                            ZStack(alignment: .topLeading) {
+                                IndexPackageDocView(
+                                    package: pkg,
+                                    isBookmarked: store.isHackageBookmarked(bookmarkKey),
+                                    hasIndexedSignatures: hasIndexedPackageSigs,
+                                    relatedChapters: repository.relatedChapters(forHackageId: pkg.name, name: pkg.name),
+                                    relatedTypeclasses: repository.relatedTypeclasses(forHackageQuery: pkg.name),
+                                    onToggleBookmark: {
+                                        toggleBookmark(key: bookmarkKey, displayName: pkg.name)
+                                    },
+                                    onOpenChapter: { chapterId in
+                                        StudioHaptics.tap()
+                                        store.jumpToChapter(chapterId)
+                                    },
+                                    onOpenTypeclass: { nodeId in
+                                        StudioHaptics.tap()
+                                        store.jumpToTypeclass(nodeId)
+                                    },
+                                    onBrowsePackageSignatures: { pkgName in
+                                        StudioHaptics.tap()
+                                        store.hackageScope = .indexSignatures
+                                        store.hackageSearchQuery = "pkg:\(pkgName)"
+                                        store.hackageJumpNonce &+= 1
+                                        store.showHud(
+                                            icon: "function",
+                                            message: "已切换至 \(pkgName) 签名列表",
+                                            tone: .accent
+                                        )
+                                    }
+                                )
+                                .id(pkg.id)
+                                .transition(.opacity)
+                            }
+                            .transaction(value: pkg.id) { tx in
+                                if reduceMotion {
+                                    tx.animation = nil
+                                } else {
+                                    tx.disablesAnimations = false
+                                    tx.animation = .easeOut(duration: 0.15)
+                                }
+                            }
+                        }
+                    }
+                    .onChange(of: pkg.id) { _, _ in
+                        proxy.scrollTo("hackage_package_top", anchor: .top)
+                    }
+                }
+            } else if !repository.isHackageIndexLoaded {
+                HackageLoadingDetailView(
+                    message: "正在后台载入 Hackage 热门生态包目录…",
+                    palette: palette,
+                    fontScale: fontScale
+                )
+            } else {
+                HackageEmptyDetailView(
+                    message: "未找到匹配的 Hackage 生态包。",
+                    palette: palette
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct HackageLoadingDetailView: View {
+    let message: String
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+
+    var body: some View {
         VStack(spacing: 12) {
             ProgressView()
                 .tint(palette.accent)
@@ -1619,8 +2088,13 @@ public struct HackageDetailView: View {
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
 
-    private func emptyDetailView(_ message: String) -> some View {
+private struct HackageEmptyDetailView: View {
+    let message: String
+    let palette: EditorialPalette
+
+    var body: some View {
         ContentUnavailableView {
             Label("Hackage 参考手册", systemImage: "books.vertical")
         } description: {
@@ -1784,9 +2258,8 @@ private struct CuratedSignatureDocView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                // Sculpted Architectural Header & Hero Signature Plate
+        VStack(alignment: .leading, spacing: 32) {
+            // Sculpted Architectural Header & Hero Signature Plate
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(alignment: .firstTextBaseline, spacing: 16) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -2001,7 +2474,6 @@ private struct CuratedSignatureDocView: View {
             .padding(.vertical, 32)
             .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
-        }
     }
 }
 
@@ -2047,10 +2519,9 @@ private struct IndexSignatureDocView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .firstTextBaseline, spacing: 16) {
+        VStack(alignment: .leading, spacing: 32) {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .firstTextBaseline, spacing: 16) {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 8) {
                                 Capsule()
@@ -2129,7 +2600,6 @@ private struct IndexSignatureDocView: View {
             .padding(.vertical, 32)
             .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
-        }
     }
 }
 
@@ -2175,10 +2645,9 @@ private struct IndexPackageDocView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 32) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 8) {
                         Capsule()
                             .fill(palette.accent)
                             .frame(width: 14, height: 3)
@@ -2316,7 +2785,6 @@ private struct IndexPackageDocView: View {
             .padding(.vertical, 32)
             .frame(maxWidth: 840, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
-        }
     }
 
     private func specRow(label: String, value: String) -> some View {
@@ -2514,9 +2982,28 @@ private struct HackageSidebarSearchBar: View {
 
 private struct HackageWebToolbarContent: ToolbarContent {
     @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
     @Environment(\.openURL) private var openURL
 
-    let webURL: URL?
+    private var webURL: URL? {
+        switch store.hackageScope {
+        case .curated:
+            let sig: HackageSignature? = {
+                if let id = store.selectedCuratedSignatureId,
+                   let direct = repository.hackageSignature(id: id) {
+                    return direct
+                }
+                return repository.hackageSignatures.first
+            }()
+            return sig.flatMap { URL(string: $0.hackageUrl) }
+        case .indexSignatures:
+            let item = store.selectedIndexSignature ?? repository.hackageIndex.signatures.first
+            return item.flatMap { URL(string: $0.hackageUrl) }
+        case .packages:
+            let pkg = store.selectedIndexPackage ?? repository.hackageIndex.packages.first
+            return pkg.flatMap { URL(string: $0.hackageUrl) }
+        }
+    }
 
     var body: some ToolbarContent {
         if store.activeMode == .hackage, let url = webURL {

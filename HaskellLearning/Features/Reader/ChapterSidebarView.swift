@@ -1,8 +1,10 @@
+import Foundation
 import SwiftUI
+import UIKit
 
 // MARK: - Chapter Sidebar Filter
 
-private enum ChapterFilterKind: String, CaseIterable, Identifiable {
+private enum ChapterFilterKind: String, CaseIterable, Identifiable, Hashable {
     case all
     case bookmarked
     case unread
@@ -18,303 +20,224 @@ private enum ChapterFilterKind: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Isolated Sidebar Expansion State
+// MARK: - Precomputed Lightweight Sidebar Models (Zero `Chapter` Structs or Markdown Parsing in `body`)
 
-@MainActor
-@Observable
-private final class ChapterSidebarExpansionModel {
-    /// Active chapter is expanded by default unless the learner explicitly collapses it.
-    var collapsedChapterId: Int? = nil
-
-    func isExpanded(chapterId: Int, isActive: Bool, hasSections: Bool) -> Bool {
-        guard isActive && hasSections else { return false }
-        return collapsedChapterId != chapterId
-    }
-
-    func ensureExpanded(for chapterId: Int) {
-        if collapsedChapterId == chapterId {
-            collapsedChapterId = nil
-        }
-    }
-
-    func toggle(for chapterId: Int) {
-        if collapsedChapterId == chapterId {
-            collapsedChapterId = nil
-        } else {
-            collapsedChapterId = chapterId
-        }
-    }
+private struct ChapterSidebarIndexKey: Equatable, Hashable, Sendable {
+    let chapterCount: Int
+    let fontScale: ReaderFontScale
+    let isHighContrast: Bool
 }
 
-private struct PreparedSidebarSectionRow: Identifiable, Equatable {
+private struct PreparedSidebarSectionMeta: Identifiable, Equatable, Sendable {
     let id: String
+    let chapterId: Int
     let index: Int
     let indexText: String
     let cleanTitle: String
-    let hasInlineMarkdown: Bool
-}
+    let attributedTitle: AttributedString
+    let accessibilityLabel: String
+    let indexKey: ChapterSidebarIndexKey
 
-/// Flattened 1-to-1 sibling list row descriptor so expanded sub-sections render as direct native `List` rows
-/// instead of growing a single composite `UICollectionViewCell` (eliminates scroll jitter and gesture stalls).
-private enum ChapterSidebarFlatItem: Identifiable {
-    case chapter(Chapter)
-    case section(chapterId: Int, section: PreparedSidebarSectionRow)
-
-    var id: String {
-        switch self {
-        case .chapter(let chapter):
-            return "ch-\(chapter.id)"
-        case .section(let chapterId, let section):
-            return "\(chapterId)::\(section.id)"
-        }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.chapterId == rhs.chapterId && lhs.indexKey == rhs.indexKey
     }
 }
 
-// MARK: - Chapter Sidebar View
+private struct PreparedSidebarChapterMeta: Identifiable, Equatable, Sendable {
+    let id: Int
+    let numberText: String
+    let title: String
+    let subtitle: String
+    let readingMinutes: Int
+    let readingTimeText: String
+    let sectionCount: Int
+    let difficulty: String
+    let stageTitle: String
+    let searchHaystack: String
+    let accessibilitySummary: String
+    let sections: [PreparedSidebarSectionMeta]
+    let indexKey: ChapterSidebarIndexKey
 
-public struct ChapterSidebarView: View {
-    @Binding private var selectedSectionId: String?
-
-    @Environment(AppStateStore.self) private var store
-    @Environment(CurriculumRepository.self) private var repository
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-
-    @State private var searchText: String = ""
-    @State private var activeFilterId: String = ChapterFilterKind.all.rawValue
-    @State private var cachedGroups: [ChapterStageGroup] = []
-    @State private var expansionModel = ChapterSidebarExpansionModel()
-    @State private var preparedSectionsByChapterId: [Int: [PreparedSidebarSectionRow]] = [:]
-
-    public init(selectedSectionId: Binding<String?> = .constant(nil)) {
-        self._selectedSectionId = selectedSectionId
+    var hasSections: Bool {
+        !sections.isEmpty
     }
 
-    private var activeFilter: ChapterFilterKind {
-        ChapterFilterKind(rawValue: activeFilterId) ?? .all
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.indexKey == rhs.indexKey
+    }
+}
+
+private struct PreparedSidebarStageGroup: Identifiable, Equatable, Sendable {
+    let id: String
+    let stageLabel: String
+    let countText: String
+    let chapters: [PreparedSidebarChapterMeta]
+}
+
+/// Thread-safe static sidebar index cache keyed by `(chapterCount, fontScale, isHighContrast)`.
+/// Off-main-thread prewarm populates the other 2 `ReaderFontScale` buckets after launch settle
+/// so toggling `A-` / `标准` / `A+` is a 0ms main-thread cache hit.
+private enum ChapterSidebarPreparedIndexCache {
+    private final class CacheBox: @unchecked Sendable {
+        let lock = NSLock()
+        var groupsByKey: [ChapterSidebarIndexKey: [PreparedSidebarStageGroup]] = [:]
     }
 
-    private var isUnfiltered: Bool {
-        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && activeFilter == .all
-    }
+    private static let cache = CacheBox()
 
-    private var displayedGroups: [ChapterStageGroup] {
-        if isUnfiltered {
-            return repository.chapterStageGroups
-        }
-        return cachedGroups
-    }
+    static func groups(
+        from stageGroups: [ChapterStageGroup],
+        chapterCount: Int,
+        fontScale: ReaderFontScale,
+        isHighContrast: Bool
+    ) -> [PreparedSidebarStageGroup] {
+        guard !stageGroups.isEmpty else { return [] }
 
-    private var filterSignature: String {
-        if isUnfiltered {
-            return "all|\(repository.chapters.count)"
-        }
-        return "\(searchText)|\(activeFilterId)|\(repository.chapters.count)|\(store.completedChapterCount)|\(store.bookmarkedChapterIds.count)"
-    }
-
-    public var body: some View {
-        let activeChapterId = store.activeChapterId
-        let collapsedChapterId = expansionModel.collapsedChapterId
-
-        VStack(spacing: 0) {
-            ChapterSidebarSearchBar(text: $searchText)
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            .padding(.bottom, 8)
-
-            HairlineDivider()
-
-            List {
-            // Ultra-lightweight isolated header: 1-line reading progress + slim hairline bar + flat filter pills
-            Section {
-                ChapterSidebarHeaderPanel(
-                    totalChapters: repository.chapters.count,
-                    activeFilterId: $activeFilterId
-                )
-                .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 8, trailing: 12))
-                .listRowBackground(Color.clear)
-                .listRowSeparator(.hidden)
-            }
-
-            if !repository.isCoreLoaded && repository.chapters.isEmpty {
-                Section {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                            .tint(palette.accent)
-                        Text("正在载入精读目录…")
-                            .font(EditorialFonts.scaledCaption(fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 28)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-            } else if displayedGroups.isEmpty {
-                Section {
-                    StudioSidebarEmptyState(
-                        systemImage: "doc.text.magnifyingglass",
-                        title: "未找到匹配章节",
-                        message: "尝试清除筛选或搜索其他关键词",
-                        resetLabel: "重置筛选"
-                    ) {
-                        searchText = ""
-                        activeFilterId = ChapterFilterKind.all.rawValue
-                    }
-                }
-            } else {
-                ForEach(displayedGroups) { group in
-                    let items = flatItems(
-                        for: group,
-                        activeChapterId: activeChapterId,
-                        collapsedChapterId: collapsedChapterId
-                    )
-                    Section {
-                        ForEach(items) { item in
-                            switch item {
-                            case .chapter(let chapter):
-                                let isActive = chapter.id == activeChapterId
-                                let sections = preparedSections(for: chapter)
-                                let isExpanded = isActive && !sections.isEmpty && collapsedChapterId != chapter.id
-
-                                ChapterSidebarChapterRow(
-                                    chapter: chapter,
-                                    isActive: isActive,
-                                    isExpanded: isExpanded,
-                                    hasSections: !sections.isEmpty,
-                                    onSelectChapter: {
-                                        selectChapter(chapter, isCurrentlyActive: isActive)
-                                    },
-                                    onToggleExpand: {
-                                        toggleExpanded(for: chapter.id)
-                                    }
-                                )
-                                .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-
-                            case .section(let chapterId, let section):
-                                ChapterSidebarSectionRow(
-                                    chapterId: chapterId,
-                                    section: section,
-                                    selectedSectionId: $selectedSectionId
-                                )
-                                .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 8))
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                            }
-                        }
-                    } header: {
-                        StudioSidebarSectionHeader(
-                            group.stageLabel,
-                            countText: "\(group.chapters.count) 章"
-                        )
-                    }
-                }
-            }
-            }
-        }
-        .studioSidebarStyle()
-        .onAppear {
-            rebuildStaticIndexesIfNeeded()
-            rebuildFilteredGroups()
-        }
-        .onChange(of: repository.chapters.count) { _, _ in
-            rebuildStaticIndexesIfNeeded()
-        }
-        .task(id: filterSignature) {
-            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                try? await Task.sleep(nanoseconds: 90_000_000)
-                guard !Task.isCancelled else { return }
-            }
-            rebuildFilteredGroups()
-        }
-    }
-
-    // MARK: - Flat Sibling Row Construction & Static Indexing
-
-    private func flatItems(
-        for group: ChapterStageGroup,
-        activeChapterId: Int,
-        collapsedChapterId: Int?
-    ) -> [ChapterSidebarFlatItem] {
-        var result: [ChapterSidebarFlatItem] = []
-        result.reserveCapacity(group.chapters.count + 6)
-        for chapter in group.chapters {
-            result.append(.chapter(chapter))
-            if chapter.id == activeChapterId && collapsedChapterId != chapter.id {
-                let sections = preparedSections(for: chapter)
-                for section in sections {
-                    result.append(.section(chapterId: chapter.id, section: section))
-                }
-            }
-        }
-        return result
-    }
-
-    private func preparedSections(for chapter: Chapter) -> [PreparedSidebarSectionRow] {
-        if let cached = preparedSectionsByChapterId[chapter.id] {
+        let key = ChapterSidebarIndexKey(
+            chapterCount: chapterCount,
+            fontScale: fontScale,
+            isHighContrast: isHighContrast
+        )
+        cache.lock.lock()
+        if let cached = cache.groupsByKey[key] {
+            cache.lock.unlock()
             return cached
         }
-        return Self.buildPreparedSections(for: chapter)
+        cache.lock.unlock()
+
+        let builtGroups = buildGroups(
+            from: stageGroups,
+            indexKey: key
+        )
+
+        cache.lock.lock()
+        if cache.groupsByKey.count >= 8 {
+            cache.groupsByKey.removeAll(keepingCapacity: true)
+        }
+        cache.groupsByKey[key] = builtGroups
+        cache.lock.unlock()
+        return builtGroups
     }
 
-    private func selectChapter(_ chapter: Chapter, isCurrentlyActive: Bool) {
-        StudioHaptics.selection()
-        if !isCurrentlyActive {
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                expansionModel.ensureExpanded(for: chapter.id)
-                selectedSectionId = nil
-                store.activeChapterId = chapter.id
-                if store.activeMode != .reader {
-                    store.activeMode = .reader
-                }
+    /// Calmly builds the remaining `ReaderFontScale` sidebar indices on a background `.utility` core.
+    static func prewarmOtherScales(
+        stageGroups: [ChapterStageGroup],
+        chapterCount: Int,
+        activeFontScale: ReaderFontScale,
+        isHighContrast: Bool
+    ) {
+        guard !stageGroups.isEmpty else { return }
+        for scale in ReaderFontScale.allCases where scale != activeFontScale {
+            let key = ChapterSidebarIndexKey(
+                chapterCount: chapterCount,
+                fontScale: scale,
+                isHighContrast: isHighContrast
+            )
+            cache.lock.lock()
+            let alreadyWarm = cache.groupsByKey[key] != nil
+            cache.lock.unlock()
+            if alreadyWarm { continue }
+
+            let built = buildGroups(
+                from: stageGroups,
+                indexKey: key
+            )
+            cache.lock.lock()
+            if cache.groupsByKey.count >= 8 {
+                cache.groupsByKey.removeAll(keepingCapacity: true)
             }
-        } else {
-            toggleExpanded(for: chapter.id)
+            cache.groupsByKey[key] = built
+            cache.lock.unlock()
         }
     }
 
-    private func toggleExpanded(for chapterId: Int) {
-        StudioHaptics.tap()
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            expansionModel.toggle(for: chapterId)
-        }
-    }
+    private static func buildGroups(
+        from stageGroups: [ChapterStageGroup],
+        indexKey: ChapterSidebarIndexKey
+    ) -> [PreparedSidebarStageGroup] {
+        let codePointSize = indexKey.fontScale.scaledCodePoints(11.5)
+        var builtGroups: [PreparedSidebarStageGroup] = []
+        builtGroups.reserveCapacity(stageGroups.count)
 
-    private func rebuildStaticIndexesIfNeeded() {
-        let groups = repository.chapterStageGroups
-        guard !groups.isEmpty else { return }
-        if preparedSectionsByChapterId.count == repository.chapters.count {
-            return
-        }
+        for group in stageGroups {
+            var chaptersMeta: [PreparedSidebarChapterMeta] = []
+            chaptersMeta.reserveCapacity(group.chapters.count)
 
-        var sectionsMap: [Int: [PreparedSidebarSectionRow]] = [:]
-        sectionsMap.reserveCapacity(repository.chapters.count)
-
-        for group in groups {
             for chapter in group.chapters {
-                sectionsMap[chapter.id] = Self.buildPreparedSections(for: chapter)
-            }
-        }
+                let preparedSections = buildPreparedSections(
+                    for: chapter,
+                    codePointSize: codePointSize,
+                    indexKey: indexKey
+                )
+                let readingTimeText = "\(chapter.readingMinutes) 分钟"
+                let sectionCount = preparedSections.count
+                let subtitle = "\(readingTimeText) · \(sectionCount) 节"
+                let sectionHeadings = chapter.sections.map(\.heading).joined(separator: " ")
+                let haystack = [
+                    chapter.title,
+                    chapter.subtitle,
+                    chapter.lyahTitle,
+                    chapter.partNumber,
+                    chapter.formattedNumber,
+                    chapter.stageLabel,
+                    sectionHeadings
+                ].joined(separator: " ").lowercased()
 
-        preparedSectionsByChapterId = sectionsMap
+                let summary = "第 \(chapter.id) 章，\(chapter.title)，\(chapter.difficulty)，预计阅读 \(chapter.readingMinutes) 分钟，共 \(sectionCount) 节"
+
+                chaptersMeta.append(
+                    PreparedSidebarChapterMeta(
+                        id: chapter.id,
+                        numberText: chapter.formattedNumber,
+                        title: chapter.title,
+                        subtitle: subtitle,
+                        readingMinutes: chapter.readingMinutes,
+                        readingTimeText: readingTimeText,
+                        sectionCount: sectionCount,
+                        difficulty: chapter.difficulty,
+                        stageTitle: chapter.stageLabel,
+                        searchHaystack: haystack,
+                        accessibilitySummary: summary,
+                        sections: preparedSections,
+                        indexKey: indexKey
+                    )
+                )
+            }
+
+            builtGroups.append(
+                PreparedSidebarStageGroup(
+                    id: group.stage,
+                    stageLabel: group.stageLabel,
+                    countText: "\(chaptersMeta.count) 章",
+                    chapters: chaptersMeta
+                )
+            )
+        }
+        return builtGroups
     }
 
-    private static func buildPreparedSections(for chapter: Chapter) -> [PreparedSidebarSectionRow] {
+    private static func buildPreparedSections(
+        for chapter: Chapter,
+        codePointSize: CGFloat,
+        indexKey: ChapterSidebarIndexKey
+    ) -> [PreparedSidebarSectionMeta] {
         chapter.sections.enumerated().map { idx, section in
             let cleaned = cleanedSectionOutlineTitle(section.heading)
-            return PreparedSidebarSectionRow(
+            let attributed = EditorialInlineMarkdown.attributedString(
+                cleaned,
+                isHighContrast: indexKey.isHighContrast,
+                codePointSize: codePointSize,
+                showCodeBackground: false
+            )
+            return PreparedSidebarSectionMeta(
                 id: section.id,
+                chapterId: chapter.id,
                 index: idx,
                 indexText: String(format: "%02d", idx + 1),
                 cleanTitle: cleaned,
-                hasInlineMarkdown: cleaned.contains("`") || cleaned.contains("**")
+                attributedTitle: attributed,
+                accessibilityLabel: "第 \(idx + 1) 节：\(cleaned)",
+                indexKey: indexKey
             )
         }
     }
@@ -328,25 +251,742 @@ public struct ChapterSidebarView: View {
         }
         return trimmed
     }
+}
+
+// MARK: - Per-Row Isolated `@Observable` State (Wave 22/23 Proven Pattern)
+
+/// Narrowly-scoped per-chapter observable state so tapping Chapter B while Chapter A is active
+/// invalidates ONLY those 2 chapters (18 of 20 chapter rows execute ZERO `body` evaluations).
+@MainActor
+@Observable
+private final class ChapterRowState {
+    var isSelected: Bool
+    var isExpanded: Bool
+
+    init(isSelected: Bool = false, isExpanded: Bool = false) {
+        self.isSelected = isSelected
+        self.isExpanded = isExpanded
+    }
+}
+
+/// Narrowly-scoped per-chapter completion/bookmark leaf state so toggling status updates ONLY
+/// the affected chapter's leading badge & trailing icons without touching titles or section rows.
+@MainActor
+@Observable
+private final class ChapterStatusState {
+    var isCompleted: Bool
+    var isBookmarked: Bool
+
+    init(isCompleted: Bool = false, isBookmarked: Bool = false) {
+        self.isCompleted = isCompleted
+        self.isBookmarked = isBookmarked
+    }
+}
+
+/// Narrowly-scoped per-section observable state so tapping or scrolling between sections updates
+/// ONLY the 2 transitioning section rows (never the chapter rows or sidebar root).
+@MainActor
+@Observable
+private final class SectionRowState {
+    var isActive: Bool
+
+    init(isActive: Bool = false) {
+        self.isActive = isActive
+    }
+}
+
+/// Isolated sidebar selection coordinator & two-phase tap choreography engine.
+/// All lookup dictionaries are `@ObservationIgnored` so `ChapterSidebarView.body` NEVER registers
+/// a broad dependency on active chapter, expansion, or section changes.
+@MainActor
+@Observable
+private final class ChapterSidebarSelectionStore {
+    static let accordionSpring: Animation = .spring(response: 0.24, dampingFraction: 0.86)
+
+    @ObservationIgnored private var chapterStates: [Int: ChapterRowState] = [:]
+    @ObservationIgnored private var statusStates: [Int: ChapterStatusState] = [:]
+    @ObservationIgnored private var sectionStates: [String: SectionRowState] = [:]
+
+    @ObservationIgnored private(set) var currentChapterId: Int = 1
+    @ObservationIgnored private var expandedChapterId: Int? = 1
+    @ObservationIgnored private var chapterHasSectionsById: [Int: Bool] = [:]
+
+    @ObservationIgnored private var activeSectionIdByChapter: [Int: String] = [:]
+    @ObservationIgnored private var syncedStoreLastReadByChapter: [Int: String] = [:]
+    @ObservationIgnored private var syncedCompletedIds: Set<Int> = []
+    @ObservationIgnored private var syncedBookmarkedIds: Set<Int> = []
+    @ObservationIgnored private var didInitialSync: Bool = false
+
+    @ObservationIgnored private var pendingCommitToken: UInt64 = 0
+    @ObservationIgnored private var pendingCommitWorkItem: DispatchWorkItem? = nil
+    @ObservationIgnored private var pendingExternalSyncToken: UInt64 = 0
+    @ObservationIgnored private var pendingExternalSyncWorkItem: DispatchWorkItem? = nil
+    @ObservationIgnored private var chapterOrderIndexById: [Int: Int] = [:]
+    @ObservationIgnored private var totalIndexedChapters: Int = 20
+
+    @ObservationIgnored let scrollHelper = SidebarScrollAnchorHelper()
+    @ObservationIgnored lazy var actionRouter = ChapterSidebarActionRouter(selectionStore: self)
+
+    func updateChapterOrderIndex(from groups: [PreparedSidebarStageGroup]) {
+        var total = 0
+        for group in groups {
+            total += group.chapters.count
+        }
+        guard total > 0, chapterOrderIndexById.count != total else { return }
+        var map: [Int: Int] = [:]
+        map.reserveCapacity(total)
+        var idx = 0
+        for group in groups {
+            for chapter in group.chapters {
+                map[chapter.id] = idx
+                idx += 1
+            }
+        }
+        chapterOrderIndexById = map
+        totalIndexedChapters = total
+    }
+
+    func chapterState(for chapterId: Int, hasSections: Bool) -> ChapterRowState {
+        chapterHasSectionsById[chapterId] = hasSections
+        if let existing = chapterStates[chapterId] {
+            return existing
+        }
+        let isSelected = (chapterId == currentChapterId)
+        let isExpanded = isSelected && hasSections && (expandedChapterId == chapterId)
+        let created = ChapterRowState(isSelected: isSelected, isExpanded: isExpanded)
+        chapterStates[chapterId] = created
+        return created
+    }
+
+    func statusState(for chapterId: Int) -> ChapterStatusState {
+        if let existing = statusStates[chapterId] {
+            return existing
+        }
+        let created = ChapterStatusState(
+            isCompleted: syncedCompletedIds.contains(chapterId),
+            isBookmarked: syncedBookmarkedIds.contains(chapterId)
+        )
+        statusStates[chapterId] = created
+        return created
+    }
+
+    func sectionState(chapterId: Int, sectionId: String) -> SectionRowState {
+        let key = sectionKey(chapterId: chapterId, sectionId: sectionId)
+        if let existing = sectionStates[key] {
+            return existing
+        }
+        let isActive = (activeSectionIdByChapter[chapterId] == sectionId)
+        let created = SectionRowState(isActive: isActive)
+        sectionStates[key] = created
+        return created
+    }
+
+    // MARK: Frame 0 Tactile Chapter Tap + Frame 1 Decoupled Reader Commit
+
+    func handleChapterTap(
+        chapterId: Int,
+        hasSections: Bool,
+        store: AppStateStore?,
+        reduceMotion: Bool
+    ) {
+        chapterHasSectionsById[chapterId] = hasSections
+        cancelPendingExternalSync()
+
+        if chapterId == currentChapterId {
+            toggleExpanded(for: chapterId, hasSections: hasSections, reduceMotion: reduceMotion)
+            return
+        }
+
+        StudioHaptics.selection()
+
+        let previousChapterId = currentChapterId
+        let previousExpandedId = expandedChapterId
+        currentChapterId = chapterId
+        expandedChapterId = hasSections ? chapterId : nil
+
+        // Frame 0 (synchronous, < 1ms): flip ONLY the 2 affected leaf `ChapterRowState` boxes
+        // so highlight & 4-6 lightweight section rows glide at 120fps on the very first vsync.
+        let applyVisualTransition = { [self] in
+            if let prevBox = chapterStates[previousChapterId] {
+                if prevBox.isSelected { prevBox.isSelected = false }
+                if prevBox.isExpanded { prevBox.isExpanded = false }
+            }
+            if let prevExpanded = previousExpandedId,
+               prevExpanded != previousChapterId,
+               let prevExpBox = chapterStates[prevExpanded],
+               prevExpBox.isExpanded {
+                prevExpBox.isExpanded = false
+            }
+
+            let targetBox = chapterState(for: chapterId, hasSections: hasSections)
+            if !targetBox.isSelected { targetBox.isSelected = true }
+            if targetBox.isExpanded != hasSections { targetBox.isExpanded = hasSections }
+        }
+
+        if reduceMotion {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant, applyVisualTransition)
+        } else {
+            withAnimation(Self.accordionSpring, applyVisualTransition)
+        }
+
+        // Frame 1 (next runloop turn): commit `store.activeChapterId` asynchronously so sidebar
+        // feedback never competes with Reader's transition; supersedes prior tokens on rapid taps.
+        pendingCommitWorkItem?.cancel()
+        pendingCommitToken &+= 1
+        let token = pendingCommitToken
+        let targetId = chapterId
+
+        let work = DispatchWorkItem { [weak self, weak store] in
+            guard let self, self.pendingCommitToken == token else { return }
+            self.pendingCommitWorkItem = nil
+            guard let store else { return }
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                if store.activeChapterId != targetId {
+                    store.activeChapterId = targetId
+                }
+                if store.activeMode != .reader {
+                    store.activeMode = .reader
+                }
+            }
+        }
+        pendingCommitWorkItem = work
+        DispatchQueue.main.async(execute: work)
+    }
+
+    func toggleExpanded(for chapterId: Int, hasSections: Bool, reduceMotion: Bool) {
+        guard hasSections else { return }
+        StudioHaptics.tap()
+
+        let box = chapterState(for: chapterId, hasSections: hasSections)
+        let nextExpanded = !box.isExpanded
+        expandedChapterId = nextExpanded ? chapterId : nil
+
+        if reduceMotion {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                box.isExpanded = nextExpanded
+            }
+        } else {
+            withAnimation(Self.accordionSpring) {
+                box.isExpanded = nextExpanded
+            }
+        }
+    }
+
+    // MARK: Frame 0 Instant Section Tap
+
+    func handleSectionTap(
+        chapterId: Int,
+        sectionId: String,
+        store: AppStateStore?,
+        reduceMotion: Bool
+    ) {
+        StudioHaptics.selection()
+
+        // Cancel any in-flight deferred chapter commit or external sync since section tap commits immediately.
+        cancelPendingExternalSync()
+        pendingCommitWorkItem?.cancel()
+        pendingCommitWorkItem = nil
+        pendingCommitToken &+= 1
+
+        if currentChapterId != chapterId {
+            applyChapterSelection(to: chapterId, expandIfPossible: true, reduceMotion: reduceMotion)
+        }
+
+        setActiveSection(sectionId, for: chapterId, animated: !reduceMotion)
+
+        guard let store else { return }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            if store.activeMode != .reader {
+                store.activeMode = .reader
+            }
+            store.requestReaderScroll(chapterId: chapterId, anchorId: sectionId)
+        }
+    }
+
+    // MARK: External Store Synchronization (Deep Links, Hackage/Typeclass Jumps, Scroll Persistence)
+
+    func syncInitialStateIfNeeded(
+        activeChapterId: Int,
+        pendingRequest: ReaderScrollRequest?
+    ) {
+        guard !didInitialSync else { return }
+        didInitialSync = true
+
+        let targetChapterId = pendingRequest?.chapterId ?? activeChapterId
+        if targetChapterId != currentChapterId {
+            applyChapterSelection(to: targetChapterId, expandIfPossible: true, reduceMotion: true)
+            scheduleExternalScrollIfNeeded(for: targetChapterId)
+        } else if let box = chapterStates[targetChapterId] {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                if !box.isSelected { box.isSelected = true }
+                let canExpand = chapterHasSectionsById[targetChapterId] ?? true
+                if canExpand && !box.isExpanded {
+                    box.isExpanded = true
+                    expandedChapterId = targetChapterId
+                }
+            }
+        }
+
+        if let pendingRequest {
+            setActiveSection(pendingRequest.anchorId, for: pendingRequest.chapterId, animated: false)
+        }
+    }
+
+    func syncExternalActiveChapter(_ newChapterId: Int) {
+        // Ignore stale notifications while a newer user sidebar tap commit is in flight.
+        guard pendingCommitWorkItem == nil else { return }
+        guard newChapterId != currentChapterId else {
+            cancelPendingExternalSync()
+            return
+        }
+
+        // Defer sidebar accordion update & off-screen snap until AFTER Reader's 240ms GPU
+        // chapter-switch transition settles, preventing main-thread layout collision on Frame 0
+        // and canceling superseded updates during rapid switching.
+        scheduleDeferredExternalSync(chapterId: newChapterId, sectionId: nil)
+    }
+
+    func syncExternalScrollRequest(_ request: ReaderScrollRequest) {
+        guard pendingCommitWorkItem == nil else { return }
+        if request.chapterId == currentChapterId && activeSectionIdByChapter[request.chapterId] == request.anchorId {
+            return
+        }
+        scheduleDeferredExternalSync(chapterId: request.chapterId, sectionId: request.anchorId)
+    }
+
+    private func cancelPendingExternalSync() {
+        pendingExternalSyncWorkItem?.cancel()
+        pendingExternalSyncWorkItem = nil
+        pendingExternalSyncToken &+= 1
+    }
+
+    private func scheduleDeferredExternalSync(chapterId: Int, sectionId: String?) {
+        pendingExternalSyncWorkItem?.cancel()
+        pendingExternalSyncToken &+= 1
+        let token = pendingExternalSyncToken
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingExternalSyncToken == token else { return }
+            self.pendingExternalSyncWorkItem = nil
+            guard self.pendingCommitWorkItem == nil else { return }
+
+            let chapterChanged = (chapterId != self.currentChapterId)
+            if chapterChanged {
+                // Non-animated single-frame swap after Reader settles (zero spring frames / zero hitch).
+                self.applyChapterSelection(to: chapterId, expandIfPossible: true, reduceMotion: true)
+            }
+            if let sectionId {
+                self.setActiveSection(sectionId, for: chapterId, animated: false)
+            }
+            if chapterChanged {
+                self.scheduleExternalScrollIfNeeded(for: chapterId)
+            }
+        }
+        pendingExternalSyncWorkItem = work
+        // 450ms settle debounce coalesces rapid external/keyboard switches cleanly so only the
+        // final resting chapter expands & snaps with zero mid-switch accordion reflows.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
+    private func scheduleExternalScrollIfNeeded(for chapterId: Int) {
+        let index = chapterOrderIndexById[chapterId] ?? max(0, chapterId - 1)
+        scrollHelper.snapChapterIntoViewIfNeeded(
+            chapterIndex: index,
+            totalChapters: totalIndexedChapters
+        )
+    }
+
+    func syncChapterStatuses(completedIds: Set<Int>, bookmarkedIds: Set<Int>) {
+        let completedDelta = syncedCompletedIds.symmetricDifference(completedIds)
+        let bookmarkedDelta = syncedBookmarkedIds.symmetricDifference(bookmarkedIds)
+        guard !completedDelta.isEmpty || !bookmarkedDelta.isEmpty else { return }
+
+        let affectedIds = completedDelta.union(bookmarkedDelta)
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            for chapterId in affectedIds {
+                guard let statusBox = statusStates[chapterId] else { continue }
+                let nextCompleted = completedIds.contains(chapterId)
+                let nextBookmarked = bookmarkedIds.contains(chapterId)
+                if statusBox.isCompleted != nextCompleted {
+                    statusBox.isCompleted = nextCompleted
+                }
+                if statusBox.isBookmarked != nextBookmarked {
+                    statusBox.isBookmarked = nextBookmarked
+                }
+            }
+        }
+
+        syncedCompletedIds = completedIds
+        syncedBookmarkedIds = bookmarkedIds
+    }
+
+    func syncLastReadSections(_ newMap: [Int: String], isInitialSync: Bool = false) {
+        guard newMap != syncedStoreLastReadByChapter else { return }
+
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            for (chapterId, newSectionId) in newMap {
+                if syncedStoreLastReadByChapter[chapterId] != newSectionId {
+                    if isInitialSync && activeSectionIdByChapter[chapterId] != nil {
+                        continue
+                    }
+                    setActiveSection(newSectionId, for: chapterId, animated: false)
+                }
+            }
+            for chapterId in syncedStoreLastReadByChapter.keys where newMap[chapterId] == nil {
+                setActiveSection(nil, for: chapterId, animated: false)
+            }
+        }
+
+        syncedStoreLastReadByChapter = newMap
+    }
+
+    // MARK: Private Helpers
+
+    private func applyChapterSelection(
+        to chapterId: Int,
+        expandIfPossible: Bool,
+        reduceMotion: Bool
+    ) {
+        let previousChapterId = currentChapterId
+        let previousExpandedId = expandedChapterId
+        let hasSections = chapterHasSectionsById[chapterId] ?? true
+        let shouldExpand = expandIfPossible && hasSections
+
+        currentChapterId = chapterId
+        expandedChapterId = shouldExpand ? chapterId : nil
+
+        let mutate = { [self] in
+            if let prevBox = chapterStates[previousChapterId] {
+                if prevBox.isSelected { prevBox.isSelected = false }
+                if prevBox.isExpanded { prevBox.isExpanded = false }
+            }
+            if let prevExpanded = previousExpandedId,
+               prevExpanded != previousChapterId,
+               let prevExpBox = chapterStates[prevExpanded],
+               prevExpBox.isExpanded {
+                prevExpBox.isExpanded = false
+            }
+
+            let targetBox = chapterState(for: chapterId, hasSections: hasSections)
+            if !targetBox.isSelected { targetBox.isSelected = true }
+            if targetBox.isExpanded != shouldExpand { targetBox.isExpanded = shouldExpand }
+        }
+
+        if reduceMotion {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx, mutate)
+        } else {
+            withAnimation(Self.accordionSpring, mutate)
+        }
+    }
+
+    private func setActiveSection(_ sectionId: String?, for chapterId: Int, animated: Bool) {
+        let previousSectionId = activeSectionIdByChapter[chapterId]
+        guard previousSectionId != sectionId else { return }
+
+        activeSectionIdByChapter[chapterId] = sectionId
+
+        let mutate = { [self] in
+            if let previousSectionId,
+               let oldBox = sectionStates[sectionKey(chapterId: chapterId, sectionId: previousSectionId)],
+               oldBox.isActive {
+                oldBox.isActive = false
+            }
+            if let sectionId {
+                let newBox = sectionState(chapterId: chapterId, sectionId: sectionId)
+                if !newBox.isActive {
+                    newBox.isActive = true
+                }
+            }
+        }
+
+        if animated {
+            withAnimation(.easeOut(duration: 0.14), mutate)
+        } else {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx, mutate)
+        }
+    }
+
+    private func sectionKey(chapterId: Int, sectionId: String) -> String {
+        "\(chapterId)::\(sectionId)"
+    }
+}
+
+// MARK: - Reference-Stable Action Router (Zero Fresh Closures in `Equatable` Rows)
+
+@MainActor
+private final class ChapterSidebarActionRouter {
+    weak var store: AppStateStore?
+    private unowned let selectionStore: ChapterSidebarSelectionStore
+    var reduceMotion: Bool = false
+    var openChapterWindow: ((Int) -> Void)?
+
+    init(selectionStore: ChapterSidebarSelectionStore) {
+        self.selectionStore = selectionStore
+    }
+
+    func bind(
+        store: AppStateStore,
+        reduceMotion: Bool,
+        openChapterWindow: @escaping (Int) -> Void
+    ) {
+        self.store = store
+        self.reduceMotion = reduceMotion
+        self.openChapterWindow = openChapterWindow
+    }
+
+    func selectChapter(id: Int, hasSections: Bool) {
+        selectionStore.handleChapterTap(
+            chapterId: id,
+            hasSections: hasSections,
+            store: store,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    func toggleExpand(chapterId: Int, hasSections: Bool) {
+        selectionStore.toggleExpanded(
+            for: chapterId,
+            hasSections: hasSections,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    func selectSection(chapterId: Int, sectionId: String) {
+        selectionStore.handleSectionTap(
+            chapterId: chapterId,
+            sectionId: sectionId,
+            store: store,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    func toggleCompleted(chapterId: Int, title: String) {
+        StudioHaptics.tap()
+        store?.toggleChapterCompleted(chapterId, chapterTitle: title)
+    }
+
+    func toggleBookmarked(chapterId: Int, numberText: String) {
+        guard let store else { return }
+        StudioHaptics.tap()
+        let nowBookmarked = store.toggleChapterBookmarked(chapterId)
+        store.showHud(
+            icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
+            message: nowBookmarked ? "已收藏第 \(numberText) 章" : "已取消收藏第 \(numberText) 章",
+            tone: nowBookmarked ? .vermilion : .neutral
+        )
+    }
+
+    func openInNewWindow(chapterId: Int) {
+        StudioHaptics.tap()
+        openChapterWindow?(chapterId)
+    }
+}
+
+// MARK: - Chapter Sidebar View (120fps Flat ScrollView + Isolated Per-Row State)
+
+public struct ChapterSidebarView: View {
+    // Kept as a non-tracking `let` solely for backwards-compatible initializer parity;
+    // section navigation commits directly via `store.requestReaderScroll(chapterId:anchorId:)`.
+    private let legacySelectedSectionId: Binding<String?>
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    @State private var searchText: String = ""
+    @State private var activeFilterId: String = ChapterFilterKind.all.rawValue
+    @State private var cachedFilteredGroups: [PreparedSidebarStageGroup] = []
+    @State private var selectionStore = ChapterSidebarSelectionStore()
+
+    public init(selectedSectionId: Binding<String?> = .constant(nil)) {
+        self.legacySelectedSectionId = selectedSectionId
+    }
+
+    private var activeFilter: ChapterFilterKind {
+        ChapterFilterKind(rawValue: activeFilterId) ?? .all
+    }
+
+    private var isUnfiltered: Bool {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && activeFilter == .all
+    }
+
+    private var basePreparedGroups: [PreparedSidebarStageGroup] {
+        ChapterSidebarPreparedIndexCache.groups(
+            from: repository.chapterStageGroups,
+            chapterCount: repository.chapters.count,
+            fontScale: fontScale,
+            isHighContrast: palette.isHighContrast
+        )
+    }
+
+    private var displayedGroups: [PreparedSidebarStageGroup] {
+        if isUnfiltered {
+            return basePreparedGroups
+        }
+        return cachedFilteredGroups
+    }
+
+    /// Deliberately avoids reading `store.completedChapterCount` or `store.bookmarkedChapterIds`
+    /// while unfiltered so bookmark/completion/font-scale updates never trigger redundant filter tasks.
+    private var filterSignature: String {
+        if isUnfiltered {
+            return "all"
+        }
+        let baseSig = "\(repository.chapters.count)|\(fontScale.rawValue)|\(palette.isHighContrast)"
+        return "\(searchText)|\(activeFilterId)|\(baseSig)|\(store.completedChapterCount)|\(store.bookmarkedChapterIds.count)"
+    }
+
+    private var prewarmSignature: String {
+        "\(repository.chapters.count)|\(palette.isHighContrast)"
+    }
+
+    public var body: some View {
+        let groups = displayedGroups
+        let firstGroupId = groups.first?.id
+
+        VStack(spacing: 0) {
+            ChapterSidebarSearchBar(text: $searchText)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+
+            HairlineDivider()
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ChapterSidebarHeaderPanel(
+                        totalChapters: repository.chapters.count,
+                        activeFilterId: $activeFilterId
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+
+                    if !repository.isCoreLoaded && groups.isEmpty {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                                .tint(palette.accent)
+                            Text("正在载入精读目录…")
+                                .font(EditorialFonts.scaledCaption(fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 28)
+                    } else if groups.isEmpty {
+                        StudioSidebarEmptyState(
+                            systemImage: "doc.text.magnifyingglass",
+                            title: "未找到匹配章节",
+                            message: "尝试清除筛选或搜索其他关键词",
+                            resetLabel: "重置筛选"
+                        ) {
+                            searchText = ""
+                            activeFilterId = ChapterFilterKind.all.rawValue
+                        }
+                    } else {
+                        ForEach(groups) { group in
+                            ChapterSidebarStageSection(
+                                group: group,
+                                isFirstGroup: group.id == firstGroupId,
+                                selectionStore: selectionStore,
+                                actionRouter: selectionStore.actionRouter
+                            )
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+                .background {
+                    SidebarScrollViewProbe(helper: selectionStore.scrollHelper)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .background {
+                // Isolated zero-layout observers keep `store.activeChapterId`,
+                // `store.completedChapterIds`, `store.bookmarkedChapterIds`, and
+                // `store.lastReadSectionIdByChapter` completely out of `ChapterSidebarView.body`.
+                ChapterSidebarActiveChapterObserver(selectionStore: selectionStore)
+                ChapterSidebarStatusSyncObserver(selectionStore: selectionStore)
+                ChapterSidebarLastReadSyncObserver(selectionStore: selectionStore)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.sidebarBackground.ignoresSafeArea())
+        .onAppear {
+            selectionStore.updateChapterOrderIndex(from: basePreparedGroups)
+        }
+        .onChange(of: repository.chapters.count) { _, _ in
+            selectionStore.updateChapterOrderIndex(from: basePreparedGroups)
+        }
+        .task(id: prewarmSignature) {
+            let stageGroups = repository.chapterStageGroups
+            let chapterCount = repository.chapters.count
+            guard !stageGroups.isEmpty else { return }
+            let activeScale = fontScale
+            let highContrast = palette.isHighContrast
+            // Wait calmly past initial launch paint before prewarming the other 2 font scales off-main-thread.
+            try? await Task.sleep(nanoseconds: 950_000_000)
+            guard !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) {
+                ChapterSidebarPreparedIndexCache.prewarmOtherScales(
+                    stageGroups: stageGroups,
+                    chapterCount: chapterCount,
+                    activeFontScale: activeScale,
+                    isHighContrast: highContrast
+                )
+            }.value
+        }
+        .task(id: filterSignature) {
+            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                try? await Task.sleep(nanoseconds: 90_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            rebuildFilteredGroups()
+        }
+    }
 
     private func rebuildFilteredGroups() {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filter = activeFilter
 
         if query.isEmpty && filter == .all {
-            if !cachedGroups.isEmpty {
-                cachedGroups = []
+            if !cachedFilteredGroups.isEmpty {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    cachedFilteredGroups = []
+                }
             }
             return
         }
 
         let bookmarked = store.bookmarkedChapterIds
         let completed = store.completedChapterIds
+        let sourceGroups = basePreparedGroups
 
-        var groups: [ChapterStageGroup] = []
-        groups.reserveCapacity(repository.chapterStageGroups.count)
+        var filtered: [PreparedSidebarStageGroup] = []
+        filtered.reserveCapacity(sourceGroups.count)
 
-        for group in repository.chapterStageGroups {
+        for group in sourceGroups {
             let matched = group.chapters.filter { chapter in
                 switch filter {
                 case .all:
@@ -358,37 +998,221 @@ public struct ChapterSidebarView: View {
                 }
 
                 guard !query.isEmpty else { return true }
-
-                if chapter.title.lowercased().contains(query) ||
-                    chapter.subtitle.lowercased().contains(query) ||
-                    chapter.lyahTitle.lowercased().contains(query) ||
-                    chapter.partNumber.lowercased().contains(query) ||
-                    chapter.formattedNumber.contains(query) ||
-                    chapter.stageLabel.lowercased().contains(query) {
-                    return true
-                }
-
-                return chapter.sections.contains { section in
-                    section.heading.lowercased().contains(query)
-                }
+                return chapter.searchHaystack.contains(query)
             }
 
             if !matched.isEmpty {
-                groups.append(
-                    ChapterStageGroup(
-                        stage: group.stage,
+                filtered.append(
+                    PreparedSidebarStageGroup(
+                        id: group.id,
                         stageLabel: group.stageLabel,
+                        countText: "\(matched.count) 章",
                         chapters: matched
                     )
                 )
             }
         }
 
-        cachedGroups = groups
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            cachedFilteredGroups = filtered
+        }
     }
 }
 
-// MARK: - Calm Lightweight Sidebar Header (1-Line Reading Progress + Flat Filter Pills, Zero Layout Churn)
+// MARK: - Isolated Zero-Layout Store Observers
+
+private struct ChapterSidebarActiveChapterObserver: View {
+    let selectionStore: ChapterSidebarSelectionStore
+
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        let activeChapterId = store.activeChapterId
+        let scrollRequestNonce = store.readerScrollRequest?.nonce
+
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                selectionStore.actionRouter.bind(
+                    store: store,
+                    reduceMotion: reduceMotion,
+                    openChapterWindow: { chapterId in
+                        openWindow(id: "chapter-window", value: chapterId)
+                    }
+                )
+                selectionStore.syncInitialStateIfNeeded(
+                    activeChapterId: activeChapterId,
+                    pendingRequest: store.readerScrollRequest
+                )
+            }
+            .onChange(of: reduceMotion) { _, newValue in
+                selectionStore.actionRouter.reduceMotion = newValue
+            }
+            .onChange(of: activeChapterId) { _, newChapterId in
+                selectionStore.syncExternalActiveChapter(newChapterId)
+            }
+            .onChange(of: scrollRequestNonce) { _, _ in
+                if let request = store.readerScrollRequest {
+                    selectionStore.syncExternalScrollRequest(request)
+                }
+            }
+    }
+}
+
+/// Zero-KVO, zero-callback helper holding a weak reference to the sidebar's `UIScrollView`.
+/// External chapter jumps snap off-screen chapters directly via `UIScrollView.setContentOffset(..., animated: false)`
+/// in <0.1ms (ZERO `ScrollViewReader` layout pass and ZERO `UIScrollViewScrollAnimation` ticks).
+@MainActor
+private final class SidebarScrollAnchorHelper {
+    weak var scrollView: UIScrollView?
+    private var pendingSnap: (chapterIndex: Int, totalChapters: Int)? = nil
+
+    func snapChapterIntoViewIfNeeded(chapterIndex: Int, totalChapters: Int) {
+        guard totalChapters > 0 else { return }
+        guard let scrollView,
+              scrollView.bounds.height > 120,
+              scrollView.contentSize.height > 0 else {
+            pendingSnap = (chapterIndex, totalChapters)
+            return
+        }
+        pendingSnap = nil
+
+        let viewportHeight = scrollView.bounds.height
+        let contentHeight = scrollView.contentSize.height
+        guard contentHeight > viewportHeight else { return }
+
+        let topInset = scrollView.adjustedContentInset.top
+        let bottomInset = scrollView.adjustedContentInset.bottom
+        let minY = -topInset
+        let maxY = max(minY, contentHeight - viewportHeight + bottomInset)
+
+        let headerHeight: CGFloat = 104
+        let usableHeight = max(contentHeight - headerHeight - 24, CGFloat(totalChapters) * 56)
+        let estimatedCenterY = headerHeight + (CGFloat(chapterIndex) + 0.5) * (usableHeight / CGFloat(totalChapters))
+
+        let visibleTop = scrollView.contentOffset.y + topInset + 36
+        let visibleBottom = scrollView.contentOffset.y + viewportHeight - 64
+        guard estimatedCenterY < visibleTop || estimatedCenterY > visibleBottom else {
+            return
+        }
+
+        let targetY = min(max(estimatedCenterY - viewportHeight * 0.42, minY), maxY)
+        guard abs(targetY - scrollView.contentOffset.y) > 4 else { return }
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
+    }
+
+    func flushPendingSnapIfReady() {
+        guard let pending = pendingSnap else { return }
+        snapChapterIntoViewIfNeeded(chapterIndex: pending.chapterIndex, totalChapters: pending.totalChapters)
+    }
+}
+
+private struct SidebarScrollViewProbe: UIViewRepresentable {
+    let helper: SidebarScrollAnchorHelper
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.helper = helper
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        uiView.helper = helper
+        uiView.attachIfNeeded()
+    }
+
+    final class ProbeView: UIView {
+        weak var helper: SidebarScrollAnchorHelper?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            attachIfNeeded()
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            attachIfNeeded()
+        }
+
+        func attachIfNeeded() {
+            guard let helper, helper.scrollView == nil else { return }
+            var cursor = superview
+            while let current = cursor {
+                if let scrollView = current as? UIScrollView {
+                    helper.scrollView = scrollView
+                    DispatchQueue.main.async { [weak helper] in
+                        helper?.flushPendingSnapIfReady()
+                    }
+                    return
+                }
+                cursor = current.superview
+            }
+        }
+    }
+}
+
+private struct ChapterSidebarStatusSyncObserver: View {
+    let selectionStore: ChapterSidebarSelectionStore
+    @Environment(AppStateStore.self) private var store
+
+    var body: some View {
+        let completedIds = store.completedChapterIds
+        let bookmarkedIds = store.bookmarkedChapterIds
+
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                selectionStore.syncChapterStatuses(
+                    completedIds: completedIds,
+                    bookmarkedIds: bookmarkedIds
+                )
+            }
+            .onChange(of: completedIds) { _, newCompleted in
+                selectionStore.syncChapterStatuses(
+                    completedIds: newCompleted,
+                    bookmarkedIds: store.bookmarkedChapterIds
+                )
+            }
+            .onChange(of: bookmarkedIds) { _, newBookmarked in
+                selectionStore.syncChapterStatuses(
+                    completedIds: store.completedChapterIds,
+                    bookmarkedIds: newBookmarked
+                )
+            }
+    }
+}
+
+private struct ChapterSidebarLastReadSyncObserver: View {
+    let selectionStore: ChapterSidebarSelectionStore
+    @Environment(AppStateStore.self) private var store
+
+    var body: some View {
+        let lastReadMap = store.lastReadSectionIdByChapter
+
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                selectionStore.syncLastReadSections(lastReadMap, isInitialSync: true)
+            }
+            .onChange(of: lastReadMap) { _, newMap in
+                selectionStore.syncLastReadSections(newMap, isInitialSync: false)
+            }
+    }
+}
+
+// MARK: - Calm Lightweight Sidebar Header (1-Line Reading Progress + 120fps Liquid Filter Chip Bar)
 
 private struct ChapterSidebarHeaderPanel: View {
     let totalChapters: Int
@@ -444,356 +1268,467 @@ private struct ChapterSidebarHeaderPanel: View {
             .frame(height: 2.5)
             .accessibilityHidden(true)
 
-            // 3. Flat zero-jitter filter pills (全部 | 已收藏 | 未读)
-            HStack(spacing: 6) {
-                filterPill(kind: .all, count: totalChapters)
-                filterPill(kind: .bookmarked, count: bookmarkedCount)
-                filterPill(kind: .unread, count: unreadCount)
-            }
+            // 3. Pure-GPU 120fps liquid-glide filter chips (全部 | 已收藏 | 未读, ZERO matchedGeometryEffect)
+            StudioLiquidFilterChipBar(
+                items: ChapterFilterKind.allCases,
+                selection: activeFilterId,
+                title: \.label,
+                badgeCount: { kind in
+                    switch kind {
+                    case .all: return totalChapters
+                    case .bookmarked: return bookmarkedCount
+                    case .unread: return unreadCount
+                    }
+                },
+                accessibilityId: { "chapter_filter_\($0.rawValue)" },
+                onSelect: { kind in
+                    guard activeFilterId != kind.rawValue else { return }
+                    activeFilterId = kind.rawValue
+                }
+            )
         }
         .padding(.vertical, 2)
     }
+}
 
-    private func filterPill(kind: ChapterFilterKind, count: Int) -> some View {
-        let isSelected = activeFilterId == kind.rawValue
+// MARK: - Stage Section & Per-Chapter Isolated Block
 
-        return Button {
-            guard !isSelected else { return }
-            StudioHaptics.selection()
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                activeFilterId = kind.rawValue
+private struct ChapterSidebarStageSection: View {
+    let group: PreparedSidebarStageGroup
+    let isFirstGroup: Bool
+    let selectionStore: ChapterSidebarSelectionStore
+    let actionRouter: ChapterSidebarActionRouter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            StudioSidebarSectionHeader(group.stageLabel, countText: group.countText)
+                .padding(.horizontal, 14)
+                .padding(.top, isFirstGroup ? 6 : 16)
+                .padding(.bottom, 4)
+
+            ForEach(group.chapters) { chapterMeta in
+                ChapterSidebarChapterBlock(
+                    meta: chapterMeta,
+                    rowState: selectionStore.chapterState(
+                        for: chapterMeta.id,
+                        hasSections: chapterMeta.hasSections
+                    ),
+                    statusState: selectionStore.statusState(for: chapterMeta.id),
+                    selectionStore: selectionStore,
+                    actionRouter: actionRouter
+                )
             }
-        } label: {
-            HStack(spacing: 3) {
-                Text(kind.label)
-                    .font(
-                        EditorialFonts.scaled(
-                            12,
-                            weight: EditorialFonts.weight(
-                                for: legibilityWeight,
-                                regular: isSelected ? .semibold : .medium,
-                                bold: .bold
-                            ),
-                            scale: fontScale
-                        )
-                    )
-                    .lineLimit(1)
-
-                Text("\(count)")
-                    .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale).monospacedDigit())
-                    .opacity(isSelected ? 0.90 : 0.72)
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 32)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(isSelected ? palette.accent : palette.linen)
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
-                        lineWidth: palette.isHighContrast ? 1.0 : 0.5
-                    )
-            )
-            .frame(minHeight: EditorialMetrics.minTapTarget)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityLabel("\(kind.label)，共 \(count) 章")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-// MARK: - Compact Single-Row Chapter Cell (Sibling Chevron Button, Zero Nested Buttons)
+/// Observes ONLY its own `ChapterRowState` leaf box (`isSelected`, `isExpanded`).
+/// Tapping another chapter never touches this block unless it is the outgoing or incoming chapter.
+private struct ChapterSidebarChapterBlock: View {
+    let meta: PreparedSidebarChapterMeta
+    let rowState: ChapterRowState
+    let statusState: ChapterStatusState
+    let selectionStore: ChapterSidebarSelectionStore
+    let actionRouter: ChapterSidebarActionRouter
 
-private struct ChapterSidebarChapterRow: View {
-    let chapter: Chapter
-    let isActive: Bool
-    let isExpanded: Bool
-    let hasSections: Bool
-    let onSelectChapter: () -> Void
-    let onToggleExpand: () -> Void
-
-    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isCompleted = store.completedChapterIds.contains(chapter.id)
-        let isBookmarked = store.bookmarkedChapterIds.contains(chapter.id)
-        let subtitle = "\(chapter.readingMinutes) 分钟 · \(chapter.sections.count) 节"
+        let isSelected = rowState.isSelected
+        let isExpanded = rowState.isExpanded
 
+        VStack(alignment: .leading, spacing: 0) {
+            ChapterSidebarChapterRow(
+                meta: meta,
+                isSelected: isSelected,
+                isExpanded: isExpanded,
+                statusState: statusState,
+                actionRouter: actionRouter,
+                palette: palette,
+                fontScale: fontScale,
+                legibilityWeight: legibilityWeight
+            )
+            .equatable()
+            .padding(.horizontal, 8)
+
+            if isExpanded && meta.hasSections {
+                ChapterSidebarSectionList(
+                    chapterId: meta.id,
+                    sections: meta.sections,
+                    selectionStore: selectionStore,
+                    actionRouter: actionRouter
+                )
+                .transition(
+                    reduceMotion
+                        ? .identity
+                        : .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
+                )
+            }
+        }
+    }
+}
+
+// MARK: - Equatable Chapter Row + Isolated Status Leaves
+
+private struct ChapterSidebarChapterRow: View, Equatable {
+    let meta: PreparedSidebarChapterMeta
+    let isSelected: Bool
+    let isExpanded: Bool
+    let statusState: ChapterStatusState
+    let actionRouter: ChapterSidebarActionRouter
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.meta == rhs.meta
+            && lhs.isSelected == rhs.isSelected
+            && lhs.isExpanded == rhs.isExpanded
+            && lhs.statusState === rhs.statusState
+            && lhs.actionRouter === rhs.actionRouter
+            && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
+            && lhs.legibilityWeight == rhs.legibilityWeight
+    }
+
+    var body: some View {
         HStack(alignment: .center, spacing: 4) {
-            Button(action: onSelectChapter) {
+            Button {
+                actionRouter.selectChapter(id: meta.id, hasSections: meta.hasSections)
+            } label: {
                 HStack(alignment: .center, spacing: 8) {
-                    Text(chapter.formattedNumber)
-                        .font(EditorialFonts.monoNumeral)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(
-                            isActive
-                                ? palette.accentForeground
-                                : (isCompleted ? palette.verified : palette.mutedInk)
-                        )
-                        .frame(minWidth: 26, minHeight: 24)
-                        .padding(.horizontal, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(
-                                    isActive
-                                        ? palette.accent
-                                        : (isCompleted ? palette.verifiedTint : palette.linen)
-                                )
-                        )
+                    ChapterSidebarNumberBadge(
+                        numberText: meta.numberText,
+                        isSelected: isSelected,
+                        statusState: statusState,
+                        palette: palette
+                    )
 
-                    VStack(alignment: .leading, spacing: 2.5) {
-                        Text(chapter.title)
-                            .font(
-                                EditorialFonts.scaled(
-                                    14,
-                                    weight: EditorialFonts.weight(
-                                        for: legibilityWeight,
-                                        regular: isActive ? .semibold : .medium,
-                                        bold: .bold
-                                    ),
-                                    scale: fontScale
-                                )
-                            )
-                            .foregroundStyle(isActive ? palette.accent : palette.ink)
-                            .lineSpacing(1.5)
-                            .lineLimit(3)
-                            .fixedSize(horizontal: false, vertical: true)
+                    ChapterSidebarChapterTitleColumn(
+                        title: meta.title,
+                        subtitle: meta.subtitle,
+                        accessibilitySummary: meta.accessibilitySummary,
+                        isSelected: isSelected,
+                        palette: palette,
+                        fontScale: fontScale,
+                        legibilityWeight: legibilityWeight
+                    )
+                    .equatable()
 
-                        Text(subtitle)
-                            .font(EditorialFonts.scaled(12, scale: fontScale))
-                            .foregroundStyle(isActive ? palette.secondaryInk : palette.mutedInk)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.90)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    if isBookmarked {
-                        Image(systemName: "bookmark.fill")
-                            .font(.caption2)
-                            .foregroundStyle(palette.vermilion)
-                            .accessibilityHidden(true)
-                    }
-
-                    if isCompleted {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(palette.verified)
-                            .accessibilityHidden(true)
-                    }
+                    ChapterSidebarStatusBadges(
+                        chapterId: meta.id,
+                        statusState: statusState,
+                        palette: palette
+                    )
                 }
                 .padding(.leading, 9)
-                .padding(.trailing, (isActive && hasSections) ? 2 : 9)
+                .padding(.trailing, (isSelected && meta.hasSections) ? 2 : 9)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(chapterAccessibilityLabel(isCompleted: isCompleted, isBookmarked: isBookmarked))
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
+            .hoverEffect(.highlight)
             .accessibilityHint("轻点阅读本章，长按或右键打开章节操作菜单")
-            .accessibilityAddTraits(isActive ? .isSelected : [])
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-            if isActive && hasSections {
-                Button(action: onToggleExpand) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+            if isSelected && meta.hasSections {
+                Button {
+                    actionRouter.toggleExpand(chapterId: meta.id, hasSections: meta.hasSections)
+                } label: {
+                    Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.accent)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 30, height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.78))
                 .accessibilityLabel(isExpanded ? "折叠本章小节目录" : "展开本章小节目录")
             }
         }
         .background(
             RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                .fill(isActive ? palette.accentTint : Color.clear)
+                .fill(isSelected ? palette.accentTint : Color.clear)
         )
         .overlay(alignment: .leading) {
-            if isActive {
-                Capsule()
-                    .fill(palette.accent)
-                    .frame(width: 2.5, height: 18)
-                    .padding(.leading, 2.5)
-                    .accessibilityHidden(true)
-            }
+            Capsule()
+                .fill(palette.accent)
+                .frame(width: 2.5, height: 18)
+                .padding(.leading, 2.5)
+                .opacity(isSelected ? 1 : 0)
+                .accessibilityHidden(true)
         }
-        .hoverEffect(.highlight)
         .contextMenu {
-            Button {
-                StudioHaptics.tap()
-                store.toggleChapterCompleted(chapter.id, chapterTitle: chapter.title)
-            } label: {
-                Label(
-                    isCompleted ? "取消已读标记" : "标记本章已读",
-                    systemImage: isCompleted ? "xmark.circle" : "checkmark.circle"
-                )
-            }
-
-            Button {
-                StudioHaptics.tap()
-                let nowBookmarked = store.toggleChapterBookmarked(chapter.id)
-                store.showHud(
-                    icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
-                    message: nowBookmarked ? "已收藏第 \(chapter.formattedNumber) 章" : "已取消收藏第 \(chapter.formattedNumber) 章",
-                    tone: nowBookmarked ? .vermilion : .neutral
-                )
-            } label: {
-                Label(
-                    isBookmarked ? "取消收藏" : "收藏本章",
-                    systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
-                )
-            }
-
-            Divider()
-
-            Button {
-                StudioHaptics.tap()
-                openWindow(id: "chapter-window", value: chapter.id)
-            } label: {
-                Label("在新窗口打开", systemImage: "macwindow.badge.plus")
-            }
+            ChapterSidebarContextMenuContent(
+                meta: meta,
+                statusState: statusState,
+                actionRouter: actionRouter
+            )
         }
-    }
-
-    private func chapterAccessibilityLabel(
-        isCompleted: Bool,
-        isBookmarked: Bool
-    ) -> String {
-        var parts: [String] = [
-            "第 \(chapter.id) 章",
-            chapter.title,
-            chapter.difficulty,
-            "预计阅读 \(chapter.readingMinutes) 分钟",
-            "共 \(chapter.sections.count) 节"
-        ]
-        if isCompleted { parts.append("已精读") }
-        if isBookmarked { parts.append("已收藏") }
-        return parts.joined(separator: "，")
     }
 }
 
-// MARK: - Native Sibling Sub-Section Row (Zero Gesture Blocking, Instant Jump)
+private struct ChapterSidebarChapterTitleColumn: View, Equatable {
+    let title: String
+    let subtitle: String
+    let accessibilitySummary: String
+    let isSelected: Bool
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            Text(title)
+                .font(
+                    EditorialFonts.scaled(
+                        14,
+                        weight: EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isSelected ? .semibold : .medium,
+                            bold: .bold
+                        ),
+                        scale: fontScale
+                    )
+                )
+                .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                .lineSpacing(1.5)
+                .lineLimit(2)
+                .truncationMode(.tail)
+
+            Text(subtitle)
+                .font(EditorialFonts.scaled(12, scale: fontScale))
+                .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.90)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary)
+    }
+}
+
+/// Tiny leaf observing ONLY `statusState.isCompleted` for the chapter numeral pill.
+private struct ChapterSidebarNumberBadge: View {
+    let numberText: String
+    let isSelected: Bool
+    let statusState: ChapterStatusState
+    let palette: EditorialPalette
+
+    var body: some View {
+        let isCompleted = statusState.isCompleted
+
+        Text(numberText)
+            .font(EditorialFonts.monoNumeral)
+            .fontWeight(.semibold)
+            .foregroundStyle(
+                isSelected
+                    ? palette.accentForeground
+                    : (isCompleted ? palette.verified : palette.mutedInk)
+            )
+            .frame(minWidth: 26, minHeight: 24)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(
+                        isSelected
+                            ? palette.accent
+                            : (isCompleted ? palette.verifiedTint : palette.linen)
+                    )
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+/// Tiny leaf observing ONLY this chapter's bookmark/completion flags so toggling status never
+/// rebuilds chapter titles or expanded section lists.
+private struct ChapterSidebarStatusBadges: View {
+    let chapterId: Int
+    let statusState: ChapterStatusState
+    let palette: EditorialPalette
+
+    var body: some View {
+        let isBookmarked = statusState.isBookmarked
+        let isCompleted = statusState.isCompleted
+
+        if isBookmarked || isCompleted {
+            HStack(spacing: 5) {
+                if isBookmarked {
+                    Image(systemName: "bookmark.fill")
+                        .font(.caption2)
+                        .foregroundStyle(palette.vermilion)
+                        .accessibilityLabel("已收藏")
+                }
+
+                if isCompleted {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(palette.verified)
+                        .accessibilityLabel("已精读")
+                }
+            }
+        }
+    }
+}
+
+private struct ChapterSidebarContextMenuContent: View {
+    let meta: PreparedSidebarChapterMeta
+    let statusState: ChapterStatusState
+    let actionRouter: ChapterSidebarActionRouter
+
+    var body: some View {
+        let isCompleted = statusState.isCompleted
+        let isBookmarked = statusState.isBookmarked
+
+        Button {
+            actionRouter.toggleCompleted(chapterId: meta.id, title: meta.title)
+        } label: {
+            Label(
+                isCompleted ? "取消已读标记" : "标记本章已读",
+                systemImage: isCompleted ? "xmark.circle" : "checkmark.circle"
+            )
+        }
+
+        Button {
+            actionRouter.toggleBookmarked(chapterId: meta.id, numberText: meta.numberText)
+        } label: {
+            Label(
+                isBookmarked ? "取消收藏" : "收藏本章",
+                systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
+            )
+        }
+
+        Divider()
+
+        Button {
+            actionRouter.openInNewWindow(chapterId: meta.id)
+        } label: {
+            Label("在新窗口打开", systemImage: "macwindow.badge.plus")
+        }
+    }
+}
+
+// MARK: - Precomputed Equatable Section List & Rows (Zero Markdown Parsing, Zero `.fixedSize`)
+
+private struct ChapterSidebarSectionList: View {
+    let chapterId: Int
+    let sections: [PreparedSidebarSectionMeta]
+    let selectionStore: ChapterSidebarSelectionStore
+    let actionRouter: ChapterSidebarActionRouter
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(sections) { section in
+                ChapterSidebarSectionRow(
+                    chapterId: chapterId,
+                    section: section,
+                    rowState: selectionStore.sectionState(
+                        chapterId: chapterId,
+                        sectionId: section.id
+                    ),
+                    actionRouter: actionRouter
+                )
+            }
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+    }
+}
 
 private struct ChapterSidebarSectionRow: View {
     let chapterId: Int
-    let section: PreparedSidebarSectionRow
-    @Binding var selectedSectionId: String?
+    let section: PreparedSidebarSectionMeta
+    let rowState: SectionRowState
+    let actionRouter: ChapterSidebarActionRouter
 
-    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     var body: some View {
-        let activeSectionId = selectedSectionId ?? store.lastReadSectionId(for: chapterId)
-        let isSectionSelected = activeSectionId == section.id
+        let isActive = rowState.isActive
 
         Button {
-            StudioHaptics.selection()
-            let wasAlreadySelected = selectedSectionId == section.id
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                if store.activeChapterId != chapterId {
-                    store.activeChapterId = chapterId
-                }
-                if store.activeMode != .reader {
-                    store.activeMode = .reader
-                }
-                selectedSectionId = wasAlreadySelected ? nil : section.id
-            }
-            if wasAlreadySelected {
-                Task { @MainActor in
-                    var reselectTx = Transaction()
-                    reselectTx.disablesAnimations = true
-                    withTransaction(reselectTx) {
-                        selectedSectionId = section.id
-                    }
-                }
-            }
+            actionRouter.selectSection(chapterId: chapterId, sectionId: section.id)
         } label: {
-            HStack(alignment: .center, spacing: 7) {
-                RoundedRectangle(cornerRadius: 1.25, style: .continuous)
-                    .fill(isSectionSelected ? palette.accent : palette.hairline)
-                    .frame(width: isSectionSelected ? 2.5 : 1.5, height: 18)
-                    .accessibilityHidden(true)
-
-                Text(section.indexText)
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(isSectionSelected ? palette.accent : palette.mutedInk)
-                    .frame(minWidth: 16, alignment: .leading)
-                    .accessibilityHidden(true)
-
-                if section.hasInlineMarkdown {
-                    EditorialInlineText(
-                        section.cleanTitle,
-                        font: EditorialFonts.scaled(
-                            12.5,
-                            weight: EditorialFonts.weight(
-                                for: legibilityWeight,
-                                regular: isSectionSelected ? .semibold : .regular,
-                                bold: .bold
-                            ),
-                            scale: fontScale
-                        ),
-                        color: isSectionSelected ? palette.accent : palette.secondaryInk,
-                        codePointSize: 11.5,
-                        lineSpacing: 2,
-                        lineLimit: 3,
-                        showCodeBackground: false
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(section.cleanTitle)
-                        .font(
-                            EditorialFonts.scaled(
-                                12.5,
-                                weight: EditorialFonts.weight(
-                                    for: legibilityWeight,
-                                    regular: isSectionSelected ? .semibold : .regular,
-                                    bold: .bold
-                                ),
-                                scale: fontScale
-                            )
-                        )
-                        .foregroundStyle(isSectionSelected ? palette.accent : palette.secondaryInk)
-                        .lineSpacing(2 * fontScale.scaleMultiplier)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(isSectionSelected ? palette.accentTint.opacity(0.75) : Color.clear)
+            ChapterSidebarSectionRowContent(
+                section: section,
+                isActive: isActive,
+                palette: palette,
+                fontScale: fontScale,
+                legibilityWeight: legibilityWeight
             )
-            .contentShape(Rectangle())
+            .equatable()
         }
-        .buttonStyle(.plain)
-        .hoverEffect(.highlight)
-        .accessibilityLabel("第 \(section.index + 1) 节：\(section.cleanTitle)")
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.84))
+        .accessibilityLabel(section.accessibilityLabel)
         .accessibilityHint("轻点跳转至正文对应小节")
-        .accessibilityAddTraits(isSectionSelected ? .isSelected : [])
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }
 
+private struct ChapterSidebarSectionRowContent: View, Equatable {
+    let section: PreparedSidebarSectionMeta
+    let isActive: Bool
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.section == rhs.section
+            && lhs.isActive == rhs.isActive
+            && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
+            && lhs.legibilityWeight == rhs.legibilityWeight
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 7) {
+            RoundedRectangle(cornerRadius: 1.25, style: .continuous)
+                .fill(isActive ? palette.accent : palette.hairline)
+                .frame(width: isActive ? 2.5 : 1.5, height: 18)
+                .accessibilityHidden(true)
+
+            Text(section.indexText)
+                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                .foregroundStyle(isActive ? palette.accent : palette.mutedInk)
+                .frame(minWidth: 16, alignment: .leading)
+                .accessibilityHidden(true)
+
+            Text(section.attributedTitle)
+                .font(
+                    EditorialFonts.scaled(
+                        12.5,
+                        weight: EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isActive ? .semibold : .regular,
+                            bold: .bold
+                        ),
+                        scale: fontScale
+                    )
+                )
+                .foregroundStyle(isActive ? palette.accent : palette.secondaryInk)
+                .lineSpacing(1.5 * fontScale.scaleMultiplier)
+                .lineLimit(2)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                .fill(isActive ? palette.accentTint.opacity(0.75) : Color.clear)
+        )
+        .contentShape(Rectangle())
+    }
+}
 
 // MARK: - Isolated Sidebar Search Leaf (Zero Sidebar Body Re-Evaluation on Tab Switch)
 

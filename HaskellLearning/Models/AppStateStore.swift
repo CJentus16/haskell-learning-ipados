@@ -107,8 +107,115 @@ public struct WorkspaceActiveModeGuard: View {
 }
 
 @MainActor
+private final class StudioKeyboardResponderTracker {
+    static let shared = StudioKeyboardResponderTracker()
+
+    private(set) var isInstalled: Bool = false
+    weak var activeTextResponder: UIResponder?
+    var isSoftwareKeyboardVisible: Bool = false
+
+    func installIfNeeded() {
+        guard !isInstalled else { return }
+        isInstalled = true
+
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: UITextField.textDidBeginEditingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let responder = note.object as? UIResponder
+            MainActor.assumeIsolated {
+                self?.activeTextResponder = responder
+            }
+        }
+        center.addObserver(
+            forName: UITextField.textDidEndEditingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let responder = note.object as? UIResponder
+            MainActor.assumeIsolated {
+                if self?.activeTextResponder === responder {
+                    self?.activeTextResponder = nil
+                }
+            }
+        }
+        center.addObserver(
+            forName: UITextView.textDidBeginEditingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let responder = note.object as? UIResponder
+            MainActor.assumeIsolated {
+                self?.activeTextResponder = responder
+            }
+        }
+        center.addObserver(
+            forName: UITextView.textDidEndEditingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let responder = note.object as? UIResponder
+            MainActor.assumeIsolated {
+                if self?.activeTextResponder === responder {
+                    self?.activeTextResponder = nil
+                }
+            }
+        }
+        center.addObserver(
+            forName: UIResponder.keyboardWillShowNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isSoftwareKeyboardVisible = true
+            }
+        }
+        center.addObserver(
+            forName: UIResponder.keyboardDidHideNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.isSoftwareKeyboardVisible = false
+            }
+        }
+    }
+}
+
+@MainActor
 public func dismissStudioKeyboard() {
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    let tracker = StudioKeyboardResponderTracker.shared
+    if !tracker.isInstalled {
+        tracker.installIfNeeded()
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        return
+    }
+    if let responder = tracker.activeTextResponder {
+        if responder.isFirstResponder {
+            _ = responder.resignFirstResponder()
+        }
+        tracker.activeTextResponder = nil
+        return
+    }
+    if tracker.isSoftwareKeyboardVisible {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+// MARK: - Reader Scroll Request Contract
+
+public struct ReaderScrollRequest: Equatable, Sendable {
+    public let chapterId: Int
+    public let anchorId: String
+    public let nonce: Int
+
+    public init(chapterId: Int, anchorId: String, nonce: Int) {
+        self.chapterId = chapterId
+        self.anchorId = anchorId
+        self.nonce = nonce
+    }
 }
 
 // MARK: - Cross-Column Workspace Selection Enums
@@ -339,11 +446,15 @@ public final class AppStateStore {
     @ObservationIgnored private var pendingSaveTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pendingSaveCommits: [String: () -> Void] = [:]
     @ObservationIgnored private var saveGenerationByKey: [String: UInt64] = [:]
+    @ObservationIgnored private var readerScrollRequestNonce: Int = 0
 
     // MARK: Root Navigation & Workspace State
     public var activeMode: AppMode = .reader
     public var initialHideSidebar: Bool = false
     public var isFocusReadingMode: Bool = false
+    public var isAppearancePopoverPresented: Bool = false
+    public var isReaderActivelyScrolling: Bool = false
+    public var readerScrollRequest: ReaderScrollRequest? = nil
     public var pendingScrollSectionId: String? = nil
     public var prefersReductionPredictMode: Bool = false
 
@@ -368,7 +479,7 @@ public final class AppStateStore {
                 return
             }
             if oldValue != activeChapterId {
-                defaults.set(activeChapterId, forKey: StorageKey.activeChapterId)
+                scheduleSaveInt(activeChapterId, forKey: StorageKey.activeChapterId, debounceMs: 260)
             }
         }
     }
@@ -401,7 +512,11 @@ public final class AppStateStore {
     public var readerAppearance: ReaderAppearance = .light {
         didSet {
             if oldValue != readerAppearance {
-                defaults.set(readerAppearance.rawValue, forKey: StorageKey.readerAppearance)
+                scheduleSaveOptionalString(
+                    readerAppearance.rawValue,
+                    forKey: StorageKey.readerAppearance,
+                    debounceMs: 220
+                )
             }
         }
     }
@@ -409,7 +524,11 @@ public final class AppStateStore {
     public var readerFontScale: ReaderFontScale = .standard {
         didSet {
             if oldValue != readerFontScale {
-                defaults.set(readerFontScale.rawValue, forKey: StorageKey.readerFontScale)
+                scheduleSaveOptionalString(
+                    readerFontScale.rawValue,
+                    forKey: StorageKey.readerFontScale,
+                    debounceMs: 220
+                )
             }
         }
     }
@@ -516,6 +635,7 @@ public final class AppStateStore {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        StudioKeyboardResponderTracker.shared.installIfNeeded()
 
         if let rawAppearance = defaults.string(forKey: StorageKey.readerAppearance) {
             let migrated = ReaderAppearance.fromStored(rawAppearance)
@@ -613,6 +733,10 @@ public final class AppStateStore {
 
         #if DEBUG
         let launchArguments = ProcessInfo.processInfo.arguments
+        if launchArguments.contains("-showAppearancePopover") {
+            self.debugShowAppearancePopover = true
+            self.isAppearancePopoverPresented = true
+        }
         if launchArguments.contains("--debug-pixel-easter-egg") || launchArguments.contains("-debugPixelEasterEgg") {
             self.debugShowPixelEasterEgg = true
         }
@@ -685,15 +809,38 @@ public final class AppStateStore {
         activeMode = .hackage
     }
 
+    public func requestReaderScroll(chapterId: Int, anchorId: String) {
+        let targetChapterId = max(chapterId, 1)
+        if activeChapterId != targetChapterId {
+            activeChapterId = targetChapterId
+        }
+        readerScrollRequestNonce &+= 1
+        readerScrollRequest = ReaderScrollRequest(
+            chapterId: targetChapterId,
+            anchorId: anchorId,
+            nonce: readerScrollRequestNonce
+        )
+    }
+
+    public func consumeReaderScrollRequest(nonce: Int) {
+        guard let current = readerScrollRequest, current.nonce == nonce else { return }
+        if pendingScrollSectionId == current.anchorId {
+            pendingScrollSectionId = nil
+        }
+        readerScrollRequest = nil
+    }
+
     public func jumpToChapter(_ id: Int) {
         activeChapterId = max(id, 1)
         pendingScrollSectionId = nil
+        readerScrollRequest = nil
         activeMode = .reader
     }
 
     public func jumpToSection(chapterId: Int, sectionId: String) {
-        activeChapterId = max(chapterId, 1)
+        let targetChapterId = max(chapterId, 1)
         pendingScrollSectionId = sectionId
+        requestReaderScroll(chapterId: targetChapterId, anchorId: sectionId)
         activeMode = .reader
     }
 
@@ -915,6 +1062,31 @@ public final class AppStateStore {
         for (key, commit) in commits {
             saveGenerationByKey[key] = (saveGenerationByKey[key] ?? 0) &+ 1
             commit()
+        }
+    }
+
+    private func scheduleSaveInt(
+        _ value: Int,
+        forKey key: String,
+        debounceMs: UInt64 = 240
+    ) {
+        pendingSaveTasks[key]?.cancel()
+        let generation = (saveGenerationByKey[key] ?? 0) &+ 1
+        saveGenerationByKey[key] = generation
+
+        let userDefaults = defaults
+        pendingSaveCommits[key] = {
+            userDefaults.set(value, forKey: key)
+        }
+
+        pendingSaveTasks[key] = Task(priority: .utility) { [weak self] in
+            if debounceMs > 0 {
+                try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
+            }
+            guard !Task.isCancelled, let self, self.saveGenerationByKey[key] == generation else { return }
+            userDefaults.set(value, forKey: key)
+            self.pendingSaveTasks.removeValue(forKey: key)
+            self.pendingSaveCommits.removeValue(forKey: key)
         }
     }
 

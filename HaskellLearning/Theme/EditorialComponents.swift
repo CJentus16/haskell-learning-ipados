@@ -489,10 +489,129 @@ public struct EditorialInlineText: View {
     }
 }
 
-// MARK: - Custom Metal Shader Surfaces (iPadOS 17.0+ `StudioShaders.metal`)
+// MARK: - Statically Cached Opaque 128x128 Paper Grain Tile & Architectural Shader Surfaces
 
-/// Static tactile paper / obsidian micro-grain backdrop powered by `studioPaperGrain` in `StudioShaders.metal`.
-/// Apply ONCE behind a workspace or `ScrollView` — never inside scrolling list cells.
+/// Generates and caches deterministic, seamlessly tileable **100% OPAQUE** (`noneSkipLast`,
+/// zero alpha channel) 128×128 cotton-rag paper-grain RGB textures pre-composited onto the exact
+/// `palette.canvas` colors (`#FAF9F6` Light / `#0B0D11` Dark).
+/// Rendering a single opaque tiled `UIImage` (`opacity = 1.0`, zero full-screen alpha blending,
+/// zero live 3.71M-pixel Metal `.colorEffect` shader) minimizes PowerVR TBDR bandwidth on A10X 120Hz.
+private enum StudioPaperGrainTileCache {
+    private static let tilePixels: Int = 128
+
+    static let opaqueLightCanvasTile: UIImage = makeOpaqueCanvasGrainTile(
+        baseR: 0xFA, baseG: 0xF9, baseB: 0xF6, amplitude: 2.4
+    )
+    static let opaqueDarkCanvasTile: UIImage = makeOpaqueCanvasGrainTile(
+        baseR: 0x0B, baseG: 0x0D, baseB: 0x11, amplitude: 2.4
+    )
+
+    static func opaqueCanvasTile(isDark: Bool) -> UIImage {
+        isDark ? opaqueDarkCanvasTile : opaqueLightCanvasTile
+    }
+
+    private static func hash2D(_ x: Int, _ y: Int, seed: UInt32) -> Float {
+        var h = UInt32(bitPattern: Int32(x & 127)) &* 374761393
+        h = h &+ UInt32(bitPattern: Int32(y & 127)) &* 668265263
+        h = h ^ (seed &* 2246822519)
+        h = (h ^ (h >> 13)) &* 1274126177
+        h = h ^ (h >> 16)
+        return Float(h & 0x00FF_FFFF) / Float(0x0100_0000)
+    }
+
+    private static func periodicValueNoise(
+        x: Int,
+        y: Int,
+        periodX: Int,
+        periodY: Int,
+        seed: UInt32
+    ) -> Float {
+        let fx = Float(x) * Float(periodX) / Float(tilePixels)
+        let fy = Float(y) * Float(periodY) / Float(tilePixels)
+        let ix = Int(floorf(fx))
+        let iy = Int(floorf(fy))
+        let tx = fx - Float(ix)
+        let ty = fy - Float(iy)
+        let ux = tx * tx * (3.0 - 2.0 * tx)
+        let uy = ty * ty * (3.0 - 2.0 * ty)
+
+        let x0 = ((ix % periodX) + periodX) % periodX
+        let x1 = (x0 + 1) % periodX
+        let y0 = ((iy % periodY) + periodY) % periodY
+        let y1 = (y0 + 1) % periodY
+
+        let a = hash2D(x0, y0, seed: seed)
+        let b = hash2D(x1, y0, seed: seed)
+        let c = hash2D(x0, y1, seed: seed)
+        let d = hash2D(x1, y1, seed: seed)
+
+        let top = a + (b - a) * ux
+        let bottom = c + (d - c) * ux
+        return top + (bottom - top) * uy
+    }
+
+    private static func clampByte(_ value: Float) -> UInt8 {
+        UInt8(max(0.0, min(255.0, value.rounded())))
+    }
+
+    private static func makeOpaqueCanvasGrainTile(
+        baseR: Int,
+        baseG: Int,
+        baseB: Int,
+        amplitude: Float
+    ) -> UIImage {
+        let width = tilePixels
+        let height = tilePixels
+        let bytesPerRow = width * 4
+        var rgbx = [UInt8](repeating: 255, count: width * height * 4)
+
+        let r0 = Float(baseR)
+        let g0 = Float(baseG)
+        let b0 = Float(baseB)
+
+        for y in 0..<height {
+            for x in 0..<width {
+                let fineTooth = hash2D(x, y, seed: 11) - 0.5
+                let softFiber = periodicValueNoise(x: x, y: y, periodX: 16, periodY: 16, seed: 29) - 0.5
+                let directionalWeave = periodicValueNoise(x: x, y: y, periodX: 8, periodY: 32, seed: 53) - 0.5
+
+                let delta = (fineTooth * 0.50 + softFiber * 0.35 + directionalWeave * 0.15) * (amplitude * 2.0)
+                let offset = y * bytesPerRow + x * 4
+                rgbx[offset] = clampByte(r0 + delta)
+                rgbx[offset + 1] = clampByte(g0 + delta)
+                rgbx[offset + 2] = clampByte(b0 + delta)
+                rgbx[offset + 3] = 255
+            }
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
+        let cgImage: CGImage? = rgbx.withUnsafeMutableBytes { buffer in
+            guard let baseAddress = buffer.baseAddress,
+                  let ctx = CGContext(
+                    data: baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow,
+                    space: colorSpace,
+                    bitmapInfo: bitmapInfo.rawValue
+                  ) else {
+                return nil
+            }
+            return ctx.makeImage()
+        }
+
+        guard let cgImage else {
+            return UIImage()
+        }
+        return UIImage(cgImage: cgImage, scale: 2.0, orientation: .up)
+    }
+}
+
+/// Single-layer opaque tactile paper / obsidian micro-grain backdrop using a statically cached
+/// 128×128 opaque RGB `UIImage` tile pre-composited onto `palette.canvas` (zero alpha blending,
+/// zero per-frame full-screen Metal shader overhead on A10X 120Hz displays).
 public struct StudioCanvasBackdrop: View {
     @Environment(\.editorialPalette) private var palette
 
@@ -504,28 +623,26 @@ public struct StudioCanvasBackdrop: View {
         self.grainIntensity = grainIntensity
     }
 
-    private var resolvedIntensity: Float {
-        if let grainIntensity { return grainIntensity }
-        if palette.isHighContrast { return 0.0 }
-        return 0.016
+    private var usesOpaqueDefaultTile: Bool {
+        guard baseColor == nil, !palette.isHighContrast else { return false }
+        if let grainIntensity {
+            return grainIntensity > 0.0005
+        }
+        return true
     }
 
     public var body: some View {
-        let fill = baseColor ?? palette.canvas
-        if #available(iOS 17.0, *), resolvedIntensity > 0.0005 {
-            fill
-                .colorEffect(
-                    ShaderLibrary.default.studioPaperGrain(.float(resolvedIntensity))
-                )
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        } else {
-            fill
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        Group {
+            if usesOpaqueDefaultTile {
+                Image(uiImage: StudioPaperGrainTileCache.opaqueCanvasTile(isDark: palette.isDark))
+                    .resizable(resizingMode: .tile)
+            } else {
+                (baseColor ?? palette.canvas)
+            }
         }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -668,18 +785,15 @@ public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: Vi
     }
 
     private var trackFill: Color {
-        palette.isDark ? Color(hex: 0x11151D) : palette.linen
+        palette.segmentedTrack
     }
 
     private var thumbFill: Color {
-        palette.isDark ? Color(hex: 0x202634) : palette.folio
+        palette.segmentedThumb
     }
 
     private var thumbBorder: Color {
-        if palette.isHighContrast {
-            return palette.accent
-        }
-        return palette.isDark ? palette.plateTopRim : palette.hairline
+        palette.segmentedThumbBorder
     }
 
     public var body: some View {
@@ -961,18 +1075,15 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
     }
 
     private var trackFill: Color {
-        palette.isDark ? Color(hex: 0x11151D) : palette.linen
+        palette.segmentedTrack
     }
 
     private var thumbFill: Color {
-        palette.isDark ? Color(hex: 0x222938) : palette.folio
+        palette.segmentedThumb
     }
 
     private var thumbBorder: Color {
-        if palette.isHighContrast {
-            return palette.accent
-        }
-        return palette.isDark ? palette.plateTopRim : palette.hairline
+        palette.segmentedThumbBorder
     }
 
     public var body: some View {
@@ -1761,79 +1872,172 @@ public struct StudioLiquidFilterChipBar<Item: Hashable & Identifiable>: View {
 // MARK: - Unified Studio Settings Control (Identical Across All 5 Modules)
 
 /// Single unified Settings button (`设置`) shared across Reader, Reduction, Typeclass, Hackage & Patterns.
-/// Styled as a crisp icon-only native iPadOS 26 Liquid Glass toolbar action matching the top-left sidebar toggle
+/// Styled as a crisp icon-only native toolbar action matching the top-left sidebar toggle
 /// and Reader's sibling `涂鸦` (`pencil.tip`) button.
-/// Opens the minimal `StudioAppearancePopover` (2 curated surfaces `柔白 / 墨夜` + 1 compact `A- / 标准 / A+` scale + Reader Focus toggle).
+/// - When `usesRootOverlay == true` (Regular `RootShellView`), toggles `store.isAppearancePopoverPresented`
+///   with zero `UIPopoverPresentationController` / `UIHostingController` instantiation overhead.
+/// - When `usesRootOverlay == false` (Compact / standalone chapter window), presents a deterministically
+///   sized `.popover` with explicit height and opaque `.presentationBackground(palette.elevatedSurface)`.
 public struct StudioAppearanceButton: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var isPresented: Bool = false
+    public var usesRootOverlay: Bool
+    @State private var isLocalPopoverPresented: Bool = false
 
-    public init() {}
+    public init(usesRootOverlay: Bool = false) {
+        self.usesRootOverlay = usesRootOverlay
+    }
+
+    private var isActive: Bool {
+        usesRootOverlay ? store.isAppearancePopoverPresented : isLocalPopoverPresented
+    }
+
+    private var localPopoverHeight: CGFloat {
+        StudioAppearancePopover.fixedHeight(
+            showsFocusToggle: store.activeMode == .reader && horizontalSizeClass == .regular
+        )
+    }
 
     public var body: some View {
-        Button {
+        let triggerButton = Button {
             StudioHaptics.selection()
-            if !isPresented {
-                dismissStudioKeyboard()
+            if usesRootOverlay {
+                let willPresent = !store.isAppearancePopoverPresented
+                if willPresent {
+                    dismissStudioKeyboard()
+                }
+                EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                    store.isAppearancePopoverPresented = willPresent
+                }
+            } else {
+                if !isLocalPopoverPresented {
+                    dismissStudioKeyboard()
+                }
+                isLocalPopoverPresented.toggle()
             }
-            isPresented.toggle()
         } label: {
             Image(systemName: "gearshape")
                 .font(.body.weight(.medium))
-                .foregroundStyle(isPresented ? palette.accent : palette.ink)
+                .foregroundStyle(isActive ? palette.accent : palette.ink)
                 .accessibilityHidden(true)
         }
         .hoverEffect(.highlight)
         .accessibilityLabel("设置")
         .accessibilityValue("\(palette.theme.displayName)，字号\(store.readerFontScale.displayName)")
         .accessibilityHint("切换柔白或墨夜外观、调节全局字号或开启专注阅读")
-        .popover(isPresented: $isPresented, arrowEdge: .top) {
-            StudioAppearancePopover()
-                .environment(store)
-                .environment(\.editorialPalette, palette)
-                .environment(\.studioFontScale, store.readerFontScale)
-                .environment(\.horizontalSizeClass, horizontalSizeClass)
-                .preferredColorScheme(store.readerAppearance.preferredColorScheme)
-                .presentationCompactAdaptation(.popover)
-        }
-        .onAppear {
-            if store.debugShowAppearancePopover {
-                store.debugShowAppearancePopover = false
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    isPresented = true
+
+        if usesRootOverlay {
+            triggerButton
+        } else {
+            triggerButton
+                .popover(isPresented: $isLocalPopoverPresented, arrowEdge: .top) {
+                    StudioAppearancePopover()
+                        .frame(width: StudioAppearancePopover.fixedWidth, height: localPopoverHeight)
+                        .environment(store)
+                        .environment(\.editorialPalette, palette)
+                        .environment(\.studioFontScale, store.readerFontScale)
+                        .environment(\.horizontalSizeClass, horizontalSizeClass)
+                        .preferredColorScheme(store.readerAppearance.preferredColorScheme)
+                        .presentationBackground(palette.elevatedSurface)
+                        .presentationCompactAdaptation(.popover)
                 }
-            }
-        }
-        .onChange(of: store.debugShowAppearancePopover) { _, shouldShow in
-            if shouldShow {
-                store.debugShowAppearancePopover = false
-                isPresented = true
-            }
+                .onAppear {
+                    if store.debugShowAppearancePopover {
+                        store.debugShowAppearancePopover = false
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 250_000_000)
+                            isLocalPopoverPresented = true
+                        }
+                    }
+                }
+                .onChange(of: store.debugShowAppearancePopover) { _, shouldShow in
+                    if shouldShow {
+                        store.debugShowAppearancePopover = false
+                        isLocalPopoverPresented = true
+                    }
+                }
         }
     }
 }
 
-/// Minimal, cohesive Apple Books-grade Settings popover (`设置`):
-///   1. Two sculpted studio surface swatches (`柔白` | `墨夜`) with spring border/checkmark choreography
-///      paired with a velvety 240ms GPU window cross-dissolve around the atomic root commit.
-///   2. Compact 3-step global font-scale bar (`A-` | `标准` | `A+`) with `matchedGeometryEffect` gliding pill
-///      paired with a gentle 160ms GPU window cross-dissolve around the atomic root commit.
-///   3. Native `专注阅读（隐藏侧栏）` toggle shown exclusively in Reader mode (`store.activeMode == .reader`).
+/// Pure-GPU `Animatable` equal-width sliding thumb for `StudioAppearancePopover`'s 3-step font bar
+/// (`A-` | `标准` | `A+`). Uses a single GPU offset tween with zero `matchedGeometryEffect`.
+private struct StudioFontScaleSlidingThumb: View, Animatable {
+    var normalizedIndex: CGFloat
+    let slotCount: Int
+    let fillColor: Color
+    let borderColor: Color
+    let isDark: Bool
+    let isHighContrast: Bool
+
+    var animatableData: CGFloat {
+        get { normalizedIndex }
+        set { normalizedIndex = newValue }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let spacing: CGFloat = 3
+            let totalSpacing = spacing * CGFloat(max(slotCount - 1, 0))
+            let slotWidth = max((proxy.size.width - totalSpacing) / CGFloat(max(slotCount, 1)), 20)
+            let xOffset = normalizedIndex * (slotWidth + spacing)
+
+            Capsule(style: .continuous)
+                .fill(fillColor)
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: isHighContrast ? 1.0 : 0.5)
+                )
+                .shadow(
+                    color: Color.black.opacity(isDark ? 0.24 : 0.06),
+                    radius: 2.5,
+                    x: 0,
+                    y: 1
+                )
+                .frame(width: slotWidth, height: proxy.size.height)
+                .offset(x: xOffset)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Lightweight opacity-only tactile press style for appearance popover controls so
+/// button presses never fight window-snapshot cross-dissolves.
+private struct StudioPopoverControlButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.78 : 1.0)
+    }
+}
+
+/// Minimal, cohesive Apple Books-grade Settings card (`设置`):
+///   1. Two sculpted studio surface swatches (`柔白` | `墨夜`) paired with a non-blocking 220ms
+///      GPU IOSurface snapshot cross-dissolve around a single atomic root commit.
+///   2. Compact 3-step global font-scale bar (`A-` | `标准` | `A+`) with a pure-GPU `Animatable`
+///      sliding pill paired with a 180ms GPU IOSurface snapshot cross-dissolve.
+///   3. Native `专注阅读（隐藏侧栏）` toggle shown exclusively in Reader mode on Regular width.
 public struct StudioAppearancePopover: View {
+    public static let fixedWidth: CGFloat = 268
+
+    public static func fixedHeight(showsFocusToggle: Bool) -> CGFloat {
+        showsFocusToggle ? 354 : 292
+    }
+
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @State private var displayedAppearance: ReaderAppearance = .light
-    @State private var displayedFontScale: ReaderFontScale = .standard
+    public var usesCardChrome: Bool
 
-    public init() {}
+    public init(usesCardChrome: Bool = false) {
+        self.usesCardChrome = usesCardChrome
+    }
 
     private var focusReadingBinding: Binding<Bool> {
         Binding(
@@ -1846,7 +2050,20 @@ public struct StudioAppearancePopover: View {
         )
     }
 
+    private static func scaleIndex(for scale: ReaderFontScale) -> CGFloat {
+        switch scale {
+        case .compact: return 0
+        case .standard: return 1
+        case .large: return 2
+        }
+    }
+
     public var body: some View {
+        let currentAppearance = store.readerAppearance
+        let currentFontScale = store.readerFontScale
+        let thumbFill = palette.isDark ? Color(hex: 0x202634) : palette.folio
+        let thumbBorder = palette.isHighContrast ? palette.accent : palette.hairline
+
         VStack(alignment: .leading, spacing: 14) {
             // Header: 设置
             HStack(spacing: 8) {
@@ -1862,7 +2079,7 @@ public struct StudioAppearancePopover: View {
 
                 Spacer(minLength: 4)
 
-                Text("\(displayedAppearance.displayName) · \(displayedFontScale.displayName)")
+                Text("\(currentAppearance.displayName) · \(currentFontScale.displayName)")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(palette.mutedInk)
                     .lineLimit(1)
@@ -1870,7 +2087,7 @@ public struct StudioAppearancePopover: View {
 
             HairlineDivider()
 
-            // 1. 外观主题: 2 calm sculpted studio swatches (柔白 | 墨夜) committing atomically inside GPU window dissolve
+            // 1. 外观主题: 2 calm sculpted studio swatches (柔白 | 墨夜) committing atomically inside GPU snapshot dissolve
             VStack(alignment: .leading, spacing: 8) {
                 Text("外观主题")
                     .font(.caption.weight(.semibold))
@@ -1878,44 +2095,67 @@ public struct StudioAppearancePopover: View {
 
                 HStack(spacing: 12) {
                     ForEach(ReaderAppearance.studioSwatches) { swatch in
-                        surfaceSwatchButton(swatch)
+                        surfaceSwatchButton(swatch, isSelected: currentAppearance == swatch)
                     }
                 }
             }
 
             HairlineDivider()
 
-            // 2. 全局字号: Direct 3-option selector (A- | 标准 | A+) committing atomically inside GPU window dissolve
+            // 2. 全局字号: Direct 3-option selector (A- | 标准 | A+) with pure-GPU Animatable sliding thumb
             VStack(alignment: .leading, spacing: 8) {
                 Text("全局字号")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(palette.mutedInk)
 
-                HStack(spacing: 3) {
-                    fontScaleSegmentButton(
-                        title: "A-",
-                        targetScale: .compact,
-                        fontSize: 14,
-                        fontDesign: .serif,
-                        accessibilityHintText: "切换为紧凑小字号"
+                ZStack {
+                    StudioFontScaleSlidingThumb(
+                        normalizedIndex: Self.scaleIndex(for: currentFontScale),
+                        slotCount: 3,
+                        fillColor: thumbFill,
+                        borderColor: thumbBorder,
+                        isDark: palette.isDark,
+                        isHighContrast: palette.isHighContrast
                     )
+                    .transaction(value: currentFontScale) { tx in
+                        if reduceMotion {
+                            tx.animation = nil
+                        } else {
+                            tx.disablesAnimations = false
+                            tx.animation = .spring(response: 0.26, dampingFraction: 0.84)
+                        }
+                    }
 
-                    fontScaleSegmentButton(
-                        title: "标准",
-                        targetScale: .standard,
-                        fontSize: 13.5,
-                        fontDesign: .default,
-                        accessibilityHintText: "切换为标准字号"
-                    )
+                    HStack(spacing: 3) {
+                        fontScaleSegmentButton(
+                            title: "A-",
+                            targetScale: .compact,
+                            isSelected: currentFontScale == .compact,
+                            fontSize: 14,
+                            fontDesign: .serif,
+                            accessibilityHintText: "切换为紧凑小字号"
+                        )
 
-                    fontScaleSegmentButton(
-                        title: "A+",
-                        targetScale: .large,
-                        fontSize: 16.5,
-                        fontDesign: .serif,
-                        accessibilityHintText: "切换为舒适大字号"
-                    )
+                        fontScaleSegmentButton(
+                            title: "标准",
+                            targetScale: .standard,
+                            isSelected: currentFontScale == .standard,
+                            fontSize: 13.5,
+                            fontDesign: .default,
+                            accessibilityHintText: "切换为标准字号"
+                        )
+
+                        fontScaleSegmentButton(
+                            title: "A+",
+                            targetScale: .large,
+                            isSelected: currentFontScale == .large,
+                            fontSize: 16.5,
+                            fontDesign: .serif,
+                            accessibilityHintText: "切换为舒适大字号"
+                        )
+                    }
                 }
+                .frame(height: EditorialMetrics.minTapTarget - 6)
                 .padding(3)
                 .background(
                     Capsule(style: .continuous)
@@ -1924,6 +2164,7 @@ public struct StudioAppearancePopover: View {
                 .overlay(
                     Capsule(style: .continuous)
                         .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                        .allowsHitTesting(false)
                 )
             }
 
@@ -1943,38 +2184,47 @@ public struct StudioAppearancePopover: View {
             }
         }
         .padding(16)
-        .frame(width: 268)
-        .background(palette.elevatedSurface)
-        .onAppear {
-            dismissStudioKeyboard()
-            displayedAppearance = store.readerAppearance
-            displayedFontScale = store.readerFontScale
+        .frame(width: Self.fixedWidth)
+        .background {
+            if usesCardChrome {
+                // Opaque rounded-rect fill + shape-attached shadow: zero `.clipShape` offscreen mask
+                // and zero composite-tree shadow rasterization on A10X PowerVR GPU.
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(palette.elevatedSurface)
+                    .shadow(
+                        color: Color.black.opacity(palette.isDark ? 0.34 : 0.11),
+                        radius: 8,
+                        x: 0,
+                        y: 4
+                    )
+            } else {
+                palette.elevatedSurface
+            }
         }
-        .onChange(of: store.readerAppearance) { _, newValue in
-            guard displayedAppearance != newValue else { return }
-            displayedAppearance = newValue
-        }
-        .onChange(of: store.readerFontScale) { _, newValue in
-            guard displayedFontScale != newValue else { return }
-            displayedFontScale = newValue
+        .overlay {
+            if usesCardChrome {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(
+                        palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                        lineWidth: palette.isHighContrast ? 1.0 : 0.6
+                    )
+                    .allowsHitTesting(false)
+            }
         }
     }
 
     private func fontScaleSegmentButton(
         title: String,
         targetScale: ReaderFontScale,
+        isSelected: Bool,
         fontSize: CGFloat,
         fontDesign: Font.Design,
         accessibilityHintText: String
     ) -> some View {
-        let isSelected = displayedFontScale == targetScale
-        let thumbFill = palette.isDark ? Color(hex: 0x202634) : palette.folio
-
-        return Button {
+        Button {
             guard store.readerFontScale != targetScale else { return }
             StudioHaptics.selection()
-            StudioWindowTransition.crossDissolve(duration: 0.16, reduceMotion: reduceMotion) {
-                displayedFontScale = targetScale
+            StudioWindowTransition.crossDissolve(duration: 0.18, reduceMotion: reduceMotion) {
                 store.readerFontScale = targetScale
             }
         } label: {
@@ -1982,44 +2232,26 @@ public struct StudioAppearancePopover: View {
                 .font(.system(size: fontSize, weight: isSelected ? .semibold : .medium, design: fontDesign))
                 .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget - 6)
-                .background {
-                    if isSelected {
-                        Capsule(style: .continuous)
-                            .fill(thumbFill)
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(
-                                        palette.isHighContrast ? palette.accent : palette.hairline,
-                                        lineWidth: palette.isHighContrast ? 1.0 : 0.5
-                                    )
-                            )
-                            .shadow(
-                                color: Color.black.opacity(palette.isDark ? 0.28 : 0.07),
-                                radius: 3.5,
-                                x: 0,
-                                y: 1
-                            )
-                    }
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.92))
+        .buttonStyle(StudioPopoverControlButtonStyle())
         .hoverEffect(.highlight)
         .accessibilityLabel(title)
         .accessibilityHint(accessibilityHintText)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func surfaceSwatchButton(_ appearance: ReaderAppearance) -> some View {
-        let isSelected = displayedAppearance == appearance
+    private func surfaceSwatchButton(_ appearance: ReaderAppearance, isSelected: Bool) -> some View {
         let spec = swatchVisuals(for: appearance)
 
         return Button {
             guard store.readerAppearance != appearance else { return }
             StudioHaptics.selection()
-            StudioWindowTransition.crossDissolve(duration: 0.24, reduceMotion: reduceMotion) {
-                displayedAppearance = appearance
+            // Single-pass commit: let SwiftUI's `.preferredColorScheme` flip UIKit traits in the same
+            // CA::Transaction::commit() (avoiding synchronous `keyWindow.overrideUserInterfaceStyle`
+            // double-layout passes that stall A10X by 500ms+).
+            StudioWindowTransition.crossDissolve(duration: 0.22, reduceMotion: reduceMotion) {
                 store.readerAppearance = appearance
             }
         } label: {
@@ -2078,7 +2310,7 @@ public struct StudioAppearancePopover: View {
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
+        .buttonStyle(StudioPopoverControlButtonStyle())
         .hoverEffect(.highlight)
         .accessibilityLabel(appearance.displayName)
         .accessibilityHint("切换\(appearance.displayName)外观主题")
@@ -2398,15 +2630,6 @@ public struct StudioSidebarSearchField: View {
                     debugOffset: debugEasterEggOffset
                 )
                 .clipShape(fieldShape)
-                .overlay(
-                    fieldShape
-                        .strokeBorder(
-                            palette.isDark
-                                ? Color(hex: 0xB6E1FF).opacity(palette.isHighContrast ? 0.94 : 0.78)
-                                : Color(hex: 0x7ABAE8).opacity(palette.isHighContrast ? 0.94 : 0.82),
-                            lineWidth: 1.0
-                        )
-                )
                 .compositingGroup()
                 .opacity(easterEggOpacity)
                 .transaction(value: easterEggOpacity) { tx in
@@ -2484,6 +2707,11 @@ public struct StudioSidebarSearchField: View {
             } catch {
                 return
             }
+            // Wait quietly if the Reader is mid-scroll when the 45s idle timer expires so
+            // mounting the pixel diorama never steals a frame from 120Hz scrolling.
+            while !Task.isCancelled && (store?.isReaderActivelyScrolling ?? false) {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
             guard !Task.isCancelled, canShowEasterEgg else { return }
 
             unmountTask?.cancel()
@@ -2523,6 +2751,8 @@ private final class EasterEggFrozenClock: @unchecked Sendable {
 /// short films (`88.0s` full cycle: Hockey Comeback, Alpine Ski Tumble & Recovery, Ice Fishing
 /// Boot-then-Fish, and Living Crimson-Scarf Snowman) over translucent frosted ice glass.
 private struct StudioPixelSearchEasterEgg: View {
+    @Environment(AppStateStore.self) private var store: AppStateStore?
+
     let isDark: Bool
     let isHighContrast: Bool
     let isRunning: Bool
@@ -2532,8 +2762,12 @@ private struct StudioPixelSearchEasterEgg: View {
     @State private var startDate: Date = .now
     @State private var clockBox = EasterEggFrozenClock()
 
-    private func resolvedElapsed(for date: Date) -> Double {
-        if isRunning {
+    private var effectiveRunning: Bool {
+        isRunning && !(store?.isReaderActivelyScrolling ?? false)
+    }
+
+    private func resolvedElapsed(for date: Date, running: Bool) -> Double {
+        if running {
             let elapsed = max(0, date.timeIntervalSince(startDate))
             clockBox.lastElapsed = elapsed
             return elapsed
@@ -2541,31 +2775,52 @@ private struct StudioPixelSearchEasterEgg: View {
         return clockBox.lastElapsed
     }
 
+    private var resolvedIsDark: Bool {
+        store.map { $0.readerAppearance == .dark } ?? isDark
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let running = effectiveRunning
+        let activeIsDark = resolvedIsDark
 
         ZStack {
             // Static translucent frosted glacier glass + luminous inner-edge frost rim.
             // Cached statically behind the 60fps Canvas so the soft edge glow never re-blurs per frame.
             StudioFrostedIceBackdrop(
-                isDark: isDark,
+                isDark: activeIsDark,
                 isHighContrast: isHighContrast,
                 shape: shape
             )
 
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isRunning)) { timeline in
-                let frameElapsed = resolvedElapsed(for: timeline.date)
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !running)) { timeline in
+                let frameElapsed = resolvedElapsed(for: timeline.date, running: running)
                 Canvas(opaque: false, rendersAsynchronously: false) { context, size in
                     PixelWinterDioramaRenderer.draw(
                         in: &context,
                         size: size,
                         elapsed: frameElapsed,
-                        isDark: isDark,
+                        isDark: activeIsDark,
                         isHighContrast: isHighContrast,
                         debugScene: debugScene,
                         debugOffset: debugOffset
                     )
                 }
+            }
+        }
+        .overlay(
+            shape
+                .strokeBorder(
+                    activeIsDark
+                        ? Color(hex: 0xB6E1FF).opacity(isHighContrast ? 0.94 : 0.78)
+                        : Color(hex: 0x7ABAE8).opacity(isHighContrast ? 0.94 : 0.82),
+                    lineWidth: 1.0
+                )
+        )
+        .onChange(of: running) { wasRunning, nowRunning in
+            // Resume cleanly from the exact paused frame after Reader scrolling settles.
+            if nowRunning && !wasRunning {
+                startDate = Date().addingTimeInterval(-clockBox.lastElapsed)
             }
         }
         .allowsHitTesting(false)
@@ -9045,7 +9300,7 @@ public struct CodePlateView: View {
     public var body: some View {
         let resolvedFont = codeFont ?? EditorialFonts.scaledCodeBody(fontScale)
         let resolvedLineSpacing = 4.5 * fontScale.codeScaleMultiplier
-        let resolvedRail = railColor ?? (palette.isDark ? Color(hex: 0xECEDF0, alpha: 0.14) : Color(hex: 0x16171B, alpha: 0.12))
+        let resolvedRail = railColor ?? palette.subtleCodeRail
         let shouldShowGutter = showLineNumbers && lineCount >= 2
         let highlighted = languageLabel.lowercased().contains("haskell")
             ? HaskellSyntaxHighlighter.highlight(visibleCode)
@@ -9218,7 +9473,7 @@ public struct CodePlateView: View {
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
-                        colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
+                        colors: [palette.adaptiveCardTopBorder, palette.hairline],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
@@ -9737,9 +9992,7 @@ public struct EditorialConceptMediaCard: View {
     }
 
     private var railAccent: Color {
-        isActivelyPlaying
-            ? palette.accent
-            : (palette.isDark ? Color(hex: 0xECEDF0, alpha: 0.14) : Color(hex: 0x16171B, alpha: 0.12))
+        isActivelyPlaying ? palette.accent : palette.subtleCodeRail
     }
 
     public var body: some View {
@@ -10015,12 +10268,13 @@ public struct EditorialConceptMediaCard: View {
             .frame(maxWidth: .infinity)
             .overlay {
                 ZStack(alignment: .bottomTrailing) {
-                    LottieAnimationView(
-                        name: item.resourceName,
+                    AdaptiveConceptLottieLeaf(
+                        resourceName: item.resourceName,
                         loopMode: lottieLoopMode,
                         speed: lottieSpeed,
                         isPlaying: isLottiePlaying,
-                        isDarkTheme: palette.isDark,
+                        fallbackIsDark: palette.isDark,
+                        isAdaptivePalette: palette.isAdaptive,
                         progress: $lottieProgress
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -10089,7 +10343,7 @@ public struct EditorialConceptMediaCard: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(palette.folio.opacity(palette.isDark ? 0.65 : 0.92), in: Capsule())
+                .background(palette.folio.opacity(0.84), in: Capsule())
                 .overlay(
                     Capsule()
                         .strokeBorder(palette.accent.opacity(0.28), lineWidth: 0.5)
@@ -10147,11 +10401,11 @@ public struct EditorialConceptMediaCard: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(palette.accentTint.opacity(palette.isDark ? 0.92 : 0.85))
+                .fill(palette.accentTint)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(palette.accent.opacity(palette.isDark ? 0.28 : 0.20), lineWidth: 0.75)
+                .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.75)
         )
         .frame(maxWidth: compact ? .infinity : 676)
         .frame(maxWidth: .infinity, alignment: .center)
@@ -10495,7 +10749,7 @@ public struct EditorialConceptMediaCard: View {
                         }
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(isActive ? palette.accentTint.opacity(palette.isDark ? 0.85 : 0.72) : Color.clear)
+                                .fill(isActive ? palette.accentTint : Color.clear)
                         )
                         .contentShape(Rectangle())
                     }
@@ -10760,6 +11014,31 @@ public struct EditorialFlowLayout: Layout {
     }
 }
 
+/// Isolated Lottie leaf resolving live dark mode when hosted inside an adaptive `EditorialPalette`
+/// without forcing parent `ConceptMediaPlayerView` / `ChapterReaderView` rows to re-evaluate on theme switch.
+private struct AdaptiveConceptLottieLeaf: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let resourceName: String
+    let loopMode: LottieLoopMode
+    let speed: Double
+    let isPlaying: Bool
+    let fallbackIsDark: Bool
+    let isAdaptivePalette: Bool
+    @Binding var progress: Double
+
+    var body: some View {
+        LottieAnimationView(
+            name: resourceName,
+            loopMode: loopMode,
+            speed: speed,
+            isPlaying: isPlaying,
+            isDarkTheme: isAdaptivePalette ? (colorScheme == .dark) : fallbackIsDark,
+            progress: $progress
+        )
+    }
+}
+
 // MARK: - Raycast Floating Bottom HUD Toast (Non-Blocking Tactile Pill)
 
 public struct StudioHudToastView: View {
@@ -10857,21 +11136,35 @@ public struct StudioHudToastView: View {
                         Capsule()
                             .strokeBorder(palette.hairline, lineWidth: 0.5)
                     )
+                    .shadow(
+                        color: Color.black.opacity(palette.isDark ? 0.42 : 0.14),
+                        radius: 16,
+                        x: 0,
+                        y: 8
+                    )
             } else {
+                // Opaque sculpted studio capsule on iPadOS 17 with shape-attached shadow
+                // (avoids live CABackdropLayer blur and offscreen composite shadow rasterization on A10X).
                 pillContent
-                    .background(.regularMaterial, in: Capsule())
+                    .background(
+                        Capsule()
+                            .fill(palette.elevatedSurface)
+                            .shadow(
+                                color: Color.black.opacity(palette.isDark ? 0.30 : 0.10),
+                                radius: 6,
+                                x: 0,
+                                y: 3
+                            )
+                    )
                     .overlay(
                         Capsule()
-                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                            .strokeBorder(
+                                palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                                lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                            )
                     )
             }
         }
-        .shadow(
-            color: Color.black.opacity(palette.isDark ? 0.42 : 0.14),
-            radius: 16,
-            x: 0,
-            y: 8
-        )
         .allowsHitTesting(false)
         .transition(
             reduceMotion

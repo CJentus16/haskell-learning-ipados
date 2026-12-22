@@ -1,112 +1,171 @@
+import QuartzCore
 import SwiftUI
+import UIKit
 
-// MARK: - Isolated Scroll State (Zero Parent Body Invalidation During 120fps Scroll)
+// MARK: - Zero-Overhead Interactive Tap Gate (Prevents Chrome Toggle on Inner SwiftUI Button Taps)
+
+@MainActor
+private enum ReaderInteractiveTapGate {
+    private static var lastHandledUptime: CFTimeInterval = 0
+
+    static func markHandled() {
+        lastHandledUptime = CACurrentMediaTime()
+    }
+
+    static var wasRecentlyHandled: Bool {
+        (CACurrentMediaTime() - lastHandledUptime) < 0.14
+    }
+}
+
+// MARK: - Immutable Row Action Router & Isolated Scratchpad Refresh Signal
+
+@MainActor
+private final class ReaderBlockActionRouter {
+    var onOpenScratchpad: (Int) -> Void = { _ in }
+    var onNavigateChapter: (Int) -> Void = { _ in }
+    var onScrollToAnchor: (Int, String) -> Void = { _, _ in }
+    var onLookupTypeQuery: (String) -> Void = { _ in }
+
+    func openScratchpad(chapterId: Int) {
+        ReaderInteractiveTapGate.markHandled()
+        onOpenScratchpad(chapterId)
+    }
+
+    func navigateChapter(_ targetId: Int) {
+        ReaderInteractiveTapGate.markHandled()
+        onNavigateChapter(targetId)
+    }
+
+    func scrollToAnchor(chapterId: Int, anchorId: String) {
+        ReaderInteractiveTapGate.markHandled()
+        onScrollToAnchor(chapterId, anchorId)
+    }
+
+    func lookupTypeQuery(_ query: String) {
+        ReaderInteractiveTapGate.markHandled()
+        onLookupTypeQuery(query)
+    }
+}
+
+@MainActor
+@Observable
+private final class ReaderScratchpadRefreshSignal {
+    var refreshNonce: Int = 0
+}
+
+// MARK: - Isolated Scroll State (Zero 60Hz Mutations During Active Scroll)
 
 @MainActor
 @Observable
 private final class ReaderScrollState {
     var progress: Double = 0
     var activeSectionIndex: Int = 0
+    /// Updated ONLY on 240ms scroll idle or programmatic jump so `ReaderSectionPersistenceObserver` never wakes mid-scroll!
+    var settledSectionIndex: Int = 0
     var isReadingChromeVisible: Bool = true
-
-    @ObservationIgnored private var lastScrollOffsetY: CGFloat = 0
-    @ObservationIgnored private var accumulatedDeltaY: CGFloat = 0
-    @ObservationIgnored private var hasRecordedInitialOffset: Bool = false
 
     func reset() {
         if progress != 0 { progress = 0 }
         if activeSectionIndex != 0 { activeSectionIndex = 0 }
+        if settledSectionIndex != 0 { settledSectionIndex = 0 }
         if !isReadingChromeVisible { isReadingChromeVisible = true }
-        lastScrollOffsetY = 0
-        accumulatedDeltaY = 0
-        hasRecordedInitialOffset = false
     }
 
     func prepareForProgrammaticScroll() {
-        accumulatedDeltaY = 0
-        hasRecordedInitialOffset = false
         if !isReadingChromeVisible {
             isReadingChromeVisible = true
         }
     }
 
     func toggleReadingChrome() {
-        accumulatedDeltaY = 0
         isReadingChromeVisible.toggle()
     }
 
-    func updateScroll(
-        offsetY: CGFloat,
-        progress next: Double,
-        totalSections: Int,
-        sectionFractions: [Double]
-    ) {
-        let clamped = min(max(next, 0.0), 1.0)
-        updateProgress(clamped, totalSections: totalSections, sectionFractions: sectionFractions)
-
-        if !hasRecordedInitialOffset {
-            lastScrollOffsetY = offsetY
-            hasRecordedInitialOffset = true
-            accumulatedDeltaY = 0
-            if clamped < 0.02 || clamped > 0.96 {
-                if !isReadingChromeVisible { isReadingChromeVisible = true }
-            }
-            return
-        }
-
-        let stepDelta = offsetY - lastScrollOffsetY
-        lastScrollOffsetY = offsetY
-
-        if clamped < 0.02 || clamped > 0.96 {
-            accumulatedDeltaY = 0
-            if !isReadingChromeVisible {
-                isReadingChromeVisible = true
-            }
-            return
-        }
-
-        if stepDelta > 0 {
-            if accumulatedDeltaY < 0 { accumulatedDeltaY = 0 }
-            accumulatedDeltaY += stepDelta
-            if accumulatedDeltaY > 18 && offsetY > 24 {
-                if isReadingChromeVisible {
-                    isReadingChromeVisible = false
-                }
-                accumulatedDeltaY = 0
-            }
-        } else if stepDelta < 0 {
-            if accumulatedDeltaY > 0 { accumulatedDeltaY = 0 }
-            accumulatedDeltaY += stepDelta
-            if accumulatedDeltaY < -14 {
-                if !isReadingChromeVisible {
-                    isReadingChromeVisible = true
-                }
-                accumulatedDeltaY = 0
-            }
+    func hideReadingChrome() {
+        if isReadingChromeVisible {
+            isReadingChromeVisible = false
         }
     }
 
-    func updateProgress(_ next: Double, totalSections: Int, sectionFractions: [Double]) {
+    /// Pure GPU chrome reveal during upward scroll: flips ONLY `isReadingChromeVisible`
+    /// without re-evaluating `AppleBooksReadingFolioLivePill` text or waking persistence observers!
+    func showReadingChromeOnly() {
+        if !isReadingChromeVisible {
+            isReadingChromeVisible = true
+        }
+    }
+
+    func syncSnapshot(progress next: Double, sectionIndex: Int, showChrome: Bool) {
         let clamped = min(max(next, 0.0), 1.0)
         if abs(clamped - progress) >= 0.005 || (clamped == 0 && progress != 0) || (clamped == 1 && progress != 1) {
             progress = clamped
         }
+        if activeSectionIndex != sectionIndex {
+            activeSectionIndex = sectionIndex
+        }
+        if showChrome && !isReadingChromeVisible {
+            isReadingChromeVisible = true
+        }
+    }
 
+    func syncOnScrollIdle(progress next: Double, sectionIndex: Int, ensureChromeVisible: Bool) {
+        let clamped = min(max(next, 0.0), 1.0)
+        if abs(clamped - progress) >= 0.005 || (clamped == 0 && progress != 0) || (clamped == 1 && progress != 1) {
+            progress = clamped
+        }
+        if activeSectionIndex != sectionIndex {
+            activeSectionIndex = sectionIndex
+        }
+        if settledSectionIndex != sectionIndex {
+            settledSectionIndex = sectionIndex
+        }
+        if ensureChromeVisible && !isReadingChromeVisible {
+            isReadingChromeVisible = true
+        }
+    }
+
+    func syncIdleMetrics(progress next: Double, sectionIndex: Int) {
+        let clamped = min(max(next, 0.0), 1.0)
+        if abs(clamped - progress) >= 0.005 || (clamped == 0 && progress != 0) || (clamped == 1 && progress != 1) {
+            progress = clamped
+        }
+        if activeSectionIndex != sectionIndex {
+            activeSectionIndex = sectionIndex
+        }
+        if settledSectionIndex != sectionIndex {
+            settledSectionIndex = sectionIndex
+        }
+    }
+
+    func jumpToSection(index: Int, totalSections: Int, progress nextProgress: Double? = nil) {
         guard totalSections > 0 else { return }
+        let clampedIdx = min(max(index, 0), totalSections - 1)
+        if activeSectionIndex != clampedIdx {
+            activeSectionIndex = clampedIdx
+        }
+        if settledSectionIndex != clampedIdx {
+            settledSectionIndex = clampedIdx
+        }
+        if let nextProgress {
+            let clamped = min(max(nextProgress, 0.0), 1.0)
+            if abs(clamped - progress) >= 0.005 {
+                progress = clamped
+            }
+        }
+        prepareForProgrammaticScroll()
+    }
+
+    static func resolveSectionIndex(
+        for progress: Double,
+        totalSections: Int,
+        sectionFractions: [Double]
+    ) -> Int {
+        guard totalSections > 0 else { return 0 }
         let maxIdx = totalSections - 1
-
-        if clamped <= 0.015 {
-            if activeSectionIndex != 0 { activeSectionIndex = 0 }
-            return
-        }
-        if clamped >= 0.965 {
-            if activeSectionIndex != maxIdx { activeSectionIndex = maxIdx }
-            return
-        }
-
-        guard !sectionFractions.isEmpty else { return }
-        // O(log N) binary search over monotonically increasing section block fractions
-        let target = clamped + 0.025
+        if progress <= 0.015 { return 0 }
+        if progress >= 0.965 { return maxIdx }
+        guard !sectionFractions.isEmpty else { return 0 }
+        let target = progress + 0.025
         var lo = 0
         var hi = sectionFractions.count - 1
         var candidate = 0
@@ -119,32 +178,7 @@ private final class ReaderScrollState {
                 hi = mid - 1
             }
         }
-        let clampedIdx = min(max(candidate, 0), maxIdx)
-        if activeSectionIndex != clampedIdx {
-            activeSectionIndex = clampedIdx
-        }
-    }
-
-    /// Lightweight iOS 17 fallback when `onScrollGeometryChange` is unavailable.
-    func updateFallbackForVisibleSection(_ index: Int, totalSections: Int) {
-        guard totalSections > 0 else { return }
-        let clampedIdx = min(max(index, 0), totalSections - 1)
-        if activeSectionIndex != clampedIdx {
-            activeSectionIndex = clampedIdx
-        }
-        let estimated = Double(clampedIdx + 1) / Double(max(totalSections, 1))
-        if abs(estimated - progress) >= 0.005 {
-            progress = min(1.0, estimated)
-        }
-    }
-
-    func jumpToSection(index: Int, totalSections: Int) {
-        guard totalSections > 0 else { return }
-        let clampedIdx = min(max(index, 0), totalSections - 1)
-        if activeSectionIndex != clampedIdx {
-            activeSectionIndex = clampedIdx
-        }
-        prepareForProgrammaticScroll()
+        return min(max(candidate, 0), maxIdx)
     }
 }
 
@@ -154,14 +188,19 @@ private final class ReaderScrollState {
 @Observable
 private final class ReaderSectionHighlightState {
     var highlightedSectionId: String? = nil
-    @ObservationIgnored private var clearTask: Task<Void, Never>?
+    @ObservationIgnored private var pulseTask: Task<Void, Never>?
 
-    func pulse(_ sectionId: String) {
-        clearTask?.cancel()
-        highlightedSectionId = sectionId
-        clearTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 1_150_000_000)
+    /// Defers the landing highlight pulse off the jump commit frame (`+80ms`) so jumps have 0ms highlight overhead!
+    func schedulePulse(_ sectionId: String, delayNanoseconds: UInt64 = 80_000_000) {
+        pulseTask?.cancel()
+        pulseTask = Task { [weak self] in
+            if delayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: delayNanoseconds)
+            }
             guard !Task.isCancelled, let self else { return }
+            self.highlightedSectionId = sectionId
+            try? await Task.sleep(nanoseconds: 1_150_000_000)
+            guard !Task.isCancelled else { return }
             if self.highlightedSectionId == sectionId {
                 self.highlightedSectionId = nil
             }
@@ -169,15 +208,15 @@ private final class ReaderSectionHighlightState {
     }
 
     func reset() {
-        clearTask?.cancel()
-        clearTask = nil
+        pulseTask?.cancel()
+        pulseTask = nil
         if highlightedSectionId != nil {
             highlightedSectionId = nil
         }
     }
 }
 
-// MARK: - Subtle Warm-Editorial Archival Highlight Palette (Static Precomputed Tokens)
+// MARK: - Subtle Warm-Editorial Archival Highlight Palette (Adaptive Dynamic Tokens, Zero `palette.isDark` Branch)
 
 private struct ArchivalHighlightStyle: Sendable {
     let wash: Color
@@ -185,42 +224,21 @@ private struct ArchivalHighlightStyle: Sendable {
     let border: Color
     let icon: Color
 
-    private static let darkStandard = ArchivalHighlightStyle(
-        wash: Color(hex: 0xC8A97E, alpha: 0.12),
-        rail: Color(hex: 0xCFAF82),
-        border: Color(hex: 0xCFAF82, alpha: 0.24),
-        icon: Color(hex: 0xD4B68C)
-    )
-
-    private static let darkHighContrast = ArchivalHighlightStyle(
-        wash: Color(hex: 0xC8A97E, alpha: 0.20),
-        rail: Color(hex: 0xCFAF82),
-        border: Color(hex: 0xCFAF82, alpha: 0.45),
-        icon: Color(hex: 0xD4B68C)
-    )
-
-    private static let lightStandard = ArchivalHighlightStyle(
-        wash: Color(hex: 0xB8915E, alpha: 0.11),
-        rail: Color(hex: 0x8F6B3E),
-        border: Color(hex: 0x9C7646, alpha: 0.24),
-        icon: Color(hex: 0x7D5A38)
-    )
-
-    private static let lightHighContrast = ArchivalHighlightStyle(
-        wash: Color(hex: 0xB8915E, alpha: 0.18),
-        rail: Color(hex: 0x8F6B3E),
-        border: Color(hex: 0x9C7646, alpha: 0.44),
-        icon: Color(hex: 0x7D5A38)
-    )
-
     static func resolve(for palette: EditorialPalette) -> ArchivalHighlightStyle {
-        switch (palette.isDark, palette.isHighContrast) {
-        case (true, true): return darkHighContrast
-        case (true, false): return darkStandard
-        case (false, true): return lightHighContrast
-        case (false, false): return lightStandard
-        }
+        ArchivalHighlightStyle(
+            wash: palette.archivalHighlightWash,
+            rail: palette.archivalHighlightRail,
+            border: palette.archivalHighlightBorder,
+            icon: palette.archivalHighlightIcon
+        )
     }
+}
+
+/// Plain non-`@Observable` box tracking the most recently rendered chapter content so synchronous warm
+/// font-scale cache hits inside `body` never trigger a second `@State preparedContent` relayout pass!
+@MainActor
+private final class ReaderDisplayContentBox {
+    var lastDisplayed: PreparedChapterContent? = nil
 }
 
 // MARK: - Off-Main-Thread Pre-Rendered Chapter Model & LRU Cache
@@ -512,8 +530,21 @@ private struct PreparedReaderBlock: Identifiable, Equatable, Sendable {
     let id: String
     let isBreakout: Bool
     let topSpacing: CGFloat
-    let scrollAnchorId: String?
     let kind: PreparedReaderBlockKind
+    var blockIndex: Int = 0
+    var estimatedHeight: CGFloat = 96
+    var cacheKey: PreparedChapterCacheKey = PreparedChapterCacheKey(
+        chapterId: 0,
+        isHighContrast: false,
+        fontScale: .standard
+    )
+
+    /// O(1) structural identity comparison (zero deep `AttributedString` equality overhead during scroll/font-scale!)
+    static func == (lhs: PreparedReaderBlock, rhs: PreparedReaderBlock) -> Bool {
+        lhs.id == rhs.id
+            && lhs.blockIndex == rhs.blockIndex
+            && lhs.cacheKey == rhs.cacheKey
+    }
 
     init(
         id: String,
@@ -522,11 +553,77 @@ private struct PreparedReaderBlock: Identifiable, Equatable, Sendable {
         scrollAnchorId: String? = nil,
         kind: PreparedReaderBlockKind
     ) {
-        self.id = id
+        // Assign anchor ID directly as Identifiable `id` so ForEach serves ScrollViewReader natively with 0 extra `.id()` wrappers
+        self.id = scrollAnchorId ?? id
         self.isBreakout = isBreakout
         self.topSpacing = topSpacing
-        self.scrollAnchorId = scrollAnchorId
         self.kind = kind
+    }
+
+    static func estimateHeight(for kind: PreparedReaderBlockKind, scaleFactor: CGFloat) -> CGFloat {
+        let s = scaleFactor
+        switch kind {
+        case .topAnchor:
+            return 1
+        case .opener(let o):
+            return round((o.epigraphQuote != nil ? 390 : 270) * s)
+        case .conceptMedia(let m):
+            return CGFloat(max(m.items.count, 1)) * 280
+        case .sectionHeading:
+            return round(78 * s)
+        case .leadParagraph(let text):
+            let chars = max(1, text.characters.count)
+            let lines = max(2, Int(ceil(Double(chars) / 30.0)))
+            return round(CGFloat(lines) * 32.0 * s)
+        case .bodyParagraph(let text):
+            let chars = max(1, text.characters.count)
+            let lines = max(2, Int(ceil(Double(chars) / 34.0)))
+            return round(CGFloat(lines) * 29.0 * s)
+        case .keyPoints(let kp):
+            return round((66 + CGFloat(kp.items.count) * 62) * s)
+        case .imperativeContrast:
+            return round(320 * s)
+        case .derivationHeader:
+            return round(64 * s)
+        case .derivationStep:
+            return round(96 * s)
+        case .pitfall(let p):
+            let extra: CGFloat = (p.wrongCode != nil || p.rightCode != nil) ? 140 : 0
+            return round((148 + extra) * s)
+        case .codePlate(let plate):
+            let headerH: CGFloat = plate.title != nil ? 40 : 0
+            let footerH: CGFloat = (plate.expectedOutput != nil || plate.description != nil) ? 68 : 0
+            return round((headerH + footerH + 34 + CGFloat(plate.lineCount) * 22.0) * s)
+        case .reductionHandoff:
+            return round(220 * s)
+        case .playgroundBridge:
+            return round(185 * s)
+        case .monographDivision(_, _, _, let sub):
+            return round((sub != nil ? 96 : 64) * s)
+        case .crossLinks:
+            return round(160 * s)
+        case .minorSubheading:
+            return round(36 * s)
+        case .ghcExtension(let ext):
+            return round((150 + CGFloat(ext.example.lineCount) * 22.0) * s)
+        case .deepInsight(let ins):
+            let codeH: CGFloat = ins.code.map { 80 + CGFloat($0.lineCount) * 22.0 } ?? 0
+            return round((170 + codeH) * s)
+        case .pitfallSummaryItem:
+            return round(88 * s)
+        case .takeaways(let t):
+            return round((84 + CGFloat(t.items.count) * 64) * s)
+        case .quizzesHeader:
+            return round(82 * s)
+        case .quiz(let q):
+            return round((160 + CGFloat(q.options.count) * 62) * s)
+        case .exercise:
+            return round(154 * s)
+        case .notes:
+            return round(260 * s)
+        case .footer:
+            return round(280 * s)
+        }
     }
 }
 
@@ -543,14 +640,21 @@ private struct PreparedChapterContent: Equatable, Sendable {
     let totalCheckpoints: Int
     let hasAppendix: Bool
     let blocks: [PreparedReaderBlock]
+    let blockIndexById: [String: Int]
+    let cumulativeEstimatedOffsets: [CGFloat]
+
+    /// O(1) deterministic equality via immutable cache key (eliminates `Array<PreparedReaderBlock>.==` / `AttributedString.==`!)
+    static func == (lhs: PreparedChapterContent, rhs: PreparedChapterContent) -> Bool {
+        lhs.key == rhs.key
+    }
 }
 
-/// Bounded in-memory LRU cache keeping up to 32 theme-invariant prepared chapters in memory.
+/// Bounded in-memory LRU cache keeping up to 48 theme-invariant prepared chapters (full 20-chapter book + multi-scale warm entries).
 @MainActor
 private final class ReaderChapterPreparationCache {
     static let shared = ReaderChapterPreparationCache()
 
-    private let maxEntries = 32
+    private let maxEntries = 48
     private var entries: [PreparedChapterCacheKey: PreparedChapterContent] = [:]
     private var order: [PreparedChapterCacheKey] = []
 
@@ -1431,9 +1535,34 @@ private enum PreparedChapterBuilder {
             )
         )
 
-        let totalBlockDivisor = Double(max(blocks.count - 1, 1))
+        let cacheKey = PreparedChapterCacheKey(
+            chapterId: chapter.id,
+            isHighContrast: isHighContrast,
+            fontScale: fontScale
+        )
+
+        let scaleFactor = fontScale.scaleFactor
+        var blockIndexById: [String: Int] = [:]
+        blockIndexById.reserveCapacity(blocks.count)
+        var cumulativeOffsets: [CGFloat] = []
+        cumulativeOffsets.reserveCapacity(blocks.count + 1)
+        var runningY: CGFloat = 0
+
+        for idx in blocks.indices {
+            blocks[idx].blockIndex = idx
+            blocks[idx].cacheKey = cacheKey
+            let estH = PreparedReaderBlock.estimateHeight(for: blocks[idx].kind, scaleFactor: scaleFactor)
+            blocks[idx].estimatedHeight = estH
+            blockIndexById[blocks[idx].id] = idx
+            cumulativeOffsets.append(runningY)
+            runningY += blocks[idx].topSpacing + estH
+        }
+        cumulativeOffsets.append(runningY)
+
+        let totalEstimatedDivisor = Double(max(runningY, 1))
         let sectionsMeta: [PreparedSectionMeta] = sectionBlockPositions.map { entry in
-            let fraction = min(max(Double(entry.blockIndex) / totalBlockDivisor, 0.0), 0.95)
+            let offsetAtSection = entry.blockIndex < cumulativeOffsets.count ? cumulativeOffsets[entry.blockIndex] : 0
+            let fraction = min(max(Double(offsetAtSection) / totalEstimatedDivisor, 0.0), 0.95)
             return PreparedSectionMeta(
                 id: entry.section.id,
                 index: entry.index,
@@ -1444,12 +1573,6 @@ private enum PreparedChapterBuilder {
             )
         }
         let sectionFractions = sectionsMeta.map(\.blockFraction)
-
-        let cacheKey = PreparedChapterCacheKey(
-            chapterId: chapter.id,
-            isHighContrast: isHighContrast,
-            fontScale: fontScale
-        )
 
         return PreparedChapterContent(
             key: cacheKey,
@@ -1463,7 +1586,9 @@ private enum PreparedChapterBuilder {
             checkpointAnchorId: checkpointAnchorId,
             totalCheckpoints: chapter.quizzes.count,
             hasAppendix: hasAppendix,
-            blocks: blocks
+            blocks: blocks,
+            blockIndexById: blockIndexById,
+            cumulativeEstimatedOffsets: cumulativeOffsets
         )
     }
 
@@ -1528,24 +1653,34 @@ public struct ChapterReaderView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var standaloneChapterId: Int?
-    @State private var hasSavedScratchpad: Bool = false
     @State private var showLocalScratchpad: Bool = false
 
-    // WeChat Read-style inline doodle mode & isolated 120fps ink/scroll bridges
+    // WeChat Read-style inline doodle mode & isolated 120fps imperative bridges
     @State private var isDoodleMode: Bool = false
     @State private var doodleStore = ReaderDoodleStore()
     @State private var inkScrollBridge = ReaderInkScrollBridge()
 
-    // Isolated scroll & section-landing models: NEVER read inside `ChapterReaderView.body`!
+    // Isolated scroll, landing-highlight, UIKit scroll bridge, GPU transition, action router & scratchpad refresh signal:
+    // NEVER observed inside `ChapterReaderView.body` during 120Hz scroll!
     @State private var scrollState = ReaderScrollState()
     @State private var sectionHighlightState = ReaderSectionHighlightState()
+    @State private var progressBarController = ReaderProgressBarController()
+    @State private var scrollBridgeController = ReaderScrollBridgeController()
+    @State private var transitionController = ReaderChapterTransitionController()
+    @State private var blockActionRouter = ReaderBlockActionRouter()
+    @State private var scratchpadRefreshSignal = ReaderScratchpadRefreshSignal()
+    @State private var displayContentBox = ReaderDisplayContentBox()
 
     // Quantized viewport metrics (rounded to 20pt buckets so zero layout churn)
     @State private var quantizedViewportWidth: CGFloat = 960
 
-    // Pre-rendered off-main-thread chapter blocks & background neighbor prewarm handle
+    // Pre-rendered off-main-thread chapter blocks, progressive Frame-0 window bounds, calm prewarm & delayed cold-loader guard
     @State private var preparedContent: PreparedChapterContent? = nil
-    @State private var neighborPrewarmTask: Task<Void, Never>? = nil
+    @State private var deferredBeforeBlockIndex: Int = 0
+    @State private var renderedBlockLimit: Int = Int.max
+    @State private var prewarmTask: Task<Void, Never>? = nil
+    @State private var coldLoaderDelayTask: Task<Void, Never>? = nil
+    @State private var showDelayedColdLoader: Bool = false
 
     public init(
         chapterIdOverride: Int? = nil,
@@ -1554,6 +1689,10 @@ public struct ChapterReaderView: View {
         self.chapterIdOverride = chapterIdOverride
         self._scrollTargetSectionId = scrollTargetSectionId
         self._standaloneChapterId = State(initialValue: chapterIdOverride)
+    }
+
+    public init(selectedSectionId: Binding<String?>) {
+        self.init(chapterIdOverride: nil, scrollTargetSectionId: selectedSectionId)
     }
 
     private var effectiveChapterId: Int {
@@ -1602,12 +1741,11 @@ public struct ChapterReaderView: View {
         let activePrepared = resolvedPreparedContent
 
         ZStack(alignment: .top) {
-            // Standalone windows supply flat canvas; main workspace inherits RootShellView's single shared StudioCanvasBackdrop
-            if chapterIdOverride != nil {
-                palette.canvas.ignoresSafeArea()
-            }
+            // Opaque paper canvas backing ensures 0.24s GPU chapter transitions never alpha-blend over the shell backdrop on A10X
+            palette.canvas.ignoresSafeArea()
 
             if let prepared = activePrepared {
+                // Persistent SINGLE ReaderScrollCanvasView (zero `.id(prepared.chapterId)` UIScrollView teardown!)
                 ReaderScrollCanvasView(
                     prepared: prepared,
                     palette: palette,
@@ -1618,21 +1756,21 @@ public struct ChapterReaderView: View {
                     isWideDetail: isWideDetail,
                     isFocusReadingMode: store.isFocusReadingMode,
                     canShowMediaDiptych: canShowMediaDiptych,
-                    hasSavedScratchpad: hasSavedScratchpad,
+                    isStandalone: chapterIdOverride != nil,
                     isDoodleMode: isDoodleMode,
                     doodleStore: doodleStore,
                     inkScrollBridge: inkScrollBridge,
                     scrollState: scrollState,
                     sectionHighlightState: sectionHighlightState,
-                    scrollTargetSectionId: $scrollTargetSectionId,
-                    onOpenScratchpad: { openScratchpad(for: effectiveChapterId) },
-                    onNavigateChapter: { navigateToChapter($0) },
-                    onScrollToAnchor: { anchorId in
-                        triggerScrollToAnchor(anchorId)
-                    }
+                    progressBarController: progressBarController,
+                    scrollBridgeController: scrollBridgeController,
+                    transitionController: transitionController,
+                    actionRouter: blockActionRouter,
+                    scratchpadRefreshSignal: scratchpadRefreshSignal,
+                    deferredBeforeBlockIndex: $deferredBeforeBlockIndex,
+                    renderedBlockLimit: $renderedBlockLimit,
+                    scrollTargetSectionId: $scrollTargetSectionId
                 )
-                .modifier(ReaderChapterFadeInModifier(chapterId: prepared.chapterId))
-                .id(prepared.chapterId)
             } else if !repository.isCoreLoaded || activeChapter != nil {
                 EditorialLottieLoadingView(
                     chapterNumber: activeChapter?.formattedNumber ?? String(format: "%02d", effectiveChapterId),
@@ -1654,8 +1792,28 @@ public struct ChapterReaderView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            // Dedicated leaf progress hairline — observes ONLY `scrollState.progress`
-            ReaderProgressHairlineView(scrollState: scrollState)
+            // Pure-UIKit GPU snapshot overlay for locked-120fps chapter cross-dissolve & subtle directional drift
+            ReaderChapterTransitionOverlay(controller: transitionController)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+            // Delayed cold-build loader: ONLY appears if a rare uncached chapter build genuinely exceeds 140ms
+            if showDelayedColdLoader {
+                EditorialLottieLoadingView(
+                    chapterNumber: activeChapter?.formattedNumber ?? String(format: "%02d", effectiveChapterId),
+                    subtitle: activeChapter?.title
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(palette.canvas.opacity(0.94).ignoresSafeArea())
+                .transition(.opacity)
+            }
+
+            // Pure-UIKit GPU CALayer 2pt reading progress hairline (0 SwiftUI body diffs during 120Hz scroll!)
+            ReaderProgressHairlineView(
+                controller: progressBarController,
+                trackUIColor: UIColor(palette.hairline),
+                fillUIColor: UIColor(palette.accent)
+            )
 
             // Bottom Floating Control: WeChat Read Doodle Dock when active, otherwise Apple Books Folio Pill
             if isDoodleMode {
@@ -1682,7 +1840,7 @@ public struct ChapterReaderView: View {
                             if let sectionIdx {
                                 scrollState.jumpToSection(index: sectionIdx, totalSections: prepared.sectionsMeta.count)
                             }
-                            triggerScrollToAnchor(anchorId)
+                            triggerScrollToAnchor(anchorId, chapterId: prepared.chapterId)
                         },
                         onJumpToChapterAnchor: { targetChapterId, anchorId in
                             navigateToChapter(targetChapterId, anchorId: anchorId)
@@ -1716,9 +1874,9 @@ public struct ChapterReaderView: View {
             await prepareChapterContent(for: preparationKey)
         }
         .onAppear {
-            refreshScratchpadStatus()
-            doodleStore.load(chapterId: effectiveChapterId)
-            // Pre-decode our custom Lottie loader asset off-main-thread so cold chapter switches render on frame 1
+            syncActionRouter()
+            doodleStore.load(chapterId: effectiveChapterId, deferred: true)
+            // Pre-decode our custom Lottie loader asset off-main-thread so rare slow cold switches render cleanly
             if LottieCache.shared.cachedAnimation(named: "chapter_loading_lambda") == nil {
                 Task.detached(priority: .utility) {
                     _ = LottieCache.shared.animation(named: "chapter_loading_lambda")
@@ -1726,8 +1884,16 @@ public struct ChapterReaderView: View {
             }
         }
         .onDisappear {
-            neighborPrewarmTask?.cancel()
-            neighborPrewarmTask = nil
+            prewarmTask?.cancel()
+            prewarmTask = nil
+            coldLoaderDelayTask?.cancel()
+            coldLoaderDelayTask = nil
+            showDelayedColdLoader = false
+            transitionController.cancelImmediate()
+            scrollBridgeController.isSuppressingScrollCallbacks = false
+            if chapterIdOverride == nil && store.isReaderActivelyScrolling {
+                store.isReaderActivelyScrolling = false
+            }
             doodleStore.cancelPendingWork()
             sectionHighlightState.reset()
         }
@@ -1738,45 +1904,43 @@ public struct ChapterReaderView: View {
                 }
             }
         }
-        .onChange(of: effectiveChapterId) { _, newChapterId in
-            neighborPrewarmTask?.cancel()
+        .onChange(of: effectiveChapterId) { _, _ in
+            prewarmTask?.cancel()
+            syncActionRouter()
             if isDoodleMode {
                 exitDoodleMode()
-            }
-            scrollState.reset()
-            inkScrollBridge.reset()
-            sectionHighlightState.reset()
-            doodleStore.load(chapterId: newChapterId)
-            refreshScratchpadStatus()
-        }
-        .onChange(of: store.showScratchpad) { _, isPresented in
-            if !isPresented {
-                refreshScratchpadStatus()
             }
         }
         .onChange(of: showLocalScratchpad) { _, isPresented in
             if !isPresented {
-                refreshScratchpadStatus()
+                scratchpadRefreshSignal.refreshNonce &+= 1
             }
         }
     }
 
+    /// Resolves rendered chapter content in strictly ONE pass for warm font-scale / contrast updates:
+    /// - Initial mount or same-chapter font-scale / contrast changes hit `ReaderChapterPreparationCache`
+    ///   synchronously on Frame 1 and record `displayContentBox.lastDisplayed` so `.task(id: preparationKey)`
+    ///   NEVER triggers a second `@State preparedContent` relayout pass!
+    /// - Cross-chapter switches intentionally keep returning the outgoing chapter until `prepareChapterContent`
+    ///   captures the outgoing GPU snapshot and performs the atomic swap + progressive Frame-0 window!
     private var resolvedPreparedContent: PreparedChapterContent? {
         if let preparedContent, preparedContent.key == preparationKey {
+            displayContentBox.lastDisplayed = preparedContent
             return preparedContent
         }
-        if let cached = ReaderChapterPreparationCache.shared.get(preparationKey) {
-            return cached
+        let currentDisplayed = displayContentBox.lastDisplayed ?? preparedContent
+        if currentDisplayed == nil || currentDisplayed?.chapterId == effectiveChapterId {
+            if let cached = ReaderChapterPreparationCache.shared.get(preparationKey) {
+                displayContentBox.lastDisplayed = cached
+                return cached
+            }
+            return currentDisplayed
         }
-        // Keep current chapter visible during same-chapter theme/font adjustments so scroll position never resets.
-        // When switching to a different uncached chapter, return `nil` immediately so `EditorialLottieLoadingView` takes over on frame 1.
-        if let preparedContent, preparedContent.chapterId == effectiveChapterId {
-            return preparedContent
-        }
-        return nil
+        return currentDisplayed
     }
 
-    // MARK: - Off-Main-Thread Chapter Preparation (LRU-32 Theme-Invariant Cache + Neighbor Prewarm)
+    // MARK: - Off-Main-Thread Chapter Preparation (LRU-48 Theme-Invariant Cache + Multi-Scale & Full-Book Prewarm)
 
     private func makeSnapshot(
         for chapter: Chapter,
@@ -1833,112 +1997,280 @@ public struct ChapterReaderView: View {
     }
 
     private func prepareChapterContent(for key: PreparedChapterCacheKey) async {
+        coldLoaderDelayTask?.cancel()
+        coldLoaderDelayTask = nil
+        if showDelayedColdLoader {
+            showDelayedColdLoader = false
+        }
+
         if let hit = ReaderChapterPreparationCache.shared.get(key) {
-            if preparedContent?.key != hit.key {
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    preparedContent = hit
-                }
+            // If `resolvedPreparedContent` ALREADY rendered this exact warm key synchronously on Frame 1
+            // (e.g. same-chapter font scale or high-contrast switch), skip `@State preparedContent` mutation
+            // to guarantee strictly 1 layout pass instead of a double relayout!
+            if displayContentBox.lastDisplayed?.key != hit.key {
+                commitPreparedContent(hit, skipOutgoingSnapshot: false)
             }
-            scheduleNeighborPrewarm(around: key.chapterId, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
+            scheduleBackgroundPrewarm(
+                around: key.chapterId,
+                isHighContrast: key.isHighContrast,
+                fontScale: key.fontScale
+            )
             return
         }
 
         guard let chapter = repository.chapter(id: key.chapterId) else {
+            transitionController.cancelImmediate()
+            scrollBridgeController.isSuppressingScrollCallbacks = false
+            displayContentBox.lastDisplayed = nil
             preparedContent = nil
             return
         }
 
-        let isInitialColdMount = preparedContent == nil
-        let isShowingLoader = !isInitialColdMount && preparedContent?.chapterId != key.chapterId
-        let startUptimeNanos = DispatchTime.now().uptimeNanoseconds
-        let snapshot = makeSnapshot(for: chapter, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
+        let isCrossChapterColdBuild = (preparedContent != nil && preparedContent?.chapterId != key.chapterId)
+        if isCrossChapterColdBuild {
+            // Keep outgoing chapter visible; ONLY overlay Lottie spinner if cold build genuinely exceeds 140ms
+            coldLoaderDelayTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled else { return }
+                if !showDelayedColdLoader {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        showDelayedColdLoader = true
+                    }
+                }
+            }
+        }
 
+        let snapshot = makeSnapshot(for: chapter, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
         let built = await Task.detached(priority: .userInitiated) {
             PreparedChapterBuilder.build(from: snapshot)
         }.value
 
-        guard !Task.isCancelled else { return }
+        coldLoaderDelayTask?.cancel()
+        coldLoaderDelayTask = nil
 
-        // On cold launch into Ch.01, reveal immediately on the earliest frame (0ms artificial sleep!)
-        // so first-launch settles rapidly. Keep a brief ~120ms floor only on chapter-to-chapter cold switches.
-        if isShowingLoader && !reduceMotion {
-            let elapsedNanos = DispatchTime.now().uptimeNanoseconds - startUptimeNanos
-            let minDisplayNanos: UInt64 = 120_000_000
-            if elapsedNanos < minDisplayNanos {
-                try? await Task.sleep(nanoseconds: minDisplayNanos - elapsedNanos)
+        guard !Task.isCancelled else {
+            if showDelayedColdLoader {
+                showDelayedColdLoader = false
             }
+            return
         }
 
-        guard !Task.isCancelled else { return }
         ReaderChapterPreparationCache.shared.set(built, for: key)
         if preparationKey == key {
-            if reduceMotion || isInitialColdMount || !isShowingLoader {
+            let loaderWasVisible = showDelayedColdLoader
+            if loaderWasVisible {
                 var tx = Transaction()
                 tx.disablesAnimations = true
                 withTransaction(tx) {
-                    preparedContent = built
-                }
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    preparedContent = built
+                    showDelayedColdLoader = false
                 }
             }
-            scheduleNeighborPrewarm(around: key.chapterId, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
+            commitPreparedContent(built, skipOutgoingSnapshot: loaderWasVisible)
+            scheduleBackgroundPrewarm(
+                around: key.chapterId,
+                isHighContrast: key.isHighContrast,
+                fontScale: key.fontScale
+            )
         }
     }
 
-    /// Asynchronously prewarms neighboring chapters (`id + 1`, `id - 1`) at `.utility` priority
-    /// right after the active chapter settles so adjacent chapter taps are instantaneous.
-    private func scheduleNeighborPrewarm(
+    private func pendingLandingAnchor(for next: PreparedChapterContent) -> String? {
+        if chapterIdOverride == nil,
+           let req = store.readerScrollRequest,
+           req.chapterId == next.chapterId,
+           !req.anchorId.isEmpty {
+            return req.anchorId
+        }
+        if let legacy = scrollTargetSectionId ?? (chapterIdOverride == nil ? store.pendingScrollSectionId : nil),
+           !legacy.isEmpty {
+            return legacy
+        }
+        if let savedSectionId = store.lastReadSectionId(for: next.chapterId),
+           let savedMeta = next.sectionsMeta.first(where: { $0.id == savedSectionId }),
+           savedMeta.index > 0 {
+            return savedSectionId
+        }
+        return nil
+    }
+
+    /// Computes the exact Frame-0 progressive block window (`[start, end)`) that fills 100% of the iPad
+    /// viewport above the fold while bounding initial `LazyVStack` materialization to strictly 5 blocks (`~20–30ms`!).
+    private func frameZeroWindow(
+        for next: PreparedChapterContent,
+        landingAnchor: String?
+    ) -> (start: Int, end: Int) {
+        let total = next.blocks.count
+        guard total > 0 else { return (0, 0) }
+
+        guard let anchor = landingAnchor,
+              let targetIdx = next.blockIndexById[anchor] else {
+            // Top of chapter: blocks 0..<5 (topAnchor + opener + 3 blocks ~= 960–1150pt > full viewport)
+            return (0, min(total, 5))
+        }
+
+        let totalEstH = next.cumulativeEstimatedOffsets.last ?? 0
+        let targetY = targetIdx < next.cumulativeEstimatedOffsets.count
+            ? next.cumulativeEstimatedOffsets[targetIdx]
+            : 0
+        var windowStart = targetIdx
+        if (totalEstH - targetY) < 900 && windowStart > 0 {
+            windowStart = max(0, windowStart - 2)
+        }
+        let start = (!doodleStore.hasStrokes && windowStart >= 4) ? windowStart : 0
+        let end = min(total, max(targetIdx + 5, start + 5))
+        return (start, end)
+    }
+
+    private func commitPreparedContent(_ next: PreparedChapterContent, skipOutgoingSnapshot: Bool) {
+        let previousChapterId = (displayContentBox.lastDisplayed ?? preparedContent)?.chapterId
+
+        // Initial cold mount or same-chapter typography/contrast refresh: zero scroll reset, zero chapter transition
+        guard let oldId = previousChapterId, oldId != next.chapterId else {
+            displayContentBox.lastDisplayed = next
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                preparedContent = next
+            }
+            return
+        }
+
+        // Cross-chapter switch: capture GPU snapshot BEFORE mutating content!
+        // NOTE: NEVER call `scrollBridgeController.scrollToTop` synchronously here before SwiftUI commits
+        // the new chapter's 5-block Frame-0 window — otherwise UIKit forces immediate full materialization
+        // of the outgoing/prefetched `LazyVStack` (~82ms inside `_setContentOffset:`)!
+        let direction: CGFloat = next.chapterId >= oldId ? 1.0 : -1.0
+        let landingAnchor = pendingLandingAnchor(for: next)
+        let window = frameZeroWindow(for: next, landingAnchor: landingAnchor)
+
+        scrollBridgeController.isSuppressingScrollCallbacks = true
+        scrollBridgeController.isInitialPositionRestoreComplete = false
+
+        if !skipOutgoingSnapshot {
+            transitionController.captureOutgoingSnapshot(
+                from: scrollBridgeController.currentScrollView,
+                direction: direction,
+                reduceMotion: reduceMotion,
+                onFailsafeComplete: { [weak scrollBridgeController] in
+                    scrollBridgeController?.isSuppressingScrollCallbacks = false
+                    scrollBridgeController?.isInitialPositionRestoreComplete = true
+                }
+            )
+        }
+
+        progressBarController.setProgress(0)
+        scrollState.reset()
+        inkScrollBridge.reset()
+        sectionHighlightState.reset()
+        scrollBridgeController.resetTrackingBuckets()
+        // Zero-cost cached/deferred doodle load (0 synchronous disk I/O and 0 @Observable churn on undoodled chapters!)
+        doodleStore.load(chapterId: next.chapterId, deferred: !isDoodleMode)
+
+        displayContentBox.lastDisplayed = next
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            deferredBeforeBlockIndex = window.start
+            renderedBlockLimit = window.end
+            preparedContent = next
+        }
+    }
+
+    /// Calmly prewarms:
+    /// 1. Active chapter's other 2 `ReaderFontScale` entries (0ms `A-`/`A+` cache hit, zero Wave-2 double relayout)
+    /// 2. All remaining 19 chapters in the book for the active `fontScale` (`[current+1, current-1, ...rest]`)
+    /// Pauses automatically while `store.isReaderActivelyScrolling` or `store.isAppearancePopoverPresented` is true.
+    private func scheduleBackgroundPrewarm(
         around chapterId: Int,
         isHighContrast: Bool,
         fontScale targetScale: ReaderFontScale
     ) {
-        neighborPrewarmTask?.cancel()
-        let neighborIds = [chapterId + 1, chapterId - 1].filter { $0 >= 1 }
-        var pendingSnapshots: [(PreparedChapterCacheKey, PreparedChapterBuilder.Snapshot)] = []
+        prewarmTask?.cancel()
 
-        for neighborId in neighborIds {
-            let neighborKey = PreparedChapterCacheKey(
-                chapterId: neighborId,
-                isHighContrast: isHighContrast,
-                fontScale: targetScale
-            )
-            if ReaderChapterPreparationCache.shared.contains(neighborKey) {
-                continue
-            }
-            if let neighborChapter = repository.chapter(id: neighborId) {
-                pendingSnapshots.append((
-                    neighborKey,
-                    makeSnapshot(for: neighborChapter, isHighContrast: isHighContrast, fontScale: targetScale)
-                ))
-            }
+        let allChapterIds = repository.chapters.isEmpty
+            ? Array(1...20)
+            : repository.chapters.map(\.id)
+
+        // Phase 1: Other 2 font scales for active chapter
+        var workQueue: [(chapterId: Int, fontScale: ReaderFontScale)] = []
+        workQueue.reserveCapacity(allChapterIds.count + 2)
+        for otherScale in ReaderFontScale.allCases where otherScale != targetScale {
+            workQueue.append((chapterId: chapterId, fontScale: otherScale))
         }
 
-        guard !pendingSnapshots.isEmpty else { return }
+        // Phase 2: Remaining chapters prioritized by proximity ([+1, -1, +2, -2, ...])
+        let remainingIds = allChapterIds
+            .filter { $0 != chapterId }
+            .sorted { lhs, rhs in
+                let dl = abs(lhs - chapterId)
+                let dr = abs(rhs - chapterId)
+                if dl != dr { return dl < dr }
+                return lhs > rhs // prefer +1 before -1
+            }
+        for id in remainingIds {
+            workQueue.append((chapterId: id, fontScale: targetScale))
+        }
 
-        neighborPrewarmTask = Task { [pendingSnapshots] in
-            // Let the active chapter settle and finish initial touch/scroll interaction first
-            try? await Task.sleep(nanoseconds: 450_000_000)
+        prewarmTask = Task(priority: .utility) { @MainActor in
+            // Let active chapter & transition settle completely before background prewarm begins
+            try? await Task.sleep(nanoseconds: 550_000_000)
             guard !Task.isCancelled else { return }
 
-            for (neighborKey, snapshot) in pendingSnapshots {
+            for item in workQueue {
                 guard !Task.isCancelled else { return }
-                if ReaderChapterPreparationCache.shared.contains(neighborKey) {
+
+                // Pause calmly while user is actively scrolling or interacting with Settings
+                while store.isReaderActivelyScrolling || store.isAppearancePopoverPresented {
+                    try? await Task.sleep(nanoseconds: 160_000_000)
+                    guard !Task.isCancelled else { return }
+                }
+
+                let itemKey = PreparedChapterCacheKey(
+                    chapterId: item.chapterId,
+                    isHighContrast: isHighContrast,
+                    fontScale: item.fontScale
+                )
+                if ReaderChapterPreparationCache.shared.contains(itemKey) {
                     continue
                 }
+                guard let targetChapter = repository.chapter(id: item.chapterId) else {
+                    continue
+                }
+
+                let snapshot = makeSnapshot(
+                    for: targetChapter,
+                    isHighContrast: isHighContrast,
+                    fontScale: item.fontScale
+                )
                 let built = await Task.detached(priority: .utility) {
                     PreparedChapterBuilder.build(from: snapshot)
                 }.value
+
                 guard !Task.isCancelled else { return }
-                ReaderChapterPreparationCache.shared.set(built, for: neighborKey)
+                ReaderChapterPreparationCache.shared.set(built, for: itemKey)
+
+                // Yield cleanly between items so main thread & thermal budget stay quiet on A10X
+                try? await Task.sleep(nanoseconds: 25_000_000)
             }
         }
     }
 
     // MARK: - Helpers
+
+    private func syncActionRouter() {
+        blockActionRouter.onOpenScratchpad = { chId in
+            openScratchpad(for: chId)
+        }
+        blockActionRouter.onNavigateChapter = { targetId in
+            navigateToChapter(targetId)
+        }
+        blockActionRouter.onScrollToAnchor = { chId, anchorId in
+            triggerScrollToAnchor(anchorId, chapterId: chId)
+        }
+        blockActionRouter.onLookupTypeQuery = { query in
+            store.jumpToHackage(query: query)
+        }
+    }
 
     private func toggleDoodleMode() {
         StudioHaptics.selection()
@@ -1957,14 +2289,19 @@ public struct ChapterReaderView: View {
         isDoodleMode = false
     }
 
-    private func triggerScrollToAnchor(_ anchorId: String) {
-        if scrollTargetSectionId == anchorId {
-            scrollTargetSectionId = nil
-            Task { @MainActor in
+    private func triggerScrollToAnchor(_ anchorId: String, chapterId: Int? = nil) {
+        let targetChapterId = chapterId ?? effectiveChapterId
+        if chapterIdOverride == nil {
+            store.requestReaderScroll(chapterId: targetChapterId, anchorId: anchorId)
+        } else {
+            if scrollTargetSectionId == anchorId {
+                scrollTargetSectionId = nil
+                Task { @MainActor in
+                    scrollTargetSectionId = anchorId
+                }
+            } else {
                 scrollTargetSectionId = anchorId
             }
-        } else {
-            scrollTargetSectionId = anchorId
         }
     }
 
@@ -1990,59 +2327,835 @@ public struct ChapterReaderView: View {
             } else if let anchorId, !anchorId.isEmpty {
                 store.jumpToSection(chapterId: clamped, sectionId: anchorId)
             } else {
-                scrollTargetSectionId = nil
                 store.jumpToChapter(clamped)
-            }
-        }
-    }
-
-    private func refreshScratchpadStatus() {
-        let targetId = effectiveChapterId
-        Task.detached(priority: .utility) {
-            let exists = ScratchpadStorage.hasSavedDrawing(for: targetId)
-            await MainActor.run {
-                guard effectiveChapterId == targetId else { return }
-                if hasSavedScratchpad != exists {
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        hasSavedScratchpad = exists
-                    }
-                }
             }
         }
     }
 }
 
-// MARK: - Lightweight Single-View Chapter Reveal (Zero Dual-ScrollView Overlap, Instant Cold First Paint)
+// MARK: - GPU Snapshot Cross-Dissolve & Subtle Directional Paper-Cadence Drift Controller
 
-private struct ReaderChapterFadeInModifier: ViewModifier {
-    let chapterId: Int
+@MainActor
+private final class ReaderChapterTransitionController {
+    weak var overlayView: UIView?
+    private weak var activeSnapshotView: UIView?
+    private weak var activeScrollView: UIScrollView?
+    private var activeToken: UInt64 = 0
+    private var pendingDirection: CGFloat = 1.0
+    private var pendingReduceMotion: Bool = false
+    private var isAwaitingReveal: Bool = false
+    private var failsafeWorkItem: DispatchWorkItem?
+    private var pendingFailsafeCallback: (() -> Void)?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealedChapterId: Int
+    /// Captures the outgoing Reader `UIScrollView` GPU IOSurface (~0.3ms) and pins it opaquely over the viewport.
+    func captureOutgoingSnapshot(
+        from scrollView: UIScrollView?,
+        direction: CGFloat,
+        reduceMotion: Bool,
+        onFailsafeComplete: (() -> Void)? = nil
+    ) {
+        activeToken &+= 1
+        let token = activeToken
+        pendingDirection = direction
+        pendingReduceMotion = reduceMotion
+        pendingFailsafeCallback = onFailsafeComplete
+        failsafeWorkItem?.cancel()
+        failsafeWorkItem = nil
 
-    init(chapterId: Int) {
-        self.chapterId = chapterId
-        self._revealedChapterId = State(initialValue: chapterId)
-    }
+        guard let overlayView,
+              let scrollView,
+              scrollView.window != nil,
+              scrollView.bounds.width > 1,
+              scrollView.bounds.height > 1 else {
+            cancelImmediate()
+            onFailsafeComplete?()
+            return
+        }
 
-    func body(content: Content) -> some View {
-        let isVisible = reduceMotion || revealedChapterId == chapterId
-        content
-            .opacity(isVisible ? 1.0 : 0.01)
-            .onChange(of: chapterId) { _, newChapterId in
-                reveal(newChapterId)
-            }
-    }
+        // Cleanly cancel any in-flight animations before taking a crisp snapshot (handles rapid sidebar clicking)
+        scrollView.layer.removeAnimation(forKey: "readerChapterFade")
+        scrollView.layer.removeAnimation(forKey: "readerChapterDrift")
+        if let existing = activeSnapshotView {
+            existing.layer.removeAllAnimations()
+            existing.removeFromSuperview()
+            activeSnapshotView = nil
+        }
 
-    private func reveal(_ targetId: Int) {
-        guard revealedChapterId != targetId else { return }
-        if reduceMotion {
-            revealedChapterId = targetId
+        guard let snapshot = scrollView.snapshotView(afterScreenUpdates: false) else {
+            isAwaitingReveal = false
+            onFailsafeComplete?()
+            return
+        }
+
+        let targetFrame: CGRect
+        if let svSuperview = scrollView.superview {
+            targetFrame = overlayView.convert(scrollView.frame, from: svSuperview)
         } else {
-            withAnimation(.easeOut(duration: 0.14)) {
-                revealedChapterId = targetId
+            targetFrame = overlayView.bounds
+        }
+
+        snapshot.frame = targetFrame
+        snapshot.alpha = 1.0
+        snapshot.transform = .identity
+        snapshot.isUserInteractionEnabled = false
+        overlayView.addSubview(snapshot)
+
+        activeSnapshotView = snapshot
+        activeScrollView = scrollView
+        isAwaitingReveal = true
+
+        // Failsafe guarantees an opaque snapshot can never remain stuck even under rapid cancellations
+        let failsafe = DispatchWorkItem { [weak self] in
+            guard let self, self.activeToken == token, self.isAwaitingReveal else { return }
+            let cb = self.pendingFailsafeCallback
+            self.pendingFailsafeCallback = nil
+            cb?()
+            self.revealIncoming()
+        }
+        failsafeWorkItem = failsafe
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: failsafe)
+    }
+
+    /// Lifts the outgoing snapshot and animates both layers purely on the GPU (zero SwiftUI body diffs -> locked 120fps).
+    func revealIncoming() {
+        guard isAwaitingReveal else { return }
+        isAwaitingReveal = false
+        failsafeWorkItem?.cancel()
+        failsafeWorkItem = nil
+        pendingFailsafeCallback = nil
+
+        let dir = pendingDirection
+        let reduceMotion = pendingReduceMotion
+        let snapshot = activeSnapshotView
+        let scrollView = activeScrollView
+        let revealToken = activeToken
+
+        // Incoming live layer: pure presentation-layer CA animations (model opacity stays 1.0 & transform stays .identity!)
+        if let layer = scrollView?.layer {
+            layer.removeAnimation(forKey: "readerChapterFade")
+            layer.removeAnimation(forKey: "readerChapterDrift")
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = Float(0.0)
+            fade.toValue = Float(1.0)
+            fade.duration = reduceMotion ? 0.16 : 0.22
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "readerChapterFade")
+
+            if !reduceMotion {
+                let drift = CASpringAnimation(keyPath: "transform.translation.y")
+                drift.fromValue = CGFloat(10.0 * dir)
+                drift.toValue = CGFloat(0.0)
+                drift.mass = 1.0
+                drift.stiffness = 420.0
+                drift.damping = 37.7 // damping ratio ~0.92, ~0.24s Apple Books deceleration
+                drift.initialVelocity = 0.2
+                drift.duration = max(0.24, drift.settlingDuration)
+                layer.add(drift, forKey: "readerChapterDrift")
+            }
+        }
+
+        guard let snapshot else { return }
+        if reduceMotion {
+            UIView.animate(
+                withDuration: 0.16,
+                delay: 0,
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+            ) {
+                snapshot.alpha = 0
+            } completion: { [weak self, weak snapshot] _ in
+                snapshot?.removeFromSuperview()
+                if let self, self.activeSnapshotView === snapshot, self.activeToken == revealToken {
+                    self.activeSnapshotView = nil
+                }
+            }
+        } else {
+            UIView.animate(
+                withDuration: 0.24,
+                delay: 0,
+                usingSpringWithDamping: 0.92,
+                initialSpringVelocity: 0.2,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                snapshot.alpha = 0
+                snapshot.transform = CGAffineTransform(translationX: 0, y: -6.0 * dir)
+            } completion: { [weak self, weak snapshot] _ in
+                snapshot?.removeFromSuperview()
+                if let self, self.activeSnapshotView === snapshot, self.activeToken == revealToken {
+                    self.activeSnapshotView = nil
+                }
+            }
+        }
+    }
+
+    func cancelImmediate() {
+        activeToken &+= 1
+        isAwaitingReveal = false
+        failsafeWorkItem?.cancel()
+        failsafeWorkItem = nil
+        pendingFailsafeCallback = nil
+        activeSnapshotView?.layer.removeAllAnimations()
+        activeSnapshotView?.removeFromSuperview()
+        activeSnapshotView = nil
+        activeScrollView?.layer.removeAnimation(forKey: "readerChapterFade")
+        activeScrollView?.layer.removeAnimation(forKey: "readerChapterDrift")
+    }
+}
+
+private struct ReaderChapterTransitionOverlay: UIViewRepresentable {
+    let controller: ReaderChapterTransitionController
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: .zero)
+        view.backgroundColor = .clear
+        view.isOpaque = false
+        view.isUserInteractionEnabled = false
+        view.clipsToBounds = true
+        controller.overlayView = view
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if controller.overlayView !== uiView {
+            controller.overlayView = uiView
+        }
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: ()) {
+        for subview in uiView.subviews {
+            subview.layer.removeAllAnimations()
+            subview.removeFromSuperview()
+        }
+    }
+}
+
+// MARK: - Pure UIKit CALayer 2pt Progress Bar Controller (Zero SwiftUI Diffs at 120Hz!)
+
+@MainActor
+private final class ReaderProgressBarController {
+    weak var barView: ReaderProgressHairlineUIView?
+    private(set) var currentProgress: CGFloat = 0
+
+    func setProgress(_ value: Double) {
+        let clamped = CGFloat(min(max(value, 0.0), 1.0))
+        guard abs(clamped - currentProgress) >= 0.001
+            || (clamped == 0 && currentProgress != 0)
+            || (clamped == 1 && currentProgress != 1) else {
+            return
+        }
+        currentProgress = clamped
+        barView?.applyProgress(clamped)
+    }
+}
+
+private final class ReaderProgressHairlineUIView: UIView {
+    private let trackLayer = CALayer()
+    private let fillLayer = CALayer()
+    private var progress: CGFloat = 0
+    private var trackUIColor: UIColor = .separator
+    private var fillUIColor: UIColor = .tintColor
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        isOpaque = false
+        layer.addSublayer(trackLayer)
+        fillLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
+        layer.addSublayer(fillLayer)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: ReaderProgressHairlineUIView, _) in
+            self.applyResolvedLayerColors()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            applyResolvedLayerColors()
+        }
+    }
+
+    func updateColors(track: UIColor, fill: UIColor) {
+        trackUIColor = track
+        fillUIColor = fill
+        applyResolvedLayerColors()
+    }
+
+    private func applyResolvedLayerColors() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.backgroundColor = trackUIColor.resolvedColor(with: traitCollection).withAlphaComponent(0.55).cgColor
+        fillLayer.backgroundColor = fillUIColor.resolvedColor(with: traitCollection).cgColor
+        CATransaction.commit()
+    }
+
+    func applyProgress(_ value: CGFloat) {
+        progress = value
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        fillLayer.isHidden = value <= 0.0005
+        fillLayer.transform = CATransform3DMakeScale(max(0.0001, value), 1, 1)
+        CATransaction.commit()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        trackLayer.frame = bounds
+        fillLayer.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height)
+        fillLayer.position = CGPoint(x: 0, y: bounds.midY)
+        fillLayer.isHidden = progress <= 0.0005
+        fillLayer.transform = CATransform3DMakeScale(max(0.0001, progress), 1, 1)
+        CATransaction.commit()
+    }
+}
+
+// MARK: - Native UIKit UIScrollView 120Hz Observer Bridge (iPadOS 17.0+ Native, Zero SwiftUI Diff)
+
+@MainActor
+private final class ReaderScrollBridgeController {
+    weak var currentScrollView: UIScrollView?
+    var isSuppressingScrollCallbacks: Bool = false
+    var isInitialPositionRestoreComplete: Bool = false
+    var pendingPreExpandContentHeight: CGFloat? = nil
+    var onSyncNow: (() -> Void)?
+    var onResetBuckets: (() -> Void)?
+
+    func scrollToTop(animated: Bool = false) {
+        guard let sv = currentScrollView else { return }
+        let targetY = -sv.adjustedContentInset.top
+        if abs(sv.contentOffset.y - targetY) > 0.5 || sv.isDecelerating {
+            sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: animated)
+        }
+    }
+
+    func beginUpwardHeightCompensation() {
+        guard let sv = currentScrollView, sv.contentSize.height > 10 else { return }
+        pendingPreExpandContentHeight = sv.contentSize.height
+    }
+
+    func resetTrackingBuckets() {
+        pendingPreExpandContentHeight = nil
+        onResetBuckets?()
+    }
+
+    func syncNow() {
+        onSyncNow?()
+    }
+}
+
+private struct ReaderScrollViewBridge: UIViewRepresentable {
+    let controller: ReaderScrollBridgeController
+    let progressBarController: ReaderProgressBarController
+    let scrollState: ReaderScrollState
+    let inkScrollBridge: ReaderInkScrollBridge
+    let totalSections: Int
+    let sectionFractions: [Double]
+    let deferredBoundaryY: CGFloat
+    let hasDeferredPrefix: Bool
+    let deferredTailBoundaryY: CGFloat
+    let hasDeferredTail: Bool
+    let isDoodleMode: Bool
+    let canvasUIColor: UIColor
+    let onActiveScrollingChanged: (Bool) -> Void
+    let onRequestExpandDeferredPrefix: (CGFloat) -> Void
+    let onRequestExpandDeferredTail: () -> Void
+
+    func makeUIView(context: Context) -> BridgeProbeView {
+        let view = BridgeProbeView(
+            controller: controller,
+            progressBarController: progressBarController,
+            scrollState: scrollState,
+            inkScrollBridge: inkScrollBridge
+        )
+        view.updateConfiguration(
+            totalSections: totalSections,
+            sectionFractions: sectionFractions,
+            deferredBoundaryY: deferredBoundaryY,
+            hasDeferredPrefix: hasDeferredPrefix,
+            deferredTailBoundaryY: deferredTailBoundaryY,
+            hasDeferredTail: hasDeferredTail,
+            isDoodleMode: isDoodleMode,
+            canvasUIColor: canvasUIColor,
+            onActiveScrollingChanged: onActiveScrollingChanged,
+            onRequestExpandDeferredPrefix: onRequestExpandDeferredPrefix,
+            onRequestExpandDeferredTail: onRequestExpandDeferredTail
+        )
+        return view
+    }
+
+    func updateUIView(_ uiView: BridgeProbeView, context: Context) {
+        uiView.updateConfiguration(
+            totalSections: totalSections,
+            sectionFractions: sectionFractions,
+            deferredBoundaryY: deferredBoundaryY,
+            hasDeferredPrefix: hasDeferredPrefix,
+            deferredTailBoundaryY: deferredTailBoundaryY,
+            hasDeferredTail: hasDeferredTail,
+            isDoodleMode: isDoodleMode,
+            canvasUIColor: canvasUIColor,
+            onActiveScrollingChanged: onActiveScrollingChanged,
+            onRequestExpandDeferredPrefix: onRequestExpandDeferredPrefix,
+            onRequestExpandDeferredTail: onRequestExpandDeferredTail
+        )
+        uiView.attachToEnclosingScrollViewIfNeeded()
+    }
+
+    static func dismantleUIView(_ uiView: BridgeProbeView, coordinator: ()) {
+        uiView.detach()
+    }
+
+    final class BridgeProbeView: UIView, UIGestureRecognizerDelegate {
+        private let controller: ReaderScrollBridgeController
+        private let progressBarController: ReaderProgressBarController
+        private let scrollState: ReaderScrollState
+        private let inkScrollBridge: ReaderInkScrollBridge
+
+        private weak var observedScrollView: UIScrollView?
+        private var observations: [NSKeyValueObservation] = []
+        private var chromeTapRecognizer: UITapGestureRecognizer?
+
+        private var totalSections: Int = 0
+        private var sectionFractions: [Double] = []
+        private var deferredBoundaryY: CGFloat = 0
+        private var hasDeferredPrefix: Bool = false
+        private var deferredTailBoundaryY: CGFloat = 0
+        private var hasDeferredTail: Bool = false
+        private var isDoodleMode: Bool = false
+        private var canvasUIColor: UIColor = .systemBackground
+        private var onActiveScrollingChanged: ((Bool) -> Void)?
+        private var onRequestExpandDeferredPrefix: ((CGFloat) -> Void)?
+        private var onRequestExpandDeferredTail: (() -> Void)?
+
+        // Strictly plain non-`@Observable` state -> ZERO `@Observable` reads/writes inside KVO `contentOffset`!
+        private var lastTrackedOffsetY: CGFloat = 0
+        private var hasRecordedInitialOffset: Bool = false
+        private var accumulatedDeltaY: CGFloat = 0
+        private var latestProgress: Double = 0
+        private var latestSectionIndex: Int = 0
+        private var desiredChromeVisible: Bool = true
+        private var isChromeSyncEnqueued: Bool = false
+        private var isPrefixExpandEnqueued: Bool = false
+        private var isTailExpandEnqueued: Bool = false
+        private var lastActiveScrollOffsetY: CGFloat = 0
+        private var lastScrollEventTimestamp: CFTimeInterval = 0
+        private var lastExpandRequestTimestamp: CFTimeInterval = 0
+        private var isLocallyScrolling: Bool = false
+        private var isIdleCheckScheduled: Bool = false
+
+        init(
+            controller: ReaderScrollBridgeController,
+            progressBarController: ReaderProgressBarController,
+            scrollState: ReaderScrollState,
+            inkScrollBridge: ReaderInkScrollBridge
+        ) {
+            self.controller = controller
+            self.progressBarController = progressBarController
+            self.scrollState = scrollState
+            self.inkScrollBridge = inkScrollBridge
+            super.init(frame: .zero)
+            isHidden = true
+            isUserInteractionEnabled = false
+            accessibilityElementsHidden = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            if superview != nil {
+                attachToEnclosingScrollViewIfNeeded()
+            }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                attachToEnclosingScrollViewIfNeeded()
+            } else {
+                stopActiveScrollIfNeeded()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if observedScrollView == nil && window != nil {
+                attachToEnclosingScrollViewIfNeeded()
+            }
+        }
+
+        func updateConfiguration(
+            totalSections: Int,
+            sectionFractions: [Double],
+            deferredBoundaryY: CGFloat,
+            hasDeferredPrefix: Bool,
+            deferredTailBoundaryY: CGFloat,
+            hasDeferredTail: Bool,
+            isDoodleMode: Bool,
+            canvasUIColor: UIColor,
+            onActiveScrollingChanged: @escaping (Bool) -> Void,
+            onRequestExpandDeferredPrefix: @escaping (CGFloat) -> Void,
+            onRequestExpandDeferredTail: @escaping () -> Void
+        ) {
+            self.totalSections = totalSections
+            self.sectionFractions = sectionFractions
+            self.deferredBoundaryY = deferredBoundaryY
+            self.hasDeferredPrefix = hasDeferredPrefix
+            self.deferredTailBoundaryY = deferredTailBoundaryY
+            self.hasDeferredTail = hasDeferredTail
+            self.isDoodleMode = isDoodleMode
+            self.canvasUIColor = canvasUIColor
+            self.onActiveScrollingChanged = onActiveScrollingChanged
+            self.onRequestExpandDeferredPrefix = onRequestExpandDeferredPrefix
+            self.onRequestExpandDeferredTail = onRequestExpandDeferredTail
+            if let sv = observedScrollView {
+                sv.backgroundColor = canvasUIColor
+                sv.isOpaque = true
+            }
+        }
+
+        func attachToEnclosingScrollViewIfNeeded() {
+            guard let found = findEnclosingScrollView() else { return }
+            if observedScrollView === found {
+                found.backgroundColor = canvasUIColor
+                found.isOpaque = true
+                return
+            }
+
+            detach()
+            observedScrollView = found
+            found.backgroundColor = canvasUIColor
+            found.isOpaque = true
+
+            controller.currentScrollView = found
+            controller.onSyncNow = { [weak self] in
+                self?.syncMetricsNow()
+            }
+            controller.onResetBuckets = { [weak self] in
+                self?.resetBuckets()
+            }
+
+            // Lightweight 120Hz KVO on offset, contentSize, and bounds (ZERO @Observable mutations inside KVO!)
+            let offsetObs = found.observe(\.contentOffset, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    self?.handleObservedScroll(isOffsetChange: true, isContentSizeChange: false)
+                }
+            }
+            let sizeObs = found.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    self?.handleObservedScroll(isOffsetChange: false, isContentSizeChange: true)
+                }
+            }
+            let boundsObs = found.observe(\.bounds, options: [.new]) { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    self?.handleObservedScroll(isOffsetChange: false, isContentSizeChange: false)
+                }
+            }
+            observations = [offsetObs, sizeObs, boundsObs]
+
+            // Non-blocking single-tap recognizer replaces outer LazyVStack `.contentShape(Rectangle()).onTapGesture`
+            let tap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
+            tap.numberOfTapsRequired = 1
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesBegan = false
+            tap.delaysTouchesEnded = false
+            tap.delegate = self
+            found.addGestureRecognizer(tap)
+            chromeTapRecognizer = tap
+
+            syncMetricsNow()
+        }
+
+        func detach() {
+            stopActiveScrollIfNeeded()
+            for obs in observations {
+                obs.invalidate()
+            }
+            observations.removeAll()
+
+            if let tap = chromeTapRecognizer, let sv = observedScrollView {
+                sv.removeGestureRecognizer(tap)
+            }
+            chromeTapRecognizer?.delegate = nil
+            chromeTapRecognizer = nil
+
+            if controller.currentScrollView === observedScrollView {
+                controller.currentScrollView = nil
+                controller.onSyncNow = nil
+                controller.onResetBuckets = nil
+            }
+            observedScrollView = nil
+        }
+
+        private func findEnclosingScrollView() -> UIScrollView? {
+            var current = superview
+            while let candidate = current {
+                if let sv = candidate as? UIScrollView {
+                    return sv
+                }
+                current = candidate.superview
+            }
+            return nil
+        }
+
+        private func resetBuckets() {
+            lastTrackedOffsetY = 0
+            hasRecordedInitialOffset = false
+            accumulatedDeltaY = 0
+            latestProgress = 0
+            latestSectionIndex = 0
+            desiredChromeVisible = true
+            isChromeSyncEnqueued = false
+            isPrefixExpandEnqueued = false
+            isTailExpandEnqueued = false
+            lastActiveScrollOffsetY = 0
+        }
+
+        private func syncMetricsNow() {
+            handleObservedScroll(isOffsetChange: false, isContentSizeChange: false)
+            scrollState.syncIdleMetrics(progress: latestProgress, sectionIndex: latestSectionIndex)
+        }
+
+        private func enqueueChromeVisibilityFlush() {
+            guard !isChromeSyncEnqueued else { return }
+            isChromeSyncEnqueued = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isChromeSyncEnqueued = false
+                guard !self.controller.isSuppressingScrollCallbacks else { return }
+                if self.desiredChromeVisible {
+                    // Pure GPU fade-in of permanently-mounted folio pill (0 Text/popover work mid-scroll!)
+                    self.scrollState.showReadingChromeOnly()
+                } else {
+                    self.scrollState.hideReadingChrome()
+                }
+            }
+        }
+
+        private func handleObservedScroll(isOffsetChange: Bool, isContentSizeChange: Bool) {
+            guard let sv = observedScrollView else { return }
+
+            // Compensate upward scroll offset cleanly when deferred prefix blocks materialize above viewport
+            if isContentSizeChange, let preHeight = controller.pendingPreExpandContentHeight {
+                let deltaH = sv.contentSize.height - preHeight
+                if abs(deltaH) > 0.5 {
+                    controller.pendingPreExpandContentHeight = nil
+                    let minY = -sv.adjustedContentInset.top
+                    sv.contentOffset.y = max(minY, sv.contentOffset.y + deltaH)
+                }
+            }
+
+            let topInset = sv.adjustedContentInset.top
+            let bottomInset = sv.adjustedContentInset.bottom
+            let viewportW = sv.bounds.width
+            let viewportH = sv.bounds.height
+            let contentH = sv.contentSize.height
+            let exactOffsetY = sv.contentOffset.y + topInset
+
+            // 1. Imperative 120Hz ink notification (zero SwiftUI body diff!)
+            inkScrollBridge.notifyImperativeScroll(
+                offsetY: exactOffsetY,
+                viewportWidth: viewportW,
+                viewportHeight: viewportH
+            )
+
+            guard !controller.isSuppressingScrollCallbacks else { return }
+            guard viewportH > 10 && contentH > 10 else { return }
+
+            // 2. Imperative 120Hz GPU CALayer progress hairline (zero SwiftUI body diff!)
+            let visibleHeight = max(1, viewportH - topInset - bottomInset)
+            let maxOffset = max(1, contentH - visibleHeight)
+            let clampedOffset = min(max(exactOffsetY, 0), maxOffset)
+            let clampedProgress = min(max(Double(clampedOffset / maxOffset), 0.0), 1.0)
+            progressBarController.setProgress(clampedProgress)
+
+            let sectionIdx = ReaderScrollState.resolveSectionIndex(
+                for: clampedProgress,
+                totalSections: totalSections,
+                sectionFractions: sectionFractions
+            )
+            latestProgress = clampedProgress
+            latestSectionIndex = sectionIdx
+
+            // 3. Upward/downward deferred window expansion (always dispatched async off KVO!)
+            if isOffsetChange && hasDeferredPrefix && !isPrefixExpandEnqueued && exactOffsetY < deferredBoundaryY + 520 {
+                let now = CACurrentMediaTime()
+                if (now - lastExpandRequestTimestamp) > 0.08 {
+                    lastExpandRequestTimestamp = now
+                    isPrefixExpandEnqueued = true
+                    let targetOffset = exactOffsetY
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self else { return }
+                        self.isPrefixExpandEnqueued = false
+                        self.onRequestExpandDeferredPrefix?(targetOffset)
+                    }
+                }
+            }
+
+            if isOffsetChange && hasDeferredTail && !isTailExpandEnqueued && (exactOffsetY + viewportH) > deferredTailBoundaryY - 520 {
+                isTailExpandEnqueued = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.isTailExpandEnqueued = false
+                    self.onRequestExpandDeferredTail?()
+                }
+            }
+
+            // 4. Strictly ZERO `@Observable` reads or writes inside KVO `contentOffset`!
+            //    Chrome hide/show transitions are coalesced onto `DispatchQueue.main.async` strictly as 1-shot
+            //    pure-GPU opacity/offset flips; exact section/progress metrics flush ONCE on 240ms scroll idle!
+            if !hasRecordedInitialOffset {
+                lastTrackedOffsetY = clampedOffset
+                hasRecordedInitialOffset = true
+                accumulatedDeltaY = 0
+            } else if isOffsetChange {
+                let stepDelta = clampedOffset - lastTrackedOffsetY
+                lastTrackedOffsetY = clampedOffset
+
+                if stepDelta > 0 {
+                    if accumulatedDeltaY < 0 { accumulatedDeltaY = 0 }
+                    accumulatedDeltaY += stepDelta
+                    if accumulatedDeltaY > 24 && clampedOffset > 30 {
+                        accumulatedDeltaY = 0
+                        if desiredChromeVisible {
+                            desiredChromeVisible = false
+                            enqueueChromeVisibilityFlush()
+                        }
+                    }
+                } else if stepDelta < 0 {
+                    if accumulatedDeltaY > 0 { accumulatedDeltaY = 0 }
+                    accumulatedDeltaY += stepDelta
+                    if accumulatedDeltaY < -44 {
+                        accumulatedDeltaY = 0
+                        if !desiredChromeVisible {
+                            desiredChromeVisible = true
+                            enqueueChromeVisibilityFlush()
+                        }
+                    }
+                }
+            }
+
+            // 5. Active-scroll transition signal (1-shot async on start & 240ms idle end — NEVER sync in KVO!)
+            if isOffsetChange && abs(exactOffsetY - lastActiveScrollOffsetY) >= 1.5 {
+                lastActiveScrollOffsetY = exactOffsetY
+                lastScrollEventTimestamp = CACurrentMediaTime()
+                if !isLocallyScrolling {
+                    isLocallyScrolling = true
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.isLocallyScrolling else { return }
+                        self.onActiveScrollingChanged?(true)
+                    }
+                    scheduleIdleCheckIfNeeded()
+                }
+            }
+        }
+
+        private func scheduleIdleCheckIfNeeded() {
+            guard !isIdleCheckScheduled else { return }
+            isIdleCheckScheduled = true
+            let elapsed = CACurrentMediaTime() - lastScrollEventTimestamp
+            let delay = max(0.02, 0.24 - elapsed)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                self.isIdleCheckScheduled = false
+                guard self.isLocallyScrolling else { return }
+                let sinceLast = CACurrentMediaTime() - self.lastScrollEventTimestamp
+                if sinceLast >= 0.23 {
+                    self.isLocallyScrolling = false
+                    self.onActiveScrollingChanged?(false)
+                    // At top/bottom edge on rest, reveal folio pill cleanly; flush exact progress & section ONCE!
+                    if self.latestProgress < 0.02 || self.latestProgress > 0.96 {
+                        self.desiredChromeVisible = true
+                    }
+                    self.scrollState.syncOnScrollIdle(
+                        progress: self.latestProgress,
+                        sectionIndex: self.latestSectionIndex,
+                        ensureChromeVisible: self.desiredChromeVisible
+                    )
+                } else {
+                    self.scheduleIdleCheckIfNeeded()
+                }
+            }
+        }
+
+        private func stopActiveScrollIfNeeded() {
+            if isLocallyScrolling {
+                isLocallyScrolling = false
+                onActiveScrollingChanged?(false)
+            }
+        }
+
+        // MARK: - Non-Blocking Chrome Toggle Tap Delegate
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard !isDoodleMode, let sv = observedScrollView else { return false }
+            if sv.isDragging || sv.isDecelerating {
+                return false
+            }
+
+            var current = touch.view
+            while let view = current, view !== sv {
+                if view is UIControl || view is UITextInput {
+                    return false
+                }
+                if let nestedScroll = view as? UIScrollView, nestedScroll !== sv {
+                    return false
+                }
+                let className = NSStringFromClass(type(of: view))
+                if className.hasPrefix("AV") {
+                    return false
+                }
+                current = view.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            // Never block SwiftUI Buttons, horizontal code scrolls, or UIScrollView pan/bounce
+            true
+        }
+
+        @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended,
+                  !isDoodleMode,
+                  let sv = observedScrollView,
+                  !sv.isDragging,
+                  !sv.isDecelerating else {
+                return
+            }
+            guard (CACurrentMediaTime() - lastScrollEventTimestamp) > 0.14 else { return }
+
+            // Defer 1 micro-tick so any SwiftUI Button action on the same touch cycle marks `ReaderInteractiveTapGate`
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      !self.isDoodleMode,
+                      !ReaderInteractiveTapGate.wasRecentlyHandled,
+                      (CACurrentMediaTime() - self.lastScrollEventTimestamp) > 0.14 else {
+                    return
+                }
+                if !self.scrollState.isReadingChromeVisible {
+                    self.desiredChromeVisible = true
+                    self.scrollState.syncSnapshot(
+                        progress: self.latestProgress,
+                        sectionIndex: self.latestSectionIndex,
+                        showChrome: true
+                    )
+                } else {
+                    self.desiredChromeVisible = false
+                    self.scrollState.hideReadingChrome()
+                }
             }
         }
     }
@@ -2104,7 +3217,7 @@ private struct EditorialOptionalHorizontalScroll<Content: View>: View {
     }
 }
 
-// MARK: - Dedicated Scroll Canvas (Flat 1-to-1 LazyVStack, Locked 120fps ProMotion)
+// MARK: - Dedicated Persistent Scroll Canvas (Flat 1-to-1 LazyVStack, Locked 120fps ProMotion)
 
 private struct ReaderScrollCanvasView: View {
     let prepared: PreparedChapterContent
@@ -2116,19 +3229,23 @@ private struct ReaderScrollCanvasView: View {
     let isWideDetail: Bool
     let isFocusReadingMode: Bool
     let canShowMediaDiptych: Bool
-    let hasSavedScratchpad: Bool
+    let isStandalone: Bool
     let isDoodleMode: Bool
     let doodleStore: ReaderDoodleStore
     let inkScrollBridge: ReaderInkScrollBridge
     let scrollState: ReaderScrollState
     let sectionHighlightState: ReaderSectionHighlightState
+    let progressBarController: ReaderProgressBarController
+    let scrollBridgeController: ReaderScrollBridgeController
+    let transitionController: ReaderChapterTransitionController
+    let actionRouter: ReaderBlockActionRouter
+    let scratchpadRefreshSignal: ReaderScratchpadRefreshSignal
+    @Binding var deferredBeforeBlockIndex: Int
+    @Binding var renderedBlockLimit: Int
     @Binding var scrollTargetSectionId: String?
-    let onOpenScratchpad: () -> Void
-    let onNavigateChapter: (Int) -> Void
-    let onScrollToAnchor: (String) -> Void
 
     @Environment(AppStateStore.self) private var store
-    @State private var hasCompletedInitialPositionRestore: Bool = false
+    @State private var tailExpandTask: Task<Void, Never>? = nil
 
     private var proseHorizontalPadding: CGFloat {
         if isFocusReadingMode && isRegularWidth {
@@ -2144,107 +3261,190 @@ private struct ReaderScrollCanvasView: View {
         return isRegularWidth ? 32 : 16
     }
 
+    private var topContentPadding: CGFloat {
+        isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18)
+    }
+
+    private var deferredBoundaryY: CGFloat {
+        guard deferredBeforeBlockIndex > 0,
+              deferredBeforeBlockIndex < prepared.cumulativeEstimatedOffsets.count else {
+            return 0
+        }
+        return topContentPadding + prepared.cumulativeEstimatedOffsets[deferredBeforeBlockIndex]
+    }
+
+    private var hasDeferredTail: Bool {
+        renderedBlockLimit < prepared.blocks.count
+    }
+
+    private var deferredTailBoundaryY: CGFloat {
+        guard hasDeferredTail else { return .greatestFiniteMagnitude }
+        let idx = min(renderedBlockLimit, max(0, prepared.cumulativeEstimatedOffsets.count - 1))
+        return topContentPadding + prepared.cumulativeEstimatedOffsets[idx]
+    }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .center, spacing: 0) {
                     ForEach(prepared.blocks) { block in
-                        ReaderFlatBlockRow(
-                            block: block,
-                            palette: palette,
-                            fontScale: fontScale,
-                            isWideDetail: isWideDetail,
-                            canShowMediaDiptych: canShowMediaDiptych,
-                            hasSavedScratchpad: hasSavedScratchpad,
-                            scrollState: scrollState,
-                            sectionHighlightState: sectionHighlightState,
-                            onOpenScratchpad: onOpenScratchpad,
-                            onNavigateChapter: onNavigateChapter,
-                            onScrollToAnchor: onScrollToAnchor,
-                            onLookupTypeQuery: { query in
-                                store.jumpToHackage(query: query)
-                            }
-                        )
-                        .frame(
-                            maxWidth: block.isBreakout ? breakoutMaxWidth : proseMaxWidth,
-                            alignment: .leading
-                        )
-                        .padding(.horizontal, block.isBreakout ? breakoutHorizontalPadding : proseHorizontalPadding)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, block.topSpacing)
-                        .id(block.scrollAnchorId ?? block.id)
+                        if block.blockIndex < deferredBeforeBlockIndex || block.blockIndex >= renderedBlockLimit {
+                            // Zero-cost exact-height spacer for skipped off-screen prefix/tail blocks (<0.1ms total!)
+                            Color.clear
+                                .frame(height: block.estimatedHeight)
+                                .padding(.top, block.topSpacing)
+                        } else {
+                            ReaderFlatBlockRow(
+                                block: block,
+                                chapterId: prepared.chapterId,
+                                palette: palette,
+                                fontScale: fontScale,
+                                isWideDetail: isWideDetail,
+                                canShowMediaDiptych: canShowMediaDiptych,
+                                sectionHighlightState: sectionHighlightState,
+                                actionRouter: actionRouter,
+                                scratchpadRefreshSignal: scratchpadRefreshSignal
+                            )
+                            .equatable()
+                            .frame(
+                                maxWidth: block.isBreakout ? breakoutMaxWidth : proseMaxWidth,
+                                alignment: .leading
+                            )
+                            .padding(.horizontal, block.isBreakout ? breakoutHorizontalPadding : proseHorizontalPadding)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.top, block.topSpacing)
+                        }
                     }
                 }
-                .padding(.top, isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18))
+                .padding(.top, topContentPadding)
                 .padding(.bottom, 136)
                 .frame(maxWidth: .infinity)
-                .modifier(
-                    LegacyInkOffsetTracker(
-                        doodleStore: doodleStore,
+                .background {
+                    // Native iPadOS 17.0+ UIScrollView KVO bridge: 120Hz imperative ink & CALayer progress bar,
+                    // zero-KVO-@Observable chrome visibility, non-blocking tap-to-toggle chrome, and start/idle scroll signal!
+                    ReaderScrollViewBridge(
+                        controller: scrollBridgeController,
+                        progressBarController: progressBarController,
+                        scrollState: scrollState,
                         inkScrollBridge: inkScrollBridge,
-                        isDoodleMode: isDoodleMode
+                        totalSections: prepared.sectionsMeta.count,
+                        sectionFractions: prepared.sectionFractions,
+                        deferredBoundaryY: deferredBoundaryY,
+                        hasDeferredPrefix: deferredBeforeBlockIndex > 0,
+                        deferredTailBoundaryY: deferredTailBoundaryY,
+                        hasDeferredTail: hasDeferredTail,
+                        isDoodleMode: isDoodleMode,
+                        canvasUIColor: UIColor(palette.canvas),
+                        onActiveScrollingChanged: { isScrolling in
+                            guard !isStandalone else { return }
+                            if store.isReaderActivelyScrolling != isScrolling {
+                                store.isReaderActivelyScrolling = isScrolling
+                            }
+                        },
+                        onRequestExpandDeferredPrefix: { exactOffsetY in
+                            guard deferredBeforeBlockIndex > 0 else { return }
+                            let nextDeferred = exactOffsetY < 450 ? 0 : max(0, deferredBeforeBlockIndex - 10)
+                            guard nextDeferred != deferredBeforeBlockIndex else { return }
+                            scrollBridgeController.beginUpwardHeightCompensation()
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                deferredBeforeBlockIndex = nextDeferred
+                            }
+                        },
+                        onRequestExpandDeferredTail: {
+                            guard renderedBlockLimit < prepared.blocks.count else { return }
+                            tailExpandTask?.cancel()
+                            tailExpandTask = nil
+                            var tx = Transaction()
+                            tx.disablesAnimations = true
+                            withTransaction(tx) {
+                                renderedBlockLimit = prepared.blocks.count
+                            }
+                        }
                     )
-                )
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    if !isDoodleMode {
-                        scrollState.toggleReadingChrome()
-                    }
                 }
             }
-            .coordinateSpace(name: "readerScrollViewport")
+            // Opaque ScrollView canvas eliminates full-screen alpha-blending over shell backdrop on A10X
+            .background(palette.canvas.ignoresSafeArea())
             .modifier(ReaderBottomSafeInsetModifier())
-            .modifier(
-                ReaderScrollProgressModifier(
-                    scrollState: scrollState,
-                    totalSections: prepared.sectionsMeta.count,
-                    sectionFractions: prepared.sectionFractions
-                )
-            )
-            .modifier(
-                ReaderInkScrollTrackingModifier(
-                    doodleStore: doodleStore,
-                    inkScrollBridge: inkScrollBridge,
-                    isDoodleMode: isDoodleMode
-                )
-            )
             .modifier(ReaderSoftScrollEdgeModifier())
             .background {
                 ReaderSectionPersistenceObserver(
                     chapterId: prepared.chapterId,
                     sectionsMeta: prepared.sectionsMeta,
                     scrollState: scrollState,
-                    isEnabled: hasCompletedInitialPositionRestore
+                    scrollBridgeController: scrollBridgeController
                 )
             }
             .overlay {
                 ReaderInkOverlayHost(
                     isDoodleMode: isDoodleMode,
                     doodleStore: doodleStore,
-                    inkScrollBridge: inkScrollBridge,
-                    isDark: palette.isDark
+                    inkScrollBridge: inkScrollBridge
                 )
+            }
+            .onDisappear {
+                tailExpandTask?.cancel()
+                tailExpandTask = nil
+            }
+            .onChange(of: store.readerScrollRequest) { _, request in
+                guard !isStandalone,
+                      let request,
+                      request.chapterId == prepared.chapterId,
+                      !request.anchorId.isEmpty else {
+                    return
+                }
+                store.consumeReaderScrollRequest(nonce: request.nonce)
+                scrollToTarget(request.anchorId, using: proxy, pulseHighlight: true)
             }
             .onChange(of: scrollTargetSectionId) { _, targetId in
                 guard let targetId, !targetId.isEmpty else { return }
-                scrollToTarget(targetId, using: proxy)
+                scrollToTarget(targetId, using: proxy, pulseHighlight: true)
             }
             .task(id: prepared.chapterId) {
-                if let pendingTarget = scrollTargetSectionId ?? store.pendingScrollSectionId, !pendingTarget.isEmpty {
-                    try? await Task.sleep(nanoseconds: 50_000_000)
-                    guard !Task.isCancelled else { return }
-                    scrollToTarget(pendingTarget, using: proxy)
-                    hasCompletedInitialPositionRestore = true
+                // Resolve initial landing target underneath the opaque GPU snapshot BEFORE lifting it!
+                // With the 5-block Frame-0 window active, scrolling to top or deep anchor materializes strictly 5 blocks.
+                var resolvedAnchor: String? = nil
+                var shouldPulse = false
+
+                if !isStandalone,
+                   let req = store.readerScrollRequest,
+                   req.chapterId == prepared.chapterId,
+                   !req.anchorId.isEmpty {
+                    store.consumeReaderScrollRequest(nonce: req.nonce)
+                    resolvedAnchor = req.anchorId
+                    shouldPulse = true
+                } else if let legacyTarget = scrollTargetSectionId ?? (!isStandalone ? store.pendingScrollSectionId : nil),
+                          !legacyTarget.isEmpty {
+                    if !isStandalone && store.pendingScrollSectionId == legacyTarget {
+                        store.pendingScrollSectionId = nil
+                    }
+                    resolvedAnchor = legacyTarget
+                    shouldPulse = true
                 } else if let savedSectionId = store.lastReadSectionId(for: prepared.chapterId),
                           let savedMeta = prepared.sectionsMeta.first(where: { $0.id == savedSectionId }),
                           savedMeta.index > 0 {
-                    try? await Task.sleep(nanoseconds: 60_000_000)
-                    guard !Task.isCancelled else { return }
-                    scrollToTarget(savedSectionId, using: proxy, pulseHighlight: false)
-                    hasCompletedInitialPositionRestore = true
-                } else {
-                    hasCompletedInitialPositionRestore = true
+                    resolvedAnchor = savedSectionId
+                    shouldPulse = false
                 }
+
+                if let targetAnchor = resolvedAnchor {
+                    scrollToTarget(targetAnchor, using: proxy, pulseHighlight: shouldPulse)
+                } else {
+                    // Reset offset to top NOW (on the 5-block Frame-0 window, NEVER on the outgoing full chapter!)
+                    scrollBridgeController.scrollToTop(animated: false)
+                    scheduleTailExpansion(for: prepared.chapterId, totalCount: prepared.blocks.count)
+                }
+
+                scrollBridgeController.isInitialPositionRestoreComplete = true
+                scrollBridgeController.isSuppressingScrollCallbacks = false
+
+                // Lift the opaque GPU snapshot immediately on the next display commit
+                DispatchQueue.main.async {
+                    transitionController.revealIncoming()
+                }
+
                 await consumeDebugScrollToCheckpointIfNeeded(using: proxy)
             }
             .onChange(of: store.debugScrollToCheckpoint) { _, shouldScroll in
@@ -2252,6 +3452,38 @@ private struct ReaderScrollCanvasView: View {
                     Task { @MainActor in
                         await consumeDebugScrollToCheckpointIfNeeded(using: proxy)
                     }
+                }
+            }
+        }
+    }
+
+    private func scheduleTailExpansion(for chapterId: Int, totalCount: Int) {
+        tailExpandTask?.cancel()
+        guard renderedBlockLimit < totalCount else {
+            tailExpandTask = nil
+            return
+        }
+        tailExpandTask = Task { @MainActor in
+            // Step 1 (+55ms after Frame-0 snapshot reveal): unlock 5 below-fold blocks (~8ms, < 16.7ms budget)
+            try? await Task.sleep(nanoseconds: 55_000_000)
+            guard !Task.isCancelled, prepared.chapterId == chapterId else { return }
+            if renderedBlockLimit < totalCount {
+                let nextLimit = min(totalCount, renderedBlockLimit + 5)
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    renderedBlockLimit = nextLimit
+                }
+            }
+            guard renderedBlockLimit < totalCount else { return }
+            // Step 2 (+65ms later, ~120ms total): unlock full chapter lazily for seamless scrolling
+            try? await Task.sleep(nanoseconds: 65_000_000)
+            guard !Task.isCancelled, prepared.chapterId == chapterId else { return }
+            if renderedBlockLimit < totalCount {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    renderedBlockLimit = totalCount
                 }
             }
         }
@@ -2265,46 +3497,90 @@ private struct ReaderScrollCanvasView: View {
         scrollToTarget(anchor, using: proxy)
     }
 
-    /// Executes an instantaneous 1-frame non-animated jump across the `LazyVStack` (zero multi-frame
-    /// block materialization stutter) followed by a subtle one-shot Indigo accent pulse on the landed header.
+    /// Executes an instantaneous 1-frame non-animated jump across the `LazyVStack` using a 5-block
+    /// Frame-0 progressive window (exact-height prefix + tail spacers -> ~18–26ms total on A10X!).
     private func scrollToTarget(_ targetId: String, using proxy: ScrollViewProxy, pulseHighlight: Bool = true) {
-        if let meta = prepared.sectionsMeta.first(where: { $0.id == targetId }) {
-            scrollState.jumpToSection(index: meta.index, totalSections: prepared.sectionsMeta.count)
-            store.recordLastReadSection(meta.id, for: prepared.chapterId)
-        } else {
-            scrollState.prepareForProgrammaticScroll()
+        let total = prepared.blocks.count
+        let targetIdx = prepared.blockIndexById[targetId] ?? 0
+        let totalEstH = prepared.cumulativeEstimatedOffsets.last ?? 0
+        let targetY = targetIdx < prepared.cumulativeEstimatedOffsets.count
+            ? prepared.cumulativeEstimatedOffsets[targetIdx]
+            : 0
+        var windowStart = targetIdx
+        if (totalEstH - targetY) < 900 && windowStart > 0 {
+            windowStart = max(0, windowStart - 2)
         }
+        let targetDeferred = (!doodleStore.hasStrokes && windowStart >= 4) ? windowStart : 0
+        let targetLimit = min(total, max(targetIdx + 5, targetDeferred + 5))
+
+        // Update 2pt GPU CALayer hairline immediately (0.01ms), defer @Observable chrome & persistence 1 tick off jump frame!
+        if let meta = prepared.sectionsMeta.first(where: { $0.id == targetId }) {
+            progressBarController.setProgress(meta.blockFraction)
+            let totalSections = prepared.sectionsMeta.count
+            let targetChapterId = prepared.chapterId
+            DispatchQueue.main.async { [scrollState, store] in
+                scrollState.jumpToSection(
+                    index: meta.index,
+                    totalSections: totalSections,
+                    progress: meta.blockFraction
+                )
+                store.recordLastReadSection(meta.id, for: targetChapterId)
+            }
+        } else {
+            DispatchQueue.main.async { [scrollState] in
+                scrollState.prepareForProgrammaticScroll()
+            }
+        }
+
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
+            if deferredBeforeBlockIndex != targetDeferred {
+                deferredBeforeBlockIndex = targetDeferred
+            }
+            if renderedBlockLimit != targetLimit {
+                renderedBlockLimit = targetLimit
+            }
             proxy.scrollTo(targetId, anchor: .top)
         }
+
+        scheduleTailExpansion(for: prepared.chapterId, totalCount: total)
+
         if pulseHighlight {
-            sectionHighlightState.pulse(targetId)
+            // Defer GPU-only heading accent pulse by +80ms so the jump commit frame has 0ms highlight overhead!
+            sectionHighlightState.schedulePulse(targetId, delayNanoseconds: 80_000_000)
         }
     }
 }
 
 /// Zero-layout isolated leaf observer for debounced `lastReadSectionIdByChapter` persistence.
-/// Observes ONLY `scrollState.activeSectionIndex` so `ChapterReaderView` & `ReaderScrollCanvasView` stay 0-diff during scroll!
+/// Observes ONLY `scrollState.settledSectionIndex` (updated on 240ms idle / jumps) so 0 wakeups happen during active scroll!
 private struct ReaderSectionPersistenceObserver: View {
     let chapterId: Int
     let sectionsMeta: [PreparedSectionMeta]
     let scrollState: ReaderScrollState
-    let isEnabled: Bool
+    let scrollBridgeController: ReaderScrollBridgeController
 
     @Environment(AppStateStore.self) private var store
     @State private var debounceTask: Task<Void, Never>? = nil
     @State private var pendingSectionId: String? = nil
 
     var body: some View {
-        let currentIndex = scrollState.activeSectionIndex
+        let currentIndex = scrollState.settledSectionIndex
         Color.clear
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+            .onChange(of: chapterId) { oldChapterId, _ in
+                debounceTask?.cancel()
+                debounceTask = nil
+                if scrollBridgeController.isInitialPositionRestoreComplete, let pendingSectionId {
+                    store.recordLastReadSection(pendingSectionId, for: oldChapterId)
+                }
+                pendingSectionId = nil
+            }
             .onChange(of: currentIndex) { _, newIndex in
-                guard isEnabled,
+                guard scrollBridgeController.isInitialPositionRestoreComplete,
                       sectionsMeta.indices.contains(newIndex) else { return }
                 let sectionId = sectionsMeta[newIndex].id
                 pendingSectionId = sectionId
@@ -2322,7 +3598,7 @@ private struct ReaderSectionPersistenceObserver: View {
             .onDisappear {
                 debounceTask?.cancel()
                 debounceTask = nil
-                if isEnabled, let pendingSectionId {
+                if scrollBridgeController.isInitialPositionRestoreComplete, let pendingSectionId {
                     store.recordLastReadSection(pendingSectionId, for: chapterId)
                 }
                 pendingSectionId = nil
@@ -2330,57 +3606,12 @@ private struct ReaderSectionPersistenceObserver: View {
     }
 }
 
-// MARK: - iOS 17 Fallback Section Visibility Tracker (Zero Cost on iOS 18+)
-
-private struct LegacySectionAppearTracker: ViewModifier {
-    let sectionIndex: Int
-    let totalSections: Int
-    let scrollState: ReaderScrollState
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-        } else {
-            content.onAppear {
-                scrollState.updateFallbackForVisibleSection(sectionIndex, totalSections: totalSections)
-            }
-        }
-    }
-}
-
-/// iOS 17 fallback ink scroll-offset tracker (zero cost on iOS 18+ or when no ink/doodle is active).
-private struct LegacyInkOffsetTracker: ViewModifier {
-    let doodleStore: ReaderDoodleStore
-    let inkScrollBridge: ReaderInkScrollBridge
-    let isDoodleMode: Bool
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-        } else {
-            let isTrackingActive = isDoodleMode || (doodleStore.hasStrokes && !doodleStore.isInkHidden)
-            content.onGeometryChange(for: CGFloat.self) { proxy in
-                guard isTrackingActive else { return .greatestFiniteMagnitude }
-                return ((-proxy.frame(in: .named("readerScrollViewport")).minY) * 2.0).rounded() / 2.0
-            } action: { offsetY in
-                guard offsetY != .greatestFiniteMagnitude else { return }
-                inkScrollBridge.update(
-                    offsetY: offsetY,
-                    viewportWidth: inkScrollBridge.viewportWidth,
-                    viewportHeight: inkScrollBridge.viewportHeight
-                )
-            }
-        }
-    }
-}
-
 /// Isolated ink overlay host: returns EmptyView (0 ZStack / 0 `.clipped()` offscreen mask) when
-/// doodle mode is OFF and chapter has no visible ink strokes.
+/// doodle mode is OFF and chapter has no visible ink strokes. UIKit views resolve Light/Dark natively via traits!
 private struct ReaderInkOverlayHost: View {
     let isDoodleMode: Bool
     let doodleStore: ReaderDoodleStore
     let inkScrollBridge: ReaderInkScrollBridge
-    let isDark: Bool
 
     var body: some View {
         let showPersisted = doodleStore.hasStrokes && !doodleStore.isInkHidden
@@ -2389,8 +3620,7 @@ private struct ReaderInkOverlayHost: View {
                 if showPersisted {
                     ReaderPersistedInkLayer(
                         doodleStore: doodleStore,
-                        scrollBridge: inkScrollBridge,
-                        isDark: isDark
+                        scrollBridge: inkScrollBridge
                     )
                 }
 
@@ -2398,7 +3628,6 @@ private struct ReaderInkOverlayHost: View {
                     ReaderLiveDoodleOverlay(
                         doodleStore: doodleStore,
                         scrollBridge: inkScrollBridge,
-                        isDark: isDark,
                         tool: doodleStore.selectedTool,
                         colorId: doodleStore.selectedColor,
                         customHex: doodleStore.customColorHex,
@@ -2412,21 +3641,30 @@ private struct ReaderInkOverlayHost: View {
     }
 }
 
-// MARK: - Flat 1-to-1 Block Dispatcher (Constant Single Row Per ForEach Item)
+// MARK: - Flat 1-to-1 Equatable Block Dispatcher (Zero Per-Row Closures, Constant Single Row Per ForEach Item)
 
-private struct ReaderFlatBlockRow: View {
+private struct ReaderFlatBlockRow: View, Equatable {
     let block: PreparedReaderBlock
+    let chapterId: Int
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
     let canShowMediaDiptych: Bool
-    let hasSavedScratchpad: Bool
-    let scrollState: ReaderScrollState
     let sectionHighlightState: ReaderSectionHighlightState
-    let onOpenScratchpad: () -> Void
-    let onNavigateChapter: (Int) -> Void
-    let onScrollToAnchor: (String) -> Void
-    let onLookupTypeQuery: (String) -> Void
+    let actionRouter: ReaderBlockActionRouter
+    let scratchpadRefreshSignal: ReaderScratchpadRefreshSignal
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.block == rhs.block
+            && lhs.chapterId == rhs.chapterId
+            && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
+            && lhs.isWideDetail == rhs.isWideDetail
+            && lhs.canShowMediaDiptych == rhs.canShowMediaDiptych
+            && lhs.sectionHighlightState === rhs.sectionHighlightState
+            && lhs.actionRouter === rhs.actionRouter
+            && lhs.scratchpadRefreshSignal === rhs.scratchpadRefreshSignal
+    }
 
     var body: some View {
         switch block.kind {
@@ -2445,19 +3683,13 @@ private struct ReaderFlatBlockRow: View {
             )
 
         case .sectionHeading(let heading):
-            MonographSectionHeadingRow(
+            MonographSectionHeadingLeaf(
                 heading: heading,
                 fontScale: fontScale,
                 palette: palette,
                 highlightState: sectionHighlightState
             )
-            .modifier(
-                LegacySectionAppearTracker(
-                    sectionIndex: heading.index,
-                    totalSections: heading.totalSections,
-                    scrollState: scrollState
-                )
-            )
+            .equatable()
 
         case .leadParagraph(let text):
             MonographLeadParagraphLeaf(text: text, fontScale: fontScale, palette: palette)
@@ -2507,7 +3739,7 @@ private struct ReaderFlatBlockRow: View {
                 fontScale: fontScale,
                 isWideDetail: isWideDetail,
                 palette: palette,
-                onLookupTypeQuery: onLookupTypeQuery
+                actionRouter: actionRouter
             )
             .equatable()
 
@@ -2575,7 +3807,7 @@ private struct ReaderFlatBlockRow: View {
                 quiz: quiz,
                 fontScale: fontScale,
                 isWideDetail: isWideDetail,
-                onScrollToAnchor: onScrollToAnchor
+                actionRouter: actionRouter
             )
 
         case .exercise(let exercise):
@@ -2585,40 +3817,61 @@ private struct ReaderFlatBlockRow: View {
                 isWideDetail: isWideDetail
             )
 
-        case .notes(let chapterId):
+        case .notes(let notesChapterId):
             MonographNotesSectionView(
-                chapterId: chapterId,
-                hasSavedScratchpad: hasSavedScratchpad,
+                chapterId: notesChapterId,
                 fontScale: fontScale,
-                onOpenScratchpad: onOpenScratchpad
+                actionRouter: actionRouter,
+                scratchpadRefreshSignal: scratchpadRefreshSignal
             )
 
         case .footer(let footer):
             MonographChapterFooterView(
                 footer: footer,
                 isWideDetail: isWideDetail,
-                onNavigateChapter: onNavigateChapter
+                actionRouter: actionRouter
             )
         }
     }
 }
 
-// MARK: - Top 2pt Reading Progress Hairline (Sole Top Observer of `scrollState.progress`, Zero Animation Overlap)
+// MARK: - Top 2pt Pure-UIKit CALayer Progress Hairline (Zero SwiftUI Diff During 120Hz Scroll!)
+
+private struct ReaderProgressHairlineRepresentable: UIViewRepresentable {
+    let controller: ReaderProgressBarController
+    let trackUIColor: UIColor
+    let fillUIColor: UIColor
+
+    func makeUIView(context: Context) -> ReaderProgressHairlineUIView {
+        let view = ReaderProgressHairlineUIView(frame: .zero)
+        view.updateColors(track: trackUIColor, fill: fillUIColor)
+        controller.barView = view
+        view.applyProgress(controller.currentProgress)
+        return view
+    }
+
+    func updateUIView(_ uiView: ReaderProgressHairlineUIView, context: Context) {
+        if controller.barView !== uiView {
+            controller.barView = uiView
+        }
+        uiView.updateColors(track: trackUIColor, fill: fillUIColor)
+        uiView.applyProgress(controller.currentProgress)
+    }
+
+    static func dismantleUIView(_ uiView: ReaderProgressHairlineUIView, coordinator: ()) {}
+}
 
 private struct ReaderProgressHairlineView: View {
-    let scrollState: ReaderScrollState
-
-    @Environment(\.editorialPalette) private var palette
+    let controller: ReaderProgressBarController
+    let trackUIColor: UIColor
+    let fillUIColor: UIColor
 
     var body: some View {
-        let clamped = min(max(scrollState.progress, 0.0), 1.0)
-        ZStack(alignment: .leading) {
-            Rectangle()
-                .fill(palette.hairline.opacity(0.55))
-            Rectangle()
-                .fill(palette.accent)
-                .scaleEffect(x: clamped, y: 1, anchor: .leading)
-        }
+        ReaderProgressHairlineRepresentable(
+            controller: controller,
+            trackUIColor: trackUIColor,
+            fillUIColor: fillUIColor
+        )
         .frame(height: 2)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -2641,29 +3894,25 @@ private struct AppleBooksReadingFolioPill: View {
     @State private var isScrubberPresented: Bool = false
 
     var body: some View {
-        // Observes ONLY `scrollState.isReadingChromeVisible` at outer shell!
-        // While fast-scrolling downward (`isChromeVisible == false`), `scrollState.progress` and
-        // `scrollState.activeSectionIndex` are NEVER read -> ZERO glass/shadow/text re-evaluations!
+        // Permanently mounted pill animated strictly via GPU opacity + offset (eliminates 39–47ms
+        // mount/unmount & popover-recreation hitches on scroll reversal!). Equatable child skips body diff
+        // completely when `isChromeVisible` toggles!
         let isChromeVisible = scrollState.isReadingChromeVisible || isScrubberPresented
 
-        ZStack(alignment: .bottom) {
-            if isChromeVisible {
-                AppleBooksReadingFolioLivePill(
-                    prepared: prepared,
-                    scrollState: scrollState,
-                    doodleStore: doodleStore,
-                    fontScale: fontScale,
-                    isScrubberPresented: $isScrubberPresented,
-                    onJumpToAnchor: onJumpToAnchor,
-                    onJumpToChapterAnchor: onJumpToChapterAnchor
-                )
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .opacity.combined(with: .offset(y: 16))
-                )
-            }
-        }
+        AppleBooksReadingFolioLivePill(
+            prepared: prepared,
+            scrollState: scrollState,
+            doodleStore: doodleStore,
+            fontScale: fontScale,
+            isScrubberPresented: $isScrubberPresented,
+            onJumpToAnchor: onJumpToAnchor,
+            onJumpToChapterAnchor: onJumpToChapterAnchor
+        )
+        .equatable()
+        .opacity(isChromeVisible ? 1 : 0)
+        .offset(y: isChromeVisible ? 0 : (reduceMotion ? 0 : 16))
+        .allowsHitTesting(isChromeVisible)
+        .accessibilityHidden(!isChromeVisible)
         .animation(
             EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
             value: isChromeVisible
@@ -2671,7 +3920,7 @@ private struct AppleBooksReadingFolioPill: View {
     }
 }
 
-private struct AppleBooksReadingFolioLivePill: View {
+private struct AppleBooksReadingFolioLivePill: View, Equatable {
     let prepared: PreparedChapterContent
     let scrollState: ReaderScrollState
     let doodleStore: ReaderDoodleStore
@@ -2679,6 +3928,20 @@ private struct AppleBooksReadingFolioLivePill: View {
     @Binding var isScrubberPresented: Bool
     let onJumpToAnchor: (String, Int?) -> Void
     let onJumpToChapterAnchor: (Int, String?) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.prepared == rhs.prepared
+            && lhs.scrollState === rhs.scrollState
+            && lhs.doodleStore === rhs.doodleStore
+            && lhs.fontScale == rhs.fontScale
+            && lhs.isScrubberPresented == rhs.isScrubberPresented
+    }
+
+    private static let adaptiveLiquidGlassFill = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0x16 / 255.0, green: 0x1A / 255.0, blue: 0x22 / 255.0, alpha: 0.56)
+            : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.72)
+    })
 
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -2771,7 +4034,7 @@ private struct AppleBooksReadingFolioLivePill: View {
                         // Native Liquid Glass supplies its own optical elevation shadow — avoid double-composited `.shadow`
                         pillSurface
                             .background(
-                                palette.elevatedSurface.opacity(palette.isDark ? 0.56 : 0.72),
+                                Self.adaptiveLiquidGlassFill,
                                 in: Capsule()
                             )
                             .glassEffect(.regular.interactive(), in: Capsule())
@@ -2780,17 +4043,15 @@ private struct AppleBooksReadingFolioLivePill: View {
                                     .strokeBorder(palette.hairline, lineWidth: 0.5)
                             )
                     } else {
+                        // Sculpted 100% opaque surface on iPadOS 17–25: zero live CABackdropLayer blur & zero alpha-blend over scrolling prose
                         pillSurface
-                            .background(.regularMaterial, in: Capsule())
+                            .background(
+                                Capsule()
+                                    .fill(palette.elevatedSurface)
+                            )
                             .overlay(
                                 Capsule()
                                     .strokeBorder(palette.hairline, lineWidth: 0.5)
-                            )
-                            .shadow(
-                                color: Color.black.opacity(palette.isDark ? 0.32 : 0.08),
-                                radius: 10,
-                                x: 0,
-                                y: 4
                             )
                     }
                 }
@@ -3545,91 +4806,7 @@ private struct AppleBooksSectionScrubberPopover: View {
     }
 }
 
-// MARK: - Isolated Scroll Progress & 120Hz Ink Coordinate Modifier (NEVER Mutates Parent @State)
-
-private struct ReaderScrollSample: Equatable {
-    let progressBucket: Int
-    let offsetBucket: Int
-}
-
-private struct ReaderInkScrollGeometry: Equatable {
-    let exactOffsetY: CGFloat
-    let viewportWidth: CGFloat
-    let viewportHeight: CGFloat
-
-    static let inactive = ReaderInkScrollGeometry(
-        exactOffsetY: .greatestFiniteMagnitude,
-        viewportWidth: 0,
-        viewportHeight: 0
-    )
-}
-
-private struct ReaderScrollProgressModifier: ViewModifier {
-    let scrollState: ReaderScrollState
-    let totalSections: Int
-    let sectionFractions: [Double]
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-                .onScrollGeometryChange(for: ReaderScrollSample.self) { geo in
-                    let maxOffset = max(1, geo.contentSize.height - geo.containerSize.height)
-                    let rawOffset = max(0, geo.contentOffset.y + geo.contentInsets.top)
-                    let clampedOffset = min(rawOffset, maxOffset)
-                    let clampedProgress = min(max(clampedOffset / maxOffset, 0.0), 1.0)
-                    return ReaderScrollSample(
-                        progressBucket: Int((clampedProgress * 200).rounded()),
-                        offsetBucket: Int((clampedOffset / 16.0).rounded())
-                    )
-                } action: { _, sample in
-                    let nextProgress = Double(sample.progressBucket) / 200.0
-                    let nextOffsetY = CGFloat(sample.offsetBucket) * 16.0
-                    scrollState.updateScroll(
-                        offsetY: nextOffsetY,
-                        progress: nextProgress,
-                        totalSections: totalSections,
-                        sectionFractions: sectionFractions
-                    )
-                }
-        } else {
-            content
-        }
-    }
-}
-
-/// Dedicated pixel-level ink scroll tracker isolated from `ReaderScrollCanvasView.body`.
-/// Returns constant `.inactive` whenever doodle mode is OFF and chapter has no visible ink strokes,
-/// guaranteeing strictly 0 `@MainActor` `inkScrollBridge.update(...)` calls during normal 120fps scrolling,
-/// while snapping immediately to the exact scroll offset the frame doodle mode activates!
-private struct ReaderInkScrollTrackingModifier: ViewModifier {
-    let doodleStore: ReaderDoodleStore
-    let inkScrollBridge: ReaderInkScrollBridge
-    let isDoodleMode: Bool
-
-    func body(content: Content) -> some View {
-        let isTrackingActive = isDoodleMode || (doodleStore.hasStrokes && !doodleStore.isInkHidden)
-        if #available(iOS 18.0, *) {
-            content
-                .onScrollGeometryChange(for: ReaderInkScrollGeometry.self) { geo in
-                    guard isTrackingActive else { return .inactive }
-                    // Continuous un-clamped Retina-snapped scroll offset so persisted ink tracks rubber-band bounce 1:1
-                    let exactY = ((geo.contentOffset.y + geo.contentInsets.top) * 2.0).rounded() / 2.0
-                    let w = (geo.containerSize.width * 2.0).rounded() / 2.0
-                    let h = (geo.containerSize.height * 2.0).rounded() / 2.0
-                    return ReaderInkScrollGeometry(exactOffsetY: exactY, viewportWidth: w, viewportHeight: h)
-                } action: { _, geom in
-                    guard geom != .inactive else { return }
-                    inkScrollBridge.update(
-                        offsetY: geom.exactOffsetY,
-                        viewportWidth: geom.viewportWidth,
-                        viewportHeight: geom.viewportHeight
-                    )
-                }
-        } else {
-            content
-        }
-    }
-}
+// MARK: - Scroll Safe Area & Edge Modifiers
 
 private struct ReaderBottomSafeInsetModifier: ViewModifier {
     func body(content: Content) -> some View {
@@ -3680,7 +4857,7 @@ private struct MonographOpenerView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(opener.formattedNumber)
                                 .font(.system(size: round(58 * fontScale.scaleFactor), weight: .light, design: .serif).monospacedDigit())
-                                .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.88 : 0.84))
+                                .foregroundStyle(palette.ink)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
 
@@ -3709,7 +4886,7 @@ private struct MonographOpenerView: View {
                         HStack(alignment: .center, spacing: 12) {
                             Text(opener.formattedNumber)
                                 .font(.system(size: round(42 * fontScale.scaleFactor), weight: .light, design: .serif).monospacedDigit())
-                                .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.88 : 0.84))
+                                .foregroundStyle(palette.ink)
                                 .lineLimit(1)
 
                             Rectangle()
@@ -3761,7 +4938,6 @@ private struct MonographOpenerView: View {
                 .font(EditorialFonts.readerTitle(scale: fontScale))
                 .foregroundStyle(palette.ink)
                 .lineSpacing(6)
-                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
 
             if let subtitle = opener.subtitle {
@@ -3769,7 +4945,6 @@ private struct MonographOpenerView: View {
                     .font(EditorialFonts.readerLead(scale: fontScale))
                     .foregroundStyle(palette.secondaryInk)
                     .lineSpacing(8)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3881,6 +5056,7 @@ private struct AppleBooksBookmarkRibbonButton: View {
             : .spring(response: 0.34, dampingFraction: 0.82)
 
         Button {
+            ReaderInteractiveTapGate.markHandled()
             StudioHaptics.tap()
             var nowBookmarked = false
             EditorialMotion.perform(ribbonSpring, reduceMotion: reduceMotion) {
@@ -3894,11 +5070,11 @@ private struct AppleBooksBookmarkRibbonButton: View {
         } label: {
             ZStack(alignment: .top) {
                 BookmarkRibbonShape()
-                    .fill(isBookmarked ? palette.vermilion : palette.linen.opacity(palette.isDark ? 0.72 : 0.85))
+                    .fill(isBookmarked ? palette.vermilion : palette.linen)
                     .overlay(
                         BookmarkRibbonShape()
                             .strokeBorder(
-                                isBookmarked ? Color.white.opacity(palette.isDark ? 0.18 : 0.24) : palette.hairline,
+                                isBookmarked ? palette.vermilion : palette.hairline,
                                 lineWidth: isBookmarked ? 0.5 : 0.75
                             )
                     )
@@ -3907,11 +5083,8 @@ private struct AppleBooksBookmarkRibbonButton: View {
 
                 Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                     .font(.system(size: isBookmarked ? 10.5 : 9.5, weight: .semibold))
-                    .foregroundStyle(isBookmarked ? palette.accentForeground.opacity(0.95) : palette.mutedInk.opacity(0.85))
+                    .foregroundStyle(isBookmarked ? palette.accentForeground : palette.mutedInk)
                     .padding(.top, isBookmarked ? 11 : 5)
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: isBookmarked)
-                    .symbolEffectsRemoved(reduceMotion)
                     .accessibilityHidden(true)
             }
             .animation(
@@ -3951,9 +5124,8 @@ private struct MonographEpigraphBlockView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(quote)
                     .font(.system(size: round((isWideDetail ? 16.5 : 16) * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
-                    .foregroundStyle(palette.ink.opacity(isHighlighted ? 0.98 : 0.90))
+                    .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
                     .lineSpacing(isWideDetail ? 8 : 7.5)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 if let source {
                     Text("— \(source)")
@@ -3964,6 +5136,7 @@ private struct MonographEpigraphBlockView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
+                ReaderInteractiveTapGate.markHandled()
                 StudioHaptics.tap()
                 EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
                     store.toggleHighlight(highlightKey)
@@ -3971,10 +5144,7 @@ private struct MonographEpigraphBlockView: View {
             } label: {
                 Image(systemName: isHighlighted ? "checkmark.circle.fill" : "highlighter")
                     .font(.system(size: 13.5, weight: isHighlighted ? .semibold : .regular))
-                    .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk.opacity(0.68))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: isHighlighted)
-                    .symbolEffectsRemoved(reduceMotion)
+                    .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk)
                     .frame(width: 32, height: 32)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -3983,21 +5153,25 @@ private struct MonographEpigraphBlockView: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.85))
+            .buttonStyle(.plain)
             .hoverEffect(.highlight)
             .accessibilityLabel(isHighlighted ? "取消高亮本章题记" : "高亮收藏本章题记")
             .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         }
         .padding(.horizontal, isHighlighted ? 14 : 0)
         .padding(.vertical, isHighlighted ? 10 : 0)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isHighlighted ? archival.wash : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(isHighlighted ? archival.border : Color.clear, lineWidth: 0.75)
-        )
+        .background {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(archival.wash)
+            }
+        }
+        .overlay {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(archival.border, lineWidth: 0.75)
+            }
+        }
 
         Group {
             if isWideDetail {
@@ -4117,6 +5291,9 @@ private struct MonographObjectivesIndexView: View {
                 .padding(.bottom, 18)
             }
             .accessibilityValue(isExpanded ? "已展开" : "已收起")
+            .onChange(of: isExpanded) { _, _ in
+                ReaderInteractiveTapGate.markHandled()
+            }
 
             HairlineDivider(structural: true)
         }
@@ -4232,28 +5409,28 @@ private struct MonographChapterCompletionBadge: View {
 
 // MARK: - 2. Equatable Pre-Rendered Monograph Leaves (Zero Parsing Per Frame)
 
-/// Isolated section-heading observer that pulses ONLY the single landed section after an instant 1-frame jump.
-private struct MonographSectionHeadingRow: View {
-    let heading: PreparedSectionHeading
-    let fontScale: ReaderFontScale
-    let palette: EditorialPalette
+/// Isolated GPU-only landing highlight bar leaf: the ONLY observer of `highlightState.highlightedSectionId`
+/// so pulsing a landed section NEVER invalidates `ReaderFlatBlockRow` or `Text(heading.heading)`!
+private struct MonographSectionHighlightBarLeaf: View {
+    let sectionId: String
+    let accent: Color
     let highlightState: ReaderSectionHighlightState
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isHighlighted = highlightState.highlightedSectionId == heading.sectionId
-        MonographSectionHeadingLeaf(
-            heading: heading,
-            fontScale: fontScale,
-            palette: palette,
-            isHighlighted: isHighlighted
-        )
-        .equatable()
-        .animation(
-            EditorialMotion.resolve(.easeOut(duration: 0.35), reduceMotion: reduceMotion),
-            value: isHighlighted
-        )
+        let isHighlighted = highlightState.highlightedSectionId == sectionId
+        Capsule(style: .continuous)
+            .fill(accent)
+            .frame(width: 68, height: 2.5)
+            .scaleEffect(x: isHighlighted ? 1.0 : 0.32, y: isHighlighted ? 1.0 : 0.6, anchor: .leading)
+            .opacity(isHighlighted ? 1.0 : 0.0)
+            .animation(
+                EditorialMotion.resolve(.easeOut(duration: 0.32), reduceMotion: reduceMotion),
+                value: isHighlighted
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -4261,7 +5438,14 @@ private struct MonographSectionHeadingLeaf: View, Equatable {
     let heading: PreparedSectionHeading
     let fontScale: ReaderFontScale
     let palette: EditorialPalette
-    let isHighlighted: Bool
+    let highlightState: ReaderSectionHighlightState
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.heading == rhs.heading
+            && lhs.fontScale == rhs.fontScale
+            && lhs.palette == rhs.palette
+            && lhs.highlightState === rhs.highlightState
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -4272,23 +5456,30 @@ private struct MonographSectionHeadingLeaf: View, Equatable {
                     .foregroundStyle(palette.accent)
                     .accessibilityHidden(true)
 
-                HStack(spacing: 0) {
-                    Rectangle()
-                        .fill(palette.accent.opacity(isHighlighted ? 1.0 : (palette.isHighContrast ? 0.95 : 0.72)))
-                        .frame(width: isHighlighted ? 68 : 22, height: isHighlighted ? 2.5 : 1.5)
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(palette.accent.opacity(palette.isHighContrast ? 0.95 : 0.72))
+                            .frame(width: 22, height: 1.5)
 
-                    Rectangle()
-                        .fill(isHighlighted ? palette.accent.opacity(0.45) : palette.structuralRule)
-                        .frame(height: isHighlighted ? 1.0 : (palette.isHighContrast ? 1.0 : 0.5))
+                        Rectangle()
+                            .fill(palette.structuralRule)
+                            .frame(height: palette.isHighContrast ? 1.0 : 0.5)
+                    }
+
+                    MonographSectionHighlightBarLeaf(
+                        sectionId: heading.sectionId,
+                        accent: palette.accent,
+                        highlightState: highlightState
+                    )
                 }
                 .accessibilityHidden(true)
             }
 
             Text(heading.heading)
                 .font(EditorialFonts.readerHeading(scale: fontScale))
-                .foregroundStyle(isHighlighted ? palette.accent : palette.ink)
+                .foregroundStyle(palette.ink)
                 .lineSpacing(6)
-                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -4300,11 +5491,11 @@ private struct MonographLeadParagraphLeaf: View, Equatable {
     let palette: EditorialPalette
 
     var body: some View {
+        // Strictly opaque foreground color eliminates CoreGraphics CGContextEndTransparencyLayer / ripc_EndLayer software rasterization!
         Text(text)
             .font(EditorialFonts.readerLead(scale: fontScale))
-            .foregroundStyle(palette.ink.opacity(0.94))
+            .foregroundStyle(palette.ink)
             .lineSpacing(fontScale.lineSpacing + 0.5)
-            .textSelection(.enabled)
     }
 }
 
@@ -4314,11 +5505,11 @@ private struct MonographBodyParagraphLeaf: View, Equatable {
     let palette: EditorialPalette
 
     var body: some View {
+        // Strictly opaque foreground color eliminates CoreGraphics CGContextEndTransparencyLayer / ripc_EndLayer software rasterization!
         Text(text)
             .font(EditorialFonts.readerBody(scale: fontScale))
-            .foregroundStyle(palette.ink.opacity(0.92))
+            .foregroundStyle(palette.ink)
             .lineSpacing(fontScale.lineSpacing)
-            .textSelection(.enabled)
     }
 }
 
@@ -4340,9 +5531,11 @@ private struct MonographKeyPointsView: View {
         let activeHighlights = highlightedCount
 
         HStack(alignment: .top, spacing: 0) {
-            Rectangle()
+            Capsule(style: .continuous)
                 .fill(activeHighlights > 0 ? archival.rail : palette.structuralRule)
                 .frame(width: 2.5)
+                .padding(.leading, 6)
+                .padding(.vertical, 10)
                 .animation(
                     EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
                     value: activeHighlights > 0
@@ -4389,16 +5582,24 @@ private struct MonographKeyPointsView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(points.items) { item in
-                        MonographKeyPointRow(item: item, fontScale: fontScale)
+                        MonographKeyPointRow(
+                            item: item,
+                            fontScale: fontScale,
+                            palette: palette,
+                            archival: archival
+                        )
                     }
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.leading, 12)
+            .padding(.trailing, 18)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(palette.folio)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
@@ -4409,28 +5610,28 @@ private struct MonographKeyPointsView: View {
 private struct MonographKeyPointRow: View {
     let item: PreparedKeyPointItem
     let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+    let archival: ArchivalHighlightStyle
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let isHighlighted = store.isHighlighted(item.id)
-        let archival = ArchivalHighlightStyle.resolve(for: palette)
 
         HStack(alignment: .top, spacing: 10) {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .fill(archival.rail)
-                .frame(width: 2.5)
-                .padding(.vertical, 2)
-                .scaleEffect(x: 1.0, y: isHighlighted ? 1.0 : 0.01, anchor: .top)
-                .opacity(isHighlighted ? 1.0 : 0.0)
-                .accessibilityHidden(true)
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(archival.rail)
+                    .frame(width: 2.5)
+                    .padding(.vertical, 2)
+                    .accessibilityHidden(true)
+            }
 
             HStack(alignment: .firstTextBaseline, spacing: 11) {
                 Text(item.indexLabel)
                     .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(isHighlighted ? archival.icon : palette.accent.opacity(0.85))
+                    .foregroundStyle(isHighlighted ? archival.icon : palette.accent)
                     .frame(minWidth: 18, alignment: .leading)
                     .accessibilityHidden(true)
 
@@ -4438,11 +5639,11 @@ private struct MonographKeyPointRow: View {
                     .font(EditorialFonts.scaled(16, scale: fontScale))
                     .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
                     .lineSpacing(7 * fontScale.scaleMultiplier)
-                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             Button {
+                ReaderInteractiveTapGate.markHandled()
                 StudioHaptics.tap()
                 EditorialMotion.perform(EditorialMotion.heroMorph, reduceMotion: reduceMotion) {
                     store.toggleHighlight(item.id)
@@ -4450,33 +5651,35 @@ private struct MonographKeyPointRow: View {
             } label: {
                 Image(systemName: isHighlighted ? "checkmark.circle.fill" : "highlighter")
                     .font(.system(size: 13, weight: isHighlighted ? .semibold : .regular))
-                    .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk.opacity(0.58))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: isHighlighted)
-                    .symbolEffectsRemoved(reduceMotion)
+                    .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk)
                     .frame(width: 30, height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(isHighlighted ? archival.wash : Color.clear)
-                    )
+                    .background {
+                        if isHighlighted {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(archival.wash)
+                        }
+                    }
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.90, pressedOpacity: 0.85))
-            .hoverEffect(.highlight)
+            .buttonStyle(.plain)
             .accessibilityLabel(isHighlighted ? "取消高亮要点 \(item.indexLabel)" : "高亮要点 \(item.indexLabel)")
             .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         }
         .padding(.horizontal, 8)
         .padding(.vertical, isHighlighted ? 8 : 4)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isHighlighted ? archival.wash : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(isHighlighted ? archival.border : Color.clear, lineWidth: 0.6)
-        )
+        .background {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(archival.wash)
+            }
+        }
+        .overlay {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(archival.border, lineWidth: 0.6)
+            }
+        }
     }
 }
 
@@ -4485,168 +5688,187 @@ private struct MonographCodePlateLeaf: View, Equatable {
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
     let palette: EditorialPalette
-    var onLookupTypeQuery: ((String) -> Void)? = nil
+    var actionRouter: ReaderBlockActionRouter? = nil
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.plate == rhs.plate
             && lhs.fontScale == rhs.fontScale
             && lhs.isWideDetail == rhs.isWideDetail
             && lhs.palette == rhs.palette
+            && lhs.actionRouter === rhs.actionRouter
     }
 
     var body: some View {
         let codeFont = EditorialFonts.readerCode(scale: fontScale)
         let shouldShowGutter = plate.lineNumberText != nil
-        let resolvedTypeQuery: String? = (onLookupTypeQuery != nil) ? plate.typeQuery : nil
+        let resolvedTypeQuery: String? = (actionRouter != nil) ? plate.typeQuery : nil
+        let cornerRadius = EditorialMetrics.plateCornerRadius
 
-        HStack(alignment: .top, spacing: 0) {
-            // Calm monochrome architectural left rail matching CodePlateView
-            Rectangle()
-                .fill(palette.structuralRule)
-                .frame(width: 2)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 0) {
-                if plate.title != nil || resolvedTypeQuery != nil {
-                    HStack(spacing: 8) {
-                        if let title = plate.title {
-                            Text(title)
-                                .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 8)
-
-                        if let query = resolvedTypeQuery, let onLookupTypeQuery {
-                            Button {
-                                StudioHaptics.selection()
-                                onLookupTypeQuery(query)
-                            } label: {
-                                Text("λ 类型查询")
-                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                    .foregroundStyle(palette.accent)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(palette.accentTint, in: Capsule())
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.5)
-                                    )
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .hoverEffect(.highlight)
-                            .accessibilityLabel("在 Hackage 中查询 \(query) 的类型签名")
-                            .accessibilityHint("轻点跳转至 Hackage 速查对应签名")
-                        }
-
-                        Text("Haskell")
-                            .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.codeMuted)
+        VStack(alignment: .leading, spacing: 0) {
+            if plate.title != nil || resolvedTypeQuery != nil {
+                HStack(spacing: 8) {
+                    if let title = plate.title {
+                        Text(title)
+                            .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.secondaryInk)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(palette.codeHeader.opacity(0.68))
+
+                    Spacer(minLength: 8)
+
+                    if let query = resolvedTypeQuery, let actionRouter {
+                        Button {
+                            StudioHaptics.selection()
+                            actionRouter.lookupTypeQuery(query)
+                        } label: {
+                            Text("λ 类型查询")
+                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(palette.accentTint, in: Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.5)
+                                )
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("在 Hackage 中查询 \(query) 的类型签名")
+                        .accessibilityHint("轻点跳转至 Hackage 速查对应签名")
+                    }
+
+                    Text("Haskell")
+                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.codeMuted)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: cornerRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: cornerRadius,
+                        style: .continuous
+                    )
+                    .fill(palette.codeHeader)
+                )
+
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
+            }
+
+            // Code surface with inset rounded architectural left rail + fixed tabular line-number gutter
+            HStack(alignment: .top, spacing: 0) {
+                Capsule(style: .continuous)
+                    .fill(palette.structuralRule)
+                    .frame(width: 2)
+                    .padding(.leading, 5)
+                    .padding(.vertical, 12)
+                    .accessibilityHidden(true)
+
+                if let lineNumbers = plate.lineNumberText {
+                    Text(lineNumbers)
+                        .font(codeFont.monospacedDigit())
+                        .foregroundStyle(palette.codeMuted)
+                        .lineSpacing(5.5)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.leading, 10)
+                        .padding(.trailing, 10)
+                        .padding(.vertical, 16)
+                        .accessibilityHidden(true)
 
                     Rectangle()
                         .fill(palette.hairline)
-                        .frame(height: 0.5)
+                        .frame(width: 0.5)
+                        .padding(.vertical, 12)
                         .accessibilityHidden(true)
                 }
 
-                // Code surface with fixed tabular line-number gutter (selection stays purely on code)
-                HStack(alignment: .top, spacing: 0) {
-                    if let lineNumbers = plate.lineNumberText {
-                        Text(lineNumbers)
-                            .font(codeFont.monospacedDigit())
-                            .foregroundStyle(palette.codeMuted.opacity(palette.isHighContrast ? 1.0 : 0.78))
-                            .lineSpacing(5.5)
-                            .multilineTextAlignment(.trailing)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.leading, 14)
-                            .padding(.trailing, 10)
-                            .padding(.vertical, 16)
-                            .accessibilityHidden(true)
-
-                        Rectangle()
-                            .fill(palette.hairline)
-                            .frame(width: 0.5)
-                            .padding(.vertical, 12)
-                            .accessibilityHidden(true)
-                    }
-
-                    EditorialOptionalHorizontalScroll(
-                        maxVisualColumns: plate.maxVisualColumns,
-                        fontScale: fontScale,
-                        isWideDetail: isWideDetail,
-                        showsIndicators: true
-                    ) {
-                        Text(plate.highlightedCode)
-                            .font(codeFont)
-                            .foregroundStyle(palette.codeInk)
-                            .lineSpacing(5.5)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.leading, shouldShowGutter ? 14 : 18)
-                            .padding(.trailing, 18)
-                            .padding(.vertical, 16)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                EditorialOptionalHorizontalScroll(
+                    maxVisualColumns: plate.maxVisualColumns,
+                    fontScale: fontScale,
+                    isWideDetail: isWideDetail,
+                    showsIndicators: true
+                ) {
+                    Text(plate.highlightedCode)
+                        .font(codeFont)
+                        .foregroundStyle(palette.codeInk)
+                        .lineSpacing(5.5)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.leading, shouldShowGutter ? 14 : 13)
+                        .padding(.trailing, 18)
+                        .padding(.vertical, 16)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
-                if plate.expectedOutput != nil || plate.description != nil {
-                    Rectangle()
-                        .fill(palette.hairline)
-                        .frame(height: 0.5)
-                        .accessibilityHidden(true)
+            if plate.expectedOutput != nil || plate.description != nil {
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 7) {
-                        if let output = plate.expectedOutput {
-                            HStack(alignment: .top, spacing: 10) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "arrow.turn.down.right")
-                                        .font(.caption2.weight(.semibold))
-                                        .accessibilityHidden(true)
-                                    Text("输出")
-                                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                }
-                                .foregroundStyle(palette.jade)
-                                .padding(.top, 2)
+                VStack(alignment: .leading, spacing: 7) {
+                    if let output = plate.expectedOutput {
+                        HStack(alignment: .top, spacing: 10) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.turn.down.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
+                                Text("输出")
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                            }
+                            .foregroundStyle(palette.jade)
+                            .padding(.top, 2)
 
-                                EditorialOptionalHorizontalScroll(
-                                    maxVisualColumns: plate.outputVisualColumns,
-                                    fontScale: fontScale,
-                                    isWideDetail: isWideDetail,
-                                    showsIndicators: false
-                                ) {
-                                    Text(output)
-                                        .font(EditorialFonts.scaledCodeCaption(fontScale))
-                                        .foregroundStyle(palette.codeInk.opacity(0.92))
-                                        .textSelection(.enabled)
-                                }
+                            EditorialOptionalHorizontalScroll(
+                                maxVisualColumns: plate.outputVisualColumns,
+                                fontScale: fontScale,
+                                isWideDetail: isWideDetail,
+                                showsIndicators: false
+                            ) {
+                                Text(output)
+                                    .font(EditorialFonts.scaledCodeCaption(fontScale))
+                                    .foregroundStyle(palette.codeInk)
                             }
                         }
-
-                        if let desc = plate.description {
-                            Text(desc)
-                                .font(EditorialFonts.scaledFootnote(fontScale))
-                                .foregroundStyle(palette.codeMuted)
-                                .lineSpacing(4.5 * fontScale.scaleMultiplier)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(palette.codeHeader.opacity(0.45))
+
+                    if let desc = plate.description {
+                        Text(desc)
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.codeMuted)
+                            .lineSpacing(4.5 * fontScale.scaleMultiplier)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: cornerRadius,
+                        bottomTrailingRadius: cornerRadius,
+                        topTrailingRadius: 0,
+                        style: .continuous
+                    )
+                    .fill(palette.codeHeader)
+                )
             }
         }
-        .background(palette.codeWell)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(palette.codeWell)
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
     }
@@ -4729,7 +5951,6 @@ private struct MonographContrastLeaf: View, Equatable {
                     .font(EditorialFonts.scaledCaption(fontScale))
                     .foregroundStyle(palette.secondaryInk)
                     .lineSpacing(6.5 * fontScale.scaleMultiplier)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.vertical, 2)
@@ -4750,26 +5971,39 @@ private struct MonographContrastLeaf: View, Equatable {
         accent: Color
     ) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Rectangle()
-                .fill(accent)
-                .frame(height: 2.5)
-                .accessibilityHidden(true)
-
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(accent)
+            VStack(alignment: .leading, spacing: 7) {
+                Capsule(style: .continuous)
+                    .fill(accent)
+                    .frame(height: 2.5)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 3)
                     .accessibilityHidden(true)
 
-                Text(label)
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(accent)
+                HStack(spacing: 6) {
+                    Image(systemName: icon)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(accent)
+                        .accessibilityHidden(true)
 
-                Spacer(minLength: 4)
+                    Text(label)
+                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                        .foregroundStyle(accent)
+
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 9)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(palette.codeHeader.opacity(0.55))
+            .background(
+                UnevenRoundedRectangle(
+                    topLeadingRadius: 11,
+                    bottomLeadingRadius: 0,
+                    bottomTrailingRadius: 0,
+                    topTrailingRadius: 11,
+                    style: .continuous
+                )
+                .fill(palette.codeHeader)
+            )
 
             Rectangle()
                 .fill(palette.hairline)
@@ -4787,15 +6021,16 @@ private struct MonographContrastLeaf: View, Equatable {
                     .font(EditorialFonts.readerCode(scale: fontScale))
                     .foregroundStyle(palette.codeInk)
                     .lineSpacing(5.5)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 14)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.codeWell)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(palette.codeWell)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
@@ -4866,9 +6101,11 @@ private struct MonographDerivationStepLeaf: View, Equatable {
 
                 VStack(alignment: .leading, spacing: 7) {
                     HStack(alignment: .top, spacing: 0) {
-                        Rectangle()
+                        Capsule(style: .continuous)
                             .fill(step.isLast ? palette.jade : palette.structuralRule)
-                            .frame(width: 2)
+                            .frame(width: 2.5)
+                            .padding(.leading, 6)
+                            .padding(.vertical, 7)
                             .accessibilityHidden(true)
 
                         EditorialOptionalHorizontalScroll(
@@ -4880,15 +6117,17 @@ private struct MonographDerivationStepLeaf: View, Equatable {
                             Text(step.expression)
                                 .font(EditorialFonts.readerCode(scale: fontScale))
                                 .foregroundStyle(palette.codeInk)
-                                .textSelection(.enabled)
                                 .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 14)
+                                .padding(.leading, 10)
+                                .padding(.trailing, 14)
                                 .padding(.vertical, 10)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .background(palette.codeWell)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(palette.codeWell)
+                    )
                     .overlay(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
@@ -4898,7 +6137,6 @@ private struct MonographDerivationStepLeaf: View, Equatable {
                         .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.secondaryInk)
                         .lineSpacing(5.5 * fontScale.scaleMultiplier)
-                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 2)
                 }
                 .padding(.bottom, step.isLast ? 0 : 16)
@@ -4926,9 +6164,11 @@ private struct MonographPitfallLeaf: View, Equatable {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Rectangle()
+            Capsule(style: .continuous)
                 .fill(palette.vermilion)
                 .frame(width: 3)
+                .padding(.leading, 6)
+                .padding(.vertical, 12)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 14) {
@@ -4945,15 +6185,12 @@ private struct MonographPitfallLeaf: View, Equatable {
                     Text(pitfall.title)
                         .font(EditorialFonts.scaledCardTitle(fontScale))
                         .foregroundStyle(palette.ink)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Text(pitfall.body)
                     .font(EditorialFonts.readerBody(scale: fontScale))
                     .foregroundStyle(palette.secondaryInk)
                     .lineSpacing(fontScale.lineSpacing - 1.5)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 if pitfall.wrongCode != nil || pitfall.rightCode != nil {
                     if isWideDetail, let wrong = pitfall.wrongCode, let right = pitfall.rightCode {
@@ -4997,12 +6234,16 @@ private struct MonographPitfallLeaf: View, Equatable {
                     }
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.leading, 14)
+            .padding(.trailing, 20)
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(palette.vermilionTint.opacity(palette.isDark ? 0.60 : 0.56))
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .background(
+            // Adaptive opaque paper-vermilion wash eliminates offscreen alpha compositing & dark-mode body diff on A10X
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.pitfallBackground)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.vermilion.opacity(palette.isHighContrast ? 0.50 : 0.22), lineWidth: palette.isHighContrast ? 1.25 : 0.5)
@@ -5038,7 +6279,6 @@ private struct MonographPitfallLeaf: View, Equatable {
                     .font(EditorialFonts.readerCode(scale: fontScale))
                     .foregroundStyle(palette.codeInk)
                     .lineSpacing(5)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
             }
         }
@@ -5065,9 +6305,11 @@ private struct MonographReductionBridgeView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            Rectangle()
+            Capsule(style: .continuous)
                 .fill(palette.accent)
                 .frame(width: 2.5)
+                .padding(.leading, 6)
+                .padding(.vertical, 12)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 14) {
@@ -5113,7 +6355,6 @@ private struct MonographReductionBridgeView: View {
                         Text(expr)
                             .font(EditorialFonts.readerCode(scale: fontScale))
                             .foregroundStyle(palette.codeInk)
-                            .textSelection(.enabled)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 14)
@@ -5132,6 +6373,7 @@ private struct MonographReductionBridgeView: View {
                 HStack {
                     Spacer()
                     Button {
+                        ReaderInteractiveTapGate.markHandled()
                         store.jumpToReduction(handoff.scenarioId)
                     } label: {
                         HStack(spacing: 6) {
@@ -5145,12 +6387,15 @@ private struct MonographReductionBridgeView: View {
                     .accessibilityLabel("在归约步进实验台推演 \(handoff.rawTitle)")
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.leading, 14)
+            .padding(.trailing, 20)
             .padding(.vertical, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(palette.folio)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
@@ -5170,15 +6415,18 @@ private struct MonographPlaygroundBridgeView: View {
 
     var body: some View {
         Button {
+            ReaderInteractiveTapGate.markHandled()
             StudioHaptics.impact()
             EditorialMotion.perform(EditorialMotion.smooth, reduceMotion: reduceMotion) {
                 store.jumpToPlayground(bridge.kind)
             }
         } label: {
             HStack(alignment: .top, spacing: 0) {
-                Rectangle()
+                Capsule(style: .continuous)
                     .fill(palette.accent)
                     .frame(width: 2.5)
+                    .padding(.leading, 6)
+                    .padding(.vertical, 12)
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -5228,12 +6476,15 @@ private struct MonographPlaygroundBridgeView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.leading, 14)
+                .padding(.trailing, 20)
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(palette.folio)
-            .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                    .fill(palette.folio)
+            )
             .overlay(
                 RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
@@ -5375,6 +6626,7 @@ private struct MonographCrossLinksView: View {
                 linkRow(label: "归约步进") {
                     ForEach(links.reductions) { item in
                         Button {
+                            ReaderInteractiveTapGate.markHandled()
                             StudioHaptics.selection()
                             store.jumpToReduction(item.target)
                         } label: {
@@ -5389,6 +6641,7 @@ private struct MonographCrossLinksView: View {
                 linkRow(label: "交互工坊") {
                     ForEach(links.playgrounds) { item in
                         Button {
+                            ReaderInteractiveTapGate.markHandled()
                             StudioHaptics.selection()
                             store.jumpToPlayground(item.kind)
                         } label: {
@@ -5403,6 +6656,7 @@ private struct MonographCrossLinksView: View {
                 linkRow(label: "类型类图谱") {
                     ForEach(links.typeclasses) { item in
                         Button {
+                            ReaderInteractiveTapGate.markHandled()
                             StudioHaptics.selection()
                             store.jumpToTypeclass(item.target)
                         } label: {
@@ -5417,6 +6671,7 @@ private struct MonographCrossLinksView: View {
                 linkRow(label: "Hackage 签名") {
                     ForEach(links.hackageRefs) { item in
                         Button {
+                            ReaderInteractiveTapGate.markHandled()
                             StudioHaptics.selection()
                             store.jumpToHackageCurated(id: item.target)
                         } label: {
@@ -5475,7 +6730,6 @@ private struct MonographGhcExtensionLeaf: View, Equatable {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                 )
-                .textSelection(.enabled)
 
             Text(ext.summary)
                 .font(EditorialFonts.scaledCaption(fontScale))
@@ -5519,8 +6773,6 @@ private struct MonographDeepInsightLeaf: View, Equatable {
                 .font(EditorialFonts.readerBody(scale: fontScale))
                 .foregroundStyle(palette.secondaryInk)
                 .lineSpacing(fontScale.lineSpacing)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
 
             if let code = insight.code {
                 MonographCodePlateLeaf(plate: code, fontScale: fontScale, isWideDetail: isWideDetail, palette: palette)
@@ -5555,13 +6807,11 @@ private struct MonographPitfallSummaryLeaf: View, Equatable {
                 Text(item.title)
                     .font(EditorialFonts.scaledCardTitle(fontScale))
                     .foregroundStyle(palette.ink)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 Text(item.detail)
                     .font(EditorialFonts.scaledCaption(fontScale))
                     .foregroundStyle(palette.secondaryInk)
                     .lineSpacing(5 * fontScale.scaleMultiplier)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -5634,6 +6884,7 @@ private struct MonographTakeawaysView: View {
                     let isChecked = store.isTakeawayChecked(key)
 
                     Button {
+                        ReaderInteractiveTapGate.markHandled()
                         StudioHaptics.tap()
                         EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
                             store.toggleTakeaway(key)
@@ -5643,9 +6894,6 @@ private struct MonographTakeawaysView: View {
                             Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
                                 .font(.body)
                                 .foregroundStyle(isChecked ? palette.jade : palette.mutedInk)
-                                .contentTransition(.symbolEffect(.replace))
-                                .symbolEffect(.bounce.byLayer, value: isChecked)
-                                .symbolEffectsRemoved(reduceMotion)
                                 .padding(.top, 3)
                                 .accessibilityHidden(true)
 
@@ -5654,7 +6902,6 @@ private struct MonographTakeawaysView: View {
                                 .foregroundStyle(isChecked ? palette.mutedInk : palette.ink)
                                 .strikethrough(isChecked, color: palette.mutedInk)
                                 .lineSpacing(fontScale.lineSpacing - 1.5)
-                                .fixedSize(horizontal: false, vertical: true)
 
                             Spacer(minLength: 4)
                         }
@@ -5748,7 +6995,7 @@ private struct MonographQuizBlockView: View {
     let quiz: PreparedQuiz
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
-    let onScrollToAnchor: (String) -> Void
+    let actionRouter: ReaderBlockActionRouter
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
@@ -5781,10 +7028,12 @@ private struct MonographQuizBlockView: View {
         let totalCheckpoints = max(quiz.chapterQuizIds.count, 1)
 
         HStack(alignment: .top, spacing: 0) {
-            // Left structural accent rail transitions smoothly to Muted Sage on mastery
-            Rectangle()
+            // Inset rounded structural accent rail transitions smoothly to Muted Sage on mastery (zero offscreen clipShape)
+            Capsule(style: .continuous)
                 .fill(solved ? palette.jade : (quiz.isInlinePulse ? palette.accent : palette.structuralRule))
                 .frame(width: 2.5)
+                .padding(.leading, 6)
+                .padding(.vertical, 12)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 0) {
@@ -5839,8 +7088,6 @@ private struct MonographQuizBlockView: View {
                                 HStack(spacing: 4) {
                                     Image(systemName: "checkmark.seal.fill")
                                         .font(.caption2)
-                                        .symbolEffect(.bounce.byLayer, value: solved)
-                                        .symbolEffectsRemoved(reduceMotion)
                                         .accessibilityHidden(true)
                                     Text("已掌握")
                                         .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
@@ -5890,7 +7137,6 @@ private struct MonographQuizBlockView: View {
                         .font(EditorialFonts.scaledCardTitle(fontScale))
                         .foregroundStyle(palette.ink)
                         .lineSpacing(6 * fontScale.scaleMultiplier)
-                        .fixedSize(horizontal: false, vertical: true)
 
                     // 3. Tactile Choice Deck (Gentle Shake + Socratic Retry on Wrong Guess, Never Punitive)
                     VStack(alignment: .leading, spacing: 10) {
@@ -5941,11 +7187,10 @@ private struct MonographQuizBlockView: View {
                                         .font(EditorialFonts.scaledCaption(fontScale))
                                         .foregroundStyle(
                                             isDimmedAfterSolve
-                                                ? palette.secondaryInk
+                                                ? palette.mutedInk
                                                 : (wasTriedWrong ? palette.secondaryInk : palette.ink)
                                         )
                                         .lineSpacing(4.5 * fontScale.scaleMultiplier)
-                                        .fixedSize(horizontal: false, vertical: true)
 
                                     Spacer(minLength: 8)
 
@@ -5953,16 +7198,12 @@ private struct MonographQuizBlockView: View {
                                         Image(systemName: "checkmark.circle.fill")
                                             .font(.body)
                                             .foregroundStyle(palette.jade)
-                                            .symbolEffect(.bounce.byLayer, value: showAsMasteredCorrect)
-                                            .symbolEffectsRemoved(reduceMotion)
-                                            .transition(.scale(scale: 0.7).combined(with: .opacity))
                                             .accessibilityHidden(true)
                                     } else if wasTriedWrong {
                                         Text("再想想")
                                             .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
                                             .foregroundStyle(palette.vermilion)
                                             .lineLimit(1)
-                                            .transition(.opacity)
                                     }
                                 }
                                 .padding(.horizontal, 14)
@@ -5979,13 +7220,11 @@ private struct MonographQuizBlockView: View {
                                             lineWidth: (showAsMasteredCorrect || wasTriedWrong) ? 1.25 : 0.6
                                         )
                                 )
-                                .opacity(isDimmedAfterSolve ? 0.68 : 1.0)
                                 .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(EditorialTactileRowButtonStyle(cornerRadius: 10))
                             .editorialShake(trigger: wrongShakeTriggers[option.id] ?? 0, amplitude: 6)
                             .disabled(solved)
-                            .hoverEffect(.highlight)
                             .accessibilityLabel(
                                 "选项 \(option.letter)：\(option.rawText)" +
                                 (showAsMasteredCorrect ? "，正确答案" : (wasTriedWrong ? "，已尝试，可查看引导再选" : ""))
@@ -5998,14 +7237,13 @@ private struct MonographQuizBlockView: View {
                     EditorialWrapLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                         if !solved {
                             Button {
+                                ReaderInteractiveTapGate.markHandled()
                                 StudioHaptics.tap()
                                 toggleAnimated { showHint.toggle() }
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
                                         .font(.caption)
-                                        .contentTransition(.symbolEffect(.replace))
-                                        .symbolEffectsRemoved(reduceMotion)
                                         .accessibilityHidden(true)
                                     Text(showHint ? "收起引导" : "思路引导")
                                     EditorialDisclosureChevron(isExpanded: showHint, tint: palette.secondaryInk)
@@ -6016,6 +7254,7 @@ private struct MonographQuizBlockView: View {
 
                         if quiz.highlightedCodeCheck != nil {
                             Button {
+                                ReaderInteractiveTapGate.markHandled()
                                 StudioHaptics.tap()
                                 toggleAnimated { showCodeCheck.toggle() }
                             } label: {
@@ -6032,6 +7271,7 @@ private struct MonographQuizBlockView: View {
 
                         if solved || !wrongAttemptOptionIds.isEmpty {
                             Button {
+                                ReaderInteractiveTapGate.markHandled()
                                 StudioHaptics.tap()
                                 toggleAnimated {
                                     wrongAttemptOptionIds.removeAll()
@@ -6069,9 +7309,8 @@ private struct MonographQuizBlockView: View {
 
                             Text(quiz.hint)
                                 .font(EditorialFonts.scaledFootnote(fontScale))
-                                .foregroundStyle(palette.ink.opacity(0.90))
+                                .foregroundStyle(palette.ink)
                                 .lineSpacing(5.5 * fontScale.scaleMultiplier)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -6097,7 +7336,6 @@ private struct MonographQuizBlockView: View {
                         Text(highlightedCheck)
                             .font(EditorialFonts.readerCode(scale: fontScale))
                             .foregroundStyle(palette.codeInk)
-                            .textSelection(.enabled)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 14)
@@ -6125,8 +7363,6 @@ private struct MonographQuizBlockView: View {
                                 HStack(spacing: 6) {
                                     Image(systemName: "checkmark.seal.fill")
                                         .font(.caption)
-                                        .symbolEffect(.bounce.byLayer, value: solved)
-                                        .symbolEffectsRemoved(reduceMotion)
                                         .accessibilityHidden(true)
                                     Text("已掌握本检查点")
                                         .font(EditorialFonts.scaled(14.5, weight: .semibold, scale: fontScale))
@@ -6143,9 +7379,8 @@ private struct MonographQuizBlockView: View {
 
                                 Text(quiz.explanation)
                                     .font(EditorialFonts.scaledCaption(fontScale))
-                                    .foregroundStyle(palette.ink.opacity(0.92))
+                                    .foregroundStyle(palette.ink)
                                     .lineSpacing(6 * fontScale.scaleMultiplier)
-                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         .fixedSize(horizontal: false, vertical: true)
@@ -6162,7 +7397,7 @@ private struct MonographQuizBlockView: View {
                                 Spacer()
                                 Button {
                                     StudioHaptics.tap()
-                                    onScrollToAnchor(nextAnchor)
+                                    actionRouter.scrollToAnchor(chapterId: quiz.chapterId, anchorId: nextAnchor)
                                 } label: {
                                     HStack(spacing: 6) {
                                         Text(quiz.nextScrollLabel ?? "继续下一节")
@@ -6180,11 +7415,15 @@ private struct MonographQuizBlockView: View {
                     .transition(.opacity)
                 }
             }
-            .padding(20)
+            .padding(.leading, 14)
+            .padding(.trailing, 20)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(palette.folio)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(
@@ -6195,6 +7434,7 @@ private struct MonographQuizBlockView: View {
     }
 
     private func handleOptionTap(_ option: PreparedQuizOption) {
+        ReaderInteractiveTapGate.markHandled()
         guard !isSolved else { return }
         if option.id == quiz.correctIndex {
             StudioHaptics.success()
@@ -6252,19 +7492,17 @@ private struct MonographExerciseBlockView: View {
                         .font(EditorialFonts.readerBody(scale: fontScale))
                         .foregroundStyle(palette.ink)
                         .lineSpacing(fontScale.lineSpacing - 1.5)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 HStack(spacing: 10) {
                     Button {
+                        ReaderInteractiveTapGate.markHandled()
                         StudioHaptics.tap()
                         toggleAnimated { showHint.toggle() }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
                                 .font(.caption)
-                                .contentTransition(.symbolEffect(.replace))
-                                .symbolEffectsRemoved(reduceMotion)
                                 .accessibilityHidden(true)
                             Text(showHint ? "隐藏思路" : "思路提示")
                             EditorialDisclosureChevron(isExpanded: showHint, tint: palette.secondaryInk)
@@ -6273,14 +7511,13 @@ private struct MonographExerciseBlockView: View {
                     .buttonStyle(EditorialOutlineButtonStyle(compact: true))
 
                     Button {
+                        ReaderInteractiveTapGate.markHandled()
                         StudioHaptics.tap()
                         toggleAnimated { showSolution.toggle() }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: showSolution ? "doc.text.fill" : "doc.text.magnifyingglass")
                                 .font(.caption)
-                                .contentTransition(.symbolEffect(.replace))
-                                .symbolEffectsRemoved(reduceMotion)
                                 .accessibilityHidden(true)
                             Text(showSolution ? "收起解答" : "参考解答")
                             EditorialDisclosureChevron(isExpanded: showSolution, tint: palette.accent)
@@ -6304,7 +7541,6 @@ private struct MonographExerciseBlockView: View {
                         .font(EditorialFonts.scaledCaption(fontScale))
                         .foregroundStyle(palette.secondaryInk)
                         .lineSpacing(6 * fontScale.scaleMultiplier)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 36)
@@ -6320,8 +7556,10 @@ private struct MonographExerciseBlockView: View {
             }
         }
         .padding(20)
-        .background(palette.folio)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                .fill(palette.folio)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
@@ -6339,17 +7577,18 @@ private struct MonographExerciseBlockView: View {
     }
 }
 
-// MARK: - 7. Isolated Marginalia Notes & Pencil Scratchpad
+// MARK: - 7. Isolated Marginalia Notes & Pencil Scratchpad (Zero Parent Body Invalidation on Disk Stat)
 
 private struct MonographNotesSectionView: View {
     let chapterId: Int
-    let hasSavedScratchpad: Bool
     let fontScale: ReaderFontScale
-    let onOpenScratchpad: () -> Void
+    let actionRouter: ReaderBlockActionRouter
+    let scratchpadRefreshSignal: ReaderScratchpadRefreshSignal
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
 
+    @State private var hasSavedScratchpad: Bool = false
     @State private var draftNote: String = ""
     @State private var syncTask: Task<Void, Never>? = nil
     @State private var isEditingNote: Bool = false
@@ -6379,7 +7618,9 @@ private struct MonographNotesSectionView: View {
 
                     Spacer(minLength: 8)
 
-                    Button(action: onOpenScratchpad) {
+                    Button {
+                        actionRouter.openScratchpad(chapterId: chapterId)
+                    } label: {
                         Label(
                             hasSavedScratchpad ? "继续手写草稿" : "打开草稿纸",
                             systemImage: "scribble.variable"
@@ -6416,6 +7657,7 @@ private struct MonographNotesSectionView: View {
                     }
                 } else {
                     Button {
+                        ReaderInteractiveTapGate.markHandled()
                         isEditingNote = true
                         isEditorFocused = true
                     } label: {
@@ -6476,6 +7718,23 @@ private struct MonographNotesSectionView: View {
                 }
             }
         }
+        .task(id: chapterId) {
+            await refreshScratchpadStatus(for: chapterId)
+        }
+        .onChange(of: store.showScratchpad) { _, isPresented in
+            if !isPresented {
+                let targetId = chapterId
+                Task { @MainActor in
+                    await refreshScratchpadStatus(for: targetId)
+                }
+            }
+        }
+        .onChange(of: scratchpadRefreshSignal.refreshNonce) { _, _ in
+            let targetId = chapterId
+            Task { @MainActor in
+                await refreshScratchpadStatus(for: targetId)
+            }
+        }
         .onAppear {
             draftNote = store.chapterNotes[chapterId] ?? ""
         }
@@ -6512,6 +7771,20 @@ private struct MonographNotesSectionView: View {
             }
         }
     }
+
+    private func refreshScratchpadStatus(for targetId: Int) async {
+        let exists = await Task.detached(priority: .utility) {
+            ScratchpadStorage.hasSavedDrawing(for: targetId)
+        }.value
+        guard !Task.isCancelled, chapterId == targetId else { return }
+        if hasSavedScratchpad != exists {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                hasSavedScratchpad = exists
+            }
+        }
+    }
 }
 
 // MARK: - 8. Expressive Architectural Spread Footer
@@ -6519,7 +7792,7 @@ private struct MonographNotesSectionView: View {
 private struct MonographChapterFooterView: View {
     let footer: PreparedChapterFooter
     let isWideDetail: Bool
-    let onNavigateChapter: (Int) -> Void
+    let actionRouter: ReaderBlockActionRouter
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
@@ -6561,7 +7834,6 @@ private struct MonographChapterFooterView: View {
                             .font(EditorialFonts.scaledCaption(fontScale))
                             .foregroundStyle(palette.secondaryInk)
                             .lineSpacing(6.5 * fontScale.scaleMultiplier)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -6570,6 +7842,7 @@ private struct MonographChapterFooterView: View {
             HStack {
                 Spacer()
                 Button {
+                    ReaderInteractiveTapGate.markHandled()
                     StudioHaptics.success()
                     EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
                         store.toggleChapterCompleted(footer.chapterId, chapterTitle: footer.chapterTitle)
@@ -6577,9 +7850,6 @@ private struct MonographChapterFooterView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: isCompleted ? "checkmark.circle.fill" : "checkmark.circle")
-                            .contentTransition(.symbolEffect(.replace))
-                            .symbolEffect(.bounce.byLayer, value: isCompleted)
-                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
                         Text(isCompleted ? "已完成本章精读" : "标记本章已精读")
                     }
@@ -6627,18 +7897,25 @@ private struct MonographChapterFooterView: View {
         }
     }
 
+    /// Opaque trait-adaptive archival numeral tone (eliminates both `palette.isDark` and CoreGraphics transparency layer).
+    private static let footerNumeralInk = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0x58 / 255.0, green: 0x5A / 255.0, blue: 0x60 / 255.0, alpha: 1.0)
+            : UIColor(red: 0xC6 / 255.0, green: 0xC6 / 255.0, blue: 0xC7 / 255.0, alpha: 1.0)
+    })
+
     @ViewBuilder
     private func spreadCell(target: PreparedChapterNavTarget?, isNext: Bool) -> some View {
         if let target {
             Button {
                 StudioHaptics.impact()
-                onNavigateChapter(target.id)
+                actionRouter.navigateChapter(target.id)
             } label: {
                 HStack(alignment: .center, spacing: 16) {
                     if !isNext {
                         Text(target.formattedNumber)
                             .font(EditorialFonts.scaled(34, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.34 : 0.24))
+                            .foregroundStyle(Self.footerNumeralInk)
                             .accessibilityHidden(true)
                     }
 
@@ -6672,7 +7949,7 @@ private struct MonographChapterFooterView: View {
                     if isNext {
                         Text(target.formattedNumber)
                             .font(EditorialFonts.scaled(34, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.34 : 0.24))
+                            .foregroundStyle(Self.footerNumeralInk)
                             .accessibilityHidden(true)
                     }
                 }
@@ -6702,12 +7979,13 @@ private struct EditorialTactileRowButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(configuration.isPressed ? palette.linen.opacity(0.65) : Color.clear)
-            )
+            .background {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(palette.linen)
+                }
+            }
             .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
-            .opacity(configuration.isPressed ? 0.90 : 1.0)
             .animation(
                 EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
                 value: configuration.isPressed

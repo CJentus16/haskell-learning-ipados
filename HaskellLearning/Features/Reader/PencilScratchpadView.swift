@@ -84,6 +84,31 @@ public enum ReaderDoodleInkColor: String, Codable, Hashable, Identifiable, Senda
         }
     }
 
+    private static let adaptiveBlackSwatch = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0xF0 / 255.0, green: 0xF2 / 255.0, blue: 0xF7 / 255.0, alpha: 1.0)
+            : UIColor(red: 0x18 / 255.0, green: 0x1B / 255.0, blue: 0x22 / 255.0, alpha: 1.0)
+    })
+
+    private static let adaptiveRedSwatch = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0xF0 / 255.0, green: 0x68 / 255.0, blue: 0x68 / 255.0, alpha: 1.0)
+            : UIColor(red: 0xC8 / 255.0, green: 0x37 / 255.0, blue: 0x37 / 255.0, alpha: 1.0)
+    })
+
+    /// Trait-adaptive swatch color (adapts natively in CoreAnimation with zero `palette.isDark` SwiftUI diff).
+    public func adaptiveSwatchColor(for tool: ReaderDoodleTool, customHex: UInt32? = nil) -> Color {
+        _ = tool
+        switch self {
+        case .black:
+            return Self.adaptiveBlackSwatch
+        case .red:
+            return Self.adaptiveRedSwatch
+        case .custom:
+            return Color(hex: customHex ?? Self.defaultCustomHex)
+        }
+    }
+
     public func strokeColor(for tool: ReaderDoodleTool, isDark: Bool, customHex: UInt32? = nil) -> Color {
         switch tool {
         case .highlighter:
@@ -293,38 +318,61 @@ private struct ReaderDoodleFilePayload: Codable, Sendable {
     let strokes: [ReaderInkStroke]
 }
 
-// MARK: - Isolated 120Hz Scroll Bridge (NEVER Read Inside ChapterReaderView.body!)
+// MARK: - Isolated 120Hz Imperative Scroll Bridge (Zero SwiftUI Body Diff at 120Hz)
 
-/// Micro-observable holding continuous scroll coordinates solely for `ReaderPersistedInkLayer`'s Canvas
-/// and imperative UIKit hit-testing in `ReaderLiveDoodleOverlay`.
+/// Pure imperative (non-`@Observable`) scroll coordinate bridge driving `ReaderPersistedInkUIView`
+/// directly in UIKit CoreGraphics and providing exact document coordinates to `ReaderLiveDoodleUIView`.
+/// Mutating scroll coordinates here NEVER invalidates any SwiftUI `View.body` at 120Hz!
 @MainActor
-@Observable
 public final class ReaderInkScrollBridge {
-    public var contentOffsetY: CGFloat = 0
-    public var viewportWidth: CGFloat = 960
-    public var viewportHeight: CGFloat = 800
+    public private(set) var contentOffsetY: CGFloat = 0
+    public private(set) var viewportWidth: CGFloat = 960
+    public private(set) var viewportHeight: CGFloat = 800
+
+    private var scrollListeners: [UUID: (CGFloat, CGFloat, CGFloat) -> Void] = [:]
 
     public init() {}
 
-    public func update(offsetY: CGFloat, viewportWidth: CGFloat, viewportHeight: CGFloat) {
+    @discardableResult
+    public func addImperativeScrollListener(
+        _ listener: @escaping (CGFloat, CGFloat, CGFloat) -> Void
+    ) -> UUID {
+        let token = UUID()
+        scrollListeners[token] = listener
+        return token
+    }
+
+    public func removeImperativeScrollListener(_ token: UUID) {
+        scrollListeners.removeValue(forKey: token)
+    }
+
+    public func notifyImperativeScroll(offsetY: CGFloat, viewportWidth: CGFloat, viewportHeight: CGFloat) {
         let snappedY = (offsetY * 2.0).rounded() / 2.0
-        let snappedW = (viewportWidth * 2.0).rounded() / 2.0
-        let snappedH = (viewportHeight * 2.0).rounded() / 2.0
-        if contentOffsetY != snappedY {
-            contentOffsetY = snappedY
+        let snappedW = viewportWidth > 0 ? (viewportWidth * 2.0).rounded() / 2.0 : self.viewportWidth
+        let snappedH = viewportHeight > 0 ? (viewportHeight * 2.0).rounded() / 2.0 : self.viewportHeight
+
+        guard contentOffsetY != snappedY
+            || self.viewportWidth != snappedW
+            || self.viewportHeight != snappedH else {
+            return
         }
-        if snappedW > 0 && self.viewportWidth != snappedW {
-            self.viewportWidth = snappedW
-        }
-        if snappedH > 0 && self.viewportHeight != snappedH {
-            self.viewportHeight = snappedH
+
+        contentOffsetY = snappedY
+        if snappedW > 0 { self.viewportWidth = snappedW }
+        if snappedH > 0 { self.viewportHeight = snappedH }
+
+        guard !scrollListeners.isEmpty else { return }
+        for listener in scrollListeners.values {
+            listener(contentOffsetY, self.viewportWidth, self.viewportHeight)
         }
     }
 
+    public func update(offsetY: CGFloat, viewportWidth: CGFloat, viewportHeight: CGFloat) {
+        notifyImperativeScroll(offsetY: offsetY, viewportWidth: viewportWidth, viewportHeight: viewportHeight)
+    }
+
     public func reset() {
-        if contentOffsetY != 0 {
-            contentOffsetY = 0
-        }
+        notifyImperativeScroll(offsetY: 0, viewportWidth: viewportWidth, viewportHeight: viewportHeight)
     }
 }
 
@@ -365,6 +413,7 @@ public final class ReaderDoodleStore {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var customColorSaveTask: Task<Void, Never>?
     @ObservationIgnored private var pendingCustomColorHex: UInt32?
+    @ObservationIgnored private var loadedStrokesByChapter: [Int: [ReaderInkStroke]] = [:]
     @ObservationIgnored private var isDirty: Bool = false
     @ObservationIgnored private var hasPushedEraseSnapshot: Bool = false
     @ObservationIgnored private let maxUndoDepth: Int = 40
@@ -375,9 +424,9 @@ public final class ReaderDoodleStore {
         }
     }
 
-    public func load(chapterId targetId: Int) {
+    public func load(chapterId targetId: Int, deferred: Bool = false) {
         guard targetId > 0 else { return }
-        if chapterId == targetId && loadTask == nil {
+        if chapterId == targetId && (loadTask == nil || deferred) {
             return
         }
 
@@ -386,23 +435,47 @@ public final class ReaderDoodleStore {
         }
 
         loadTask?.cancel()
+        loadTask = nil
         saveTask?.cancel()
         saveTask = nil
 
-        chapterId = targetId
-        strokes = []
+        if chapterId != targetId {
+            chapterId = targetId
+        }
         undoStack.removeAll(keepingCapacity: true)
         redoStack.removeAll(keepingCapacity: true)
-        canUndo = false
-        canRedo = false
+        if canUndo { canUndo = false }
+        if canRedo { canRedo = false }
         isDirty = false
-        renderRevision &+= 1
 
-        loadTask = Task { [weak self] in
-            let loaded = await Task.detached(priority: .userInitiated) {
+        // Warm in-memory hit: zero disk I/O and ZERO `@Observable` churn when both old & new chapters have 0 strokes!
+        if let cached = loadedStrokesByChapter[targetId] {
+            if cached.isEmpty && strokes.isEmpty {
+                return
+            }
+            strokes = cached
+            renderRevision &+= 1
+            return
+        }
+
+        if !strokes.isEmpty {
+            strokes = []
+            renderRevision &+= 1
+        }
+
+        let priority: TaskPriority = deferred ? .utility : .userInitiated
+        loadTask = Task(priority: priority) { [weak self] in
+            if deferred {
+                // Keep chapter-switch commit frame strictly free of disk I/O
+                try? await Task.sleep(nanoseconds: 180_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            let loaded = await Task.detached(priority: priority) {
                 Self.loadStrokesFromDisk(chapterId: targetId)
             }.value
-            guard !Task.isCancelled, let self, self.chapterId == targetId else { return }
+            guard !Task.isCancelled, let self else { return }
+            self.loadedStrokesByChapter[targetId] = loaded
+            guard self.chapterId == targetId else { return }
             self.loadTask = nil
             if !loaded.isEmpty {
                 if self.strokes.isEmpty {
@@ -410,6 +483,7 @@ public final class ReaderDoodleStore {
                 } else {
                     self.strokes = loaded + self.strokes
                 }
+                self.loadedStrokesByChapter[targetId] = self.strokes
                 self.renderRevision &+= 1
             }
         }
@@ -419,6 +493,9 @@ public final class ReaderDoodleStore {
         guard !stroke.points.isEmpty else { return }
         pushUndoSnapshot()
         strokes.append(stroke)
+        if chapterId > 0 {
+            loadedStrokesByChapter[chapterId] = strokes
+        }
         if isInkHidden {
             isInkHidden = false
         }
@@ -466,6 +543,9 @@ public final class ReaderDoodleStore {
         }
 
         strokes = remaining
+        if chapterId > 0 {
+            loadedStrokesByChapter[chapterId] = strokes
+        }
         isDirty = true
         renderRevision &+= 1
         scheduleSave()
@@ -524,6 +604,9 @@ public final class ReaderDoodleStore {
             redoStack.removeFirst()
         }
         strokes = previous
+        if chapterId > 0 {
+            loadedStrokesByChapter[chapterId] = strokes
+        }
         isDirty = true
         syncHistoryFlags()
         renderRevision &+= 1
@@ -537,6 +620,9 @@ public final class ReaderDoodleStore {
             undoStack.removeFirst()
         }
         strokes = next
+        if chapterId > 0 {
+            loadedStrokesByChapter[chapterId] = strokes
+        }
         isDirty = true
         syncHistoryFlags()
         renderRevision &+= 1
@@ -547,6 +633,9 @@ public final class ReaderDoodleStore {
         guard !strokes.isEmpty else { return }
         pushUndoSnapshot()
         strokes = []
+        if chapterId > 0 {
+            loadedStrokesByChapter[chapterId] = []
+        }
         isDirty = true
         renderRevision &+= 1
         flushSaveNow()
@@ -681,29 +770,30 @@ public final class ReaderDoodleStore {
     }
 }
 
-// MARK: - 120fps Viewport-Culled Persisted Ink Display Layer (Cached Document-Space Paths, Zero Scroll Alloc)
+// MARK: - Pure UIKit 120Hz Viewport-Culled Persisted Ink Layer (Cached Document-Space CGPaths, Zero Scroll Alloc)
 
 private struct ReaderInkStrokeCacheKey: Hashable {
     let id: UUID
     let pointCount: Int
 }
 
-private struct ReaderPressureWidthBucket {
-    let path: Path
+private struct ReaderCGPressureWidthBucket {
+    let path: CGPath
     let lineWidth: CGFloat
 }
 
-private enum ReaderCachedStrokeGeometry {
+private enum ReaderCachedCGStrokeGeometry {
     case empty
-    case singleDot(Path)
-    case uniform(path: Path, lineWidth: CGFloat)
-    case pressureBuckets([ReaderPressureWidthBucket])
+    case singleDot(CGRect)
+    case uniform(path: CGPath, lineWidth: CGFloat)
+    case pressureBuckets([ReaderCGPressureWidthBucket])
 }
 
-/// Lightweight non-observable reference cache holding precomputed document-space `Path`s
-/// keyed by `(stroke.id, stroke.points.count)` so 120Hz scrolling allocates 0 `Path`s per frame.
-private final class ReaderInkPathCacheBox {
-    private var entries: [ReaderInkStrokeCacheKey: ReaderCachedStrokeGeometry] = [:]
+/// Non-observable cache holding precomputed document-space immutable `CGPath`s keyed by
+/// `(stroke.id, stroke.points.count)` so 120Hz CoreGraphics scrolling allocates 0 paths per frame.
+@MainActor
+private final class ReaderInkCGPathCache {
+    private var entries: [ReaderInkStrokeCacheKey: ReaderCachedCGStrokeGeometry] = [:]
     private var lastChapterId: Int = -1
     private var lastRevision: Int = -1
 
@@ -726,7 +816,7 @@ private final class ReaderInkPathCacheBox {
         }
     }
 
-    func geometry(for stroke: ReaderInkStroke) -> ReaderCachedStrokeGeometry {
+    func geometry(for stroke: ReaderInkStroke) -> ReaderCachedCGStrokeGeometry {
         let key = ReaderInkStrokeCacheKey(id: stroke.id, pointCount: stroke.points.count)
         if let cached = entries[key] {
             return cached
@@ -736,7 +826,7 @@ private final class ReaderInkPathCacheBox {
         return built
     }
 
-    private static func buildDocumentGeometry(for stroke: ReaderInkStroke) -> ReaderCachedStrokeGeometry {
+    private static func buildDocumentGeometry(for stroke: ReaderInkStroke) -> ReaderCachedCGStrokeGeometry {
         let pts = stroke.points
         guard !pts.isEmpty else { return .empty }
 
@@ -746,12 +836,12 @@ private final class ReaderInkPathCacheBox {
                 ? stroke.baseWidth * (0.68 + 0.55 * pts[0].pressure)
                 : stroke.baseWidth
             let r = max(1.1, w * 0.5)
-            return .singleDot(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)))
+            return .singleDot(CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
         }
 
         if stroke.tool == .pen, let pressureBounds = pressureRangeIfNoticeable(pts) {
             return .pressureBuckets(
-                buildPressureQuantizedPaths(
+                buildPressureQuantizedCGPaths(
                     pts,
                     baseWidth: stroke.baseWidth,
                     minPressure: pressureBounds.min,
@@ -761,7 +851,7 @@ private final class ReaderInkPathCacheBox {
         }
 
         return .uniform(
-            path: buildDocumentSmoothQuadraticPath(pts),
+            path: buildDocumentSmoothQuadraticCGPath(pts),
             lineWidth: stroke.baseWidth
         )
     }
@@ -777,14 +867,14 @@ private final class ReaderInkPathCacheBox {
         return (hi - lo) > 0.14 ? (lo, hi) : nil
     }
 
-    private static func buildDocumentSmoothQuadraticPath(_ pts: [ReaderInkPoint]) -> Path {
-        var path = Path()
+    private static func buildDocumentSmoothQuadraticCGPath(_ pts: [ReaderInkPoint]) -> CGPath {
+        let path = CGMutablePath()
         let first = CGPoint(x: pts[0].dxFromCenter, y: pts[0].contentY)
         path.move(to: first)
 
         if pts.count == 2 {
             path.addLine(to: CGPoint(x: pts[1].dxFromCenter, y: pts[1].contentY))
-            return path
+            return path.copy() ?? path
         }
 
         let second = CGPoint(x: pts[1].dxFromCenter, y: pts[1].contentY)
@@ -799,19 +889,19 @@ private final class ReaderInkPathCacheBox {
 
         let last = CGPoint(x: pts[pts.count - 1].dxFromCenter, y: pts[pts.count - 1].contentY)
         path.addLine(to: last)
-        return path
+        return path.copy() ?? path
     }
 
-    /// Quantizes Apple Pencil pressure-modulated pen segments into 5 width buckets computed ONCE per stroke,
-    /// reducing 100–300 per-segment `Path` allocations and draw calls per frame down to <= 5 cached draws.
-    private static func buildPressureQuantizedPaths(
+    /// Quantizes Apple Pencil pressure-modulated pen segments into 5 immutable `CGPath` width buckets
+    /// computed ONCE per stroke, reducing 100–300 per-segment draws per frame down to <= 5 cached draws.
+    private static func buildPressureQuantizedCGPaths(
         _ pts: [ReaderInkPoint],
         baseWidth: CGFloat,
         minPressure: CGFloat,
         maxPressure: CGFloat
-    ) -> [ReaderPressureWidthBucket] {
+    ) -> [ReaderCGPressureWidthBucket] {
         let bucketCount = 5
-        var bucketPaths = Array(repeating: Path(), count: bucketCount)
+        let bucketPaths = (0..<bucketCount).map { _ in CGMutablePath() }
         var bucketHasSegments = Array(repeating: false, count: bucketCount)
         var bucketLastPoints: [CGPoint?] = Array(repeating: nil, count: bucketCount)
         let span = max(maxPressure - minPressure, 0.001)
@@ -861,107 +951,255 @@ private final class ReaderInkPathCacheBox {
         let last = CGPoint(x: lastPt.dxFromCenter, y: lastPt.contentY)
         appendLine(bucket: bucketIndex(for: lastPt.pressure), from: prevMid, to: last)
 
-        var result: [ReaderPressureWidthBucket] = []
+        var result: [ReaderCGPressureWidthBucket] = []
         result.reserveCapacity(bucketCount)
         for idx in 0..<bucketCount where bucketHasSegments[idx] {
             let bucketPressure = minPressure + span * (CGFloat(idx) / CGFloat(maxBucketIdx))
             let width = baseWidth * (0.62 + 0.68 * bucketPressure)
-            result.append(ReaderPressureWidthBucket(path: bucketPaths[idx], lineWidth: width))
+            let frozen = bucketPaths[idx].copy() ?? bucketPaths[idx]
+            result.append(ReaderCGPressureWidthBucket(path: frozen, lineWidth: width))
         }
         return result
     }
 }
 
-/// Viewport-sized SwiftUI `Canvas` overlaid on the Reader ScrollView with `.allowsHitTesting(false)`.
-/// Observes ONLY `scrollBridge.contentOffsetY` & `doodleStore.renderRevision` (and short-circuits when empty!).
+/// Pure UIKit CoreGraphics persisted ink view driven imperatively at 120Hz via `ReaderInkScrollBridge`.
+/// Guarantees strictly ZERO SwiftUI `body` evaluations while scrolling even on heavily doodled chapters!
+public final class ReaderPersistedInkUIView: UIView {
+    private let pathCache = ReaderInkCGPathCache()
+    private var strokes: [ReaderInkStroke] = []
+    private var chapterId: Int = 0
+    private var renderRevision: Int = -1
+    private var isInkHidden: Bool = false
+    private var currentOffsetY: CGFloat = 0
+
+    private weak var boundScrollBridge: ReaderInkScrollBridge?
+    private var scrollListenerToken: UUID?
+
+    // Static precomputed CGColors for curated presets (zero Color->UIColor bridging per stroke at 120Hz)
+    private static let blackPenLight = UIColor(red: 0x18 / 255.0, green: 0x1B / 255.0, blue: 0x22 / 255.0, alpha: 0.92).cgColor
+    private static let blackPenDark = UIColor(red: 0xF0 / 255.0, green: 0xF2 / 255.0, blue: 0xF7 / 255.0, alpha: 0.92).cgColor
+    private static let blackHighlighterLight = UIColor(red: 0x18 / 255.0, green: 0x1B / 255.0, blue: 0x22 / 255.0, alpha: 0.18).cgColor
+    private static let blackHighlighterDark = UIColor(red: 0xF0 / 255.0, green: 0xF2 / 255.0, blue: 0xF7 / 255.0, alpha: 0.24).cgColor
+    private static let redPenLight = UIColor(red: 0xC8 / 255.0, green: 0x37 / 255.0, blue: 0x37 / 255.0, alpha: 0.95).cgColor
+    private static let redPenDark = UIColor(red: 0xF0 / 255.0, green: 0x68 / 255.0, blue: 0x68 / 255.0, alpha: 0.95).cgColor
+    private static let redHighlighterLight = UIColor(red: 0xC8 / 255.0, green: 0x37 / 255.0, blue: 0x37 / 255.0, alpha: 0.24).cgColor
+    private static let redHighlighterDark = UIColor(red: 0xF0 / 255.0, green: 0x68 / 255.0, blue: 0x68 / 255.0, alpha: 0.26).cgColor
+
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        contentMode = .redraw
+        clearsContextBeforeDrawing = true
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ReaderPersistedInkUIView, _) in
+            if !self.strokes.isEmpty && !self.isInkHidden {
+                self.setNeedsDisplay()
+            }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func bind(scrollBridge: ReaderInkScrollBridge) {
+        if boundScrollBridge === scrollBridge, scrollListenerToken != nil {
+            if currentOffsetY != scrollBridge.contentOffsetY {
+                handleImperativeScroll(offsetY: scrollBridge.contentOffsetY)
+            }
+            return
+        }
+        detachScrollListener()
+        boundScrollBridge = scrollBridge
+        currentOffsetY = scrollBridge.contentOffsetY
+        scrollListenerToken = scrollBridge.addImperativeScrollListener { [weak self] offsetY, _, _ in
+            self?.handleImperativeScroll(offsetY: offsetY)
+        }
+    }
+
+    func detachScrollListener() {
+        if let token = scrollListenerToken, let bridge = boundScrollBridge {
+            bridge.removeImperativeScrollListener(token)
+        }
+        scrollListenerToken = nil
+        boundScrollBridge = nil
+    }
+
+    func updateContent(
+        chapterId: Int,
+        revision: Int,
+        strokes: [ReaderInkStroke],
+        isInkHidden: Bool
+    ) {
+        let changed = self.chapterId != chapterId
+            || self.renderRevision != revision
+            || self.isInkHidden != isInkHidden
+        guard changed else { return }
+
+        self.chapterId = chapterId
+        self.renderRevision = revision
+        self.strokes = strokes
+        self.isInkHidden = isInkHidden
+        pathCache.reconcileIfNeeded(chapterId: chapterId, revision: revision, strokes: strokes)
+        setNeedsDisplay()
+    }
+
+    private func handleImperativeScroll(offsetY: CGFloat) {
+        guard currentOffsetY != offsetY else { return }
+        currentOffsetY = offsetY
+        guard !strokes.isEmpty && !isInkHidden else { return }
+        setNeedsDisplay()
+    }
+
+    public override func draw(_ rect: CGRect) {
+        guard !isInkHidden, !strokes.isEmpty, let ctx = UIGraphicsGetCurrentContext() else { return }
+
+        let scrollY = currentOffsetY
+        let minVisibleY = scrollY - 100
+        let maxVisibleY = scrollY + bounds.height + 100
+        let centerX = bounds.width * 0.5
+
+        ctx.saveGState()
+        ctx.translateBy(x: centerX, y: -scrollY)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+
+        // Pass 1: Translucent highlighters underneath prose annotations
+        for stroke in strokes where stroke.tool == .highlighter {
+            guard stroke.maxY >= minVisibleY && stroke.minY <= maxVisibleY else { continue }
+            drawCachedStroke(
+                stroke,
+                geometry: pathCache.geometry(for: stroke),
+                in: ctx
+            )
+        }
+
+        // Pass 2: Crisp pen ink on top
+        for stroke in strokes where stroke.tool == .pen {
+            guard stroke.maxY >= minVisibleY && stroke.minY <= maxVisibleY else { continue }
+            drawCachedStroke(
+                stroke,
+                geometry: pathCache.geometry(for: stroke),
+                in: ctx
+            )
+        }
+
+        ctx.restoreGState()
+    }
+
+    private func resolvedCGColor(for stroke: ReaderInkStroke) -> CGColor {
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let isHighlighter = stroke.tool == .highlighter
+        switch stroke.colorId {
+        case .black:
+            if isHighlighter {
+                return isDark ? Self.blackHighlighterDark : Self.blackHighlighterLight
+            }
+            return isDark ? Self.blackPenDark : Self.blackPenLight
+        case .red:
+            if isHighlighter {
+                return isDark ? Self.redHighlighterDark : Self.redHighlighterLight
+            }
+            return isDark ? Self.redPenDark : Self.redPenLight
+        case .custom:
+            let hex = stroke.customHex ?? ReaderDoodleInkColor.defaultCustomHex
+            let r = CGFloat((hex >> 16) & 0xFF) / 255.0
+            let g = CGFloat((hex >> 8) & 0xFF) / 255.0
+            let b = CGFloat(hex & 0xFF) / 255.0
+            let alpha: CGFloat = isHighlighter ? 0.26 : 0.95
+            return UIColor(red: r, green: g, blue: b, alpha: alpha).cgColor
+        }
+    }
+
+    private func drawCachedStroke(
+        _ stroke: ReaderInkStroke,
+        geometry: ReaderCachedCGStrokeGeometry,
+        in ctx: CGContext
+    ) {
+        let cgColor = resolvedCGColor(for: stroke)
+        switch geometry {
+        case .empty:
+            return
+        case .singleDot(let dotRect):
+            ctx.setFillColor(cgColor)
+            ctx.fillEllipse(in: dotRect)
+        case .uniform(let path, let lineWidth):
+            ctx.setStrokeColor(cgColor)
+            ctx.setLineWidth(lineWidth)
+            ctx.addPath(path)
+            ctx.strokePath()
+        case .pressureBuckets(let buckets):
+            ctx.setStrokeColor(cgColor)
+            for bucket in buckets {
+                ctx.setLineWidth(bucket.lineWidth)
+                ctx.addPath(bucket.path)
+                ctx.strokePath()
+            }
+        }
+    }
+}
+
+private struct ReaderPersistedInkRepresentable: UIViewRepresentable {
+    let chapterId: Int
+    let revision: Int
+    let strokes: [ReaderInkStroke]
+    let isInkHidden: Bool
+    let scrollBridge: ReaderInkScrollBridge
+
+    func makeUIView(context: Context) -> ReaderPersistedInkUIView {
+        let view = ReaderPersistedInkUIView(frame: .zero)
+        view.bind(scrollBridge: scrollBridge)
+        view.updateContent(
+            chapterId: chapterId,
+            revision: revision,
+            strokes: strokes,
+            isInkHidden: isInkHidden
+        )
+        return view
+    }
+
+    func updateUIView(_ uiView: ReaderPersistedInkUIView, context: Context) {
+        uiView.bind(scrollBridge: scrollBridge)
+        uiView.updateContent(
+            chapterId: chapterId,
+            revision: revision,
+            strokes: strokes,
+            isInkHidden: isInkHidden
+        )
+    }
+
+    static func dismantleUIView(_ uiView: ReaderPersistedInkUIView, coordinator: ()) {
+        uiView.detachScrollListener()
+    }
+}
+
+/// Viewport-sized pure UIKit CoreGraphics ink layer overlaid on the Reader ScrollView with `.allowsHitTesting(false)`.
+/// Short-circuits completely when empty/hidden and receives 120Hz scroll updates imperatively (0 SwiftUI body diffs!).
 public struct ReaderPersistedInkLayer: View {
     public let doodleStore: ReaderDoodleStore
     public let scrollBridge: ReaderInkScrollBridge
     public let isDark: Bool
 
-    @State private var pathCache = ReaderInkPathCacheBox()
-
-    public init(doodleStore: ReaderDoodleStore, scrollBridge: ReaderInkScrollBridge, isDark: Bool) {
+    public init(doodleStore: ReaderDoodleStore, scrollBridge: ReaderInkScrollBridge, isDark: Bool = false) {
         self.doodleStore = doodleStore
         self.scrollBridge = scrollBridge
         self.isDark = isDark
     }
 
     public var body: some View {
-        // Short-circuit BEFORE reading `scrollBridge.contentOffsetY` when chapter has 0 doodles or ink is hidden,
-        // keeping normal prose reading at 0 Canvas redraws per frame!
         if doodleStore.hasStrokes && !doodleStore.isInkHidden {
-            // Read observable scroll & ink-revision state synchronously inside `body` (OUTSIDE the Canvas
-            // closure!) so SwiftUI ObservationTracking redraws at 120Hz on every scroll pixel & stroke edit,
-            // keeping every stroke locked to its exact document position instead of following the viewport!
-            let scrollY = scrollBridge.contentOffsetY
-            let revision = doodleStore.renderRevision
-            let strokes = doodleStore.strokes
-            let chapterId = doodleStore.chapterId
-            let cache = pathCache
-
-            Canvas(opaque: false, rendersAsynchronously: false) { context, size in
-                cache.reconcileIfNeeded(chapterId: chapterId, revision: revision, strokes: strokes)
-                let minVisibleY = scrollY - 100
-                let maxVisibleY = scrollY + size.height + 100
-                let centerX = size.width * 0.5
-
-                // Single context transform maps cached document-space paths `(dxFromCenter, contentY)` into viewport space
-                context.translateBy(x: centerX, y: -scrollY)
-
-                // Pass 1: Translucent highlighters underneath prose annotations
-                for stroke in strokes where stroke.tool == .highlighter {
-                    guard stroke.maxY >= minVisibleY && stroke.minY <= maxVisibleY else { continue }
-                    Self.drawCachedStroke(
-                        stroke,
-                        geometry: cache.geometry(for: stroke),
-                        in: &context,
-                        isDark: isDark
-                    )
-                }
-
-                // Pass 2: Crisp pen ink on top
-                for stroke in strokes where stroke.tool == .pen {
-                    guard stroke.maxY >= minVisibleY && stroke.minY <= maxVisibleY else { continue }
-                    Self.drawCachedStroke(
-                        stroke,
-                        geometry: cache.geometry(for: stroke),
-                        in: &context,
-                        isDark: isDark
-                    )
-                }
-            }
+            ReaderPersistedInkRepresentable(
+                chapterId: doodleStore.chapterId,
+                revision: doodleStore.renderRevision,
+                strokes: doodleStore.strokes,
+                isInkHidden: doodleStore.isInkHidden,
+                scrollBridge: scrollBridge
+            )
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-        }
-    }
-
-    private static func drawCachedStroke(
-        _ stroke: ReaderInkStroke,
-        geometry: ReaderCachedStrokeGeometry,
-        in context: inout GraphicsContext,
-        isDark: Bool
-    ) {
-        let shading = GraphicsContext.Shading.color(stroke.resolvedStrokeColor(isDark: isDark))
-        switch geometry {
-        case .empty:
-            return
-        case .singleDot(let dotPath):
-            context.fill(dotPath, with: shading)
-        case .uniform(let path, let lineWidth):
-            context.stroke(
-                path,
-                with: shading,
-                style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-            )
-        case .pressureBuckets(let buckets):
-            for bucket in buckets {
-                context.stroke(
-                    bucket.path,
-                    with: shading,
-                    style: StrokeStyle(lineWidth: bucket.lineWidth, lineCap: .round, lineJoin: .round)
-                )
-            }
         }
     }
 }
@@ -982,7 +1220,7 @@ public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
     public init(
         doodleStore: ReaderDoodleStore,
         scrollBridge: ReaderInkScrollBridge,
-        isDark: Bool,
+        isDark: Bool = false,
         tool: ReaderDoodleTool,
         colorId: ReaderDoodleInkColor,
         customHex: UInt32 = ReaderDoodleInkColor.defaultCustomHex,
@@ -1003,7 +1241,6 @@ public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
 
     public func makeUIView(context: Context) -> ReaderLiveDoodleUIView {
         let view = ReaderLiveDoodleUIView(doodleStore: doodleStore, scrollBridge: scrollBridge)
-        view.isDarkTheme = isDark
         view.activeTool = tool
         view.activeColor = colorId
         view.activeCustomHex = customHex
@@ -1018,10 +1255,6 @@ public struct ReaderLiveDoodleOverlay: UIViewRepresentable {
 
     public func updateUIView(_ uiView: ReaderLiveDoodleUIView, context: Context) {
         context.coordinator.doodleStore = doodleStore
-        if uiView.isDarkTheme != isDark {
-            uiView.isDarkTheme = isDark
-            uiView.setNeedsDisplay()
-        }
         if uiView.activeTool != tool {
             uiView.activeTool = tool
         }
@@ -1117,7 +1350,9 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
     private let doodleStore: ReaderDoodleStore
     private let scrollBridge: ReaderInkScrollBridge
 
-    var isDarkTheme: Bool = false
+    private var effectiveIsDark: Bool {
+        traitCollection.userInterfaceStyle == .dark
+    }
     var activeTool: ReaderDoodleTool = .pen
     var activeColor: ReaderDoodleInkColor = .black
     var activeCustomHex: UInt32 = ReaderDoodleInkColor.defaultCustomHex
@@ -1149,6 +1384,9 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
         isMultipleTouchEnabled = false
         contentMode = .redraw
         isUserInteractionEnabled = true
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: ReaderLiveDoodleUIView, _) in
+            self.setNeedsDisplay()
+        }
     }
 
     @available(*, unavailable)
@@ -1389,10 +1627,11 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
             let r: CGFloat = activeStrokeWidth * 0.72
             let circleRect = CGRect(x: reticle.x - r, y: reticle.y - r, width: r * 2, height: r * 2)
             ctx.saveGState()
-            let strokeUIColor = isDarkTheme
+            let isDark = effectiveIsDark
+            let strokeUIColor = isDark
                 ? UIColor.white.withAlphaComponent(0.65)
                 : UIColor.black.withAlphaComponent(0.45)
-            let fillUIColor = isDarkTheme
+            let fillUIColor = isDark
                 ? UIColor.white.withAlphaComponent(0.10)
                 : UIColor.black.withAlphaComponent(0.06)
             ctx.setFillColor(fillUIColor.cgColor)
@@ -1410,7 +1649,7 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
         let scrollY = scrollBridge.contentOffsetY
         let uiColor = activeStrokeColor.strokeUIColor(
             for: activeStrokeTool,
-            isDark: isDarkTheme,
+            isDark: effectiveIsDark,
             customHex: activeStrokeCustomHex
         )
 
@@ -1470,6 +1709,7 @@ public struct ReaderDoodleFloatingDock: View {
     public let onDone: () -> Void
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1534,7 +1774,7 @@ public struct ReaderDoodleFloatingDock: View {
                     : doodleStore.selectedTool
                 ForEach(ReaderDoodleInkColor.defaultPresets) { color in
                     let isSelected = doodleStore.selectedTool != .eraser && doodleStore.selectedColor == color
-                    let dotColor = color.swatchColor(for: effectiveTool, isDark: palette.isDark)
+                    let dotColor = color.adaptiveSwatchColor(for: effectiveTool)
                     Button {
                         StudioHaptics.selection()
                         doodleStore.selectColor(color)
@@ -1686,7 +1926,11 @@ public struct ReaderDoodleFloatingDock: View {
                 if #available(iOS 26.0, *) {
                     dockContent
                         .background(
-                            palette.elevatedSurface.opacity(palette.isDark ? 0.62 : 0.76),
+                            Color(uiColor: UIColor { traits in
+                                traits.userInterfaceStyle == .dark
+                                    ? UIColor(red: 0x16 / 255.0, green: 0x1A / 255.0, blue: 0x22 / 255.0, alpha: 0.62)
+                                    : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.76)
+                            }),
                             in: Capsule()
                         )
                         .glassEffect(.regular.interactive(), in: Capsule())
@@ -1695,20 +1939,18 @@ public struct ReaderDoodleFloatingDock: View {
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
                 } else {
+                    // Sculpted 100% opaque surface on iPadOS 17–25: zero CABackdropLayer blur & zero alpha-blending over scrolling prose
                     dockContent
-                        .background(.regularMaterial, in: Capsule())
+                        .background(
+                            Capsule()
+                                .fill(palette.elevatedSurface)
+                        )
                         .overlay(
                             Capsule()
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
                 }
             }
-            .shadow(
-                color: Color.black.opacity(palette.isDark ? 0.36 : 0.10),
-                radius: 12,
-                x: 0,
-                y: 4
-            )
             .padding(.horizontal, 14)
             .padding(.bottom, 12)
         }
@@ -1876,6 +2118,7 @@ public struct PencilScratchpadView: View {
     public let chapterId: Int
 
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
@@ -1915,7 +2158,7 @@ public struct PencilScratchpadView: View {
                 PencilKitCanvasRepresentable(
                     chapterId: chapterId,
                     controller: canvasController,
-                    isDarkTheme: palette.isDark,
+                    isDarkTheme: colorScheme == .dark,
                     defaultInkUIColor: UIColor(palette.ink),
                     pencilOnlyInput: pencilOnlyInput,
                     isEraserActive: $isEraserActive,

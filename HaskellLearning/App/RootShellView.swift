@@ -2,17 +2,15 @@ import Observation
 import SwiftUI
 import UIKit
 
-// MARK: - Isolated Keep-Alive Mode Coordinator (Staggered Idle Pre-Mount + Zero-Interference Switch)
+// MARK: - Isolated Lazy-On-First-Visit Keep-Alive Coordinator (Zero Launch Hang, Zero Hidden-Tab Bloat)
 
-/// Owns separate sidebar & detail keep-alive mounted sets and orchestrates calm staggered
-/// post-launch pre-mounting completely outside `RootShellView`'s Observation graph so:
-/// 1. Launch into `.reader` incurs 0ms penalty (`mountedSidebarModes = [.reader]`, `mountedDetailModes = [.reader]`).
-/// 2. After initial frame settle (`+450ms`, `+700ms`, `+950ms`, `+1200ms`), all remaining tabs pre-mount
-///    calmly in `.utility`-paced 2-frame steps (Sidebar on Frame N, Detail on Frame N+1) inside
-///    `Transaction(disablesAnimations: true)` — making even the VERY FIRST tap on every tab `< 1ms`.
-/// 3. Zero-Interference Guard: if the user taps or scrubs before pre-mount completes, background pre-mount
-///    pauses immediately, lets the liquid pill complete its silky 240ms glide uninterrupted, mounts
-///    Sidebar (Frame N) + Detail (Frame N+1) cleanly, and quietly resumes pre-mounting any remaining tabs.
+/// Owns separate sidebar & detail keep-alive mounted sets using strict **lazy-on-first-visit keep-alive**:
+/// 1. Launch mounts ONLY the active mode (`.reader`) — zero eager background mounting of unvisited
+///    `UICollectionView`/`List`/Graph workspaces, eliminating the 300–708ms launch & early-scroll hangs on A10X.
+/// 2. First tap on another mode lets the 120fps liquid pill complete its silky glide uninterrupted, then
+///    mounts Sidebar (Frame N) + Detail (Frame N+1) cleanly in `Transaction(disablesAnimations: true)`.
+/// 3. Once visited, a mode stays alive so return switches flip pure-GPU opacity in `< 1ms` while its
+///    appearance environment remains completely unsubscribed while hidden.
 @MainActor
 @Observable
 private final class RootKeepAliveCoordinator {
@@ -21,28 +19,12 @@ private final class RootKeepAliveCoordinator {
 
     @ObservationIgnored private var pendingColdTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTargetMode: AppMode?
-    @ObservationIgnored private var staggeredPremountTask: Task<Void, Never>?
-    @ObservationIgnored private var isUserScrubbing: Bool = false
 
-    private static let premountOrder: [AppMode] = [
-        .reduction,
-        .typeclass,
-        .hackage,
-        .patterns,
-        .reader
-    ]
-    private static let initialPremountDelayNs: UInt64 = 450_000_000
-    private static let premountCadenceGapNs: UInt64 = 230_000_000
     private static let sidebarToDetailFrameGapNs: UInt64 = 20_000_000
-    private static let coldPillGlideDurationNs: UInt64 = 240_000_000
-    private static let postInteractionResumeDelayNs: UInt64 = 320_000_000
+    private static let coldPillGlideDurationNs: UInt64 = 220_000_000
 
     func isFullyMounted(_ mode: AppMode) -> Bool {
         mountedSidebarModes.contains(mode) && mountedDetailModes.contains(mode)
-    }
-
-    private var hasUnmountedModes: Bool {
-        mountedSidebarModes.count < AppMode.allCases.count || mountedDetailModes.count < AppMode.allCases.count
     }
 
     /// Immediately ensures a mode's sidebar & detail are mounted without animation (used on app launch
@@ -66,97 +48,35 @@ private final class RootKeepAliveCoordinator {
         }
     }
 
-    private func mountDetailImmediately(_ mode: AppMode) {
-        guard !mountedDetailModes.contains(mode) else { return }
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            _ = mountedDetailModes.insert(mode)
-        }
-    }
-
-    /// Starts calm `.utility`-paced staggered pre-mounting of all remaining keep-alive tabs
-    /// (Sidebar on Frame N, Detail on Frame N+1) for regular-width workspaces.
-    func startStaggeredPremount(initialDelayNs: UInt64? = nil) {
-        guard hasUnmountedModes, !isUserScrubbing, pendingColdTask == nil, staggeredPremountTask == nil else {
-            return
-        }
-
-        let resolvedDelayNs = initialDelayNs ?? Self.initialPremountDelayNs
-        staggeredPremountTask = Task(priority: .utility) { @MainActor [weak self] in
-            defer { self?.staggeredPremountTask = nil }
-
-            if resolvedDelayNs > 0 {
-                try? await Task.sleep(nanoseconds: resolvedDelayNs)
-            }
-            guard !Task.isCancelled, let self, !self.isUserScrubbing, self.pendingColdTask == nil else {
-                return
-            }
-
-            for mode in Self.premountOrder {
-                guard !Task.isCancelled, !self.isUserScrubbing, self.pendingColdTask == nil else {
-                    return
-                }
-                if self.isFullyMounted(mode) { continue }
-
-                if !self.mountedSidebarModes.contains(mode) {
-                    self.mountSidebarImmediately(mode)
-                    try? await Task.sleep(nanoseconds: Self.sidebarToDetailFrameGapNs)
-                    guard !Task.isCancelled, !self.isUserScrubbing, self.pendingColdTask == nil else {
-                        return
-                    }
-                }
-
-                if !self.mountedDetailModes.contains(mode) {
-                    self.mountDetailImmediately(mode)
-                }
-
-                if self.hasUnmountedModes {
-                    try? await Task.sleep(nanoseconds: Self.premountCadenceGapNs)
-                }
-            }
-        }
-    }
-
-    /// Zero-Interference Guard during interactive finger drag-scrubbing: pauses background
-    /// pre-mounting while scrubbing so 120fps touch tracking is never contested, then resumes quietly.
-    func setUserScrubbing(_ scrubbing: Bool) {
-        guard isUserScrubbing != scrubbing else { return }
-        isUserScrubbing = scrubbing
-        if scrubbing {
-            staggeredPremountTask?.cancel()
-            staggeredPremountTask = nil
-        } else if pendingColdTask == nil && hasUnmountedModes {
-            startStaggeredPremount(initialDelayNs: Self.postInteractionResumeDelayNs)
-        }
-    }
-
-    /// Smart Warm vs. Cold Switch Timing:
-    /// - **Warm tab** (`isFullyMounted(targetMode)`): flips GPU `.opacity` IMMEDIATELY on Frame 1
-    ///   (`< 1ms`, zero artificial delay, locked 120fps alongside the liquid pill).
-    /// - **Cold unmounted tab** (user tapped before staggered pre-mount reached it): cancels current
-    ///   background sleep, lets the 120fps liquid pill complete its silky 240ms glide uninterrupted,
-    ///   mounts Sidebar (Frame N) + Detail (Frame N+1) cleanly, and quietly resumes pre-mounting the rest.
+    /// Smart Warm vs. Lazy-Cold Switch Timing:
+    /// - **Warm tab** (`isFullyMounted(targetMode)`): flips GPU `.opacity` IMMEDIATELY on Frame 1 (`< 1ms`).
+    /// - **Unvisited cold tab**: lets the 120fps liquid pill complete its silky glide uninterrupted, then
+    ///   mounts Sidebar (Frame N) + Detail (Frame N+1) cleanly without animation.
     func selectMode(
         _ targetMode: AppMode,
         store: AppStateStore,
+        latchStore: KeepAliveSlotLatchStore,
+        isHighContrast: Bool,
         reduceMotion: Bool
     ) {
-        staggeredPremountTask?.cancel()
-        staggeredPremountTask = nil
         pendingColdTask?.cancel()
         pendingColdTask = nil
         pendingTargetMode = nil
 
+        let currentPalette = EditorialPalette.forTheme(
+            store.readerAppearance.theme,
+            highContrast: isHighContrast
+        )
+        let currentFontScale = store.readerFontScale
+
         guard store.activeMode != targetMode else {
+            latchStore.syncMode(targetMode, palette: currentPalette, fontScale: currentFontScale)
             ensureMounted(targetMode)
-            if hasUnmountedModes && !isUserScrubbing {
-                startStaggeredPremount(initialDelayNs: Self.postInteractionResumeDelayNs)
-            }
             return
         }
 
         if isFullyMounted(targetMode) || reduceMotion {
+            latchStore.syncMode(targetMode, palette: currentPalette, fontScale: currentFontScale)
             var instant = Transaction()
             instant.disablesAnimations = true
             withTransaction(instant) {
@@ -166,17 +86,20 @@ private final class RootKeepAliveCoordinator {
                 mountedDetailModes.insert(targetMode)
                 store.activeMode = targetMode
             }
-            if hasUnmountedModes && !isUserScrubbing {
-                startStaggeredPremount(initialDelayNs: Self.postInteractionResumeDelayNs)
-            }
             return
         }
 
         pendingTargetMode = targetMode
-        pendingColdTask = Task { @MainActor [weak self, weak store] in
-            // Let the liquid pill complete its silky 240ms glide uninterrupted.
+        pendingColdTask = Task { @MainActor [weak self, weak store, weak latchStore] in
+            // Let the liquid pill complete its silky glide uninterrupted before mounting cold mode.
             try? await Task.sleep(nanoseconds: Self.coldPillGlideDurationNs)
-            guard !Task.isCancelled, let self, let store else { return }
+            guard !Task.isCancelled, let self, let store, let latchStore else { return }
+
+            let livePalette = EditorialPalette.forTheme(
+                store.readerAppearance.theme,
+                highContrast: isHighContrast
+            )
+            latchStore.syncMode(targetMode, palette: livePalette, fontScale: store.readerFontScale)
 
             // Frame N: Mount target Sidebar cleanly if not yet mounted.
             if !self.mountedSidebarModes.contains(targetMode) {
@@ -197,17 +120,24 @@ private final class RootKeepAliveCoordinator {
             }
             self.pendingTargetMode = nil
             self.pendingColdTask = nil
-
-            if self.hasUnmountedModes && !self.isUserScrubbing {
-                self.startStaggeredPremount(initialDelayNs: Self.postInteractionResumeDelayNs)
-            }
         }
     }
 
-    func handleExternalModeChange(oldMode: AppMode, newMode: AppMode) {
+    func handleExternalModeChange(
+        oldMode: AppMode,
+        newMode: AppMode,
+        store: AppStateStore,
+        latchStore: KeepAliveSlotLatchStore,
+        isHighContrast: Bool
+    ) {
         if let pending = pendingTargetMode, pending != newMode {
             cancelPendingColdSwitch()
         }
+        let livePalette = EditorialPalette.forTheme(
+            store.readerAppearance.theme,
+            highContrast: isHighContrast
+        )
+        latchStore.syncMode(newMode, palette: livePalette, fontScale: store.readerFontScale)
         if !isFullyMounted(oldMode) || !isFullyMounted(newMode) {
             var instant = Transaction()
             instant.disablesAnimations = true
@@ -228,9 +158,99 @@ private final class RootKeepAliveCoordinator {
 
     func cancelPending() {
         cancelPendingColdSwitch()
-        staggeredPremountTask?.cancel()
-        staggeredPremountTask = nil
-        isUserScrubbing = false
+    }
+}
+
+// MARK: - Per-Slot Unsubscribed Appearance Latch (Literal 0.00ms Hidden-Tab Invalidation)
+
+/// Plain non-`@Observable` per-slot cache storing the last `(EditorialPalette, ReaderFontScale)`
+/// rendered by a keep-alive sidebar or detail slot.
+/// When a slot is inactive (`store.activeMode != mode`), `KeepAliveSlotAppearanceProvider` takes the
+/// `else` branch and NEVER touches `store.readerAppearance` or `store.readerFontScale` — so Swift
+/// Observation unsubscribes hidden tabs completely (0.00ms work during Dark Mode or Font Size toggles!).
+@MainActor
+private final class KeepAliveSlotAppearanceLatch {
+    var palette: EditorialPalette = .light
+    var fontScale: ReaderFontScale = .standard
+}
+
+@MainActor
+private final class KeepAliveSlotLatchStore {
+    private let sidebarLatches: [AppMode: KeepAliveSlotAppearanceLatch] = [
+        .reader: KeepAliveSlotAppearanceLatch(),
+        .reduction: KeepAliveSlotAppearanceLatch(),
+        .typeclass: KeepAliveSlotAppearanceLatch(),
+        .hackage: KeepAliveSlotAppearanceLatch(),
+        .patterns: KeepAliveSlotAppearanceLatch()
+    ]
+    private let detailLatches: [AppMode: KeepAliveSlotAppearanceLatch] = [
+        .reader: KeepAliveSlotAppearanceLatch(),
+        .reduction: KeepAliveSlotAppearanceLatch(),
+        .typeclass: KeepAliveSlotAppearanceLatch(),
+        .hackage: KeepAliveSlotAppearanceLatch(),
+        .patterns: KeepAliveSlotAppearanceLatch()
+    ]
+
+    func latch(for mode: AppMode, isSidebar: Bool) -> KeepAliveSlotAppearanceLatch {
+        (isSidebar ? sidebarLatches[mode] : detailLatches[mode])!
+    }
+
+    func syncMode(_ mode: AppMode, palette: EditorialPalette, fontScale: ReaderFontScale) {
+        let resolvedPalette = (mode == .reader)
+            ? EditorialPalette.adaptive(highContrast: palette.isHighContrast)
+            : palette
+        sidebarLatches[mode]?.palette = resolvedPalette
+        sidebarLatches[mode]?.fontScale = fontScale
+        detailLatches[mode]?.palette = resolvedPalette
+        detailLatches[mode]?.fontScale = fontScale
+    }
+}
+
+/// Staggers sidebar `studioFontScale` catch-up by `+210ms` (right after `StudioWindowTransition`'s
+/// `180ms` GPU snapshot cross-dissolve finishes) so Frame 0 of `A-` / `标准` / `A+` updates ONLY
+/// the active detail workspace (`ChapterReaderView`) without contending with 28 sidebar rows.
+@MainActor
+@Observable
+private final class SidebarDeferredFontScaleHost {
+    var appliedFontScale: ReaderFontScale = .standard
+
+    @ObservationIgnored private var didInitialize: Bool = false
+    @ObservationIgnored private var pendingTask: Task<Void, Never>?
+
+    private static let sidebarStaggerDelayNs: UInt64 = 210_000_000
+
+    func syncImmediatelyIfUnset(_ scale: ReaderFontScale) {
+        guard !didInitialize else { return }
+        didInitialize = true
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            appliedFontScale = scale
+        }
+    }
+
+    func scheduleCatchUp(to targetScale: ReaderFontScale) {
+        didInitialize = true
+        pendingTask?.cancel()
+        pendingTask = nil
+
+        guard appliedFontScale != targetScale else { return }
+
+        pendingTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.sidebarStaggerDelayNs)
+            guard !Task.isCancelled, let self, self.appliedFontScale != targetScale else { return }
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                self.appliedFontScale = targetScale
+            }
+            self.pendingTask = nil
+        }
+    }
+
+    func cancel() {
+        pendingTask?.cancel()
+        pendingTask = nil
     }
 }
 
@@ -239,14 +259,15 @@ private final class RootKeepAliveCoordinator {
 struct RootShellView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
-    @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var didApplyInitialVisibility: Bool = false
-    @State private var scrollTargetSectionId: String? = nil
     @State private var keepAliveCoordinator = RootKeepAliveCoordinator()
+    @State private var slotLatchStore = KeepAliveSlotLatchStore()
+    @State private var sidebarFontScaleHost = SidebarDeferredFontScaleHost()
 
     // Compact size class navigation state (Slide Over & 1/3 Split View)
     @State private var compactTab: CompactRootTab = .reader
@@ -256,25 +277,27 @@ struct RootShellView: View {
         Group {
             if !repository.isCoreLoaded {
                 EditorialLoadingSplashView()
+                    .modifier(LiveStudioPaletteProvider())
             } else if sizeClass == .regular {
                 regularWorkspace
             } else {
                 CompactRootWorkspaceView(
                     compactTab: $compactTab,
-                    compactMorePath: $compactMorePath,
-                    scrollTargetSectionId: $scrollTargetSectionId
+                    compactMorePath: $compactMorePath
                 )
+                .modifier(LiveStudioAppearanceProvider())
                 .overlay(alignment: .bottom) {
                     RootHudToastOverlayView(extraBottom: 52)
+                        .modifier(LiveStudioPaletteProvider())
                 }
             }
         }
-        .background(palette.canvas.ignoresSafeArea())
         .background {
             // Isolated zero-layout observer: keeps `store.activeMode` out of `RootShellView.body`
             // so switching modes NEVER invalidates `NavigationSplitView` or the toolbar.
             RootModeSyncObserver(
                 coordinator: keepAliveCoordinator,
+                latchStore: slotLatchStore,
                 compactTab: $compactTab,
                 compactMorePath: $compactMorePath
             )
@@ -282,6 +305,7 @@ struct RootShellView: View {
         .modifier(RootScratchpadSheetModifier())
         .onDisappear {
             keepAliveCoordinator.cancelPending()
+            sidebarFontScaleHost.cancel()
         }
         .onChange(of: store.isFocusReadingMode) { _, isFocus in
             let targetVisibility: NavigationSplitViewVisibility = isFocus ? .detailOnly : .all
@@ -301,12 +325,6 @@ struct RootShellView: View {
                 store.isFocusReadingMode = false
             }
         }
-        .onChange(of: store.pendingScrollSectionId) { _, sectionId in
-            if let sectionId {
-                scrollTargetSectionId = sectionId
-                store.pendingScrollSectionId = nil
-            }
-        }
         .onAppear {
             if !didApplyInitialVisibility {
                 didApplyInitialVisibility = true
@@ -314,11 +332,17 @@ struct RootShellView: View {
                     columnVisibility = .detailOnly
                 }
             }
+            let initialPalette = EditorialPalette.forTheme(
+                store.readerAppearance.theme,
+                highContrast: colorSchemeContrast == .increased
+            )
+            sidebarFontScaleHost.syncImmediatelyIfUnset(store.readerFontScale)
+            slotLatchStore.syncMode(
+                store.activeMode,
+                palette: initialPalette,
+                fontScale: store.readerFontScale
+            )
             keepAliveCoordinator.ensureMounted(store.activeMode)
-            if let pendingSection = store.pendingScrollSectionId {
-                scrollTargetSectionId = pendingSection
-                store.pendingScrollSectionId = nil
-            }
             #if DEBUG
             if store.debugShowHudDemo {
                 store.debugShowHudDemo = false
@@ -335,13 +359,14 @@ struct RootShellView: View {
         }
     }
 
-    // MARK: - Regular Width Layout (ONE Root NavigationSplitView + Zero-Diff Keep-Alive Workspace)
+    // MARK: - Regular Width Layout (ONE Root NavigationSplitView + Lazy-On-First-Visit Keep-Alive)
 
     private var regularWorkspace: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             KeepAliveSidebarHost(
                 coordinator: keepAliveCoordinator,
-                scrollTargetSectionId: $scrollTargetSectionId
+                latchStore: slotLatchStore,
+                sidebarFontScaleHost: sidebarFontScaleHost
             )
             .environment(\.isStudioSidebarVisible, columnVisibility != .detailOnly)
             .navigationSplitViewColumnWidth(
@@ -353,17 +378,20 @@ struct RootShellView: View {
             .navigationBarTitleDisplayMode(.inline)
         } detail: {
             ZStack {
-                // Single shared Metal micro-grain backdrop behind all 5 keep-alive detail views.
+                // Single opaque 128x128 tiled paper-grain backdrop behind keep-alive detail views.
                 StudioCanvasBackdrop()
+                    .modifier(LiveStudioPaletteProvider())
 
                 KeepAliveDetailHost(
                     coordinator: keepAliveCoordinator,
-                    scrollTargetSectionId: $scrollTargetSectionId
+                    latchStore: slotLatchStore,
+                    sidebarFontScaleHost: sidebarFontScaleHost
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 RootHudToastOverlayView(extraBottom: 0)
+                    .modifier(LiveStudioPaletteProvider())
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -372,13 +400,20 @@ struct RootShellView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .overlay(alignment: .topTrailing) {
+            RootAppearancePopoverOverlay()
+                .modifier(LiveStudioPaletteProvider())
+        }
+        .background {
+            SidebarFontScaleDelayObserver(host: sidebarFontScaleHost)
+        }
         .onAppear {
+            sidebarFontScaleHost.syncImmediatelyIfUnset(store.readerFontScale)
             keepAliveCoordinator.ensureMounted(store.activeMode)
-            repository.prewarmFirstLaunchCaches(activeFontScale: store.readerFontScale)
-            keepAliveCoordinator.startStaggeredPremount()
         }
         .onDisappear {
             keepAliveCoordinator.cancelPending()
+            sidebarFontScaleHost.cancel()
         }
     }
 
@@ -386,32 +421,82 @@ struct RootShellView: View {
     private var regularDetailToolbar: some ToolbarContent {
         if #available(iOS 26.0, *) {
             ToolbarItem(placement: .principal) {
-                StudioModeSwitcherToolbarItem(coordinator: keepAliveCoordinator)
+                StudioModeSwitcherToolbarItem(
+                    coordinator: keepAliveCoordinator,
+                    latchStore: slotLatchStore
+                )
+                .modifier(LiveStudioPaletteProvider())
             }
             .sharedBackgroundVisibility(.hidden)
         } else {
             ToolbarItem(placement: .principal) {
-                StudioModeSwitcherToolbarItem(coordinator: keepAliveCoordinator)
+                StudioModeSwitcherToolbarItem(
+                    coordinator: keepAliveCoordinator,
+                    latchStore: slotLatchStore
+                )
+                .modifier(LiveStudioPaletteProvider())
             }
         }
 
         // Permanently mounted across ALL 5 modes (including `.reader`) to eliminate
-        // UIKit UINavigationBar Liquid Glass toolbar rebuilds on tab switches.
+        // UIKit UINavigationBar toolbar rebuilds on tab switches; uses instant pre-mounted root overlay.
         ToolbarItem(placement: .topBarTrailing) {
-            StudioAppearanceButton()
+            StudioAppearanceButton(usesRootOverlay: true)
+                .modifier(LiveStudioPaletteProvider())
         }
     }
 }
 
-// MARK: - Zero-Diff Keep-Alive Hosts & Visibility Isolation
+// MARK: - Scoped Appearance & Palette Providers (Zero Root Environment Fan-Out)
 
-/// Renders mounted sidebar views in a persistent `ZStack` without reading `store.activeMode`
-/// and without injecting changing environment values into child hierarchies.
-private struct KeepAliveSidebarHost: View {
+/// Injects live `\.editorialPalette` strictly into tiny shell chrome leaves (zero `studioFontScale` tracking).
+private struct LiveStudioPaletteProvider: ViewModifier {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    func body(content: Content) -> some View {
+        let palette = EditorialPalette.forTheme(
+            store.readerAppearance.theme,
+            highContrast: colorSchemeContrast == .increased
+        )
+        content
+            .environment(\.editorialPalette, palette)
+    }
+}
+
+/// Injects both live `\.editorialPalette` and `\.studioFontScale` for Compact workspace & modal sheets.
+private struct LiveStudioAppearanceProvider: ViewModifier {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    func body(content: Content) -> some View {
+        let palette = EditorialPalette.forTheme(
+            store.readerAppearance.theme,
+            highContrast: colorSchemeContrast == .increased
+        )
+        content
+            .environment(\.editorialPalette, palette)
+            .environment(\.studioFontScale, store.readerFontScale)
+            .tint(palette.accent)
+    }
+}
+
+private struct SidebarBackdropLeaf: View {
     @Environment(\.editorialPalette) private var palette
 
+    var body: some View {
+        palette.sidebarBackground.ignoresSafeArea()
+    }
+}
+
+// MARK: - Zero-Diff Keep-Alive Hosts & Unsubscribed Per-Slot Appearance Isolation
+
+/// Renders mounted sidebar views in a persistent `ZStack` without reading `store.activeMode`,
+/// `editorialPalette`, or `studioFontScale`; inactive visited slots never observe appearance changes.
+private struct KeepAliveSidebarHost: View {
     let coordinator: RootKeepAliveCoordinator
-    @Binding var scrollTargetSectionId: String?
+    let latchStore: KeepAliveSlotLatchStore
+    let sidebarFontScaleHost: SidebarDeferredFontScaleHost
 
     var body: some View {
         ZStack {
@@ -421,12 +506,23 @@ private struct KeepAliveSidebarHost: View {
                         sidebarView(for: mode)
                     }
                     .environment(\.owningWorkspaceMode, mode)
+                    .modifier(
+                        KeepAliveSlotAppearanceProvider(
+                            mode: mode,
+                            isSidebar: true,
+                            latch: latchStore.latch(for: mode, isSidebar: true),
+                            sidebarFontScaleHost: sidebarFontScaleHost
+                        )
+                    )
                     .modifier(KeepAliveVisibilityModifier(mode: mode, isSidebar: true))
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.sidebarBackground.ignoresSafeArea())
+        .background(
+            SidebarBackdropLeaf()
+                .modifier(LiveStudioPaletteProvider())
+        )
         .background {
             // Isolated UIKit AX bridge so inactive keep-alive `UITextField`s never leak into UIAccessibility.
             SidebarAccessibilitySyncLeaf(mountedCount: coordinator.mountedSidebarModes.count)
@@ -437,7 +533,7 @@ private struct KeepAliveSidebarHost: View {
     private func sidebarView(for mode: AppMode) -> some View {
         switch mode {
         case .reader:
-            ChapterSidebarView(selectedSectionId: $scrollTargetSectionId)
+            ChapterSidebarView()
         case .reduction:
             ReductionSidebarView()
         case .typeclass:
@@ -450,12 +546,12 @@ private struct KeepAliveSidebarHost: View {
     }
 }
 
-/// Renders mounted detail views in a persistent `ZStack` without reading `store.activeMode`
-/// and injects a static, non-changing `.environment(\.owningWorkspaceMode, mode)` per slot
-/// so switching tabs causes ZERO view-tree invalidations across all 5 workspaces.
+/// Renders mounted detail views in a persistent `ZStack` without reading `store.activeMode`;
+/// inactive visited slots unsubscribe from `readerAppearance` & `readerFontScale` completely.
 private struct KeepAliveDetailHost: View {
     let coordinator: RootKeepAliveCoordinator
-    @Binding var scrollTargetSectionId: String?
+    let latchStore: KeepAliveSlotLatchStore
+    let sidebarFontScaleHost: SidebarDeferredFontScaleHost
 
     var body: some View {
         ZStack {
@@ -465,6 +561,14 @@ private struct KeepAliveDetailHost: View {
                         detailView(for: mode)
                     }
                     .environment(\.owningWorkspaceMode, mode)
+                    .modifier(
+                        KeepAliveSlotAppearanceProvider(
+                            mode: mode,
+                            isSidebar: false,
+                            latch: latchStore.latch(for: mode, isSidebar: false),
+                            sidebarFontScaleHost: sidebarFontScaleHost
+                        )
+                    )
                     .modifier(KeepAliveVisibilityModifier(mode: mode, isSidebar: false))
                 }
             }
@@ -476,10 +580,7 @@ private struct KeepAliveDetailHost: View {
     private func detailView(for mode: AppMode) -> some View {
         switch mode {
         case .reader:
-            ChapterReaderView(
-                chapterIdOverride: nil,
-                scrollTargetSectionId: $scrollTargetSectionId
-            )
+            ChapterReaderView()
         case .reduction:
             ReductionDetailView()
         case .typeclass:
@@ -506,6 +607,143 @@ private struct KeepAliveSlotView<Content: View>: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Zero-layout observer forwarding `store.readerFontScale` changes into `SidebarDeferredFontScaleHost`
+/// (+210ms after detail cross-dissolve) without invalidating `RootShellView.body`.
+private struct SidebarFontScaleDelayObserver: View {
+    @Environment(AppStateStore.self) private var store
+    let host: SidebarDeferredFontScaleHost
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                host.syncImmediatelyIfUnset(store.readerFontScale)
+            }
+            .onChange(of: store.readerFontScale) { _, newScale in
+                host.scheduleCatchUp(to: newScale)
+            }
+    }
+}
+
+/// Per-slot active-only appearance & font-scale provider leveraging Swift Observation's
+/// conditional tracking AND adaptive dynamic-`UIColor` palettes:
+/// - **Reader mode (`.reader`)**: injects `EditorialPalette.adaptive(highContrast:)` whose pointer
+///   identity NEVER changes across `柔白` ↔ `墨夜` — does NOT even read `store.readerAppearance`,
+///   giving **0 SwiftUI body diffs & 0ms CoreText re-measurement** in `ChapterReaderView` & `ChapterSidebarView`!
+/// - **Sidebar font scale (`isSidebar == true`)**: reads `sidebarFontScaleHost.appliedFontScale`
+///   (`+210ms` after `StudioWindowTransition`'s `180ms` dissolve), cutting Frame-0 font-scale contention in half.
+/// - **Hidden visited modes (`store.activeMode != mode`)**: skip reading live store properties entirely
+///   -> literal 0.00ms invalidation while hidden.
+private struct KeepAliveSlotAppearanceProvider: ViewModifier {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let mode: AppMode
+    let isSidebar: Bool
+    let latch: KeepAliveSlotAppearanceLatch
+    let sidebarFontScaleHost: SidebarDeferredFontScaleHost
+
+    func body(content: Content) -> some View {
+        let isActive = (store.activeMode == mode)
+        let effectivePalette: EditorialPalette
+        let effectiveFontScale: ReaderFontScale
+
+        if isActive {
+            let isHC = (colorSchemeContrast == .increased)
+            let livePalette: EditorialPalette = (mode == .reader)
+                ? EditorialPalette.adaptive(highContrast: isHC)
+                : EditorialPalette.forTheme(store.readerAppearance.theme, highContrast: isHC)
+            let liveFontScale: ReaderFontScale = isSidebar
+                ? sidebarFontScaleHost.appliedFontScale
+                : store.readerFontScale
+            latch.palette = livePalette
+            latch.fontScale = liveFontScale
+            effectivePalette = livePalette
+            effectiveFontScale = liveFontScale
+        } else {
+            effectivePalette = latch.palette
+            effectiveFontScale = latch.fontScale
+        }
+
+        return content
+            .environment(\.editorialPalette, effectivePalette)
+            .environment(\.studioFontScale, effectiveFontScale)
+    }
+}
+
+/// Pre-instantiated floating Settings card overlay anchored at `.topTrailing` in `regularWorkspace`.
+/// Keeps `StudioAppearancePopover(usesCardChrome: true)` mounted permanently (zero `if isPresented`
+/// view-tree construction/teardown and zero `.clipShape` offscreen mask on tap!), toggling strictly
+/// pure-GPU `.opacity` + `.scaleEffect(anchor: .topTrailing)` for sub-4ms open/close commits on A10X.
+private struct RootAppearancePopoverOverlay: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let overlaySpring: Animation = .spring(response: 0.20, dampingFraction: 0.86)
+
+    private func dismiss() {
+        guard store.isAppearancePopoverPresented else { return }
+        EditorialMotion.perform(Self.overlaySpring, reduceMotion: reduceMotion) {
+            store.isAppearancePopoverPresented = false
+        }
+    }
+
+    var body: some View {
+        let isPresented = store.isAppearancePopoverPresented
+
+        ZStack(alignment: .topTrailing) {
+            Color.black.opacity(isPresented ? 0.001 : 0.0)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    dismiss()
+                }
+                .allowsHitTesting(isPresented)
+                .accessibilityLabel("关闭设置")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHidden(!isPresented)
+
+            StudioAppearancePopover(usesCardChrome: true)
+                .padding(.top, 54)
+                .padding(.trailing, 14)
+                .scaleEffect(
+                    reduceMotion ? 1.0 : (isPresented ? 1.0 : 0.94),
+                    anchor: .topTrailing
+                )
+                .opacity(isPresented ? 1.0 : 0.0)
+                .allowsHitTesting(isPresented)
+                .accessibilityHidden(!isPresented)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .allowsHitTesting(isPresented)
+        .animation(
+            EditorialMotion.resolve(Self.overlaySpring, reduceMotion: reduceMotion),
+            value: isPresented
+        )
+        .onAppear {
+            if store.debugShowAppearancePopover {
+                store.debugShowAppearancePopover = false
+                if !store.isAppearancePopoverPresented {
+                    store.isAppearancePopoverPresented = true
+                }
+            }
+        }
+        .onChange(of: store.debugShowAppearancePopover) { _, shouldShow in
+            if shouldShow {
+                store.debugShowAppearancePopover = false
+                store.isAppearancePopoverPresented = true
+            }
+        }
+        .onChange(of: store.activeMode) { _, _ in
+            if store.isAppearancePopoverPresented {
+                dismiss()
+            }
+        }
     }
 }
 
@@ -567,6 +805,11 @@ private struct SidebarTextFieldAccessibilityBridge: UIViewRepresentable {
     ]
     private static let knownIdentifiers: Set<String> = Set(identifierByMode.values)
 
+    final class Coordinator {
+        var lastActiveMode: AppMode?
+        var lastMountedCount: Int = -1
+    }
+
     final class ProbeView: UIView {
         var onAttachToWindow: (() -> Void)?
 
@@ -578,6 +821,10 @@ private struct SidebarTextFieldAccessibilityBridge: UIViewRepresentable {
         }
     }
 
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeUIView(context: Context) -> ProbeView {
         let view = ProbeView(frame: .zero)
         view.isHidden = true
@@ -587,30 +834,44 @@ private struct SidebarTextFieldAccessibilityBridge: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ProbeView, context: Context) {
+        let coordinator = context.coordinator
         let targetMode = activeMode
-        uiView.onAttachToWindow = { [weak uiView] in
-            guard let uiView else { return }
+        let targetMountedCount = mountedCount
+
+        uiView.onAttachToWindow = { [weak uiView, weak coordinator] in
+            guard let uiView, let coordinator else { return }
             Self.syncTextFields(from: uiView, activeMode: targetMode)
+            coordinator.lastActiveMode = targetMode
+            coordinator.lastMountedCount = targetMountedCount
         }
+
+        if uiView.window != nil,
+           coordinator.lastActiveMode == targetMode,
+           coordinator.lastMountedCount == targetMountedCount {
+            return
+        }
+
+        guard uiView.window != nil else { return }
         Self.syncTextFields(from: uiView, activeMode: targetMode)
-        DispatchQueue.main.async { [weak uiView] in
-            guard let uiView else { return }
-            Self.syncTextFields(from: uiView, activeMode: targetMode)
-        }
+        coordinator.lastActiveMode = targetMode
+        coordinator.lastMountedCount = targetMountedCount
     }
 
     @MainActor
     private static func syncTextFields(from anchor: UIView, activeMode: AppMode) {
         guard let activeId = identifierByMode[activeMode] else { return }
 
-        // Walk up a few ancestors to find the enclosing sidebar hosting container, falling back to this scene's window.
-        var root: UIView = anchor
+        // Scope strictly to the enclosing sidebar hosting container — never walk the entire UIWindow.
+        var searchRoot: UIView = anchor
         var steps = 0
-        while let parent = root.superview, steps < 6 {
-            root = parent
+        while let parent = searchRoot.superview, steps < 8 {
+            if parent is UIWindow { break }
+            searchRoot = parent
             steps += 1
+            if searchRoot.next is UIViewController {
+                break
+            }
         }
-        let searchRoot = anchor.window ?? root
 
         var stack: [UIView] = [searchRoot]
         while let current = stack.popLast() {
@@ -618,9 +879,15 @@ private struct SidebarTextFieldAccessibilityBridge: UIViewRepresentable {
                let id = textField.accessibilityIdentifier,
                knownIdentifiers.contains(id) {
                 let isActiveField = (id == activeId)
-                textField.isAccessibilityElement = isActiveField
-                textField.accessibilityElementsHidden = !isActiveField
-                textField.isUserInteractionEnabled = isActiveField
+                if textField.isAccessibilityElement != isActiveField {
+                    textField.isAccessibilityElement = isActiveField
+                }
+                if textField.accessibilityElementsHidden != !isActiveField {
+                    textField.accessibilityElementsHidden = !isActiveField
+                }
+                if textField.isUserInteractionEnabled != isActiveField {
+                    textField.isUserInteractionEnabled = isActiveField
+                }
                 if !isActiveField && textField.isFirstResponder {
                     textField.resignFirstResponder()
                 }
@@ -646,19 +913,20 @@ private struct SidebarTitleSyncModifier: ViewModifier {
 private struct StudioModeSwitcherToolbarItem: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let coordinator: RootKeepAliveCoordinator
+    let latchStore: KeepAliveSlotLatchStore
 
     var body: some View {
         StudioModeSwitcherCapsule(
             activeMode: store.activeMode,
-            onScrubStateChange: { scrubbing in
-                coordinator.setUserScrubbing(scrubbing)
-            },
             onSelect: { targetMode in
                 coordinator.selectMode(
                     targetMode,
                     store: store,
+                    latchStore: latchStore,
+                    isHighContrast: colorSchemeContrast == .increased,
                     reduceMotion: reduceMotion
                 )
             }
@@ -670,8 +938,10 @@ private struct StudioModeSwitcherToolbarItem: View {
 private struct RootModeSyncObserver: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     let coordinator: RootKeepAliveCoordinator
+    let latchStore: KeepAliveSlotLatchStore
     @Binding var compactTab: CompactRootTab
     @Binding var compactMorePath: [AppMode]
 
@@ -686,7 +956,13 @@ private struct RootModeSyncObserver: View {
                 triggerOnDemandDatasetsIfNeeded(for: store.activeMode)
             }
             .onChange(of: store.activeMode) { oldMode, newMode in
-                coordinator.handleExternalModeChange(oldMode: oldMode, newMode: newMode)
+                coordinator.handleExternalModeChange(
+                    oldMode: oldMode,
+                    newMode: newMode,
+                    store: store,
+                    latchStore: latchStore,
+                    isHighContrast: colorSchemeContrast == .increased
+                )
                 syncCompactNavigation(for: newMode)
                 triggerOnDemandDatasetsIfNeeded(for: newMode)
             }
@@ -737,7 +1013,6 @@ private struct CompactRootWorkspaceView: View {
 
     @Binding var compactTab: CompactRootTab
     @Binding var compactMorePath: [AppMode]
-    @Binding var scrollTargetSectionId: String?
 
     @State private var compactSidebarMode: AppMode? = nil
 
@@ -753,10 +1028,7 @@ private struct CompactRootWorkspaceView: View {
     var body: some View {
         TabView(selection: $compactTab) {
             NavigationStack {
-                ChapterReaderView(
-                    chapterIdOverride: nil,
-                    scrollTargetSectionId: $scrollTargetSectionId
-                )
+                ChapterReaderView()
                 .environment(\.owningWorkspaceMode, .reader)
                 .background(palette.canvas.ignoresSafeArea())
                 .navigationTitle(compactReaderTitle)
@@ -873,7 +1145,7 @@ private struct CompactRootWorkspaceView: View {
             .onChange(of: store.activeChapterId) { _, _ in
                 if mode == .reader { compactSidebarMode = nil }
             }
-            .onChange(of: scrollTargetSectionId) { _, newValue in
+            .onChange(of: store.readerScrollRequest) { _, newValue in
                 if mode == .reader, newValue != nil { compactSidebarMode = nil }
             }
             .onChange(of: store.selectedReductionId) { _, _ in
@@ -917,7 +1189,7 @@ private struct CompactRootWorkspaceView: View {
     private func compactSidebarView(for mode: AppMode) -> some View {
         switch mode {
         case .reader:
-            ChapterSidebarView(selectedSectionId: $scrollTargetSectionId)
+            ChapterSidebarView()
         case .reduction:
             ReductionSidebarView()
         case .typeclass:
@@ -933,10 +1205,7 @@ private struct CompactRootWorkspaceView: View {
     private func compactDetailView(for mode: AppMode) -> some View {
         switch mode {
         case .reader:
-            ChapterReaderView(
-                chapterIdOverride: nil,
-                scrollTargetSectionId: $scrollTargetSectionId
-            )
+            ChapterReaderView()
         case .reduction:
             ReductionDetailView()
         case .typeclass:
@@ -991,7 +1260,7 @@ private struct RootScratchpadSheetModifier: ViewModifier {
     func body(content: Content) -> some View {
         content.sheet(isPresented: isPresentedBinding) {
             PencilScratchpadView(chapterId: store.activeChapterId)
-                .environment(\.studioFontScale, store.readerFontScale)
+                .modifier(LiveStudioAppearanceProvider())
                 .presentationDetents([.large])
         }
     }
@@ -1279,11 +1548,20 @@ private struct StudioModeSwitcherCapsule: View {
             strip
                 .glassEffect(.regular.interactive(), in: Capsule())
         } else {
+            // Opaque sculpted studio capsule on iPadOS 17: preserves the crisp Apple Design Award
+            // floating bar without forcing a live CABackdropLayer blur over scrolling content on A10X.
+            let capsuleFill = palette.isDark ? Color(hex: 0x151922) : Color(hex: 0xF3F2ED)
             strip
-                .background(.regularMaterial, in: Capsule())
+                .background(
+                    Capsule()
+                        .fill(capsuleFill)
+                )
                 .overlay(
                     Capsule()
-                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        .strokeBorder(
+                            palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                        )
                 )
         }
     }

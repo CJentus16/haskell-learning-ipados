@@ -1445,9 +1445,9 @@ public struct StudioSidebarSearchField: View {
     }
 }
 
-// MARK: - 16-Bit Translucent Frosted Glass Winter Diorama Pixel Easter Egg
+// MARK: - 32-Bit Translucent Frosted Glass Winter Diorama Pixel Easter Egg (60fps)
 
-/// Translucent frosted-glacier glass overlay + silky 24fps 16-bit winter story diorama displayed
+/// Translucent frosted-glacier glass overlay + silky 60fps 32-bit winter story diorama displayed
 /// inside an idle `StudioSidebarSearchField`. Mounts its `TimelineView` strictly while visible
 /// (0.0% idle CPU/GPU when hidden) and cycles across 4 continuous 22-second 4-act short films
 /// (`88.0s` full cycle: Hockey Comeback, Alpine Ski Tumble & Recovery, Ice Fishing Boot-then-Fish,
@@ -1465,14 +1465,14 @@ private struct StudioPixelSearchEasterEgg: View {
 
         ZStack {
             // Static translucent frosted glacier glass + luminous inner-edge frost rim.
-            // Cached statically behind the 24fps Canvas so the soft edge glow never re-blurs per frame.
+            // Cached statically behind the 60fps Canvas so the soft edge glow never re-blurs per frame.
             StudioFrostedIceBackdrop(
                 isDark: isDark,
                 isHighContrast: isHighContrast,
                 shape: shape
             )
 
-            TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
                 Canvas(opaque: false, rendersAsynchronously: false) { context, size in
                     let elapsed = max(0, timeline.date.timeIntervalSince(startDate))
                     PixelWinterDioramaRenderer.draw(
@@ -1607,16 +1607,18 @@ private struct StudioFrostedIceBackdrop: View {
     }
 }
 
-/// Pre-compiled multi-tone 16-bit pixel sprite sheets and zero-allocation 24fps winter story renderer.
+/// Pre-compiled high-resolution 32-bit pixel sprite sheets (`px = 1.0pt`, 18×22 to 24×22 matrices,
+/// selective hue-shifted outlines & 4-tone shading) and zero-allocation 60fps winter story renderer.
 /// Supports 4 rotating continuous Left-Enter → 4-Act Narrative → Right-Exit silent-film stories
 /// (`sceneDuration = 22.0s` each: `21.0s` 4-act story + `1.0s` peaceful snow breath = `88.0s` full cycle):
 ///   0. `hockey`  — 冰球神助攻大逆转 (Enter → Passing Duel & Stick Save `!` → Slap-Shot Goal `★` → Hop & Skate Out)
 ///   1. `skiing`  — 高山滑雪小插曲与完美逆袭 (S-Turns → Ramp & Grab Spin → Comic Snow Tumble `?` & Recovery → Wave Out `♪`)
-///   2. `fishing` — 冰洞奇遇 (Walk & Cast → Wait `...` & Old Boot `?` → Big Bite `!`, Tug-of-War & Leaping Fish → Joy Hop `★/♥` Out)
+///   2. `fishing` — 冰洞奇遇 (Walk & Cast → Wait `...` & Old Boot `?` → Big Bite `!`, Tug-of-War & Leaping Trout → Joy Hop `★/♥` Out)
 ///   3. `snowman` — 冬日堆雪人 (Roll Growing Snowball → Stack 3 Tiers → Top Hat, Carrot & Crimson Scarf Magic `♥` → Fond Goodbye `♪` Out)
 private enum PixelWinterDioramaRenderer {
-    /// Crisp sprite pixel unit: `1.5pt` = exact `3×3` physical pixels on `@2x` iPad Pro Retina.
-    private static let px: CGFloat = 1.5
+    /// Razor-sharp Retina sprite pixel unit: `1.0pt` = exact `2×2` physical pixels on `@2x` iPad Pro Retina
+    /// (2.25× more pixel detail inside the exact same 40pt search bar!).
+    private static let px: CGFloat = 1.0
     /// Fine etched glass & trail pixel unit: `1.0pt` = exact `2×2` physical pixels on `@2x` Retina.
     private static let finePx: CGFloat = 1.0
     /// Total duration of each story slot (`21.0s` 4-act continuous narrative + `1.0s` calm snowfall breath).
@@ -1705,1252 +1707,2626 @@ private enum PixelWinterDioramaRenderer {
         let isForeground: Bool
     }
 
-    // MARK: Pre-Compiled 16-Bit Multi-Tone Sprite Sheets
+    // MARK: Pre-Compiled High-Resolution 32-Bit Pixel Sprite Sheets (px = 1.0pt, Sel-Out + 4-Tone Shading)
 
-    /// Scene 1 — Hockey Player 1 (18×14): Indigo-white jersey, helmet with visor highlight,
-    /// fluttering cyan scarf, curved wooden hockey stick, 6-frame skating stride + stick swing.
+    /// Scene 0 — Hockey Player 1 (22×22, 12 frames: 8-frame athletic skating + wind-up, slap-shot, victory, clutch block).
     private static let hockeyIndigoFrames: [PixelSprite] = [
-        // Frame 0: Wide right-push stride
+        // Frame 0
         .compile([
-            "......KKKK........",
-            ".....KBBBBK.......",
-            "....KBWWWWbK......",
-            "....KSSKSsK.......",
-            "..CCKCCCCK........",
-            ".cc.KWWWWWK.......",
-            "...KBBBBbWK.......",
-            "...KBBWWbWKU......",
-            "...KBBBBbK.KU.....",
-            "....KNNNNK..U.....",
-            "...KNN..NNK..u....",
-            "..KNK....KNK..u...",
-            "..KK......KK..uuK.",
-            ".MM........MM.KKK.",
+            "......................",
+            ".......kkkkk..........",
+            "......kWWBBBk.........",
+            ".....kWBBBBbnk........",
+            "....kbBIIIIInk........",
+            "....knbSSSSKSz........",
+            "....knnSSSpKsz........",
+            ".....kkzsSSsz.........",
+            ".......zsSssz.........",
+            "......eCCCcce.........",
+            ".....kBBBBBbnk........",
+            ".....kWWWWWIwBk.......",
+            "....knBBbWbbnkUz......",
+            ".....kkBbbbnnkuUz.....",
+            ".....knnnNNkk.zuz.....",
+            "......kNknk...zuUz....",
+            ".....kNk.knk...zuUz...",
+            ".....kNk.kNk....zuUz..",
+            "...kkNk...kNkk..zuUzk.",
+            "..kDDIk..kAAWAk..zuUWk",
+            "..kaaaMk.kaMMMk..kWKWk",
+            "...kkkk...kkkk....k.k.",
         ]),
-        // Frame 1: Compact mid-glide
+        // Frame 1
         .compile([
-            "......KKKK........",
-            ".....KBBBBK.......",
-            "....KBWWWWbK......",
-            "....KSSKSsK.......",
-            ".ccCKCCCCK........",
-            "....KWWWWWK.......",
-            "...KBBBBbWK.......",
-            "...KBBWWbWKU......",
-            "...KBBBBbK.KU.....",
-            "....KNNNNK..U.....",
-            "....KNNNNK...u....",
-            "...KNKKNK.....u...",
-            "...KK..KK.....uuK.",
-            "..MM....MM....KKK.",
+            ".......kkkkk..........",
+            "......kWWBBBk.........",
+            ".....kWBBBBbnk........",
+            "....kbBIIIIInk........",
+            "....knbSSSSKSz........",
+            "....knnSSSpKsz........",
+            ".....kkzsSSsz.........",
+            ".......zsSssz.........",
+            "......eCCCcce.........",
+            ".....kBBBBBbnk........",
+            ".....kWWWWWIwBk.......",
+            "....knBBbWbbnkUz......",
+            ".....kkBbbbnnkuUz.....",
+            ".....knnnNNkkzuUz.....",
+            "......kNknk...zuUz....",
+            ".....kNk.knk..zuUz....",
+            ".....kNk.kNk...zuUz...",
+            "....kNk..kNk...zuUz...",
+            "...kDDIk.kNkk...zuUzk.",
+            "...kaaaMkAAWAk..zuUzWk",
+            "....kkkkkaMMMk..kWKWWk",
+            ".........kkkk....k.kk.",
         ]),
-        // Frame 2: Forward lean & crossover push
+        // Frame 2
         .compile([
-            "..................",
-            "......KKKK........",
-            ".....KBBBBK.......",
-            "....KBWWWWbK......",
-            "....KSSKSsK.......",
-            "..cCKCCCCK........",
-            ".cc.KWWWWWK.......",
-            "...KBBBBbWKU......",
-            "...KBBWWbK.KU.....",
-            "...KBBBBbK..U.....",
-            "...KNNKNNK...u....",
-            "..KNK..KNK...u....",
-            "..KK....KK...uuK..",
-            ".MM......MM..KKK..",
+            "......................",
+            "......kkkkk...........",
+            ".....kWWBBBk..........",
+            "....kWBBBBbnk.........",
+            "...kbBIIIIInk.........",
+            "...knbSSSSKSz.........",
+            "...knnSSSpKsz.........",
+            "....kkzsSSsz..........",
+            "......zsSssz..........",
+            ".....eCCCcce..........",
+            "....kBBBBBbnk.........",
+            "....kWWWWWIwBk........",
+            "...knBBbWbbnkUz.......",
+            "....kkBbbbnnkuUz......",
+            ".....knnnNNk.zuz......",
+            "......kNknk..zuUz.....",
+            "......kNknk...zuz.....",
+            "......kNkNk...zuUz....",
+            "......kNkNkk...zuz.k..",
+            ".....kDDAAWAk..zuUzWk.",
+            ".....kaaaMMMk..kWKWWk.",
+            "......kkkkkk....k.kk..",
         ]),
-        // Frame 3: Left-push extension
+        // Frame 3
         .compile([
-            "......KKKK........",
-            ".....KBBBBK.......",
-            "....KBWWWWbK......",
-            "....KSSKSsK.......",
-            ".CCcKCCCCK........",
-            "..c.KWWWWWK.......",
-            "...KBBBBbWK.......",
-            "...KBBWWbWKU......",
-            "...KBBBBbK.KU.....",
-            "....KNNNNK..U.....",
-            "...KNN.KNN...u....",
-            "...KNK..KNK..u....",
-            "...KK....KK..uuK..",
-            "..MM......MM.KKK..",
+            "......................",
+            ".......kkkkk..........",
+            "......kWWBBBk.........",
+            ".....kWBBBBbnk........",
+            "....kbBIIIIInk........",
+            "....knbSSSSKSz........",
+            "....knnSSSpKsz........",
+            ".....kkzsSSsz.........",
+            ".......zsSssz.........",
+            "......eCCCcce.........",
+            ".....kBBBBBbnk........",
+            ".....kWWWWWIwBk.......",
+            "....knBBbWbbnkUz......",
+            ".....kkBbbbnnkuUz.....",
+            ".....knnnNNkk.zuz.....",
+            "......kNknk...zuUz....",
+            ".......kNknk...zuUz...",
+            ".......kNkNkk...zuUz..",
+            "......kNkAAWAk..zuUzk.",
+            ".....kDDIaMMMk...zuUWk",
+            ".....kaaaMkkk....kWKWk",
+            "......kkkk........k.k.",
         ]),
-        // Frame 4: Stick wind-up before pass
+        // Frame 4
         .compile([
-            "......KKKK........",
-            ".....KBBBBK.......",
-            "....KBWWWWbK......",
-            "....KSSKSsK.......",
-            ".CCcKCCCCK........",
-            "cc..KWWWWWK.......",
-            "...KBBBBbWK.......",
-            "...KBBWWbWK.......",
-            "...KBBBBbKUK......",
-            "....KNNNNKU.......",
-            "...KNN..NNuK......",
-            "..KNK....KuK......",
-            "..KK.....uuK......",
-            ".MM......KKK......",
+            "......................",
+            "......................",
+            ".......kkkkk..........",
+            "......kWWBBBk.........",
+            ".....kWBBBBbnk........",
+            "....kbBIIIIInk........",
+            "....knbSSSSKSz........",
+            "....knnSSSpKsz........",
+            ".....kkzsSSsz.........",
+            ".......zsSssz.........",
+            "......eCCCcce.........",
+            ".....kBBBBBbnk........",
+            ".....kWWWWWIwBk.......",
+            "....knBBbWbbnkUz......",
+            ".....kkBbbbnnkuUz.....",
+            ".....knnnNNkkzuUz.....",
+            "......kNknk...zuUz....",
+            ".......knNk...zuUz....",
+            "....kkkNkkNkk..zuUzk..",
+            "...kAAWAkkDDIk.zuUzWk.",
+            "...kaMMMkkaaaMkkWKWWk.",
+            "....kkkk..kkkk..k.kk..",
         ]),
-        // Frame 5: Stick pass slap follow-through
+        // Frame 5
         .compile([
-            "......KKKK........",
-            ".....KBBBBK.......",
-            "....KBWWWWbK......",
-            "....KSSKSsK.......",
-            "..CCKCCCCK........",
-            ".cc.KWWWWWK.......",
-            "...KBBBBbWK.......",
-            "...KBBWWbWKU......",
-            "...KBBBBbK..KU....",
-            "....KNNNNK...U....",
-            "...KNN..NNK...u...",
-            "..KNK....KNK...uuK",
-            "..KK......KK...KKK",
-            ".MM........MM.....",
+            "......................",
+            "......kkkkk...........",
+            ".....kWWBBBk..........",
+            "....kWBBBBbnk.........",
+            "...kbBIIIIInk.........",
+            "...knbSSSSKSz.........",
+            "...knnSSSpKsz.........",
+            "....kkzsSSsz..........",
+            "......zsSssz..........",
+            ".....eCCCcce..........",
+            "....kBBBBBbnk.........",
+            "....kWWWWWIwBk........",
+            "...knBBbWbbnkUz.......",
+            "....kkBbbbnnkuUz......",
+            ".....knnnNNk.zuz......",
+            "......kNknk..zuUz.....",
+            ".......knk....zuz.....",
+            ".....kkNkNk...zuUz....",
+            "....kAAWAkNk...zuz.k..",
+            "....kaMMMDDIk..zuUzWk.",
+            ".....kkkkaaaMk.kWKWWk.",
+            ".........kkkk...k.kk..",
         ]),
-        // Frame 6: Victory stick raised high in celebration!
+        // Frame 6
         .compile([
-            "......KKKK....U...",
-            ".....KBBBBK..U....",
-            "....KBWWWWbKU.....",
-            "....KSSKSsKU......",
-            "..CCKCCCCKu.......",
-            ".cc.KWWWWWK.......",
-            "...KBBBBbWK.......",
-            "...KBBWWbWK.......",
-            "...KBBBBbK........",
-            "....KNNNNK........",
-            "...KNN..NNK.......",
-            "..KNK....KNK......",
-            "..KK......KK......",
-            ".MM........MM.....",
+            "......kkkkk...........",
+            ".....kWWBBBk..........",
+            "....kWBBBBbnk.........",
+            "...kbBIIIIInk.........",
+            "...knbSSSSKSz.........",
+            "...knnSSSpKsz.........",
+            "....kkzsSSsz..........",
+            "......zsSssz..........",
+            ".....eCCCcce..........",
+            "....kBBBBBbnk.........",
+            "....kWWWWWIwBk........",
+            "...knBBbWbbnkUz.......",
+            "....kkBbbbnnkuUz......",
+            ".....knnnNNkzuUz......",
+            "......kNknk..zuUz.....",
+            ".......knk...zuUz.....",
+            ".......kNk....zuUz....",
+            ".......kNk....zuUz....",
+            "......kNkNk....zuUzk..",
+            ".....kAAWAIk...zuUzWk.",
+            ".....kaMMMaMk..kWKWWk.",
+            "......kkkkkk....k.kk..",
         ]),
-        // Frame 7: Clutch defensive stick-block lunge
+        // Frame 7
         .compile([
-            "..................",
-            ".....KKKK.........",
-            "....KBBBBK........",
-            "...KBWWWWbK.......",
-            "...KSSKSsK........",
-            ".CCKCCCCK.........",
-            "cc.KWWWWWK........",
-            "..KBBBBbWK........",
-            "..KBBWWbWKU.......",
-            "..KBBBBbK..U......",
-            "...KNNNNK...u.....",
-            "..KNN..NNK...u....",
-            ".KNK....KK...uuK..",
-            ".MM.....MM...KKK..",
+            "......................",
+            ".......kkkkk..........",
+            "......kWWBBBk.........",
+            ".....kWBBBBbnk........",
+            "....kbBIIIIInk........",
+            "....knbSSSSKSz........",
+            "....knnSSSpKsz........",
+            ".....kkzsSSsz.........",
+            ".......zsSssz.........",
+            "......eCCCcce.........",
+            ".....kBBBBBbnk........",
+            ".....kWWWWWIwBk.......",
+            "....knBBbWbbnkUz......",
+            ".....kkBbbbnnkuUz.....",
+            ".....knnnNNkk.zuz.....",
+            "......kNknk...zuUz....",
+            "......kNkknk...zuUz...",
+            "......kNkkNk....zuUz..",
+            ".....kNk.kNkk...zuUzk.",
+            "....kDDIkAAWAk...zuUWk",
+            "....kaaaMaMMMk...kWKWk",
+            ".....kkkkkkkk.....k.k.",
+        ]),
+        // Frame 8
+        .compile([
+            "......................",
+            "......................",
+            "......kkkkk...........",
+            ".....kWWBBBk..........",
+            "....kWBBBBbnk.........",
+            "...kbBIIIIInk.........",
+            "...knbSSSSKSz.........",
+            "...knnSSSpKsz.........",
+            "....kkzsSSsz..........",
+            "......zsSssz..........",
+            ".....eCCCcce..........",
+            "....kBBBBBbnk.........",
+            "....kWWWWWIwk.........",
+            "...zUuBbWbbnk.........",
+            "..zUuzBbbbnnk.........",
+            "..zUuznnnNNk..........",
+            ".zUuz.kNknk...........",
+            ".zUuzkNk.knk..........",
+            "zUuzkkNk.kNkk.........",
+            ".KWWDIk.kAAWAk........",
+            "..kaaaMkkaMMMk........",
+            "...kkkk..kkkk.........",
+        ]),
+        // Frame 9
+        .compile([
+            "......................",
+            "........kkkkk.........",
+            ".......kWWBBBk........",
+            "......kWBBBBbnk.......",
+            ".....kbBIIIIInk.......",
+            ".....knbSSSSKSz.......",
+            ".....knnSSSpKsz.......",
+            "......kkzsSSsz........",
+            "........zsSssz........",
+            "......keCCCcce........",
+            ".....kBBBBBbnkz.......",
+            ".....kWWWWWIwBUzz.....",
+            ".....kBBbWbbnkuUUz....",
+            "......kBbbbnnkzuzUzzkk",
+            ".....knnnNNkk..zuuUUWW",
+            "......kNknk.....zzuzKk",
+            ".....kNk.knk......zuz.",
+            ".....kNk..kNk......z..",
+            "...kkNk....kNkk.......",
+            "..kDDIk...kAAWAk......",
+            "..kaaaMk..kaMMMk......",
+            "...kkkk....kkkk.......",
+        ]),
+        // Frame 10
+        .compile([
+            "......kkkkk.....kWWK..",
+            ".....kWWBBBk....zuk...",
+            "....kWBBBBbnk..zuUz...",
+            "...kbBIIIIInk..zuz....",
+            "...knbSSSSKSz.zuz.....",
+            "...knnSSSpKszzUuz.....",
+            "....kkzsSSsz.zuz......",
+            "...k..zsSsszzUuz......",
+            "..knkeCCCcceBuz.......",
+            "...kBBBBBBbnkz........",
+            "....kWWWWWIwk.........",
+            "....kBBbWbbnk.........",
+            ".....kBbbbnnk.........",
+            ".....knnnNNk..........",
+            "......kNknk...........",
+            "......kNkknk..........",
+            "......kNkkNk..........",
+            "......kNkkNk..........",
+            ".....kNk.kNkk.........",
+            "....kDDIkAAWAk........",
+            "....kaaaMaMMMk........",
+            ".....kkkkkkkk.........",
+        ]),
+        // Frame 11
+        .compile([
+            "......................",
+            "......................",
+            "........kkkkk.........",
+            ".......kWWBBBk........",
+            "......kWBBBBbnk.......",
+            ".....kbBIIIIInk.......",
+            ".....knbSSSSKSz.......",
+            ".....knnSSSpKsz.......",
+            "......kkzsSSsz........",
+            "........zsSssz........",
+            "......keCCCcce........",
+            ".....kBBBBBbnk........",
+            ".....kWWWWWIwk........",
+            ".....kBBbWbbnBk.......",
+            "......kBbbbnnuUz......",
+            ".....knnnNNkkzuUz.....",
+            "......kNknk...zuUz....",
+            ".....kNk.knk..zuUz....",
+            "..kkkNk...kNkkkzuUz.k.",
+            ".kDDIk....kAAWAkzuUzWk",
+            ".kaaaMk...kaMMMkkWKWWk",
+            "..kkkk.....kkkk..k.kk.",
         ]),
     ]
 
-    /// Scene 1 — Hockey Player 2 (18×14): Crimson-white striped jersey, knit helmet with gold pom,
-    /// fluttering amber scarf, curved wooden hockey stick, 6-frame skating stride + stick swing.
+    /// Scene 0 — Hockey Player 2 (22×22, 12 frames: 8-frame athletic skating + wind-up, slap-shot, victory, stunned recoil).
     private static let hockeyCrimsonFrames: [PixelSprite] = [
-        // Frame 0: Wide push stride
+        // Frame 0
         .compile([
-            ".......GG.........",
-            ".....KRRRRK.......",
-            "....KRWWWWrK......",
-            "....KSSKSsK.......",
-            "..GGKGGGGK........",
-            ".gg.KRRRRrK.......",
-            "...KWWWWWWK.......",
-            "...KRRWWRrKU......",
-            "...KWWWWwK.KU.....",
-            "....KddddK..U.....",
-            "...Kdd..ddK..u....",
-            "..KdK....KdK..u...",
-            "..KK......KK..uuK.",
-            ".MM........MM.KKK.",
+            "........zzz...........",
+            ".......zYYGz..........",
+            "......vzGGgz..........",
+            ".....vRRRRrmv.........",
+            "....vrRRrrrrmv........",
+            "....kIWWIIIwwk........",
+            ".....kmSSSSKSz........",
+            "......vSSSpKsz........",
+            ".......zsSSsz.........",
+            "......zYYYGGz.........",
+            ".....vRRRRRrmv........",
+            ".....vRRRRRrmRv.......",
+            "....vmWWWWWIwvUz......",
+            ".....vkRRRRrmvuUz.....",
+            ".....vmmmddvv.zuz.....",
+            "......vdvmv...zuUz....",
+            ".....vdv.vmv...zuUz...",
+            ".....vdv.vdv....zuUz..",
+            "...kvdv...vdvk..zuUzk.",
+            "..kDDIk..kAAWAk..zuUWk",
+            "..kaaaMk.kaMMMk..kWKWk",
+            "...kkkk...kkkk....k.k.",
         ]),
-        // Frame 1: Compact mid-glide
+        // Frame 1
         .compile([
-            ".......GG.........",
-            ".....KRRRRK.......",
-            "....KRWWWWrK......",
-            "....KSSKSsK.......",
-            ".ggGKGGGGK........",
-            "....KRRRRrK.......",
-            "...KWWWWWWK.......",
-            "...KRRWWRrKU......",
-            "...KWWWWwK.KU.....",
-            "....KddddK..U.....",
-            "....KddddK...u....",
-            "...KdKKdK.....u...",
-            "...KK..KK.....uuK.",
-            "..MM....MM....KKK.",
+            ".......zYYGz..........",
+            "......vzGGgz..........",
+            ".....vRRRRrmv.........",
+            "....vrRRrrrrmv........",
+            "....kIWWIIIwwk........",
+            ".....kmSSSSKSz........",
+            "......vSSSpKsz........",
+            ".......zsSSsz.........",
+            "......zYYYGGz.........",
+            ".....vRRRRRrmv........",
+            ".....vRRRRRrmRv.......",
+            "....vmWWWWWIwvUz......",
+            ".....vkRRRRrmvuUz.....",
+            ".....vmmmddvvzuUz.....",
+            "......vdvmv...zuUz....",
+            ".....vdv.vmv..zuUz....",
+            ".....vdv.vdv...zuUz...",
+            "....vdv..vdv...zuUz...",
+            "...kDDIk.vdvk...zuUzk.",
+            "...kaaaMkAAWAk..zuUzWk",
+            "....kkkkkaMMMk..kWKWWk",
+            ".........kkkk....k.kk.",
         ]),
-        // Frame 2: Forward crossover push
+        // Frame 2
         .compile([
-            "..................",
-            ".......GG.........",
-            ".....KRRRRK.......",
-            "....KRWWWWrK......",
-            "....KSSKSsK.......",
-            "..gGKGGGGK........",
-            ".gg.KRRRRrK.......",
-            "...KWWWWWWKU......",
-            "...KRRWWRK.KU.....",
-            "...KWWWWwK..U.....",
-            "...KddKddK...u....",
-            "..KdK..KdK...u....",
-            "..KK....KK...uuK..",
-            ".MM......MM..KKK..",
+            ".......zzz............",
+            "......zYYGz...........",
+            ".....vzGGgz...........",
+            "....vRRRRrmv..........",
+            "...vrRRrrrrmv.........",
+            "...kIWWIIIwwk.........",
+            "....kmSSSSKSz.........",
+            ".....vSSSpKsz.........",
+            "......zsSSsz..........",
+            ".....zYYYGGz..........",
+            "....vRRRRRrmv.........",
+            "....vRRRRRrmRv........",
+            "...vmWWWWWIwvUz.......",
+            "....vkRRRRrmvuUz......",
+            ".....vmmmddv.zuz......",
+            "......vdvmv..zuUz.....",
+            "......vdvmv...zuz.....",
+            "......vdvdv...zuUz....",
+            "......vdvdvk...zuz.k..",
+            ".....kDDAAWAk..zuUzWk.",
+            ".....kaaaMMMk..kWKWWk.",
+            "......kkkkkk....k.kk..",
         ]),
-        // Frame 3: Opposite leg extension
+        // Frame 3
         .compile([
-            ".......GG.........",
-            ".....KRRRRK.......",
-            "....KRWWWWrK......",
-            "....KSSKSsK.......",
-            ".GGgKGGGGK........",
-            "..g.KRRRRrK.......",
-            "...KWWWWWWK.......",
-            "...KRRWWRrKU......",
-            "...KWWWWwK.KU.....",
-            "....KddddK..U.....",
-            "...Kdd.Kdd...u....",
-            "...KdK..KdK..u....",
-            "...KK....KK..uuK..",
-            "..MM......MM.KKK..",
+            "........zzz...........",
+            ".......zYYGz..........",
+            "......vzGGgz..........",
+            ".....vRRRRrmv.........",
+            "....vrRRrrrrmv........",
+            "....kIWWIIIwwk........",
+            ".....kmSSSSKSz........",
+            "......vSSSpKsz........",
+            ".......zsSSsz.........",
+            "......zYYYGGz.........",
+            ".....vRRRRRrmv........",
+            ".....vRRRRRrmRv.......",
+            "....vmWWWWWIwvUz......",
+            ".....vkRRRRrmvuUz.....",
+            ".....vmmmddvv.zuz.....",
+            "......vdvmv...zuUz....",
+            ".......vdvmv...zuUz...",
+            ".......vdvdvk...zuUz..",
+            "......vdvAAWAk..zuUzk.",
+            ".....kDDIaMMMk...zuUWk",
+            ".....kaaaMkkk....kWKWk",
+            "......kkkk........k.k.",
         ]),
-        // Frame 4: Stick wind-up before pass
+        // Frame 4
         .compile([
-            ".......GG.........",
-            ".....KRRRRK.......",
-            "....KRWWWWrK......",
-            "....KSSKSsK.......",
-            ".GGgKGGGGK........",
-            "gg..KRRRRrK.......",
-            "...KWWWWWWK.......",
-            "...KRRWWRrK.......",
-            "...KWWWWwKUK......",
-            "....KddddKU.......",
-            "...Kdd..dduK......",
-            "..KdK....KuK......",
-            "..KK.....uuK......",
-            ".MM......KKK......",
+            "......................",
+            "........zzz...........",
+            ".......zYYGz..........",
+            "......vzGGgz..........",
+            ".....vRRRRrmv.........",
+            "....vrRRrrrrmv........",
+            "....kIWWIIIwwk........",
+            ".....kmSSSSKSz........",
+            "......vSSSpKsz........",
+            ".......zsSSsz.........",
+            "......zYYYGGz.........",
+            ".....vRRRRRrmv........",
+            ".....vRRRRRrmRv.......",
+            "....vmWWWWWIwvUz......",
+            ".....vkRRRRrmvuUz.....",
+            ".....vmmmddvvzuUz.....",
+            "......vdvmv...zuUz....",
+            ".......vmdv...zuUz....",
+            "....kkvdvvdvk..zuUzk..",
+            "...kAAWAkkDDIk.zuUzWk.",
+            "...kaMMMkkaaaMkkWKWWk.",
+            "....kkkk..kkkk..k.kk..",
         ]),
-        // Frame 5: Stick pass follow-through
+        // Frame 5
         .compile([
-            ".......GG.........",
-            ".....KRRRRK.......",
-            "....KRWWWWrK......",
-            "....KSSKSsK.......",
-            "..GGKGGGGK........",
-            ".gg.KRRRRrK.......",
-            "...KWWWWWWK.......",
-            "...KRRWWRrKU......",
-            "...KWWWWwK..KU....",
-            "....KddddK...U....",
-            "...Kdd..ddK...u...",
-            "..KdK....KdK...uuK",
-            "..KK......KK...KKK",
-            ".MM........MM.....",
+            ".......zzz............",
+            "......zYYGz...........",
+            ".....vzGGgz...........",
+            "....vRRRRrmv..........",
+            "...vrRRrrrrmv.........",
+            "...kIWWIIIwwk.........",
+            "....kmSSSSKSz.........",
+            ".....vSSSpKsz.........",
+            "......zsSSsz..........",
+            ".....zYYYGGz..........",
+            "....vRRRRRrmv.........",
+            "....vRRRRRrmRv........",
+            "...vmWWWWWIwvUz.......",
+            "....vkRRRRrmvuUz......",
+            ".....vmmmddv.zuz......",
+            "......vdvmv..zuUz.....",
+            ".......vmv....zuz.....",
+            ".....kvdvdv...zuUz....",
+            "....kAAWAvdv...zuz.k..",
+            "....kaMMMDDIk..zuUzWk.",
+            ".....kkkkaaaMk.kWKWWk.",
+            ".........kkkk...k.kk..",
         ]),
-        // Frame 6: Victory stick raised high in celebration!
+        // Frame 6
         .compile([
-            ".......GG.....U...",
-            ".....KRRRRK..U....",
-            "....KRWWWWrKU.....",
-            "....KSSKSsKU......",
-            "..GGKGGGGKu.......",
-            ".gg.KRRRRrK.......",
-            "...KWWWWWWK.......",
-            "...KRRWWRrK.......",
-            "...KWWWWwK........",
-            "....KddddK........",
-            "...Kdd..ddK.......",
-            "..KdK....KdK......",
-            "..KK......KK......",
-            ".MM........MM.....",
+            "......zYYGz...........",
+            ".....vzGGgz...........",
+            "....vRRRRrmv..........",
+            "...vrRRrrrrmv.........",
+            "...kIWWIIIwwk.........",
+            "....kmSSSSKSz.........",
+            ".....vSSSpKsz.........",
+            "......zsSSsz..........",
+            ".....zYYYGGz..........",
+            "....vRRRRRrmv.........",
+            "....vRRRRRrmRv........",
+            "...vmWWWWWIwvUz.......",
+            "....vkRRRRrmvuUz......",
+            ".....vmmmddvzuUz......",
+            "......vdvmv..zuUz.....",
+            ".......vmv...zuUz.....",
+            ".......vdv....zuUz....",
+            ".......vdv....zuUz....",
+            "......vdvdv....zuUzk..",
+            ".....kAAWAIk...zuUzWk.",
+            ".....kaMMMaMk..kWKWWk.",
+            "......kkkkkk....k.kk..",
+        ]),
+        // Frame 7
+        .compile([
+            "........zzz...........",
+            ".......zYYGz..........",
+            "......vzGGgz..........",
+            ".....vRRRRrmv.........",
+            "....vrRRrrrrmv........",
+            "....kIWWIIIwwk........",
+            ".....kmSSSSKSz........",
+            "......vSSSpKsz........",
+            ".......zsSSsz.........",
+            "......zYYYGGz.........",
+            ".....vRRRRRrmv........",
+            ".....vRRRRRrmRv.......",
+            "....vmWWWWWIwvUz......",
+            ".....vkRRRRrmvuUz.....",
+            ".....vmmmddvv.zuz.....",
+            "......vdvmv...zuUz....",
+            "......vdvvmv...zuUz...",
+            "......vdvvdv....zuUz..",
+            ".....vdv.vdvk...zuUzk.",
+            "....kDDIkAAWAk...zuUWk",
+            "....kaaaMaMMMk...kWKWk",
+            ".....kkkkkkkk.....k.k.",
+        ]),
+        // Frame 8
+        .compile([
+            "......................",
+            ".......zzz............",
+            "......zYYGz...........",
+            ".....vzGGgz...........",
+            "....vRRRRrmv..........",
+            "...vrRRrrrrmv.........",
+            "...kIWWIIIwwk.........",
+            "....kmSSSSKSz.........",
+            ".....vSSSpKsz.........",
+            "......zsSSsz..........",
+            ".....zYYYGGz..........",
+            "....vRRRRRrmv.........",
+            "....vRRRRRrmv.........",
+            "...zUuWWWWImv.........",
+            "..zUuzRRRRrmv.........",
+            "..zUuzmmmddv..........",
+            ".zUuz.vdvmv...........",
+            ".zUuzvdv.vmv..........",
+            "zUuzkvdv.vdvk.........",
+            ".KWWDIv.kAAWAk........",
+            "..kaaaMkkaMMMk........",
+            "...kkkk..kkkk.........",
+        ]),
+        // Frame 9
+        .compile([
+            ".........zzz..........",
+            "........zYYGz.........",
+            ".......vzGGgz.........",
+            "......vRRRRrmv........",
+            ".....vrRRrrrrmv.......",
+            ".....kIWWIIIwwk.......",
+            "......kmSSSSKSz.......",
+            ".......vSSSpKsz.......",
+            "........zsSSsz........",
+            "......vzYYYGGz........",
+            ".....vRRRRRrmvz.......",
+            ".....vRRRRRrmRUzz.....",
+            ".....kWWWWWIwvuUUz....",
+            "......kRRRRrmvzuzUzzkk",
+            ".....vmmmddvv..zuuUUWW",
+            "......vdvmv.....zzuzKk",
+            ".....vdv.vmv......zuz.",
+            ".....vdv..vdv......z..",
+            "...kvdv....vdvk.......",
+            "..kDDIk...kAAWAk......",
+            "..kaaaMk..kaMMMk......",
+            "...kkkk....kkkk.......",
+        ]),
+        // Frame 10
+        .compile([
+            "......zYYGz.....kWWK..",
+            ".....vzGGgz.....zuk...",
+            "....vRRRRrmv...zuUz...",
+            "...vrRRrrrrmv..zuz....",
+            "...kIWWIIIwwk.zuz.....",
+            "....kmSSSSKSzzUuz.....",
+            ".....vSSSpKszzuz......",
+            "...v..zsSSszzUuz......",
+            "..vmvzYYYGGzRuz.......",
+            "...vRRRRRRrmvz........",
+            "....vRRRRRrmv.........",
+            "....kWWWWWIwk.........",
+            ".....kRRRRrmv.........",
+            ".....vmmmddv..........",
+            "......vdvmv...........",
+            "......vdvvmv..........",
+            "......vdvvdv..........",
+            "......vdvvdv..........",
+            ".....vdv.vdvk.........",
+            "....kDDIkAAWAk........",
+            "....kaaaMaMMMk........",
+            ".....kkkkkkkk.........",
+        ]),
+        // Frame 11
+        .compile([
+            "......zzz.............",
+            ".....zYYGz............",
+            "....vzGGgz............",
+            "...vRRRRrmv...........",
+            "..vrRRrrrrmv..........",
+            "..kIWWIIIwwk..........",
+            "...kmSSSSKSz..........",
+            "....vSSSpKsz..........",
+            ".....zsSSsz...........",
+            "....zYYYGGzv..........",
+            "....vRRRRRrmv.........",
+            "....vRRRRRrmmv........",
+            "....kWWWWWIwUz........",
+            ".....kRRRRrmuUzz......",
+            ".....vmmmddvzuUUz.....",
+            "......vdvmv..zuuUz.k..",
+            ".....vdv.vmv..zzuUzWk.",
+            ".....vdv.vdv...kWKWWk.",
+            "....vdv...vdvk..k.kk..",
+            "...kDDIk.kAAWAk.......",
+            "...kaaaMkkaMMMk.......",
+            "....kkkk..kkkk........",
         ]),
     ]
 
-    /// Scene 0 — Miniature Red-White Pixel Hockey Goal Net (12×13, opening left to catch the `λ` puck!).
+    /// Scene 0 — Checkered Red-White Hockey Goal Net (16×18, opening left to catch the glowing `λ` puck).
     private static let hockeyGoalSprite: PixelSprite = .compile([
-        "...KKKKKKKK.",
-        "..KRRRRRRrK.",
-        ".KRW.w.w.WK.",
-        "KRW.w.w.wWK.",
-        "KR.w.w.w.wK.",
-        "KRw.w.w.wWK.",
-        "KR.w.w.w.wK.",
-        "KRw.w.w.wWK.",
-        "KR.w.w.w.wK.",
-        "KRw.w.w.wWK.",
-        "KR.w.w.w.wK.",
-        "KRRrRRRRrrK.",
-        ".KKKKKKKKKK.",
+        ".kvvvvvvvvv.....",
+        "kWrRRRRRRRrv....",
+        "vRrrrrrrrrmrv...",
+        "vRrIvIvIvIvmrv..",
+        "vRrkIkIkIkIvmrv.",
+        "vRrIxIkIxIkIxmrv",
+        "vRrxIkIxIkIxImrv",
+        "vRrIkIxIkIxIkmrv",
+        "vRrkIxIkIxIkImrv",
+        "vRrIxIkIxIkIxmrv",
+        "vRrxwkwxwkwxwmrv",
+        "vRrwkwxwkwxwkmrv",
+        "vRrkwxwkwxwkwmrv",
+        "vRrwxwkwxwkwxmrv",
+        "vRrxwkwxwkwxwmrv",
+        "vRmmmmmmmmmmmmrv",
+        "vrrrrrrrrrrrrrrv",
+        ".vvvvvvvvvvvvvv.",
     ])
 
-    /// Glowing Pixel `λ` Puck (7×6), 2-frame crystal shimmer.
+    /// Scene 0 — Glowing Crystal `λ` Puck (9×9, 2 shimmer frames).
     private static let lambdaPuckFrames: [PixelSprite] = [
+        // Frame 0
         .compile([
-            "..QQQ..",
-            ".qLWqq.",
-            "QqqLqqQ",
-            "QqLqLqQ",
-            "QLqqqLQ",
-            ".KqqqK.",
+            "..kkCkk..",
+            ".kQqqqQk.",
+            "kQqWqqqQk",
+            "kqqqWqqqk",
+            "kqqqWWqqk",
+            "kqqWqWqqk",
+            "kQqWqqWQk",
+            ".kQqqqQk.",
+            "..kkkkk..",
         ]),
+        // Frame 1
         .compile([
-            "..IQI..",
-            ".qLWqq.",
-            "IqqLqqI",
-            "QqLqLqQ",
-            "ILqqqLI",
-            ".KqqqK.",
+            "..kkWkk..",
+            ".kCqqqCk.",
+            "kCqWqqqCk",
+            "kqqqWqqqk",
+            "kqqqWWqqk",
+            "kqqWqWqqk",
+            "kCqWqqWCk",
+            ".kCqqqCk.",
+            "..kkkkk..",
         ]),
     ]
 
-    /// Scene 2 — Alpine Skier (20×15): Teal-white winter jacket, tinted orange-gold ski goggles,
-    /// fluttering 2-tone crimson-gold scarf, angled ski poles & curved racing skis, 6-frame carving/hop cycle.
+    /// Scene 1 — Alpine Skier (24×22, 14 frames: 8-frame carving/tuck + air launch, grab spin, landing squash, snow tumble, shake-off, triumph wave).
     private static let skierFrames: [PixelSprite] = [
-        // Frame 0: Dynamic forward carve (scarf waving high)
+        // Frame 0
         .compile([
-            "........KKKK........",
-            ".......KTTWWK.......",
-            "......KTTKOGK.......",
-            "....RRKTTKSsK.......",
-            "..RGrrKWWWWK........",
-            ".rG...KTTTTtK.......",
-            ".....KTTWWTTK.......",
-            "....mKTTTTtKK.......",
-            "...m..KNNNNK.m......",
-            "..m...KNN.KNK.m.....",
-            ".m...KNN...KNK.m....",
-            ".....KK.....KK..K...",
-            "...KKRRWWWWWWWRRKK..",
-            "..KMMMMMMMMMMMMMMK..",
-            "...KKKKKKKKKKKKKK...",
+            "........................",
+            "..........kkeee.........",
+            ".........kWWTTTe........",
+            "........eTTTTTtje.......",
+            ".......etTtttttje.......",
+            ".......ejeeWYGoCe.......",
+            "........ejtSpSse........",
+            ".........eesSssz........",
+            "........vRRGRmz.........",
+            ".......eTTTTttte........",
+            ".......eTttttjje........",
+            ".......vRtWWWWjRv.......",
+            "......katttIIjjMk.......",
+            ".....kakeTtttjeMk.......",
+            "....kak.kNeenekMk.......",
+            "...kak...kNkknkkMk......",
+            "..kak...kkNk.kNkMk......",
+            ".kak...kNNk.kNkkMk..v.v.",
+            "..kvvvkDDRvkAAWkMkvvRvRv",
+            "..vrrrIIIIIIIIIIIrrrvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
-        // Frame 1: Deep aerodynamic speed tuck
+        // Frame 1
         .compile([
-            "....................",
-            ".........KKKK.......",
-            "........KTTWWK......",
-            "....RRGKTTKOGK......",
-            ".rGrr..KWWKSsK......",
-            "......KTTTTtK.......",
-            ".....KTTWWTTK.......",
-            "...mmKTTTTtKK.......",
-            "..m...KNNNNK........",
-            ".m...KNN.KNNK.......",
-            ".....KNN..KNK.......",
-            ".....KK....KK...K...",
-            "...KKRRWWWWWWWRRKK..",
-            "..KMMMMMMMMMMMMMMK..",
-            "...KKKKKKKKKKKKKK...",
+            "..........kkeee.........",
+            ".........kWWTTTe........",
+            "........eTTTTTtje.......",
+            ".......etTtttttje.......",
+            ".......ejeeWYGoCe.......",
+            "........ejtSpSse........",
+            ".........eesSssz........",
+            "........vRRGRmz.........",
+            ".......eTTTTttte........",
+            ".......eTttttjje........",
+            ".......vRtWWWWjRv.......",
+            "......katttIIjjMk.......",
+            ".....kakeTtttjeMk.......",
+            ".....kakkNeene.kMk......",
+            "....kak..kNkknkkMk......",
+            "...kak...kNk.kNkMk......",
+            "...kak..kNk.kNkkMk......",
+            "..kak..kNk..kNk.kMk.v.v.",
+            "...kvvkDDRvkAAWkkMkvRvRv",
+            "..vrrrIIIIIIIIIIIrrrvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
-        // Frame 2: Edge-shift S-carve (front pole planting)
+        // Frame 2
         .compile([
-            "........KKKK........",
-            ".......KTTWWK.......",
-            "......KTTKOGK.......",
-            "...rGRKTTKSsK.......",
-            ".RG...KWWWWK........",
-            "..rr..KTTTTtK.......",
-            ".....KTTWWTTK.......",
-            "....mKTTTTtKKm......",
-            "...m..KNNNNK..m.....",
-            "..m...KNN.KNK..m....",
-            ".....KNN...KNK..m...",
-            ".....KK.....KK..K...",
-            "...KKRRWWWWWWWRRKK..",
-            "..KMMMMMMMMMMMMMMK..",
-            "...KKKKKKKKKKKKKK...",
+            "........................",
+            "..........kkeee.........",
+            ".........kWWTTTe........",
+            "........eTTTTTtje.......",
+            ".......etTtttttje.......",
+            ".......ejeeWYGoCe.......",
+            "........ejtSpSse........",
+            ".........eesSssz........",
+            "........vRRGRmz.........",
+            ".......eTTTTttte........",
+            ".......eTttttjje........",
+            ".......vRtWWWWjRv.......",
+            "......katttIIjjMk.......",
+            ".....kakeTtttjeMk.......",
+            "....kak.kNeene.kMk......",
+            "....kak..kNkknkkMk......",
+            "...kak..kkNk.kNkMk......",
+            "..kak..kNNk.kNk.kMk.v.v.",
+            "...kvvkDDRvkAAWkkMkvRvRv",
+            "..vrrrIIIIIIIIIIIrrrvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
-        // Frame 3: Mid-carve glide (scarf rippling)
+        // Frame 3
         .compile([
-            "........KKKK........",
-            ".......KTTWWK.......",
-            "......KTTKOGK.......",
-            "....RGKTTKSsK.......",
-            ".rRR..KWWWWK........",
-            "...g..KTTTTtK.......",
-            ".....KTTWWTTK.......",
-            "....mKTTTTtKK.......",
-            "...m..KNNNNK.m......",
-            "..m...KNN.KNK.m.....",
-            ".m....KNN.KNK..m....",
-            "......KK...KK...K...",
-            "...KKRRWWWWWWWRRKK..",
-            "..KMMMMMMMMMMMMMMK..",
-            "...KKKKKKKKKKKKKK...",
+            "........................",
+            "...........kkeee........",
+            "..........kWWTTTe.......",
+            ".........eTTTTTtje......",
+            "........etTtttttje......",
+            "........ejeeWYGoCe......",
+            ".........ejtSpSse.......",
+            "..........eesSssz.......",
+            ".........vRRGRmz........",
+            "........eTTTTttte.......",
+            "........eTttttjje.......",
+            "........vRtWWWWjRv......",
+            ".......katttIIjjMk......",
+            "......kakeTtttjeMk......",
+            ".....kak.kNeene.kMk.....",
+            ".....kak..kNkknkkMk.....",
+            "....kak..kkNk.kNkkMk....",
+            "...kak..kNNk.kNk.kMkv.v.",
+            "...vkvkkDDRvkAAWkvkMRvRv",
+            "..vrrrIIIIIIIIIIIrrMvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
-        // Frame 4: Playful mid-bar air hop (tips angled up, poles spread for balance!)
+        // Frame 4
         .compile([
-            "........KKKK........",
-            ".......KTTWWK.......",
-            "......KTTKOGK.......",
-            "..RRG.KTTKSsK.......",
-            "rGrr..KWWWWK........",
-            "....m.KTTTTtK.m.....",
-            "...m.KTTWWTTK..m....",
-            "..m..KTTTTtKK...m...",
-            "......KNNNNK........",
-            ".....KNN..KNK....K..",
-            ".....KK....KK..KKR..",
-            "............KKRWWK..",
-            ".....KKRRWWWRRMMK...",
-            "..KKRMMMMMMMMKK.....",
-            "..KKKKKKKKKK........",
+            "........................",
+            "........................",
+            "...........kkeee........",
+            "..........kWWTTTe.......",
+            ".........eTTTTTtje......",
+            "........etTtttttje......",
+            "........ejeeWYGoCe......",
+            ".........ejtSpSse.......",
+            "..........eesSssz.......",
+            "..........vRRGRmv.......",
+            ".........eTTTTttte......",
+            ".........eTttttjje......",
+            ".........vRtWWWWjRv.....",
+            "........katttIIjjMk.....",
+            ".......kakeTtttjekMk....",
+            "......kakkNeenee.kMk....",
+            "......kakkkNkknk..kMk...",
+            ".....kakkNNNkkNNk.kMk.v.",
+            "...vvvkkDDRkkAAWkvvkMkRv",
+            "..vrrrIIIIIIIIIIIrrrkWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
-        // Frame 5: Cushioned landing compression
+        // Frame 5
         .compile([
-            "....................",
-            "........KKKK........",
-            ".......KTTWWK.......",
-            "...RRGKTTKOGK.......",
-            ".rrG..KWWKSsK.......",
-            ".....KTTTTtK........",
-            "....mKTTWWTTKm......",
-            "...m.KTTTTtKK.m.....",
-            "..m...KNNNNK...m....",
-            ".....KNN..KNK...m...",
-            "....KNN....KNK......",
-            "....KK......KK..K...",
-            "..KKRRWWWWWWWRRKK...",
-            ".KMMMMMMMMMMMMMMK...",
-            "..KKKKKKKKKKKKKK....",
+            "........................",
+            "..........kkeee.........",
+            ".........kWWTTTe........",
+            "........eTTTTTtje.......",
+            ".......etTtttttje.......",
+            ".......ejeeWYGoCe.......",
+            "........ejtSpSse........",
+            ".........eesSssz........",
+            "........vRRGRmz.........",
+            ".......eTTTTttte........",
+            ".......eTttttjje........",
+            ".......vRtWWWWjRv.......",
+            "......katttIIjjMk.......",
+            ".....kakeTtttjeMk.......",
+            "....kak.kNeene.kMk......",
+            "....kak..kNkknkkMk......",
+            "...kak..kkNk.kNkMk......",
+            "..kak..kNNk.kNk.kMk.v.v.",
+            "...kvvkDDRvkAAWkkMkvRvRv",
+            "..vrrrIIIIIIIIIIIrrrvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
-        // Frame 6: Mid-air acrobatic grab spin (tucked legs, angled skis, scarf whipping!)
+        // Frame 6
         .compile([
-            ".......KKKK.........",
-            "......KTTWWK........",
-            ".....KTTKOGK........",
-            ".RRGKTTKSsK.........",
-            "rGrrKWWWWK..........",
-            "....KTTTTtK.........",
-            "...KTTWWTTK.........",
-            "...mKTTTTtKm........",
-            "..m..KNNNNK.m.......",
-            "....KNN..KNNK.......",
-            "...KKRWWWRRKK.......",
-            "..KRRMMMMMMRRK......",
-            "..KKKKKKKKKKKK......",
-            "....................",
-            "....................",
+            "........................",
+            "........................",
+            "........................",
+            "............kkeee.......",
+            "...........kWWTTTe......",
+            "..........eTTTTTtje.....",
+            ".........etTtttttje.....",
+            ".........ejeeWYGoCe.....",
+            "..........ejtSpSse......",
+            "...........eesSssz......",
+            "...........vvzzzz.......",
+            ".....kkk..vRRGRmv.......",
+            "....kMMMkeTTTTttte......",
+            ".....kaaaMMMMMtjje......",
+            "......kkkaaaaaMMMRv.....",
+            ".........kkttIaaav......",
+            ".........kkeekkkk.......",
+            "........kNNkknNk....v.v.",
+            "...vvvkkDDRNkAAWkvvvRvRv",
+            "..vrrrIIIIINIIINIrrrvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
-        // Frame 7: Adorable comic snow tumble (goggles peeking out of snow puff, one ski sticking up!)
+        // Frame 7
         .compile([
-            "....................",
-            "....................",
-            "....................",
-            ".............K......",
-            "............KRK.....",
-            "...........KRMK.....",
-            "..........KRMK......",
-            "....KKKK.KRMK.......",
-            "...KTTWWKKWK........",
-            "..KTTKOGKWWWK.......",
-            ".KWWKSsKWWwwWK......",
-            "KWWWwTTTTWWwwWK.....",
-            "KWWWWwWWWWWwwwK.....",
-            ".KwwwwWWWWwwwwK.....",
-            "..KKKKKKKKKKKK......",
+            "........................",
+            "........................",
+            "............kkeee.......",
+            "...........kWWTTTe......",
+            "..........eTTTTTtje.....",
+            ".........etTtttttje.....",
+            ".........ejeeWYGoCe.....",
+            "..........ejtSpSse......",
+            "...........eesSssz......",
+            "...........vvzzzz.......",
+            ".....kkk..vRRGRmv.......",
+            "....kMMMkeTTTTttte......",
+            ".....kaaaMMMMMtjje......",
+            "......kkkaaaaaMMMRv.....",
+            ".........kkttIaaav......",
+            "..........keekkkk.......",
+            ".........kNkknk.........",
+            "........kNNNkkNk....v.v.",
+            "...vvvkkDDRNkAAWkvvvRvRv",
+            "..vrrrIIIIIIIIIIIrrrvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
-        // Frame 8: Snow shake-off & spring-up stance
+        // Frame 8
         .compile([
-            "....................",
-            "....................",
-            "........KKKK........",
-            ".......KTTWWK.......",
-            ".....RGKTTKOGK......",
-            "....rr.KWWKSsK......",
-            "......KTTTTtK.......",
-            "....mKTTWWTTKm......",
-            "...m.KTTTTtKK.m.....",
-            ".....KNNNNNK........",
-            "....KNN...NNK.......",
-            "....KK.....KK...K...",
-            "..KKRRWWWWWWWRRKK...",
-            ".KMMMMMMMMMMMMMMK...",
-            "..KKKKKKKKKKKKKK....",
+            "..........kkeee.........",
+            ".........kWWTTTe........",
+            "........eTTTTTtje.......",
+            ".......etTtttttje.......",
+            ".......ejeeWYGoCe.......",
+            "........ejtSpSse........",
+            ".........eesSssz........",
+            "........vRRGRmz.........",
+            ".......eTTTTttte........",
+            "......vRTttttjjRv.......",
+            "......kMttWWWWjMk.......",
+            ".....kMktttIIjjkMk......",
+            "....kMk.eTtttje.kMk.....",
+            "....kMk.kNeene..kMkvv.v.",
+            "...kMk...kNkknk.vkMrrvRv",
+            "..kMk...kkNkvkNkrrrMWWv.",
+            "...k...kNNkvrNrrvWWMMk..",
+            "......kDDRrrAAWWMMMkk...",
+            "....vvrrrvWWWMMMkkk.....",
+            "...vrrvWWWkMMkkk........",
+            "....vWWkMMMkk...........",
+            ".....kMMkkk.............",
         ]),
-        // Frame 9: Triumphant high-speed carve with one pole raised waving cheerfully!
+        // Frame 9
         .compile([
-            ".............m......",
-            "........KKKK..m.....",
-            ".......KTTWWK..m....",
-            "......KTTKOGK.m.....",
-            "...RRGKTTKSsKm......",
-            ".rGrr.KWWWWKK.......",
-            ".....KTTTTtK........",
-            "....mKTTWWTTK.......",
-            "...m.KTTTTtK........",
-            "..m...KNNNNK........",
-            ".....KNN..KNK.......",
-            ".....KK....KK...K...",
-            "...KKRRWWWWWWWRRKK..",
-            "..KMMMMMMMMMMMMMMK..",
-            "...KKKKKKKKKKKKKK...",
+            "..........kkeee.........",
+            ".........kWWTTTe........",
+            "........eTTTTTtje.......",
+            ".......etTtttttje.......",
+            ".......ejeeWYGoCe.......",
+            "....k...ejtSpSse........",
+            "...kMkk..eesSssz........",
+            "....kMMk.vRRGRmv........",
+            ".....kkMkTTTTttte.......",
+            ".......kMTttttjTe.......",
+            "........kttWWWWjTe......",
+            "........etttIIjjTevv....",
+            ".........eTtttjeeTRRv...",
+            "........kNeeneRRRRGWWk..",
+            ".......kNNNRRNvWWWMMk...",
+            ".....vkDDRNvAAWMMMkk....",
+            "....vRRkWWWMMMMkkk......",
+            ".....vWWMMMkkkk.........",
+            ".....kMMkkk.............",
+            "......kk................",
+            "........................",
+            "........................",
+        ]),
+        // Frame 10
+        .compile([
+            "........................",
+            "........................",
+            "........................",
+            "...........kkeee........",
+            "..........kWWTTTe.......",
+            ".........eTTTTTtje......",
+            "........etTtttttje......",
+            "........ejeeWYGoCe......",
+            ".........ejtSpSse.......",
+            "..........eesSssz.......",
+            "..........vvzzzz........",
+            ".........vRRGRmv........",
+            "........eTTTTttte.......",
+            ".......vRTttttjjRv......",
+            ".......kMttWWWWjMk......",
+            "......kMkettIIjekMk.....",
+            ".....kMkkkeekke..kMk....",
+            ".....kMkNNkknNk..kMkv.v.",
+            "...vkMkDDRNkAAWkkvkMRvRv",
+            "..vrMrIIIINIIINIIrrrMWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
+        ]),
+        // Frame 11
+        .compile([
+            "........................",
+            "........................",
+            "....................vk..",
+            "...................vRWk.",
+            "...................vrMk.",
+            "..................vrvWk.",
+            "..................vrWk..",
+            ".................vrWk...",
+            "................vrvWk...",
+            ".....keeeee....vrvWk....",
+            "....kWTTTTTe...vrWk.....",
+            "...eTTtttttje.vrWk......",
+            "...etteYGoCekkkvkk......",
+            "..kWWWSpSSSWWWIIIIkk....",
+            "..kWWRRGRRwWIIIIIwwwk...",
+            ".kWWIIIIwwwIIIIwwwxxxk..",
+            "..kIIIwwwxxIIwwwwxxxxk..",
+            ".kWIwwwwxxxwwwwxxxxxxk..",
+            "..kIwwxxxxwwwxxxxxxxk...",
+            "..kIIIIIwwwwwwxxxxxxk...",
+            "...kkwwwwwwxxxxxxxkk....",
+            ".....kkkwxxxxxxkkk......",
+        ]),
+        // Frame 12
+        .compile([
+            "........................",
+            "........................",
+            "..........kkeee.........",
+            ".........kWWTTTe........",
+            "........eTTTTTtje.......",
+            ".......etTtttttje.......",
+            ".......ejeeWYGoCe.......",
+            "........ejtSpSse........",
+            ".........eesSssz........",
+            ".........vRRGRmv........",
+            "........eTTTTttte.......",
+            "........eTttttjje.......",
+            "........vRtWWWWjRv......",
+            ".......katttIIjjMk......",
+            "......kakeTtttjeMk......",
+            ".....kakkNeenee.kMk.....",
+            "....kak.kkNkknk.kMk.....",
+            "...kak.kNNNkkNNk.kMkv.v.",
+            "...vkvkDDRkkAAWkkkMkRvRv",
+            "..vrrrIIIIIIIIIIIrrrvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
+        ]),
+        // Frame 13
+        .compile([
+            "...................kMk..",
+            "..........kkeee...kMk...",
+            ".........kWWTTTe..kMk...",
+            "........eTTTTTtjekMk....",
+            ".......etTtttttjekMk....",
+            ".......ejeeWYGoCeMGz....",
+            "........ejtSpSseeTz.....",
+            ".........eesSsszTe......",
+            "........vRRGRmzeTe......",
+            ".......eTTTTtttTe.......",
+            ".......eTttttjTe........",
+            ".......vRtWWWWje........",
+            ".......kattIIjje........",
+            "......kakTtttje.........",
+            ".....kakkNeene..........",
+            "....kak..kNkknk.........",
+            "...kak..kkNk.kNk........",
+            "..kak..kNNk.kNk.....v.v.",
+            "...kvvkDDRvkAAWkkvvvRvRv",
+            "..vrrrIIIIIIIIIIIrrrvWv.",
+            ".vRRRWWWWWWWWWWWWWRRRk..",
+            "..vaaaMMMMMMMMMMMaaav...",
         ]),
     ]
 
-    /// Scene 1 — Snowy Pixel Ski Jump Ramp (18×8).
+    /// Scene 1 — Sculpted Snow Jump Ramp with Wooden Side Support (24×12).
     private static let skiRampSprite: PixelSprite = .compile([
-        "..............KKKK",
-        "............KKWWWK",
-        "..........KKWWWWwK",
-        "........KKWWWWWwwK",
-        "......KKWWWWWWwwwK",
-        "....KKWWWWWWWwwwwK",
-        "..KKWWWWWWWWwwwwwK",
-        ".KKKKKKKKKKKKKKKKK",
+        "......................k.",
+        "....................kkWk",
+        "..................kkWWIk",
+        "................kkWWIIwk",
+        "..............kkWWIIwwuz",
+        "...........kkkWWIIwwUuuz",
+        ".........kkWWWIIwwwuUuuz",
+        ".......kkWWIIIwwwwxuUuuz",
+        "....kkkWWIIwwwwwxxxuUuuz",
+        ".kkkWWWIIwwwwwxxxxxuUuuz",
+        "kWWWIIIwwwwxxxxxxxxuUuuz",
+        ".kkkkkkkkkkkkkkkkkkzzzz.",
     ])
 
-    /// Scene 1 — Miniature Snow-Dusted Alpine Pine Tree (11×13).
+    /// Scene 1 — Layered Snow-Capped Alpine Pine Tree (15×19).
     private static let snowPineSprite: PixelSprite = .compile([
-        ".....K.....",
-        "....KWK....",
-        "...KWWWK...",
-        "..KPPwPPK..",
-        "...KWWWK...",
-        "..KPPWPPK..",
-        ".KPPpPpPPK.",
-        "..KWWWWWK..",
-        ".KPPPWPPPK.",
-        "KPPppPppPPK",
-        ".KKKKuKKKK.",
-        "....KuuK...",
-        "....KKKK...",
+        "......kkk......",
+        ".....kWWIk.....",
+        "....ePWWILe....",
+        "....kwPEEwk....",
+        "...ePPPEELLe...",
+        "....eeWWIee....",
+        "....ePWWILe....",
+        "...kwPPEELwk...",
+        "..ePPPPEELLLe..",
+        ".ePPPPWWILLLLe.",
+        "..eeePWWILeee..",
+        "...kwPPEELwk...",
+        "..ePPPPEELLLe..",
+        ".ePPPPPEELLLLe.",
+        "ePPPPPPEELLLLLe",
+        ".eeeeeUuyeeeee.",
+        ".....zUuyz.....",
+        ".....zUuyz.....",
+        "......zzz......",
     ])
 
-    /// Scene 3 — Bundled Pixel Angler Walking (Empty Bucket, 19×14, 4-frame waddling walk).
+    /// Scene 2 — Winter Angler Waddling Walk with Empty Bucket (22×22, 8 frames).
     private static let anglerWalkEmptyFrames: [PixelSprite] = [
-        // Frame 0: Step left-right
+        // Frame 0
         .compile([
-            ".U......WW.........",
-            "..U....KTTK........",
-            "...U..KTTTTK.......",
-            "....UKWWWWWK.......",
-            "....KFFSSKSK.......",
-            "....KFFFFFFK.......",
-            "...KRRRRrRRK.......",
-            "...KRRRrRRrK.......",
-            "...KRRRRrRFK..MM...",
-            "...KFFFFFFFK.KMMK..",
-            "....KNNNNNK..KUUuK.",
-            "...KNN..NNK..KUuuK.",
-            "...KK....KK...KKKK.",
-            "..Kdd....ddK.......",
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...........",
+            "...vRRrrFmmv..........",
+            "...vRRrrfmrrvv........",
+            "..vRRRrrFmmvrrvkkkk...",
+            "..vRRRrrfmmvvvrMMMMk..",
+            "..zFFFFFfffz..vMMaak..",
+            "...zzzNznNz...zUUuyz..",
+            "....kNk.knNk..kMMaak..",
+            "...zfNkzFFFz..zUUuyz..",
+            "...zyyyzuUuuz..zzzz...",
+            "...zuuuuyyyyz.........",
+            "....zzzzzzzz..........",
         ]),
-        // Frame 1: Mid-waddle bob up
+        // Frame 1
         .compile([
-            "U.......WW.........",
-            ".U.....KTTK........",
-            "..U...KTTTTK.......",
-            "...U.KWWWWWK.......",
-            "....KFFSSKSK.......",
-            "....KFFFFFFK.......",
-            "...KRRRRrRRK.......",
-            "...KRRRrRRrK.......",
-            "...KRRRRrRFK..MM...",
-            "...KFFFFFFFK.KMMK..",
-            "....KNNNNNK..KUUuK.",
-            "....KNNNNNK..KUuuK.",
-            "....KK..KK....KKKK.",
-            "...Kdd..ddK........",
+            ".z...kWWIk............",
+            "zUz..kIIwk............",
+            "zUuzeTTTtje...........",
+            ".zuztTttttje..........",
+            ".zUFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfzsSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...........",
+            "...vRRrrFmmv..........",
+            "...vRRrrfmrrvvv.......",
+            "..vRRRrrFmmvrrrvkkkk..",
+            "..vRRRrrfmmvvvvrMMMMk.",
+            "..zFFFFFfffz...vMMaak.",
+            "...zzzNznNz....zUUuyz.",
+            ".....kNknNk....kMMaak.",
+            "....zfNknNk....zUUuyz.",
+            "....zyyFFFz.....zzzz..",
+            "....zuuuUuuz..........",
+            ".....zzyyyyz..........",
+            ".......zzzz...........",
         ]),
-        // Frame 2: Step opposite
+        // Frame 2
         .compile([
-            "...................",
-            ".U......WW.........",
-            "..U....KTTK........",
-            "...U..KTTTTK.......",
-            "....UKWWWWWK.......",
-            "....KFFSSKSK.......",
-            "....KFFFFFFK.......",
-            "...KRRRRrRRK.......",
-            "...KRRRrRRrK..MM...",
-            "...KRRRRrRFK.KMMK..",
-            "...KFFFFFFFK.KUUuK.",
-            "...KNN.KNNK..KUuuK.",
-            "...KK...KK....KKKK.",
-            "..Kdd...ddK........",
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...........",
+            "...vRRrrFmmv..........",
+            "...vRRrrfmrrvv........",
+            "..vRRRrrFmmvrrvkkkk...",
+            "..vRRRrrfmmvvvrMMMMk..",
+            "..zFFFFFfffz..vMMaak..",
+            "...zzzNznNz...zUUuyz..",
+            "......knNk....kMMaak..",
+            ".....zFFFz....zUUuyz..",
+            ".....zuUuuz....zzzz...",
+            ".....zyyyyz...........",
+            "......zzzz............",
         ]),
-        // Frame 3: Compact waddle settle
+        // Frame 3
         .compile([
-            ".U......WW.........",
-            "..U....KTTK........",
-            "...U..KTTTTK.......",
-            "....UKWWWWWK.......",
-            "....KFFSSKSK.......",
-            "....KFFFFFFK.......",
-            "...KRRRRrRRK.......",
-            "...KRRRrRRrK.......",
-            "...KRRRRrRFK..MM...",
-            "...KFFFFFFFK.KMMK..",
-            "....KNNNNNK..KUUuK.",
-            "...KNN.KNNK..KUuuK.",
-            "...KK...KK....KKKK.",
-            "...Kdd..ddK........",
+            "......................",
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...........",
+            "...vRRrrFmmv..........",
+            "...vRRrrfmrvv.........",
+            "..vRRRrrFmmrrvkkkk....",
+            "..vRRRrrfmmvvrMMMMk...",
+            "..zFFFFFfffz.vMMaak...",
+            "...zzzznNzz..zUUuyz...",
+            "....zFFFNk...kMMaak...",
+            "....zuUuuyz..zUUuyz...",
+            "....zyyyyuuz..zzzz....",
+            ".....zzzzzz...........",
+        ]),
+        // Frame 4
+        .compile([
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...........",
+            "...vRRrrFmmv..........",
+            "...vRRrrfmrrvv........",
+            "..vRRRrrFmmvrrvkkkk...",
+            "..vRRRrrfmmvvvrMMMMk..",
+            "..zFFFFFfffz..vMMaak..",
+            "...zzzznNzz...zUUuyz..",
+            "....zknNNk....kMMaak..",
+            "...zFFFkfNk...zUUuyz..",
+            "...zuUuuyyyz...zzzz...",
+            "...zyyyyuuuuz.........",
+            "....zzzzzzzz..........",
+        ]),
+        // Frame 5
+        .compile([
+            ".z...kWWIk............",
+            "zUz..kIIwk............",
+            "zUuzeTTTtje...........",
+            ".zuztTttttje..........",
+            ".zUFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfzsSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...........",
+            "...vRRrrFmmv..........",
+            "...vRRrrfmrrvvv.......",
+            "..vRRRrrFmmvrrrvkkkk..",
+            "..vRRRrrfmmvvvvrMMMMk.",
+            "..zFFFFFfffz...vMMaak.",
+            "...zzzNznNz....zUUuyz.",
+            ".....zknNk.....kMMaak.",
+            "....zFFFk......zUUuyz.",
+            "....zuUuuz......zzzz..",
+            "....zyyyyyz...........",
+            ".....zzuuuuz..........",
+            ".......zzzz...........",
+        ]),
+        // Frame 6
+        .compile([
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...........",
+            "...vRRrrFmmv..........",
+            "...vRRrrfmrrvv........",
+            "..vRRRrrFmmvrrvkkkk...",
+            "..vRRRrrfmmvvvrMMMMk..",
+            "..zFFFFFfffz..vMMaak..",
+            "...zzzNznNz...zUUuyz..",
+            "......knNk....kMMaak..",
+            ".....zFFFz....zUUuyz..",
+            ".....zuUuuz....zzzz...",
+            ".....zyyyyz...........",
+            "......zzzz............",
+        ]),
+        // Frame 7
+        .compile([
+            "......................",
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...........",
+            "...vRRrrFmmv..........",
+            "...vRRrrfmrvv.........",
+            "..vRRRrrFmmrrvkkkk....",
+            "..vRRRrrfmmvvrMMMMk...",
+            "..zFFFFFfffz.vMMaak...",
+            "...zzzNznNz..zUUuyz...",
+            "....zfNFFFz..kMMaak...",
+            "....zyyuUuuz.zUUuyz...",
+            "....zuuyyyyz..zzzz....",
+            ".....zzzzzz...........",
         ]),
     ]
 
-    /// Scene 3 — Bundled Pixel Angler Exit Walk (Fish Tail Peeking Out of Bucket!, 19×14, 4 frames).
+    /// Scene 2 — Winter Angler Triumphant Walk with Wiggling Trout Tail in Bucket (22×22, 8 frames).
     private static let anglerWalkFishFrames: [PixelSprite] = [
+        // Frame 0
         .compile([
-            ".U......WW.........",
-            "..U....KTTK........",
-            "...U..KTTTTK.......",
-            "....UKWWWWWK.......",
-            "....KFFSSKSK.......",
-            "....KFFFFFFK.......",
-            "...KRRRRrRRK...C.C.",
-            "...KRRRrRRrK...WCC.",
-            "...KRRRRrRFK..MCCK.",
-            "...KFFFFFFFK.KMMK..",
-            "....KNNNNNK..KUUuK.",
-            "...KNN..NNK..KUuuK.",
-            "...KK....KK...KKKK.",
-            "..Kdd....ddK.......",
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz.....e..e..",
+            "...vRRrrFmmv...eCeeCe.",
+            "...vRRrrfmrrvv..eWCe..",
+            "..vRRRrrFmmvrrvkecqk..",
+            "..vRRRrrfmmvvvrMMMMk..",
+            "..zFFFFFfffz..vMMaak..",
+            "...zzzNznNz...zUUuyz..",
+            "....kNk.knNk..kMMaak..",
+            "...zfNkzFFFz..zUUuyz..",
+            "...zyyyzuUuuz..zzzz...",
+            "...zuuuuyyyyz.........",
+            "....zzzzzzzz..........",
         ]),
+        // Frame 1
         .compile([
-            "U.......WW.........",
-            ".U.....KTTK........",
-            "..U...KTTTTK.......",
-            "...U.KWWWWWK.......",
-            "....KFFSSKSK.......",
-            "....KFFFFFFK....C..",
-            "...KRRRRrRRK...CCW.",
-            "...KRRRrRRrK...CC..",
-            "...KRRRRrRFK..MCCK.",
-            "...KFFFFFFFK.KMMK..",
-            "....KNNNNNK..KUUuK.",
-            "....KNNNNNK..KUuuK.",
-            "....KK..KK....KKKK.",
-            "...Kdd..ddK........",
+            ".z...kWWIk............",
+            "zUz..kIIwk............",
+            "zUuzeTTTtje...........",
+            ".zuztTttttje..........",
+            ".zUFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfzsSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz......e..e.",
+            "...vRRrrFmmv....eCeeCe",
+            "...vRRrrfmrrvvv..eWCe.",
+            "..vRRRrrFmmvrrrvkecqk.",
+            "..vRRRrrfmmvvvvrMMMMk.",
+            "..zFFFFFfffz...vMMaak.",
+            "...zzzNznNz....zUUuyz.",
+            ".....kNknNk....kMMaak.",
+            "....zfNknNk....zUUuyz.",
+            "....zyyFFFz.....zzzz..",
+            "....zuuuUuuz..........",
+            ".....zzyyyyz..........",
+            ".......zzzz...........",
         ]),
+        // Frame 2
         .compile([
-            "...................",
-            ".U......WW.........",
-            "..U....KTTK........",
-            "...U..KTTTTK.......",
-            "....UKWWWWWK.......",
-            "....KFFSSKSK.......",
-            "....KFFFFFFK...C.C.",
-            "...KRRRRrRRK...WCC.",
-            "...KRRRrRRrK..MCCK.",
-            "...KRRRRrRFK.KMMK..",
-            "...KFFFFFFFK.KUUuK.",
-            "...KNN.KNNK..KUuuK.",
-            "...KK...KK....KKKK.",
-            "..Kdd...ddK........",
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz....e..e...",
+            "...vRRrrFmmv..eCeeCe..",
+            "...vRRrrfmrrvv.eWCe...",
+            "..vRRRrrFmmvrrvecqk...",
+            "..vRRRrrfmmvvvrMMMMk..",
+            "..zFFFFFfffz..vMMaak..",
+            "...zzzNznNz...zUUuyz..",
+            "......knNk....kMMaak..",
+            ".....zFFFz....zUUuyz..",
+            ".....zuUuuz....zzzz...",
+            ".....zyyyyz...........",
+            "......zzzz............",
         ]),
+        // Frame 3
         .compile([
-            ".U......WW.........",
-            "..U....KTTK........",
-            "...U..KTTTTK.......",
-            "....UKWWWWWK.......",
-            "....KFFSSKSK.......",
-            "....KFFFFFFK....C..",
-            "...KRRRRrRRK...CCW.",
-            "...KRRRrRRrK...CC..",
-            "...KRRRRrRFK..MCCK.",
-            "...KFFFFFFFK.KMMK..",
-            "....KNNNNNK..KUUuK.",
-            "...KNN.KNNK..KUuuK.",
-            "...KK...KK....KKKK.",
-            "...Kdd..ddK........",
+            "......................",
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...e..e....",
+            "...vRRrrFmmv.eCeeCe...",
+            "...vRRrrfmrvv.eWCe....",
+            "..vRRRrrFmmrrvecqk....",
+            "..vRRRrrfmmvvrMMMMk...",
+            "..zFFFFFfffz.vMMaak...",
+            "...zzzznNzz..zUUuyz...",
+            "....zFFFNk...kMMaak...",
+            "....zuUuuyz..zUUuyz...",
+            "....zyyyyuuz..zzzz....",
+            ".....zzzzzz...........",
+        ]),
+        // Frame 4
+        .compile([
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz.....e..e..",
+            "...vRRrrFmmv...eCeeCe.",
+            "...vRRrrfmrrvv..eWCe..",
+            "..vRRRrrFmmvrrvkecqk..",
+            "..vRRRrrfmmvvvrMMMMk..",
+            "..zFFFFFfffz..vMMaak..",
+            "...zzzznNzz...zUUuyz..",
+            "....zknNNk....kMMaak..",
+            "...zFFFkfNk...zUUuyz..",
+            "...zuUuuyyyz...zzzz...",
+            "...zyyyyuuuuz.........",
+            "....zzzzzzzz..........",
+        ]),
+        // Frame 5
+        .compile([
+            ".z...kWWIk............",
+            "zUz..kIIwk............",
+            "zUuzeTTTtje...........",
+            ".zuztTttttje..........",
+            ".zUFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfzsSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz......e..e.",
+            "...vRRrrFmmv....eCeeCe",
+            "...vRRrrfmrrvvv..eWCe.",
+            "..vRRRrrFmmvrrrvkecqk.",
+            "..vRRRrrfmmvvvvrMMMMk.",
+            "..zFFFFFfffz...vMMaak.",
+            "...zzzNznNz....zUUuyz.",
+            ".....zknNk.....kMMaak.",
+            "....zFFFk......zUUuyz.",
+            "....zuUuuz......zzzz..",
+            "....zyyyyyz...........",
+            ".....zzuuuuz..........",
+            ".......zzzz...........",
+        ]),
+        // Frame 6
+        .compile([
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz....e..e...",
+            "...vRRrrFmmv..eCeeCe..",
+            "...vRRrrfmrrvv.eWCe...",
+            "..vRRRrrFmmvrrvecqk...",
+            "..vRRRrrfmmvvvrMMMMk..",
+            "..zFFFFFfffz..vMMaak..",
+            "...zzzNznNz...zUUuyz..",
+            "......knNk....kMMaak..",
+            ".....zFFFz....zUUuyz..",
+            ".....zuUuuz....zzzz...",
+            ".....zyyyyz...........",
+            "......zzzz............",
+        ]),
+        // Frame 7
+        .compile([
+            "......................",
+            ".z....kkk.............",
+            "zUz..kWWIk............",
+            "zUuz.kIIwk............",
+            ".zuzeTTTtje...........",
+            ".zUutTttttje..........",
+            "..zFFFFFFffz..........",
+            "..zFfSSSSKSz..........",
+            "..zffSSSpKsz..........",
+            "...zfusSSsz...........",
+            "...zUuzzzz............",
+            "....zFFFffz...e..e....",
+            "...vRRrrFmmv.eCeeCe...",
+            "...vRRrrfmrvv.eWCe....",
+            "..vRRRrrFmmrrvecqk....",
+            "..vRRRrrfmmvvrMMMMk...",
+            "..zFFFFFfffz.vMMaak...",
+            "...zzzNznNz..zUUuyz...",
+            "....zfNFFFz..kMMaak...",
+            "....zyyuUuuz.zUUuyz...",
+            "....zuuyyyyz..zzzz....",
+            ".....zzzzzz...........",
         ]),
     ]
 
-    /// Scene 3 — Angler Fishing / Casting Pose (21×14, extended rod forward-right, tip at col 20, row 4).
+    /// Scene 2 — Angler Casting Pose (24×22, rod tip at col 22, row 6).
     private static let anglerCastSprite: PixelSprite = .compile([
-        "....WW...............",
-        "...KTTK..............",
-        "..KTTTTK.............",
-        "..KWWWWWK............",
-        "..KFFSSKSK..........U",
-        "..KFFFFFFK........UU.",
-        ".KRRRRrRRK......UU...",
-        ".KRRRrRRrK....UU.....",
-        ".KRRRRrRRFK.UU.......",
-        ".KFFFFFFFFKu.........",
-        "..KNNNNNNK...........",
-        "..KNN..NNK...........",
-        "..KK....KK...........",
-        ".Kdd....ddK..........",
+        "......kkk...............",
+        ".....kWWIk..............",
+        ".....kIIwk..............",
+        "....eTTTtje.............",
+        "...etTttttje............",
+        "..zFFFFFFffz.........zz.",
+        "..zFfSSSSKSz.......zzUUz",
+        "..zffSSSpKsz.....zzUUzz.",
+        "...zfzsSSsz....zzUuuz...",
+        "....zzzzzz...zzUuuzz....",
+        "....zFFFffzzzUuuzz......",
+        "...vRRrrFmmUuuzz........",
+        "...vRRrrfmmuzz..........",
+        "..vRRRrrFmmz............",
+        "..vRRRrrfmmv............",
+        "..zFFFFFfffz............",
+        "...zzzNznNz.............",
+        "....kNk.knNk............",
+        "...zfNkzFFFz............",
+        "...zyyyzuUuuz...........",
+        "...zuuuuyyyyz...........",
+        "....zzzzzzzz............",
     ])
 
-    /// Scene 3 — Angler Reeling / Tugging Catch Pose (21×14, leaning back with rod arched high, tip at col 19, row 1).
+    /// Scene 2 — Angler Reeling / Arched Rod Pose (24×22, rod tip at col 20, row 2).
     private static let anglerReelSprite: PixelSprite = .compile([
-        "...WW................",
-        "..KTTK.............U.",
-        ".KTTTTK...........U..",
-        ".KWWWWWK.........U...",
-        ".KFFSSKSK.......U....",
-        ".KFFFFFFK......U.....",
-        ".KRRRRrRRK....U......",
-        ".KRRRrRRrK...U.......",
-        ".KRRRRrRRFK.u........",
-        ".KFFFFFFFFK..........",
-        "..KNNNNNNK...........",
-        ".KNN...NNK...........",
-        ".KK.....KK...........",
-        "Kdd.....ddK..........",
+        ".....kkk................",
+        "....kWWIk...........z...",
+        "....kIIwk..........zUz..",
+        "...eTTTtje.......zzUz...",
+        "..etTttttje.....zUUz....",
+        ".zFFFFFFffz....zUuz.....",
+        ".zFfSSSSKSz...zUuz......",
+        ".zffSSSpKsz.zzUuz.......",
+        "..zfzsSSsz.zUuuz........",
+        "...zzzzzz.zUuzz.........",
+        "...zFFFffzUuz...........",
+        "..vRRrrFmmuz............",
+        "..vRRrrfmmz.............",
+        ".vRRRrrFmmv.............",
+        ".vRRRrrfmmv.............",
+        ".zFFFFFfffz.............",
+        "..zzzNzznNk.............",
+        "...zkNk.knNk............",
+        "..zfNk.zFFFz............",
+        "..zyyyzzuUuuz...........",
+        "..zuuuuzyyyyz...........",
+        "...zzzz.zzzz............",
     ])
 
-    /// Scene 3 — Wooden Bucket (Empty, 6×6) resting on the ice beside the angler.
-    private static let bucketEmptySprite: PixelSprite = .compile([
-        "..MM..",
-        ".KMMK.",
-        "KUUuuK",
-        "KUuuuK",
-        "KuuuuK",
-        ".KKKK.",
-    ])
-
-    /// Scene 3 — Wooden Bucket with Gleaming Silver-Cyan Fish Tail Peeking Out (6×8, 2 wiggle frames).
-    private static let bucketFishFrames: [PixelSprite] = [
-        .compile([
-            ".C..C.",
-            ".CWCC.",
-            ".KCCK.",
-            ".KMMK.",
-            "KUUuuK",
-            "KUuuuK",
-            "KuuuuK",
-            ".KKKK.",
-        ]),
-        .compile([
-            "..C.C.",
-            ".CCWC.",
-            ".KCCK.",
-            ".KMMK.",
-            "KUUuuK",
-            "KUuuuK",
-            "KuuuuK",
-            ".KKKK.",
-        ]),
-    ]
-
-    /// Scene 2 — Angler Dramatic Tug-of-War Pose (21×14, leaning way back with bent arched rod, tip at col 17, row 2).
+    /// Scene 2 — Angler Dramatic Tug-of-War Pose (24×22, bent rod tip at col 20, row 4).
     private static let anglerTugHardSprite: PixelSprite = .compile([
-        "..WW........UUUU.....",
-        ".KTTK.....UU....U....",
-        "KTTTTK...U.......U...",
-        "KWWWWWK.U............",
-        "KFFSSKSKu............",
-        "KFFFFFFKu............",
-        "KRRRRrRRK............",
-        "KRRRrRRrK............",
-        "KRRRRrRRFK...........",
-        "KFFFFFFFFK...........",
-        ".KNNNNNNK............",
-        "KNN....NNK...........",
-        "KK......KK...........",
-        "Kdd.....ddK..........",
+        "....kkk.................",
+        "...kWWIk.......zzz......",
+        "...kIIwk.....zzUUuzz....",
+        "..eTTTtje...zUUzzzuuz...",
+        ".etTttttje.zUzz...zzuz..",
+        "zFFFFFFffz.zUz......z...",
+        "zFfSSSSKSzzUz...........",
+        "zffSSSpKszzUz...........",
+        ".zfzsSSszzUz............",
+        "..zzzzzz.zUz............",
+        "..zFFFffzUz.............",
+        ".vRRrrFmmz..............",
+        ".vRRrrfmmv..............",
+        "vRRRrrFmmv..............",
+        "vRRRrrfmmv..............",
+        "zFFFFFfffNk.............",
+        ".zzzzNzzznNk............",
+        "...zkNk.knNk............",
+        "..zfNk..zFFFz...........",
+        "..zyyyz.zuUuuz..........",
+        "..zuuuuzzyyyyz..........",
+        "...zzzz..zzzz...........",
     ])
 
-    /// Scene 2 — Angler Joyful Celebration Hop Pose (21×14, rod raised high in triumph!).
+    /// Scene 2 — Angler Anticipation Crouch Pose (24×22).
+    private static let anglerCrouchSprite: PixelSprite = .compile([
+        "........................",
+        "........................",
+        "......kkk...............",
+        ".....kWWIk..............",
+        ".....kIIwk..............",
+        "....eTTTtje.............",
+        "...etTttttje.......z....",
+        "..zFFFFFFffz.....zzUz...",
+        "..zFfSSSSKSz....zUUz....",
+        "..zffSSSpKsz...zUzz.....",
+        "...zfzsSSsz..zzUz.......",
+        "....zzzzzz..zUUz........",
+        "....zFFFffzzUzz.........",
+        "...vRRrrFmmUz...........",
+        "...vRRrrfmmz............",
+        "..vRRRrrFmmv............",
+        "..zFFFFFfffz............",
+        "...zzNzzznNk............",
+        "...zfNkzFFFz............",
+        "...zyyyzuUuuz...........",
+        "...zuuuuyyyyz...........",
+        "....zzzzzzzz............",
+    ])
+
+    /// Scene 2 — Angler Joyful Celebration Hop Pose (24×22).
     private static let anglerJoyHopSprite: PixelSprite = .compile([
-        "....WW.........U.....",
-        "...KTTK.......U......",
-        "..KTTTTK.....U.......",
-        "..KWWWWWK...U........",
-        "..KFFSSKSK.U.........",
-        "..KFFFFFFKU..........",
-        ".KRRRRrRRKu..........",
-        ".KRRRrRRrK...........",
-        ".KRRRRrRRFK..........",
-        ".KFFFFFFFFK..........",
-        "..KNNNNNNK...........",
-        "..KNN..NNK...........",
-        "..KK....KK...........",
-        ".Kdd....ddK..........",
+        ".....kWWIk........z.....",
+        ".....kIIwk.......zUz....",
+        "....eTTTtje.....zUz.....",
+        "...etTttttje...zUz......",
+        "..zFFFFFFffz..zUuz......",
+        "..zFfSSSSKSz..zuz.......",
+        "..zffSSSpKsz.zuz........",
+        "...zfzsSSsz.zUuz........",
+        "....zzzzzz.zUuz.........",
+        "....zFFFffzUuz..........",
+        "...vRRrrFmmuz...........",
+        "...vRRrrfmmz............",
+        "..vRRRrrFmmv............",
+        "..vRRRrrfmmv............",
+        "..zFFFFFfffz............",
+        "...zzzNznNz.............",
+        ".....kNknNk.............",
+        "....kNk.knNk............",
+        "...zfNkzFFFz............",
+        "...zyyyzuUuuz...........",
+        "...zuuuuyyyyz...........",
+        "....zzzzzzzz............",
     ])
 
-    /// Scene 2 — Comic Pixel Old Boot fished up on the first cast (7×7).
+    /// Scene 2 — Strapped Wooden Bucket (Empty, 9×9).
+    private static let bucketEmptySprite: PixelSprite = .compile([
+        ".........",
+        "...kkk...",
+        ".zkMMMkz.",
+        "zUUUuuyyz",
+        "kMMMaaaak",
+        "zUUUuuyyz",
+        ".zMMaaaz.",
+        ".zUUuuyz.",
+        "..zzzzz..",
+    ])
+
+    /// Scene 2 — Strapped Wooden Bucket with Wiggling Silver-Cyan Trout Tail (9×12, 4 frames).
+    private static let bucketFishFrames: [PixelSprite] = [
+        // Frame 0
+        .compile([
+            "..e..ee..",
+            ".eCeecCe.",
+            "..eWCce..",
+            "..kWcce..",
+            "..kqCqk..",
+            ".zkMMMkz.",
+            "zUUUuuyyz",
+            "kMMMaaaak",
+            "zUUUuuyyz",
+            ".zMMaaaz.",
+            ".zUUuuyz.",
+            "..zzzzz..",
+        ]),
+        // Frame 1
+        .compile([
+            "...e..ee.",
+            "..eCeecCe",
+            "...eWCce.",
+            "...kWcce.",
+            "...kqCqk.",
+            ".zkMMMkz.",
+            "zUUUuuyyz",
+            "kMMMaaaak",
+            "zUUUuuyyz",
+            ".zMMaaaz.",
+            ".zUUuuyz.",
+            "..zzzzz..",
+        ]),
+        // Frame 2
+        .compile([
+            "..e..ee..",
+            ".eCeecCe.",
+            "..eWCce..",
+            "..kWcce..",
+            "..kqCqk..",
+            ".zkMMMkz.",
+            "zUUUuuyyz",
+            "kMMMaaaak",
+            "zUUUuuyyz",
+            ".zMMaaaz.",
+            ".zUUuuyz.",
+            "..zzzzz..",
+        ]),
+        // Frame 3
+        .compile([
+            ".e..ee...",
+            "eCeecCe..",
+            ".eWCce...",
+            ".kWcce...",
+            ".kqCqk...",
+            ".zkMMMkz.",
+            "zUUUuuyyz",
+            "kMMMaaaak",
+            "zUUUuuyyz",
+            ".zMMaaaz.",
+            ".zUUuuyz.",
+            "..zzzzz..",
+        ]),
+    ]
+
+    /// Scene 2 — Humorous Laced Leather Old Boot (10×10).
     private static let oldBootSprite: PixelSprite = .compile([
-        "..KKKK.",
-        "..KUuK.",
-        "..KuuK.",
-        ".KKuuK.",
-        "KUUuuK.",
-        "KuuuuKK",
-        ".KKKKK.",
+        "....zzzz..",
+        "...zUuuyz.",
+        "...zFuuyz.",
+        "...zUFuyz.",
+        ".z.zFuuyz.",
+        "zUzzUuuyz.",
+        ".zUUuuuuz.",
+        "zuUuuuyyz.",
+        "kADDDDDDk.",
+        ".kkkkkkk..",
     ])
 
-    /// Scene 2 — Large Gleaming Silver-Cyan Leaping Pixel Fish (11×6, 2 energetic wiggle frames, facing left toward bucket).
+    /// Scene 2 — Gleaming Multi-Shaded Silver-Cyan Leaping Trout (16×9, 4 wiggle frames).
     private static let leapingFishFrames: [PixelSprite] = [
+        // Frame 0
         .compile([
-            "...CCCCC...",
-            "..CCWWWCC.C",
-            ".CKWCWWWCCK",
-            "CKCCCCCCCcK",
-            "..CCccCC..C",
-            "...cccc....",
+            "......eee.......",
+            "....kecCcek...k.",
+            "..ekqccccqqk.kWk",
+            ".ecKCWWCCCcceCCe",
+            "eCCWWqWWWWcqcqe.",
+            ".eIIWWWWWwIkecce",
+            "..kkwwIwwwk..eqk",
+            "....kkkcqk....k.",
+            ".......ek.......",
         ]),
+        // Frame 1
         .compile([
-            "...CCCCC..C",
-            "..CCWWWCCC.",
-            ".CKWCWWWCCK",
-            "CKCCCCCCCcK",
-            "..CCccCCC..",
-            "...cccc..C.",
+            "......eee.....k.",
+            "....kecCcek..kWk",
+            "..ekqccccqqkeCCe",
+            ".ecKCWWCCCcccqe.",
+            "eCCWWqWWWWcqecce",
+            ".eIIWWWWWwIk.eqk",
+            "..kkwwIwwwk...k.",
+            "....kkkcqk......",
+            ".......ek.......",
+        ]),
+        // Frame 2
+        .compile([
+            "......eee.......",
+            "....kecCcek...k.",
+            "..ekqccccqqk.kWk",
+            ".ecKCWWCCCcceCCe",
+            "eCCWWqWWWWcqcqe.",
+            ".eIIWWWWWwIkecce",
+            "..kkwwIwwwk..eqk",
+            "....kkkcqk....k.",
+            ".......ek.......",
+        ]),
+        // Frame 3
+        .compile([
+            "......eee.......",
+            "....kecCcek.....",
+            "..ekqccccqqk..k.",
+            ".ecKCWWCCCccekWk",
+            "eCCWWqWWWWcqkCCe",
+            ".eIIWWWWWwIkcqe.",
+            "..kkwwIwwwk.ecce",
+            "....kkkcqk...eqk",
+            ".......ek.....k.",
         ]),
     ]
 
-    // MARK: Pre-Compiled Scene 3 — Living Crimson-Scarf Snowman Sprites
-
-    /// Scene 3 — Blue-Beanie Pixel Traveler Walking (16×14, 4-frame cozy winter walk).
+    /// Scene 3 — Blue-Beanie Traveler Walking in Quilted Ochre-Gold Jacket (20×22, 8 frames).
     private static let travelerWalkFrames: [PixelSprite] = [
+        // Frame 0
         .compile([
-            "......WW........",
-            ".....KBBK.......",
-            "....KBBBBK......",
-            "....KWWWWK......",
-            "....KSSKSK......",
-            "....KFFFFK......",
-            "...KGGGGgGK.....",
-            "...KGGgGGgK.....",
-            "...KGGGGgGFK....",
-            "...KFFFFFFFK....",
-            "....KNNNNNK.....",
-            "...KNN..NNK.....",
-            "...KK....KK.....",
-            "..Kuu....uuK....",
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk......",
+            "....knbSSSSKSz......",
+            ".....knSSSpKsz......",
+            "......kzsSSsz.......",
+            ".......vzzzz........",
+            "......vRRRrrv.......",
+            ".....zYGGGGggz......",
+            "....vzGGGGgggFz.....",
+            "...vrvYGGGGggzRv....",
+            "....vzGGGGgggzv.....",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            "......kNk.knNk......",
+            "......kNk.knNk......",
+            ".....zyyyzuUuuz.....",
+            ".....zuuuuyyyyz.....",
+            "......zzzzzzzz......",
         ]),
+        // Frame 1
         .compile([
-            "......WW........",
-            ".....KBBK.......",
-            "....KBBBBK......",
-            "....KWWWWK......",
-            "....KSSKSK......",
-            "....KFFFFK......",
-            "...KGGGGgGK.....",
-            "...KGGgGGgK.....",
-            "...KGGGGgGFK....",
-            "...KFFFFFFFK....",
-            "....KNNNNNK.....",
-            "....KNNNNNK.....",
-            "....KK..KK......",
-            "...Kuu..uuK.....",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk......",
+            "....knbSSSSKSz......",
+            ".....knSSSpKsz......",
+            "......kzsSSsz.......",
+            ".......vzzzz........",
+            "......vRRRrrv.......",
+            ".....zYGGGGggz......",
+            ".....zGGGGggFz......",
+            "....vrYGGGGggRv.....",
+            ".....vGGGGgggv......",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            ".......kNknNk.......",
+            ".......kNknNk.......",
+            "......zyyynNk.......",
+            "......zuuuUuuz......",
+            ".......zzyyyyz......",
+            ".........zzzz.......",
         ]),
+        // Frame 2
         .compile([
-            "................",
-            "......WW........",
-            ".....KBBK.......",
-            "....KBBBBK......",
-            "....KWWWWK......",
-            "....KSSKSK......",
-            "....KFFFFK......",
-            "...KGGGGgGK.....",
-            "...KGGgGGgK.....",
-            "...KGGGGgGFK....",
-            "...KFFFFFFFK....",
-            "...KNN.KNNK.....",
-            "...KK...KK......",
-            "..Kuu...uuK.....",
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk......",
+            "....knbSSSSKSz......",
+            ".....knSSSpKsz......",
+            "......kzsSSsz.......",
+            ".......vzzzz........",
+            "......vRRRrrv.......",
+            ".....zYGGGGggz......",
+            ".....zGGGGgFgz......",
+            ".....vrGGGGgRv......",
+            ".....zGGGGgggz......",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            "........knNk........",
+            "........knNk........",
+            ".......zuUuuz.......",
+            ".......zyyyyz.......",
+            "........zzzz........",
         ]),
+        // Frame 3
         .compile([
-            "......WW........",
-            ".....KBBK.......",
-            "....KBBBBK......",
-            "....KWWWWK......",
-            "....KSSKSK......",
-            "....KFFFFK......",
-            "...KGGGGgGK.....",
-            "...KGGgGGgK.....",
-            "...KGGGGgGFK....",
-            "...KFFFFFFFK....",
-            "....KNNNNNK.....",
-            "...KNN.KNNK.....",
-            "...KK...KK......",
-            "...Kuu..uuK.....",
+            "....................",
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk......",
+            "....knbSSSSKSz......",
+            ".....knSSSpKsz......",
+            "......kzsSSsz.......",
+            ".......vzzzz........",
+            "......vRRRrrv.......",
+            ".....zYGGGGggz......",
+            ".....zGGGGggFz......",
+            "....vrYGGGGggRv.....",
+            ".....vGGGGgggv......",
+            ".....zFFFFfffz......",
+            "......zzznNzz.......",
+            ".......knNNk........",
+            "......zuUuuyz.......",
+            "......zyyyyuuz......",
+            ".......zzzzzz.......",
+        ]),
+        // Frame 4
+        .compile([
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk......",
+            "....knbSSSSKSz......",
+            ".....knSSSpKsz......",
+            "......kzsSSsz.......",
+            ".......vzzzz........",
+            "......vRRRrrv.......",
+            ".....zYGGGGggz......",
+            ".....zGGGGgFgz......",
+            ".....vrGGGGgRv......",
+            ".....zGGGGgggz......",
+            ".....zFFFFfffz......",
+            "......zzznNzz.......",
+            ".......knNNk........",
+            "......knNkkNk.......",
+            ".....zuUuuyyyz......",
+            ".....zyyyyuuuuz.....",
+            "......zzzzzzzz......",
+        ]),
+        // Frame 5
+        .compile([
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk......",
+            "....knbSSSSKSz......",
+            ".....knSSSpKsz......",
+            "......kzsSSsz.......",
+            ".......vzzzz........",
+            "......vRRRrrv.......",
+            ".....zYGGGGggz......",
+            ".....zGGGGggFz......",
+            "....vrYGGGGggRv.....",
+            ".....vGGGGgggv......",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            "........knNk........",
+            ".......knNk.........",
+            "......zuUuuz........",
+            "......zyyyyyz.......",
+            ".......zzuuuuz......",
+            ".........zzzz.......",
+        ]),
+        // Frame 6
+        .compile([
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk......",
+            "....knbSSSSKSz......",
+            ".....knSSSpKsz......",
+            "......kzsSSsz.......",
+            ".......vzzzz........",
+            "......vRRRrrv.......",
+            ".....zYGGGGggz......",
+            "....vzGGGGgggFz.....",
+            "...vrvYGGGGggzRv....",
+            "....vzGGGGgggzv.....",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            "........knNk........",
+            "........knNk........",
+            ".......zuUuuz.......",
+            ".......zyyyyz.......",
+            "........zzzz........",
+        ]),
+        // Frame 7
+        .compile([
+            "....................",
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk......",
+            "....knbSSSSKSz......",
+            ".....knSSSpKsz......",
+            "......kzsSSsz.......",
+            ".......vzzzz........",
+            "......vRRRrrv.......",
+            ".....zYGGGGggz......",
+            ".....zGGGGggFz......",
+            "....vrYGGGGggRv.....",
+            ".....vGGGGgggv......",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            ".......kNknNk.......",
+            "......zyyuUuuz......",
+            "......zuuyyyyz......",
+            ".......zzzzzz.......",
         ]),
     ]
 
-    /// Scene 3 — Blue-Beanie Traveler Rolling / Pushing Snowball (16×14, 2 frames, crimson mittens forward).
+    /// Scene 3 — Traveler Rolling / Pushing Growing Snowball (20×22, 4 frames).
     private static let travelerPushFrames: [PixelSprite] = [
+        // Frame 0
         .compile([
-            ".......WW.......",
-            "......KBBK......",
-            ".....KBBBBK.....",
-            ".....KWWWWK.....",
-            ".....KSSKSK.....",
-            ".....KFFFFK.....",
-            "....KGGGGgGK....",
-            "....KGGgGGgKRK..",
-            "....KGGGGgGKRK..",
-            "....KFFFFFFKK...",
-            "....KNNNNNK.....",
-            "...KNN..NNK.....",
-            "..KK.....KK.....",
-            ".Kuu.....uuK....",
+            ".........kkk........",
+            "........kWWIk.......",
+            "........kIIwk.......",
+            ".......kBBBbnk......",
+            "......kbBbbbbnk.....",
+            ".....kIWWIIIwwk.....",
+            ".....knbSSSSKSz.....",
+            "......knSSSpKsz.....",
+            ".......kzsSSsz......",
+            "........vzzzz.......",
+            ".......vRRRrrv......",
+            "......zYGGGGggzzv...",
+            "......zGGGGggGGFRv..",
+            "......zYGGGGggzzrv..",
+            "......zGGGGgggz.v...",
+            "......zFFFFfffz.....",
+            "......kNzznNzz......",
+            "......kNk.knNk......",
+            ".....kNk..knNk......",
+            "....zyyyzzuUuuz.....",
+            "....zuuuuzyyyyz.....",
+            ".....zzzz.zzzz......",
         ]),
+        // Frame 1
         .compile([
-            "................",
-            ".......WW.......",
-            "......KBBK......",
-            ".....KBBBBK.....",
-            ".....KWWWWK.....",
-            ".....KSSKSK.....",
-            ".....KFFFFK.....",
-            "....KGGGGgGKRK..",
-            "....KGGgGGgKRK..",
-            "....KGGGGgGFK...",
-            "....KFFFFFFK....",
-            "...KNN.KNNK.....",
-            "...KK...KK......",
-            "..Kuu...uuK.....",
+            "....................",
+            ".........kkk........",
+            "........kWWIk.......",
+            "........kIIwk.......",
+            ".......kBBBbnk......",
+            "......kbBbbbbnk.....",
+            ".....kIWWIIIwwk.....",
+            ".....knbSSSSKSz.....",
+            "......knSSSpKsz.....",
+            ".......kzsSSsz......",
+            "........vzzzz.......",
+            ".......vRRRrrv......",
+            "......zYGGGGggzzv...",
+            "......zGGGGggGGFRv..",
+            "......zYGGGGggzzrv..",
+            "......zGGGGgggz.v...",
+            "......zFFFFfffz.....",
+            ".......zNznNzz......",
+            ".......kNknNk.......",
+            "......zyyuUuuz......",
+            "......zuuyyyyz......",
+            ".......zzzzzz.......",
+        ]),
+        // Frame 2
+        .compile([
+            ".........kkk........",
+            "........kWWIk.......",
+            "........kIIwk.......",
+            ".......kBBBbnk......",
+            "......kbBbbbbnk.....",
+            ".....kIWWIIIwwk.....",
+            ".....knbSSSSKSz.....",
+            "......knSSSpKsz.....",
+            ".......kzsSSsz......",
+            "........vzzzz.......",
+            ".......vRRRrrv......",
+            "......zYGGGGggzzv...",
+            "......zGGGGggGGFRv..",
+            "......zYGGGGggzzrv..",
+            "......zGGGGgggz.v...",
+            "......zFFFFfffz.....",
+            ".......zznNzzz......",
+            ".......knNk.........",
+            "......knNkNk........",
+            ".....zuUuuyyz.......",
+            ".....zyyyyuuuz......",
+            "......zzzzzzz.......",
+        ]),
+        // Frame 3
+        .compile([
+            "........kWWIk.......",
+            "........kIIwk.......",
+            ".......kBBBbnk......",
+            "......kbBbbbbnk.....",
+            ".....kIWWIIIwwk.....",
+            ".....knbSSSSKSz.....",
+            "......knSSSpKsz.....",
+            ".......kzsSSsz......",
+            "........vzzzz.......",
+            ".......vRRRrrv......",
+            "......zYGGGGggzzv...",
+            "......zGGGGggGGFRv..",
+            "......zYGGGGggzzrv..",
+            "......zGGGGgggz.v...",
+            "......zFFFFfffz.....",
+            ".......zNznNzz......",
+            ".......kNknNk.......",
+            ".......kNknNk.......",
+            "......zyyynNk.......",
+            "......zuuuUuuz......",
+            ".......zzyyyyz......",
+            ".........zzzz.......",
         ]),
     ]
 
-    /// Scene 3 — Traveler Lifting / Placing Snowball, Top Hat, or Crimson Scarf (16×14).
+    /// Scene 3 — Traveler Anticipation Crouch (20×22).
+    private static let travelerCrouchSprite: PixelSprite = .compile([
+        "....................",
+        "....................",
+        "........kkk.........",
+        ".......kWWIk........",
+        ".......kIIwk........",
+        "......kBBBbnk.......",
+        ".....kbBbbbbnk......",
+        "....kIWWIIIwwk......",
+        "....knbSSSSKSz......",
+        ".....knSSSpKsz......",
+        "......kzsSSsz.......",
+        ".......vzzzz........",
+        "......vRRRrrv.......",
+        ".....zYGGGGggz......",
+        "....vrGGGGgggRv.....",
+        ".....vYGGGGggv......",
+        ".....zFFFFfffz......",
+        "......zNzzznNk......",
+        "......kNk.knNk......",
+        ".....zyyyzuUuuz.....",
+        ".....zuuuuyyyyz.....",
+        "......zzzzzzzz......",
+    ])
+
+    /// Scene 3 — Traveler Lifting / Placing Snowball, Top Hat, or Crimson Scarf (20×22).
     private static let travelerLiftSprite: PixelSprite = .compile([
-        "......WW....RK..",
-        ".....KBBK..KRK..",
-        "....KBBBBK.KFK..",
-        "....KWWWWKKGK...",
-        "....KSSKSKGK....",
-        "....KFFFFGK.....",
-        "...KGGGGgGK.....",
-        "...KGGgGGgK.....",
-        "...KGGGGgGFK....",
-        "...KFFFFFFFK....",
-        "....KNNNNNK.....",
-        "...KNN..NNK.....",
-        "...KK....KK.....",
-        "..Kuu....uuK....",
+        "........kkk.........",
+        ".......kWWIk........",
+        ".......kIIwk........",
+        "......kBBBbnk.......",
+        ".....kbBbbbbnk..v...",
+        "....kIWWIIIwwk.vRv..",
+        "....knbSSSSKSzzFrv..",
+        ".....knSSSpKszzGv...",
+        "......kzsSSszzGz....",
+        ".......vzzzz.zGz....",
+        "......vRRRrrvGz.....",
+        ".....zYGGGGgGz......",
+        ".....zGGGGgggz......",
+        ".....zYGGGGggz......",
+        ".....zGGGGgggz......",
+        ".....zFFFFfffz......",
+        "......zzNznNz.......",
+        "......kNk.knNk......",
+        "......kNk.knNk......",
+        ".....zyyyzuUuuz.....",
+        ".....zuuuuyyyyz.....",
+        "......zzzzzzzz......",
     ])
 
-    /// Scene 3 — Traveler Delighted Surprise Jump (16×14, both crimson mittens raised!).
+    /// Scene 3 — Traveler Delighted Surprise Jump (20×22).
     private static let travelerJumpSprite: PixelSprite = .compile([
-        "..RK..WW..RK....",
-        ".KRK.KBBKKRK....",
-        ".KFKKBBBBKFK....",
-        "..KGWKWWWWGK....",
-        "...KGKSSKSK.....",
-        "....KFFFFK......",
-        "...KGGGGgGK.....",
-        "...KGGgGGgK.....",
-        "...KGGGGgGFK....",
-        "...KFFFFFFFK....",
-        "....KNNNNNK.....",
-        "...KNN..NNK.....",
-        "..KK......KK....",
-        ".Kuu......uuK...",
+        ".......kWWIk........",
+        ".......kIIwk........",
+        "......kBBBbnk.......",
+        "...v.kbBbbbbnk.v....",
+        "..vRvIWWIIIwwkvRv...",
+        "...vFnbSSSSKSzFv....",
+        "...zGknSSSpKszYz....",
+        "...zGzkzsSSszzYz....",
+        "....zGzvzzzzzYz.....",
+        "....zGzRRRrrvYz.....",
+        ".....zGGGGGgYz......",
+        ".....zGGGGgggz......",
+        ".....zYGGGGggz......",
+        ".....zGGGGgggz......",
+        ".....zFFFFfffz......",
+        "......zzNznNz.......",
+        "......kNk.knNk......",
+        ".....kNk...knNk.....",
+        "....zyyyz.zuUuuz....",
+        "....zuuuuzzyyyyz....",
+        ".....zzzz..zzzz.....",
+        "....................",
     ])
 
-    /// Scene 3 — Traveler Friendly Goodbye Wave (16×14, 2 frames).
+    /// Scene 3 — Traveler Friendly Goodbye Wave (20×22, 4 frames).
     private static let travelerWaveFrames: [PixelSprite] = [
+        // Frame 0
         .compile([
-            "......WW...RK...",
-            ".....KBBK.KRK...",
-            "....KBBBBKKFK...",
-            "....KWWWWKGGK...",
-            "....KSSKSKGK....",
-            "....KFFFFGK.....",
-            "...KGGGGgGK.....",
-            "...KGGgGGgK.....",
-            "...KGGGGgGFK....",
-            "...KFFFFFFFK....",
-            "....KNNNNNK.....",
-            "...KNN..NNK.....",
-            "...KK....KK.....",
-            "..Kuu....uuK....",
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk..v...",
+            "....kIWWIIIwwk.vRv..",
+            "....knbSSSSKSzzFrv..",
+            ".....knSSSpKszzGv...",
+            "......kzsSSszzGz....",
+            ".......vzzzz.zGz....",
+            "......vRRRrrvGz.....",
+            ".....zYGGGGgGz......",
+            ".....zGGGGgggz......",
+            "....vrYGGGGggz......",
+            ".....vGGGGgggz......",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            "......kNk.knNk......",
+            "......kNk.knNk......",
+            ".....zyyyzuUuuz.....",
+            ".....zuuuuyyyyz.....",
+            "......zzzzzzzz......",
         ]),
+        // Frame 1
         .compile([
-            "......WW..RK....",
-            ".....KBBKKRK....",
-            "....KBBBBKFK....",
-            "....KWWWWKGGK...",
-            "....KSSKSKGK....",
-            "....KFFFFGK.....",
-            "...KGGGGgGK.....",
-            "...KGGgGGgK.....",
-            "...KGGGGgGFK....",
-            "...KFFFFFFFK....",
-            "....KNNNNNK.....",
-            "...KNN..NNK.....",
-            "...KK....KK.....",
-            "..Kuu....uuK....",
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk....v..",
+            ".....kbBbbbbnk..vRv.",
+            "....kIWWIIIwwk.zFrv.",
+            "....knbSSSSKSz.zGv..",
+            ".....knSSSpKszzGz...",
+            "......kzsSSszzGz....",
+            ".......vzzzz.zGz....",
+            "......vRRRrrvGz.....",
+            ".....zYGGGGgGz......",
+            ".....zGGGGgggz......",
+            "....vrYGGGGggz......",
+            ".....vGGGGgggz......",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            "......kNk.knNk......",
+            "......kNk.knNk......",
+            ".....zyyyzuUuuz.....",
+            ".....zuuuuyyyyz.....",
+            "......zzzzzzzz......",
+        ]),
+        // Frame 2
+        .compile([
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk..v...",
+            "....kIWWIIIwwk.vRv..",
+            "....knbSSSSKSzzFrv..",
+            ".....knSSSpKszzGv...",
+            "......kzsSSszzGz....",
+            ".......vzzzz.zGz....",
+            "......vRRRrrvGz.....",
+            ".....zYGGGGgGz......",
+            ".....zGGGGgggz......",
+            "....vrYGGGGggz......",
+            ".....vGGGGgggz......",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            "......kNk.knNk......",
+            "......kNk.knNk......",
+            ".....zyyyzuUuuz.....",
+            ".....zuuuuyyyyz.....",
+            "......zzzzzzzz......",
+        ]),
+        // Frame 3
+        .compile([
+            "........kkk.........",
+            ".......kWWIk........",
+            ".......kIIwk........",
+            "......kBBBbnk.......",
+            ".....kbBbbbbnk......",
+            "....kIWWIIIwwk.v....",
+            "....knbSSSSKSzvRv...",
+            ".....knSSSpKszFrv...",
+            "......kzsSSszzGv....",
+            ".......vzzzzzGz.....",
+            "......vRRRrrvGz.....",
+            ".....zYGGGGgGz......",
+            ".....zGGGGgggz......",
+            "....vrYGGGGggz......",
+            ".....vGGGGgggz......",
+            ".....zFFFFfffz......",
+            "......zzNznNz.......",
+            "......kNk.knNk......",
+            "......kNk.knNk......",
+            ".....zyyyzuUuuz.....",
+            ".....zuuuuyyyyz.....",
+            "......zzzzzzzz......",
         ]),
     ]
 
-    /// Scene 3 — Growing Rolling Snowballs (Small 5×5, Medium 7×7, Large 9×9).
+    /// Scene 3 — Growing Shaded Snowballs (Small 8×8, Medium 11×11, Large 14×13).
     private static let snowballSmallSprite: PixelSprite = .compile([
-        ".KKK.",
-        "KWWwK",
-        "KWwwK",
-        "KwwwK",
-        ".KKK.",
+        "...kk...",
+        "..kWWk..",
+        ".kWWIIk.",
+        "kWWIIwwk",
+        "kWIIwwxk",
+        ".kIwxxk.",
+        "..kxxk..",
+        "...kk...",
     ])
 
     private static let snowballMediumSprite: PixelSprite = .compile([
-        "..KKK..",
-        ".KWWwK.",
-        "KWWWwwK",
-        "KWWwwwK",
-        "KWwwwwK",
-        ".KwwwK.",
-        "..KKK..",
+        ".....k.....",
+        "...kkWkk...",
+        "..kWWWWIk..",
+        ".kWWWWIIIk.",
+        ".kWWIIIwwk.",
+        "kWWIIIwwwxk",
+        ".kIIIwwwxk.",
+        ".kIIwwxxxk.",
+        "..kwwxxxk..",
+        "...kkxkk...",
+        ".....k.....",
     ])
 
     private static let snowballLargeSprite: PixelSprite = .compile([
-        "..KKKKK..",
-        ".KWWWWwK.",
-        "KWWWWWwwK",
-        "KWWWWwwwK",
-        "KWWWwwwwK",
-        "KWWwwwwwK",
-        "KWwwwwwwK",
-        ".KwwwwwK.",
-        "..KKKKK..",
+        "..............",
+        "....kkkkkk....",
+        "...kWWWWWIk...",
+        "..kWWWWWIIIk..",
+        ".kWWWWIIIIwwk.",
+        ".kWWWIIIIwwwk.",
+        ".kWWIIIIwwwxk.",
+        ".kIIIIwwwwxxk.",
+        ".kIIIwwwwxxxk.",
+        "..kIwwwxxxxk..",
+        "...kwwxxxxk...",
+        "....kkkkkk....",
+        "..............",
     ])
 
-    /// Scene 3 — Snowman Construction Stages (All center-aligned 15×16 so tiers stack with zero jitter!).
+    /// Scene 3 — Living Snowman Construction Stages (All center-aligned 18×22 for zero-jitter tier stacking!).
     private static let snowmanStage1Base: PixelSprite = .compile([
-        "...............",
-        "...............",
-        "...............",
-        "...............",
-        "...............",
-        "...............",
-        "...............",
-        "...............",
-        ".....KKKKK.....",
-        "....KWWWWwK....",
-        "...KWWWWWwwK...",
-        "...KWWWWwwwK...",
-        "...KWWWwwwwK...",
-        "...KWWwwwwwK...",
-        "....KwwwwwK....",
-        ".....KKKKK.....",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "......kkkkkk......",
+        "....kkWWWWWIkk....",
+        "...kWWWWWIIIIwk...",
+        "...kWWWIIIIwwwk...",
+        "...kWWIIIIwwwxk...",
+        "...kIIIIwwwwxxk...",
+        "...kIIwwwwxxxxk...",
+        "....kkwwxxxxkk....",
+        "......kkkkkk......",
     ])
 
     private static let snowmanStage2Torso: PixelSprite = .compile([
-        "...............",
-        "...............",
-        "...............",
-        "...............",
-        ".....KKKKK.....",
-        "....KWWWWwK....",
-        "...KWWKWwwwK...",
-        "...KWWWwwwwK...",
-        "...KWWKWwwwK...",
-        "....KWWWWwK....",
-        "...KWWWWWwwK...",
-        "...KWWWWwwwK...",
-        "...KWWWwwwwK...",
-        "...KWWwwwwwK...",
-        "....KwwwwwK....",
-        ".....KKKKK.....",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        "......kkkkkk......",
+        ".....kWWWWWIk.....",
+        "....kWWWWIIIwk....",
+        "....kWWIKWIwwk....",
+        "....kWIIIwwwxk....",
+        "....kIIwKKxxxk....",
+        "....kkwwwxxxkk....",
+        "...kWWWWWIIIIwk...",
+        "...kWWWIIIIwwwk...",
+        "...kWWIIIIwwwxk...",
+        "...kIIIIwwwwxxk...",
+        "...kIIwwwwxxxxk...",
+        "....kkwwxxxxkk....",
+        "......kkkkkk......",
     ])
 
     private static let snowmanStage3Bare: PixelSprite = .compile([
-        "...............",
-        "...............",
-        ".....KKKKK.....",
-        "....KWWWWwK....",
-        "...KWKWWKwwK...",
-        "...KWWWWWwwK...",
-        "....KWWWWwK....",
-        "...KWWKWwwwK...",
-        "...KWWWwwwwK...",
-        "...KWWKWwwwK...",
-        "...KWWWWWwwK...",
-        "...KWWWWwwwK...",
-        "...KWWWwwwwK...",
-        "...KWWwwwwwK...",
-        "....KwwwwwK....",
-        ".....KKKKK.....",
+        "..................",
+        "..................",
+        "..................",
+        "..................",
+        ".......kkkk.......",
+        "......kWWWIk......",
+        ".....kWKIIKwk.....",
+        ".....kWIIwwxk.....",
+        ".....zpIwwxxk.....",
+        ".....kWwxxxIk.....",
+        "....kWWWWIIIwk....",
+        "....kWWIKWIwwk....",
+        "....kWIIIwwwxk....",
+        "....kIIwKKxxxk....",
+        "....kkwwwxxxkk....",
+        "...kWWWWWIIIIwk...",
+        "...kWWWIIIIwwwk...",
+        "...kWWIIIIwwwxk...",
+        "...kIIIIwwwwxxk...",
+        "...kIIwwwwxxxxk...",
+        "....kkwwxxxxkk....",
+        "......kkkkkk......",
     ])
 
     private static let snowmanStage4HatCarrot: PixelSprite = .compile([
-        ".....KKKKK.....",
-        ".....KAAKK.....",
-        ".....KGGGKK....",
-        "...KKKKKKKKK...",
-        "....KWWWWwK....",
-        "...KWKWWKwwK...",
-        "...KWWWWWOOK...",
-        "....KWWWWwK....",
-        "...KWWKWwwwK...",
-        "...KWWWwwwwK...",
-        "...KWWKWwwwK...",
-        "...KWWWWWwwK...",
-        "...KWWWWwwwK...",
-        "...KWWWwwwwK...",
-        "....KwwwwwK....",
-        ".....KKKKK.....",
+        "......kkkkkk......",
+        ".....kAADDDDk.....",
+        ".....kAADDDDk.....",
+        "....kzGYWGGgzk....",
+        "...kDAAAADDDDDk...",
+        "....kkkWWWIkkk....",
+        ".....kWKIIKwk.....",
+        ".....kWIIOoGz.....",
+        ".....zpIwwxxk.....",
+        ".....kWwxxxIk.....",
+        "....kWWWWIIIwk....",
+        "....kWWIKWIwwk....",
+        "....kWIIIwwwxk....",
+        "....kIIwKKxxxk....",
+        "....kkwwwxxxkk....",
+        "...kWWWWWIIIIwk...",
+        "...kWWWIIIIwwwk...",
+        "...kWWIIIIwwwxk...",
+        "...kIIIIwwwwxxk...",
+        "...kIIwwwwxxxxk...",
+        "....kkwwxxxxkk....",
+        "......kkkkkk......",
     ])
 
-    /// Scene 3 — Living Crimson-Scarf Snowman (15×16, 4 joyful frames: wave, happy blink, joy bounce, goodbye wave!).
+    /// Scene 3 — Living Crimson-Scarf Snowman (18×22, 6 joyful frames: wave, warm blink, stretch hop, squash settle, cheer, goodbye wave).
     private static let snowmanAliveFrames: [PixelSprite] = [
-        // Frame 0: Eyes open, twig arms waving up, crimson scarf tail fluttering!
+        // Frame 0
         .compile([
-            ".....KKKKK.....",
-            ".....KAAKK.....",
-            ".....KGGGKK....",
-            "...KKKKKKKKK...",
-            "....KWWWWwK....",
-            ".u.KWKWWKwwK.u.",
-            "..uKWWWWWOOKu..",
-            "..uKRRRRRRKu...",
-            "...KWWKWrrRK...",
-            "...KWWWwwrRK...",
-            "...KWWKWwwwK...",
-            "...KWWWWWwwK...",
-            "...KWWWWwwwK...",
-            "...KWWWwwwwK...",
-            "....KwwwwwK....",
-            ".....KKKKK.....",
+            "......kkkkkk......",
+            ".....kAADDDDk.....",
+            ".....kAADDDDk.....",
+            "....kzGYWGGgzk....",
+            "...kDAAAADDDDDk...",
+            "....kkkWWWIkkk....",
+            ".z...kWKIIKwk...z.",
+            "zUz..kWIIOoGz..zUz",
+            "zuUz.zpIwwxxk.zUuz",
+            ".zuzvRRRRRRmmvzuz.",
+            "..zuzWrrrrrrwkuz..",
+            "...zuWWIKWRrwuz...",
+            "....zWIIIwrmxz....",
+            "....kIIwKKGYxk....",
+            "....kkwwwxxxkk....",
+            "...kWWWWWIIIIwk...",
+            "...kWWWIIIIwwwk...",
+            "...kWWIIIIwwwxk...",
+            "...kIIIIwwwwxxk...",
+            "...kIIwwwwxxxxk...",
+            "....kkwwxxxxkk....",
+            "......kkkkkk......",
         ]),
-        // Frame 1: Happy blink alive! Twig arms mid-wave, scarf tail swaying
+        // Frame 1
         .compile([
-            ".....KKKKK.....",
-            ".....KAAKK.....",
-            ".....KGGGKK....",
-            "...KKKKKKKKK...",
-            "....KWWWWwK....",
-            "...KWWWWWWwK...",
-            "u..KKWKKWOOK..u",
-            ".uuKRRRRRRKuu..",
-            "...KWWKWRrKK...",
-            "...KWWWwwRRK...",
-            "...KWWKWwwwK...",
-            "...KWWWWWwwK...",
-            "...KWWWWwwwK...",
-            "...KWWWwwwwK...",
-            "....KwwwwwK....",
-            ".....KKKKK.....",
+            "......kkkkkk......",
+            ".....kAADDDDk.....",
+            ".....kAADDDDk.....",
+            "....kzGYWGGgzk....",
+            "...kDAAAADDDDDk...",
+            "....kkkWWWIkkk....",
+            ".....kWWIIIwk.....",
+            "......KKIOoGz.....",
+            ".z...zpIwwxxk...z.",
+            "zUz.vRRRRRRmmv.zUz",
+            "zuuzkWrrrrrrwkzuuz",
+            ".zzuuWWIKWRrwuuzz.",
+            "...zzWIIIwrmxzz...",
+            "....kIIwKKGYxk....",
+            "....kkwwwxxxkk....",
+            "...kWWWWWIIIIwk...",
+            "...kWWWIIIIwwwk...",
+            "...kWWIIIIwwwxk...",
+            "...kIIIIwwwwxxk...",
+            "...kIIwwwwxxxxk...",
+            "....kkwwxxxxkk....",
+            "......kkkkkk......",
         ]),
-        // Frame 2: Joyful 1px hop bounce with arms held high!
+        // Frame 2
         .compile([
-            ".....KKKKK.....",
-            ".....KAAKK.....",
-            ".....KGGGKK....",
-            "...KKKKKKKKK...",
-            "u...KWWWWwK...u",
-            ".u.KWKWWKwwK.u.",
-            "..uKWWWWWOOKu..",
-            "...KRRRRRRK....",
-            "...KWWKWrrRK...",
-            "...KWWWwwrRK...",
-            "...KWWKWwwwK...",
-            "...KWWWWWwwK...",
-            "...KWWWWwwwK...",
-            "...KWWWwwwwK...",
-            "....KwwwwwK....",
-            ".....KKKKK.....",
+            "......kkkkkk......",
+            ".....kAADDDDk.....",
+            ".....kAADDDDk.....",
+            "....kzGYWGGgzk....",
+            ".z.kDAAAADDDDDk.z.",
+            "zUz.kkWKIIKwkk.zUz",
+            "zUuz.zpIIOoGz.zuUz",
+            ".zUz.kIIwwxxk.zUz.",
+            ".zUzvRRRRRRmmvzUz.",
+            "..zUzvrrrrrrvzUz..",
+            "...zUWWWWIRrwUz...",
+            "....zWWIKWrmwz....",
+            "....kWIIIwGYxk....",
+            "....kIIwKKxxxk....",
+            "....kkwwwxxxkk....",
+            "...kWWWWWIIIIwk...",
+            "...kWWWIIIIwwwk...",
+            "...kWWIIIIwwwxk...",
+            "...kIIIIwwwwxxk...",
+            "...kIIwwwwxxxxk...",
+            "....kkwwxxxxkk....",
+            "......kkkkkk......",
         ]),
-        // Frame 3: Warm fond goodbye wave toward the departing traveler
+        // Frame 3
         .compile([
-            ".....KKKKK.....",
-            ".....KAAKK.....",
-            ".....KGGGKK....",
-            "...KKKKKKKKK...",
-            "....KWWWWwK...u",
-            "...KWKWWKwwK.u.",
-            "...KWWWWWOOKu..",
-            "..uKRRRRRRKu...",
-            ".u.KWWKWrrRK...",
-            "...KWWWwwrRK...",
-            "...KWWKWwwwK...",
-            "...KWWWWWwwK...",
-            "...KWWWWwwwK...",
-            "...KWWWwwwwK...",
-            "....KwwwwwK....",
-            ".....KKKKK.....",
+            "..................",
+            "......kkkkkk......",
+            ".....kAADDDDk.....",
+            ".....kAADDDDk.....",
+            "....kzGYWGGgzk....",
+            "...kDAAAADDDDDk...",
+            "....kkkWWWIkkk....",
+            ".....kWKIIKwk.....",
+            ".....zpIIOoGz.....",
+            "..z..kIIwwxxk..z..",
+            ".zUzvRRRRRRmmvzUz.",
+            "zuuzkWrrrrrrwkzuuz",
+            ".zzuuWIIIwRrxuuzz.",
+            "...zzIIwKKrmxzz...",
+            "....kkwwwxGYkk....",
+            "...kWWWWWIIIIwk...",
+            "...kWWWIIIIwwwk...",
+            "...kWWIIIIwwwxk...",
+            "...kIIIIwwwwxxk...",
+            "...kIIwwwwxxxxk...",
+            "....kkwwxxxxkk....",
+            "......kkkkkk......",
+        ]),
+        // Frame 4
+        .compile([
+            "......kkkkkk......",
+            ".....kAADDDDk.....",
+            ".....kAADDDDk.....",
+            "....kzGYWGGgzk....",
+            "...kDAAAADDDDDk...",
+            ".z..kkkWWWIkkk....",
+            "zUz..kWKIIKwk.....",
+            "zUz..kWIIOoGz...z.",
+            ".zUz.zpIwwxxk..zUz",
+            ".zUzvRRRRRRmmvzzuz",
+            "..zUzWrrrrrrwkuuz.",
+            "...zUWWIKWRrwuzz..",
+            "....zWIIIwrmxz....",
+            "....kIIwKKGYxk....",
+            "....kkwwwxxxkk....",
+            "...kWWWWWIIIIwk...",
+            "...kWWWIIIIwwwk...",
+            "...kWWIIIIwwwxk...",
+            "...kIIIIwwwwxxk...",
+            "...kIIwwwwxxxxk...",
+            "....kkwwxxxxkk....",
+            "......kkkkkk......",
+        ]),
+        // Frame 5
+        .compile([
+            "......kkkkkk......",
+            ".....kAADDDDk.....",
+            ".....kAADDDDk.....",
+            "....kzGYWGGgzk....",
+            "...kDAAAADDDDDk.z.",
+            "....kkkWWWIkkk.zUz",
+            ".....kWKIIKwk.zuUz",
+            ".....kWIIOoGz.zUz.",
+            ".....zpIwwxxk.zUz.",
+            "....vRRRRRRmmvUz..",
+            "....kWrrrrrrwUz...",
+            "....kWWIKWRrwz....",
+            "..zzuWIIIwrmxk....",
+            ".zuuzIIwKKGYxk....",
+            "..zzkkwwwxxxkk....",
+            "...kWWWWWIIIIwk...",
+            "...kWWWIIIIwwwk...",
+            "...kWWIIIIwwwxk...",
+            "...kIIIIwwwwxxk...",
+            "...kIIwwwwxxxxk...",
+            "....kkwwxxxxkk....",
+            "......kkkkkk......",
         ]),
     ]
 
-    // MARK: Pre-Compiled Crisp Pixel Story Emote Icons (`!`, `?`, `★`, `♥`, `♪`, `...`)
-
-    /// Gold pixel `!` surprise/excitement emote (5×7).
+    /// Gold pixel `!` surprise/excitement emote (7×9).
     private static let emoteExclaimGold: PixelSprite = .compile([
-        ".KKK.",
-        "KWGWK",
-        "KGGGK",
-        "KGGGK",
-        ".KKK.",
-        "KWGWK",
-        ".KKK.",
+        "..zzz..",
+        ".zYGWz.",
+        ".zGGgz.",
+        ".zGGgz.",
+        ".zGggz.",
+        "..zzz..",
+        ".zYGWz.",
+        ".zGggz.",
+        "..zzz..",
     ])
 
-    /// Urgent crimson-gold pixel `!` emote for clutch hockey save & big fishing bite (5×7).
+    /// Urgent crimson-gold pixel `!` emote (7×9).
     private static let emoteExclaimUrgent: PixelSprite = .compile([
-        ".KKK.",
-        "KWRWK",
-        "KRGRK",
-        "KRRRK",
-        ".KKK.",
-        "KWGWK",
-        ".KKK.",
+        "..vvv..",
+        ".vWRRv.",
+        ".vRRmv.",
+        ".vRrmv.",
+        ".vrmmv.",
+        "..vvv..",
+        ".vYGWv.",
+        ".vGggv.",
+        "..vvv..",
     ])
 
-    /// Comic gold pixel `?` emote for ski tumble & fishing old boot (7×8).
+    /// Comic gold pixel `?` emote (9×10).
     private static let emoteQuestionSprite: PixelSprite = .compile([
-        ".KKKKK.",
-        "KGGGGGK",
-        "KGKKWGK",
-        "KK.KGGK",
-        "..KGGK.",
-        "..KKKK.",
-        "..KWGK.",
-        "..KKKK.",
+        "..zzzzz..",
+        ".zYGGGGz.",
+        "zYGzzWGGz",
+        "zgz..zGgz",
+        ".z..zGGz.",
+        "...zGgz..",
+        "...zzzz..",
+        "...zYGz..",
+        "...zGgz..",
+        "...zzzz..",
     ])
 
-    /// Radiant golden pixel `★` celebration star emote (7×7).
+    /// Radiant golden pixel `★` celebration emote (9×8).
     private static let emoteStarSprite: PixelSprite = .compile([
-        "..KKK..",
-        "..KGK..",
-        "KKGWGKK",
-        "KGWGGGK",
-        "KKGGGKK",
-        ".KGKKGK",
-        ".KK..KK",
+        "...zzz...",
+        "...zYz...",
+        ".zzYGYzz.",
+        "zYWGGGGGz",
+        ".zGGGGgz.",
+        ".zGGgGGz.",
+        "zGGz.zGgz",
+        "zzz...zzz",
     ])
 
-    /// Warm rose-pink pixel `♥` heart emote (7×7).
+    /// Warm rose-pink pixel `♥` heart emote (9×9).
     private static let emoteHeartSprite: PixelSprite = .compile([
-        ".KK.KK.",
-        "KHHKHHK",
-        "KWHHHhK",
-        "KHHHHhK",
-        ".KHHhK.",
-        "..KHK..",
-        "...K...",
+        ".vvv.vvv.",
+        "vHHHvHHHv",
+        "vWHHHHHhv",
+        "vHHHHHHhv",
+        "vHHHHHhhv",
+        ".vHHHhhv.",
+        "..vHhhv..",
+        "...vhv...",
+        "....v....",
     ])
 
-    /// Cheerful cyan pixel `♪` musical note emote (7×7).
+    /// Cheerful cyan pixel `♪` musical note emote (9×8).
     private static let emoteMusicSprite: PixelSprite = .compile([
-        "...KKKK",
-        "..KCCCK",
-        "..KCKCK",
-        "..KCKKK",
-        ".KCCK..",
-        "KWCcK..",
-        ".KKK...",
+        "....eeeee",
+        "...eWCCCe",
+        "...eCeCCe",
+        "...eCeeee",
+        "..eCCe...",
+        ".eWCCce..",
+        ".eCCcce..",
+        "..eeee...",
     ])
 
-    /// Patient animated `...` waiting dots (9×3, 3 pulsing frames).
+    /// Patient animated `...` waiting dots (13×4, 3 pulsing frames).
     private static let emoteDotsFrames: [PixelSprite] = [
+        // Frame 0
         .compile([
-            ".KK......",
-            "KWK......",
-            ".KK......",
+            ".kkk.........",
+            "kWIk.........",
+            "kIwk.........",
+            ".kkk.........",
         ]),
+        // Frame 1
         .compile([
-            ".KK.KK...",
-            "KWKKWK...",
-            ".KK.KK...",
+            ".kkk.kkk.....",
+            "kWIkkWIk.....",
+            "kIwkkIwk.....",
+            ".kkk.kkk.....",
         ]),
+        // Frame 2
         .compile([
-            ".KK.KK.KK",
-            "KWKKWKKWK",
-            ".KK.KK.KK",
+            ".kkk.kkk.kkk.",
+            "kWIkkWIkkWIk.",
+            "kIwkkIwkkIwk.",
+            ".kkk.kkk.kkk.",
         ]),
     ]
 
@@ -2994,76 +4370,126 @@ private enum PixelWinterDioramaRenderer {
         SnowflakeSeed(xPhase: 0.79, yPhase: 0.50, speedY: 3.3, driftX: 2.2, isForeground: true),
     ]
 
-    // MARK: Multi-Tone Winter Palette (Calibrated for Dark & Light Translucent Ice Glass)
+    // MARK: 46-Tone Hue-Shifted Winter Palette with Selective Outlines (Sel-Out)
 
     private static func resolveColor(_ key: UInt8, isDark: Bool) -> Color {
         switch key {
+        // Selective Hue-Shifted Outlines (zero harsh pure-black #000000!)
+        case UInt8(ascii: "k"):
+            return isDark ? Color(hex: 0x141C34) : Color(hex: 0x1A2540)
+        case UInt8(ascii: "v"):
+            return isDark ? Color(hex: 0x2C1220) : Color(hex: 0x381728)
+        case UInt8(ascii: "e"):
+            return isDark ? Color(hex: 0x102A30) : Color(hex: 0x14363D)
+        case UInt8(ascii: "z"):
+            return isDark ? Color(hex: 0x2A1D16) : Color(hex: 0x36251C)
         case UInt8(ascii: "K"):
-            return isDark ? Color(hex: 0x091423) : Color(hex: 0x152236)
-        case UInt8(ascii: "d"):
-            return isDark ? Color(hex: 0x22364E) : Color(hex: 0x334B69)
+            return isDark ? Color(hex: 0x162036) : Color(hex: 0x1D2942)
+
+        // 4-Tone Snow & Sunlit White Ramp
         case UInt8(ascii: "W"):
             return Color(hex: 0xFFFFFF)
-        case UInt8(ascii: "w"):
-            return isDark ? Color(hex: 0xC6E2FF) : Color(hex: 0xA8CEEE)
         case UInt8(ascii: "I"):
-            return isDark ? Color(hex: 0xA8E8FF) : Color(hex: 0x70C8F2)
+            return isDark ? Color(hex: 0xECF6FF) : Color(hex: 0xF2F9FF)
+        case UInt8(ascii: "w"):
+            return isDark ? Color(hex: 0xB8DCFA) : Color(hex: 0xA3CCEE)
+        case UInt8(ascii: "x"):
+            return isDark ? Color(hex: 0x78A8D6) : Color(hex: 0x6E9CC7)
+
+        // Warm Skin & Rosy Winter Cheek Ramp
         case UInt8(ascii: "S"):
-            return Color(hex: 0xFFD9B5)
+            return Color(hex: 0xFFE1C4)
         case UInt8(ascii: "s"):
-            return Color(hex: 0xDF9E72)
-        case UInt8(ascii: "B"):
-            return Color(hex: 0x6B78FF)
-        case UInt8(ascii: "b"):
-            return Color(hex: 0x3B44B0)
-        case UInt8(ascii: "N"):
-            return Color(hex: 0x1F2859)
-        case UInt8(ascii: "R"):
-            return Color(hex: 0xF24459)
-        case UInt8(ascii: "r"):
-            return Color(hex: 0xA61C31)
-        case UInt8(ascii: "T"):
-            return isDark ? Color(hex: 0x2ED6C8) : Color(hex: 0x139B92)
-        case UInt8(ascii: "t"):
-            return isDark ? Color(hex: 0x137C7E) : Color(hex: 0x0C6064)
-        case UInt8(ascii: "G"):
-            return Color(hex: 0xFFD654)
-        case UInt8(ascii: "g"):
-            return Color(hex: 0xC68216)
-        case UInt8(ascii: "O"):
-            return Color(hex: 0xFF7B26)
-        case UInt8(ascii: "U"):
-            return Color(hex: 0xD89A58)
-        case UInt8(ascii: "u"):
-            return Color(hex: 0x8A5226)
-        case UInt8(ascii: "F"):
-            return Color(hex: 0xF5E7D2)
-        case UInt8(ascii: "M"):
-            return isDark ? Color(hex: 0xE8F5FF) : Color(hex: 0x4E6A8A)
-        case UInt8(ascii: "m"):
-            return isDark ? Color(hex: 0x90ADC9) : Color(hex: 0x334C6B)
-        case UInt8(ascii: "C"):
-            return isDark ? Color(hex: 0x5FF0FF) : Color(hex: 0x0EA5C6)
-        case UInt8(ascii: "c"):
-            return isDark ? Color(hex: 0x1D98BC) : Color(hex: 0x0B6C8C)
-        case UInt8(ascii: "L"):
-            return Color(hex: 0xFFFFFF)
-        case UInt8(ascii: "Q"):
-            return isDark ? Color(hex: 0x45D4FF) : Color(hex: 0x0284C7)
-        case UInt8(ascii: "q"):
-            return isDark ? Color(hex: 0x1D4ED8) : Color(hex: 0x1E40AF)
-        case UInt8(ascii: "P"):
-            return isDark ? Color(hex: 0x2EB872) : Color(hex: 0x1B8A56)
+            return Color(hex: 0xDFA17A)
         case UInt8(ascii: "p"):
-            return isDark ? Color(hex: 0x146945) : Color(hex: 0x0F5A38)
-        case UInt8(ascii: "H"):
-            return isDark ? Color(hex: 0xFF6B9D) : Color(hex: 0xE83E76)
-        case UInt8(ascii: "h"):
-            return isDark ? Color(hex: 0xC92A5B) : Color(hex: 0xA81B48)
-        case UInt8(ascii: "A"):
-            return Color(hex: 0x475A73)
+            return Color(hex: 0xF6949C)
+
+        // 4-Tone Indigo / Periwinkle Ramp
+        case UInt8(ascii: "B"):
+            return Color(hex: 0x95A4FF)
+        case UInt8(ascii: "b"):
+            return Color(hex: 0x5D6CF2)
+        case UInt8(ascii: "n"):
+            return Color(hex: 0x353FA6)
+        case UInt8(ascii: "N"):
+            return Color(hex: 0x212B66)
+
+        // 4-Tone Crimson / Berry Red Ramp
+        case UInt8(ascii: "R"):
+            return Color(hex: 0xFF6B7B)
+        case UInt8(ascii: "r"):
+            return Color(hex: 0xE63950)
+        case UInt8(ascii: "m"):
+            return Color(hex: 0x9E1B36)
+        case UInt8(ascii: "d"):
+            return isDark ? Color(hex: 0x3A2438) : Color(hex: 0x462D44)
+
+        // 3-Tone Alpine Teal / Jade Ramp
+        case UInt8(ascii: "T"):
+            return isDark ? Color(hex: 0x6FF2E6) : Color(hex: 0x4CD4C8)
+        case UInt8(ascii: "t"):
+            return isDark ? Color(hex: 0x22BFB4) : Color(hex: 0x159A92)
+        case UInt8(ascii: "j"):
+            return isDark ? Color(hex: 0x0F7A7D) : Color(hex: 0x0C6066)
+
+        // 5-Tone Warm Ochre / Gold / Carrot Ramp
+        case UInt8(ascii: "Y"):
+            return Color(hex: 0xFFF099)
+        case UInt8(ascii: "G"):
+            return Color(hex: 0xFFC845)
+        case UInt8(ascii: "g"):
+            return Color(hex: 0xD98B26)
+        case UInt8(ascii: "o"):
+            return Color(hex: 0xFF7828)
+        case UInt8(ascii: "O"):
+            return Color(hex: 0xCC4B14)
+
+        // Cozy Cream Fur & Warm Wood / Leather Ramp
+        case UInt8(ascii: "F"):
+            return Color(hex: 0xFFF5E6)
         case UInt8(ascii: "f"):
-            return isDark ? Color(hex: 0x9ED5FF).opacity(0.32) : Color(hex: 0xFFFFFF).opacity(0.56)
+            return Color(hex: 0xD9C2A3)
+        case UInt8(ascii: "U"):
+            return Color(hex: 0xE8AE68)
+        case UInt8(ascii: "u"):
+            return Color(hex: 0xB87338)
+        case UInt8(ascii: "y"):
+            return Color(hex: 0x75421D)
+
+        // Glacier Cyan / Silver-Cyan Trout / Lambda Crystal Ramp
+        case UInt8(ascii: "C"):
+            return isDark ? Color(hex: 0x82F7FF) : Color(hex: 0x38D5F0)
+        case UInt8(ascii: "c"):
+            return isDark ? Color(hex: 0x2AC5E8) : Color(hex: 0x0EA5C6)
+        case UInt8(ascii: "q"):
+            return isDark ? Color(hex: 0x186FA8) : Color(hex: 0x145B91)
+        case UInt8(ascii: "Q"):
+            return isDark ? Color(hex: 0x5BE3FF) : Color(hex: 0x0284C7)
+
+        // Gleaming Steel / Skate Blade / Top Hat Ramp
+        case UInt8(ascii: "M"):
+            return isDark ? Color(hex: 0xEDF7FF) : Color(hex: 0x7A98B8)
+        case UInt8(ascii: "a"):
+            return isDark ? Color(hex: 0x9AB8D4) : Color(hex: 0x4E6B8A)
+        case UInt8(ascii: "A"):
+            return Color(hex: 0x546885)
+        case UInt8(ascii: "D"):
+            return Color(hex: 0x2E3B52)
+
+        // 3-Tone Alpine Pine Ramp
+        case UInt8(ascii: "P"):
+            return isDark ? Color(hex: 0x44CF84) : Color(hex: 0x28A664)
+        case UInt8(ascii: "E"):
+            return isDark ? Color(hex: 0x1D965B) : Color(hex: 0x167848)
+        case UInt8(ascii: "L"):
+            return isDark ? Color(hex: 0x105E3E) : Color(hex: 0x0D4D33)
+
+        // Warm Rose-Pink Heart Emote Ramp
+        case UInt8(ascii: "H"):
+            return isDark ? Color(hex: 0xFF8EB6) : Color(hex: 0xF7598F)
+        case UInt8(ascii: "h"):
+            return isDark ? Color(hex: 0xE0366E) : Color(hex: 0xC22157)
+
         default:
             return .clear
         }
@@ -3081,7 +4507,7 @@ private enum PixelWinterDioramaRenderer {
         }
     }
 
-    // MARK: Top-Level Frame Entry Point
+    // MARK: Top-Level 60fps Frame Entry Point
 
     static func draw(
         in context: inout GraphicsContext,
@@ -3141,7 +4567,6 @@ private enum PixelWinterDioramaRenderer {
         let w = size.width
         let h = size.height
 
-        // Delicate 1px branching frost crystals hugging the corners (especially top-right like Figure 1)
         drawFrostSprite(
             cornerFrostLarge,
             in: &context,
@@ -3170,14 +4595,12 @@ private enum PixelWinterDioramaRenderer {
             isDark: isDark
         )
 
-        // 3 fine stepped 1px diagonal pixel ice-cracks across the glass surface
         let primaryCrackAlpha: Double = isDark
             ? (isHighContrast ? 0.56 : 0.44)
             : (isHighContrast ? 0.78 : 0.64)
         let secondaryCrackAlpha: Double = primaryCrackAlpha * 0.62
         let crackBase = isDark ? Color(hex: 0xDCF2FF) : Color(hex: 0xFFFFFF)
 
-        // Crack 1: Left-edge shallow fracture angling slightly down-right + tiny upper fork
         drawSteppedPixelCrack(
             in: &context,
             from: CGPoint(x: 1, y: h * 0.58),
@@ -3192,8 +4615,6 @@ private enum PixelWinterDioramaRenderer {
             color: crackBase.opacity(secondaryCrackAlpha),
             seed: 2
         )
-
-        // Crack 2: Mid-left steeper diagonal fracture descending to bottom frost edge
         drawSteppedPixelCrack(
             in: &context,
             from: CGPoint(x: w * 0.36, y: h * 0.46),
@@ -3201,8 +4622,6 @@ private enum PixelWinterDioramaRenderer {
             color: crackBase.opacity(primaryCrackAlpha * 0.92),
             seed: 3
         )
-
-        // Crack 3: Upper-right long diagonal hairline + companion upper-mid fracture
         drawSteppedPixelCrack(
             in: &context,
             from: CGPoint(x: w * 0.89, y: 1),
@@ -3225,154 +4644,157 @@ private enum PixelWinterDioramaRenderer {
         let x: CGFloat
         let y: CGFloat
         let hop: CGFloat
+        let speed: Double
         let flipX: Bool
         let active: Bool
     }
 
     private static func hockeyIndigoPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
-        let margin: CGFloat = 34.0
+        let margin: CGFloat = 30.0
         guard t >= 0.0 && t <= 20.85 else {
-            return HockeySkaterPose(x: t < 0 ? -margin : width + margin, y: iceBaseY - 3.0, hop: 0, flipX: false, active: false)
+            return HockeySkaterPose(x: t < 0 ? -margin : width + margin, y: iceBaseY - 3.2, hop: 0, speed: 0, flipX: false, active: false)
         }
         let x: CGFloat
         let y: CGFloat
         var hop: CGFloat = 0
+        var speed: Double = 0.75
         var flipX = false
 
         if t < 3.4 {
-            // 起: Skate smoothly in from offscreen left
-            let u = easeOutQuad(t / 3.4)
+            let u = easeOutCubic(t / 3.4)
             x = -margin + (width * 0.26 + margin) * CGFloat(u)
-            y = iceBaseY - 3.2 + CGFloat(sin(u * 2.0 * .pi) * 1.6)
+            y = iceBaseY - 3.4 + CGFloat(sin(u * 2.0 * .pi) * 1.5)
+            speed = 1.0 - 0.55 * u
         } else if t < 4.5 {
-            // 起: Glide toward center-left for face-off
-            let u = smoothstep((t - 3.4) / 1.1)
+            let u = easeInOutCubic((t - 3.4) / 1.1)
             x = lerpCG(width * 0.26, width * 0.30, u)
-            y = iceBaseY - 3.0 + CGFloat(sin(u * .pi) * 0.8)
+            y = iceBaseY - 3.2 + CGFloat(sin(u * .pi) * 0.7)
+            speed = 0.35
         } else if t < 6.2 {
-            // 承: Skate forward & fire crisp cross-ice pass to Crimson
-            let u = smoothstep((t - 4.5) / 1.7)
+            let u = easeInOutCubic((t - 4.5) / 1.7)
             x = lerpCG(width * 0.30, width * 0.37, u)
-            y = iceBaseY - 3.0 - CGFloat(sin(u * .pi) * 1.4)
+            y = iceBaseY - 3.2 - CGFloat(sin(u * .pi) * 1.3)
+            speed = 0.55
         } else if t < 9.0 {
-            // 承: Hustle right across the rink to defend the crease!
-            let u = smoothstep((t - 6.2) / 2.8)
+            let u = easeInOutCubic((t - 6.2) / 2.8)
             x = lerpCG(width * 0.37, width * 0.66, u)
-            y = iceBaseY - 2.6 + CGFloat(sin(u * 2.0 * .pi) * 1.8)
+            y = iceBaseY - 2.8 + CGFloat(sin(u * 2.0 * .pi) * 1.7)
             flipX = t >= 8.45
+            speed = 0.95
         } else if t < 10.5 {
-            // 承: Clutch defensive stick-block save!
-            let u = smoothstep((t - 9.0) / 1.5)
+            let u = easeOutCubic((t - 9.0) / 1.5)
             x = lerpCG(width * 0.66, width * 0.64, u)
-            y = iceBaseY - 2.0
-            flipX = true
-        } else if t < 12.4 {
-            // 转: Slick wide skate-around counter deke past Crimson!
-            let u = smoothstep((t - 10.5) / 1.9)
-            x = lerpCG(width * 0.64, width * 0.23, u)
-            y = iceBaseY - 2.0 - CGFloat(sin(u * .pi) * 2.8)
-            flipX = t < 12.15
-        } else if t < 13.7 {
-            // 转: Stride in & unleash rocket slap shot!
-            let u = smoothstep((t - 12.4) / 1.3)
-            x = lerpCG(width * 0.23, width * 0.34, u)
             y = iceBaseY - 2.2
+            flipX = true
+            speed = 0.2
+        } else if t < 12.4 {
+            let u = easeInOutCubic((t - 10.5) / 1.9)
+            x = lerpCG(width * 0.64, width * 0.23, u)
+            y = iceBaseY - 2.2 - CGFloat(sin(u * .pi) * 2.6)
+            flipX = t < 12.15
+            speed = 1.15
+        } else if t < 13.7 {
+            let u = easeInOutCubic((t - 12.4) / 1.3)
+            x = lerpCG(width * 0.23, width * 0.34, u)
+            y = iceBaseY - 2.4
             flipX = false
+            speed = 0.85
         } else if t < 16.0 {
-            // 转: Goal celebration glide & joyful hop!
-            let u = smoothstep((t - 13.7) / 2.3)
+            let u = easeInOutCubic((t - 13.7) / 2.3)
             x = lerpCG(width * 0.34, width * 0.45, u)
-            y = iceBaseY - 2.8
+            y = iceBaseY - 3.0
+            speed = 0.45
             if t >= 14.0 && t < 15.8 {
-                hop = CGFloat(abs(sin((t - 14.0) / 0.9 * .pi)) * 3.4)
+                hop = CGFloat(dampedHop((t - 14.0) / 0.9, height: 3.6))
             }
         } else if t < 17.6 {
-            // 合: Synchronized celebratory double-hop with Crimson
-            let u = smoothstep((t - 16.0) / 1.6)
+            let u = easeInOutCubic((t - 16.0) / 1.6)
             x = lerpCG(width * 0.45, width * 0.49, u)
-            y = iceBaseY - 3.0
-            hop = CGFloat(abs(sin((t - 16.0) / 0.8 * .pi)) * 3.2)
+            y = iceBaseY - 3.2
+            speed = 0.35
+            hop = CGFloat(dampedHop((t - 16.0) / 0.8, height: 3.4))
         } else {
-            // 合: Skate smoothly side-by-side OUT right edge!
-            let u = easeInQuad((t - 17.6) / 3.2)
+            let u = easeInCubic((t - 17.6) / 3.2)
             x = lerpCG(width * 0.49, width + margin, u)
-            y = iceBaseY - 3.0 + CGFloat(sin(u * 2.0 * .pi) * 1.4)
+            y = iceBaseY - 3.2 + CGFloat(sin(u * 2.0 * .pi) * 1.4)
+            speed = 0.4 + 0.9 * u
         }
-        return HockeySkaterPose(x: x, y: y, hop: hop, flipX: flipX, active: true)
+        return HockeySkaterPose(x: x, y: y, hop: hop, speed: speed, flipX: flipX, active: true)
     }
 
     private static func hockeyCrimsonPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
-        let margin: CGFloat = 34.0
+        let margin: CGFloat = 30.0
         guard t >= 0.45 && t <= 20.95 else {
-            return HockeySkaterPose(x: t < 0.45 ? -margin : width + margin, y: iceBaseY - 0.8, hop: 0, flipX: false, active: false)
+            return HockeySkaterPose(x: t < 0.45 ? -margin : width + margin, y: iceBaseY - 1.0, hop: 0, speed: 0, flipX: false, active: false)
         }
         let x: CGFloat
         let y: CGFloat
         var hop: CGFloat = 0
+        var speed: Double = 0.75
         var flipX = false
 
         if t < 3.9 {
-            // 起: Skate in smoothly from left past Indigo to right wing
-            let u = easeOutQuad((t - 0.45) / 3.45)
+            let u = easeOutCubic((t - 0.45) / 3.45)
             x = -margin + (width * 0.56 + margin) * CGFloat(u)
-            y = iceBaseY - 0.8 - CGFloat(sin(u * 2.0 * .pi) * 1.4)
+            y = iceBaseY - 1.0 - CGFloat(sin(u * 2.0 * .pi) * 1.3)
             flipX = t >= 3.65
+            speed = 1.0 - 0.55 * u
         } else if t < 6.2 {
-            // 承: Square up facing left to receive Indigo's pass
-            let u = smoothstep((t - 3.9) / 2.3)
+            let u = easeInOutCubic((t - 3.9) / 2.3)
             x = lerpCG(width * 0.56, width * 0.54, u)
-            y = iceBaseY - 1.0 + CGFloat(sin(u * .pi) * 0.9)
+            y = iceBaseY - 1.2 + CGFloat(sin(u * .pi) * 0.8)
             flipX = true
+            speed = 0.25
         } else if t < 8.4 {
-            // 承: Agile dekes across center ice then drive toward goal!
-            let u = smoothstep((t - 6.2) / 2.2)
+            let u = easeInOutCubic((t - 6.2) / 2.2)
             let dekeOffset = CGFloat(sin(u * 2.0 * .pi) * -14.0)
             x = lerpCG(width * 0.54, width * 0.47, u) + dekeOffset
-            y = iceBaseY - 1.2 + CGFloat(sin(u * 3.0 * .pi) * 2.0)
+            y = iceBaseY - 1.4 + CGFloat(sin(u * 3.0 * .pi) * 1.9)
             flipX = t < 7.35
+            speed = 1.0
         } else if t < 9.5 {
-            // 承: Close-range wrist shot toward the net!
-            let u = smoothstep((t - 8.4) / 1.1)
+            let u = easeInOutCubic((t - 8.4) / 1.1)
             x = lerpCG(width * 0.47, width * 0.51, u)
+            y = iceBaseY - 1.6
+            flipX = false
+            speed = 0.65
+        } else if t < 10.6 {
+            let u = easeOutCubic((t - 9.5) / 1.1)
+            x = lerpCG(width * 0.51, width * 0.48, u)
             y = iceBaseY - 1.4
             flipX = false
-        } else if t < 10.6 {
-            // 承: Stunned recoil as Indigo blocks the shot (`!` pops!)
-            let u = smoothstep((t - 9.5) / 1.1)
-            x = lerpCG(width * 0.51, width * 0.48, u)
+            speed = 0.15
+        } else if t < 12.6 {
+            let u = easeInOutCubic((t - 10.6) / 2.0)
+            x = lerpCG(width * 0.48, width * 0.37, u)
+            y = iceBaseY - 1.0 + CGFloat(sin(u * .pi) * 1.2)
+            flipX = t < 12.3
+            speed = 0.9
+        } else if t < 14.5 {
+            let u = easeInOutCubic((t - 12.6) / 1.9)
+            x = lerpCG(width * 0.37, width * 0.57, u)
+            y = iceBaseY - 1.1
+            flipX = false
+            speed = 0.85
+        } else if t < 16.0 {
+            let u = easeInOutCubic((t - 14.5) / 1.5)
+            x = lerpCG(width * 0.57, width * 0.60, u)
             y = iceBaseY - 1.2
             flipX = false
-        } else if t < 12.6 {
-            // 转: Scramble left chasing Indigo's counter-deke
-            let u = smoothstep((t - 10.6) / 2.0)
-            x = lerpCG(width * 0.48, width * 0.37, u)
-            y = iceBaseY - 0.8 + CGFloat(sin(u * .pi) * 1.2)
-            flipX = t < 12.3
-        } else if t < 14.5 {
-            // 转: Skate right watching Indigo's slap shot rocket home
-            let u = smoothstep((t - 12.6) / 1.9)
-            x = lerpCG(width * 0.37, width * 0.57, u)
-            y = iceBaseY - 0.9
-            flipX = false
-        } else if t < 16.0 {
-            // 转: Glide in beside Indigo to celebrate
-            let u = smoothstep((t - 14.5) / 1.5)
-            x = lerpCG(width * 0.57, width * 0.60, u)
-            y = iceBaseY - 1.0
-            flipX = false
+            speed = 0.35
         } else if t < 17.6 {
-            // 合: Synchronized celebratory double-hop with Indigo
-            let u = smoothstep((t - 16.0) / 1.6)
+            let u = easeInOutCubic((t - 16.0) / 1.6)
             x = lerpCG(width * 0.60, width * 0.63, u)
-            y = iceBaseY - 1.0
-            hop = CGFloat(abs(sin((t - 16.0) / 0.8 * .pi)) * 3.2)
+            y = iceBaseY - 1.2
+            speed = 0.35
+            hop = CGFloat(dampedHop((t - 16.0) / 0.8, height: 3.4))
         } else {
-            // 合: Skate smoothly side-by-side OUT right edge!
-            let u = easeInQuad((t - 17.6) / 3.3)
+            let u = easeInCubic((t - 17.6) / 3.3)
             x = lerpCG(width * 0.63, width + margin, u)
-            y = iceBaseY - 1.0 - CGFloat(sin(u * 2.0 * .pi) * 1.3)
+            y = iceBaseY - 1.2 - CGFloat(sin(u * 2.0 * .pi) * 1.3)
+            speed = 0.4 + 0.9 * u
         }
-        return HockeySkaterPose(x: x, y: y, hop: hop, flipX: flipX, active: true)
+        return HockeySkaterPose(x: x, y: y, hop: hop, speed: speed, flipX: flipX, active: true)
     }
 
     private static func drawHockeyScene(
@@ -3381,7 +4803,7 @@ private enum PixelWinterDioramaRenderer {
         localT: Double,
         isDark: Bool
     ) {
-        guard localT < 21.0 else { return } // Calm 1.0s snowfall breath after full right-exit
+        guard localT < 21.0 else { return }
 
         let w = size.width
         let iceBaseY = size.height - 4.5
@@ -3391,21 +4813,21 @@ private enum PixelWinterDioramaRenderer {
         let goalBaseX = snapToRetina(w - CGFloat(hockeyGoalSprite.width) * px - 5.0)
         let goalY = snapToRetina(iceBaseY - CGFloat(hockeyGoalSprite.height) * px)
 
-        // 1. Miniature red-white pixel hockey goal slides/freezes into place (0.6..2.6s) and softly frosts away (19.0..20.8s)
+        // 1. Checkered red-white hockey goal slides/freezes in (0.6..2.5s) and frosts away (19.0..20.8s)
         let goalAlpha: Double
         let goalSlideOffset: CGFloat
         if localT < 0.6 {
             goalAlpha = 0
             goalSlideOffset = 18.0
         } else if localT < 2.5 {
-            let p = easeOutQuad((localT - 0.6) / 1.9)
+            let p = easeOutCubic((localT - 0.6) / 1.9)
             goalAlpha = p
             goalSlideOffset = CGFloat((1.0 - p) * 18.0)
         } else if localT < 19.0 {
             goalAlpha = 1.0
             goalSlideOffset = 0
         } else if localT < 20.8 {
-            let p = easeInQuad((localT - 19.0) / 1.8)
+            let p = easeInCubic((localT - 19.0) / 1.8)
             goalAlpha = 1.0 - p
             goalSlideOffset = CGFloat(p * 10.0)
         } else {
@@ -3413,11 +4835,11 @@ private enum PixelWinterDioramaRenderer {
             goalSlideOffset = 10.0
         }
 
-        // Net rattles violently right when the `λ` puck rockets home (13.85..14.85s)!
+        // Net rattles smoothly when the glowing `λ` puck rockets home (13.85..14.85s)!
         let goalRattleX: CGFloat
         if localT >= 13.85 && localT < 14.85 {
             let rp = (localT - 13.85) / 1.0
-            goalRattleX = CGFloat(sin(rp * 6.0 * .pi) * (1.0 - rp) * 2.2)
+            goalRattleX = CGFloat(sin(rp * 7.0 * .pi) * pow(1.0 - rp, 1.5) * 2.4)
         } else {
             goalRattleX = 0
         }
@@ -3426,18 +4848,18 @@ private enum PixelWinterDioramaRenderer {
         let p1 = hockeyIndigoPose(at: localT, width: w, iceBaseY: iceBaseY)
         let p2 = hockeyCrimsonPose(at: localT, width: w, iceBaseY: iceBaseY)
 
-        // 2. Delicate 1px curved dual-blade skate wakes behind both skaters
+        // 2. Silky 60fps dual-blade carved ice skate wakes
         drawHockeySkateTrail(in: &context, localT: localT, width: w, iceBaseY: iceBaseY, isDark: isDark, pose: hockeyIndigoPose)
         drawHockeySkateTrail(in: &context, localT: localT, width: w, iceBaseY: iceBaseY, isDark: isDark, pose: hockeyCrimsonPose)
 
-        // 3. Compute `λ` puck trajectory across all 4 acts
+        // 3. Compute glowing `λ` puck trajectory across all 4 acts
         func bladePoint(for pose: HockeySkaterPose) -> CGPoint {
-            let offsetX = pose.flipX ? (2.5 * px) : (15.5 * px)
+            let offsetX = pose.flipX ? 3.5 : (spriteW - 3.5)
             return CGPoint(x: pose.x + offsetX, y: pose.y - 1.5)
         }
         let p1Blade = bladePoint(for: p1)
         let p2Blade = bladePoint(for: p2)
-        let goalInterior = CGPoint(x: goalDrawX + 7.0 * px, y: iceBaseY - 3.5)
+        let goalInterior = CGPoint(x: goalDrawX + 9.0, y: iceBaseY - 3.5)
 
         let puckPos: CGPoint
         var puckVelocityX: CGFloat = 0
@@ -3449,92 +4871,123 @@ private enum PixelWinterDioramaRenderer {
         if localT < 3.0 {
             puckPos = p1Blade
         } else if localT < 4.5 {
-            // Slides gently to center ice for face-off
-            let u = easeOutQuad((localT - 3.0) / 1.5)
+            let u = easeOutCubic((localT - 3.0) / 1.5)
             let centerIce = CGPoint(x: w * 0.43, y: iceBaseY - 2.0)
             puckPos = lerpPoint(p1Blade, centerIce, CGFloat(u))
             puckVelocityX = centerIce.x - p1Blade.x
             puckInFlight = u < 0.85
         } else if localT < 5.2 {
-            // Indigo collects & winds up
-            let u = easeOutQuad((localT - 4.5) / 0.7)
+            let u = easeOutCubic((localT - 4.5) / 0.7)
             let centerIce = CGPoint(x: w * 0.43, y: iceBaseY - 2.0)
             puckPos = lerpPoint(centerIce, p1Blade, CGFloat(u))
-            if localT >= 4.9 { p1FrameOverride = 4 }
+            if localT >= 4.88 { p1FrameOverride = 8 } // Anticipation wind-up!
         } else if localT < 6.05 {
-            // Fast pass Indigo -> Crimson!
-            let u = easeOutQuad((localT - 5.2) / 0.85)
+            let u = easeOutCubic((localT - 5.2) / 0.85)
             puckPos = lerpPoint(p1Blade, p2Blade, CGFloat(u))
             puckVelocityX = p2Blade.x - p1Blade.x
             puckInFlight = true
-            if localT < 5.55 { p1FrameOverride = 5 }
+            if localT < 5.55 { p1FrameOverride = 9 } // Slap-pass follow-through!
         } else if localT < 8.95 {
-            // Crimson dekes with puck & winds up close-range shot
             puckPos = p2Blade
-            if localT >= 8.45 { p2FrameOverride = 4 }
+            if localT >= 8.45 { p2FrameOverride = 8 } // Crimson wind-up!
         } else if localT < 9.45 {
-            // Crimson close-range shot toward the goal — intercepted by Indigo!
-            let u = easeOutQuad((localT - 8.95) / 0.50)
+            let u = easeOutCubic((localT - 8.95) / 0.50)
             puckPos = lerpPoint(p2Blade, p1Blade, CGFloat(u))
             puckVelocityX = p1Blade.x - p2Blade.x
             puckInFlight = true
-            if localT < 9.25 { p2FrameOverride = 5 }
-            p1FrameOverride = 7 // Clutch defensive stick-block lunge!
+            if localT < 9.25 { p2FrameOverride = 9 }
+            p1FrameOverride = 11 // Clutch defensive stick-block lunge!
         } else if localT < 10.5 {
-            // Blocked puck rebounds safely onto Indigo's stick!
             puckPos = p1Blade
-            p1FrameOverride = 7
+            p1FrameOverride = 11
+            p2FrameOverride = 11 // Crimson stunned recoil!
         } else if localT < 13.2 {
-            // Indigo carries puck around slick skate-around counter & winds up slap shot!
             puckPos = p1Blade
-            if localT >= 12.65 { p1FrameOverride = 4 }
+            if localT >= 12.65 { p1FrameOverride = 8 } // Rocket slap-shot anticipation!
         } else if localT < 13.85 {
-            // ROCKET SLAP SHOT straight into the red-white goal net!
-            let u = easeOutQuad((localT - 13.2) / 0.65)
+            let u = easeOutCubic((localT - 13.2) / 0.65)
             puckPos = lerpPoint(p1Blade, goalInterior, CGFloat(u))
             puckVelocityX = goalInterior.x - p1Blade.x
             puckInFlight = true
-            p1FrameOverride = 5
+            p1FrameOverride = 9 // Slap-shot stretch follow-through!
         } else {
-            // Puck rests glowing inside the goal net, then softly frosts away with the goal
             puckPos = goalInterior
             puckAlpha = goalAlpha
         }
 
-        // Celebration raised-stick poses
+        // Victory stick raised overhead
         if localT >= 13.95 && localT < 17.6 {
-            p1FrameOverride = 6
+            p1FrameOverride = 10
         }
         if localT >= 15.1 && localT < 17.6 {
-            p2FrameOverride = 6
+            p2FrameOverride = 10
         }
 
-        let strideTick = Int(floor(localT * 8.0))
-        let p1Frame = p1FrameOverride ?? (strideTick % 4)
-        let p2Frame = p2FrameOverride ?? ((strideTick + 2) % 4)
+        // Smooth 8-frame skating cycle!
+        let strideTick = Int(floor(localT * 11.0))
+        let p1Frame = p1FrameOverride ?? (strideTick % 8)
+        let p2Frame = p2FrameOverride ?? ((strideTick + 4) % 8)
 
-        // 4. Draw depth-sorted skaters (never capture inout GraphicsContext in escaping closures!)
+        // 4. Depth-sorted skaters with glossy ice reflections & live 60fps trailing scarves!
         func drawIndigoSkater(in context: inout GraphicsContext) {
             guard p1.active else { return }
+            let sprite = hockeyIndigoFrames[p1Frame]
             let drawX = snapToRetina(p1.x)
             let drawY = snapToRetina(p1.y - spriteH - p1.hop)
-            let shadowScale = max(0.65, 1.0 - Double(p1.hop) * 0.08)
-            drawContactShadow(in: &context, centerX: drawX + spriteW * 0.5, baselineY: p1.y, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
-            drawSprite(hockeyIndigoFrames[p1Frame], in: &context, originX: drawX, originY: drawY, maxWidth: w, flipX: p1.flipX, isDark: isDark)
-            if p1.hop < 0.2 && strideTick % 2 == 0 && (localT < 9.0 || localT > 10.5) {
-                drawIceSpraySparks(in: &context, originX: p1.flipX ? (drawX + spriteW - 1.5) : (drawX + 1.5), baselineY: p1.y - 1.5, directionX: p1.flipX ? 1 : -1, phase: localT, isDark: isDark)
+            let shadowScale = max(0.62, 1.0 - Double(p1.hop) * 0.08)
+
+            drawContactShadow(in: &context, centerX: drawX + 9.0, baselineY: p1.y, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+            drawIceReflection(sprite, in: &context, originX: drawX, baselineY: p1.y, hopHeight: p1.hop, maxWidth: w, flipX: p1.flipX, isDark: isDark)
+
+            // 60fps Secondary Cyan Scarf Physics trailing smoothly from collar!
+            let scarfAnchorX = p1.flipX ? (drawX + 14.0) : (drawX + 8.0)
+            drawFlowingScarfTail(
+                in: &context,
+                anchorX: scarfAnchorX,
+                anchorY: drawY + 9.5,
+                trailDir: p1.flipX ? 1.0 : -1.0,
+                speed: p1.speed,
+                time: localT,
+                highlight: isDark ? Color(hex: 0x82F7FF) : Color(hex: 0x38D5F0),
+                shadow: isDark ? Color(hex: 0x2AC5E8) : Color(hex: 0x0EA5C6),
+                segments: 5,
+                opacity: 1.0
+            )
+
+            drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: w, flipX: p1.flipX, isDark: isDark)
+            if p1.hop < 0.2 && p1.speed > 0.35 && (localT < 9.0 || localT > 10.5) {
+                drawIceSpraySparks(in: &context, originX: p1.flipX ? (drawX + spriteW - 4.0) : (drawX + 4.0), baselineY: p1.y - 1.0, directionX: p1.flipX ? 1 : -1, phase: localT, isDark: isDark)
             }
         }
 
         func drawCrimsonSkater(in context: inout GraphicsContext) {
             guard p2.active else { return }
+            let sprite = hockeyCrimsonFrames[p2Frame]
             let drawX = snapToRetina(p2.x)
             let drawY = snapToRetina(p2.y - spriteH - p2.hop)
-            let shadowScale = max(0.65, 1.0 - Double(p2.hop) * 0.08)
-            drawContactShadow(in: &context, centerX: drawX + spriteW * 0.5, baselineY: p2.y, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
-            drawSprite(hockeyCrimsonFrames[p2Frame], in: &context, originX: drawX, originY: drawY, maxWidth: w, flipX: p2.flipX, isDark: isDark)
-            if p2.hop < 0.2 && (strideTick + 1) % 2 == 0 && (localT < 9.4 || localT > 10.6) {
-                drawIceSpraySparks(in: &context, originX: p2.flipX ? (drawX + spriteW - 1.5) : (drawX + 1.5), baselineY: p2.y - 1.5, directionX: p2.flipX ? 1 : -1, phase: localT + 0.35, isDark: isDark)
+            let shadowScale = max(0.62, 1.0 - Double(p2.hop) * 0.08)
+
+            drawContactShadow(in: &context, centerX: drawX + 9.0, baselineY: p2.y, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+            drawIceReflection(sprite, in: &context, originX: drawX, baselineY: p2.y, hopHeight: p2.hop, maxWidth: w, flipX: p2.flipX, isDark: isDark)
+
+            // 60fps Secondary Honey-Gold Scarf Physics trailing smoothly from collar!
+            let scarfAnchorX = p2.flipX ? (drawX + 14.0) : (drawX + 8.0)
+            drawFlowingScarfTail(
+                in: &context,
+                anchorX: scarfAnchorX,
+                anchorY: drawY + 9.5,
+                trailDir: p2.flipX ? 1.0 : -1.0,
+                speed: p2.speed,
+                time: localT + 1.3,
+                highlight: Color(hex: 0xFFF099),
+                shadow: Color(hex: 0xFFC845),
+                segments: 5,
+                opacity: 1.0
+            )
+
+            drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: w, flipX: p2.flipX, isDark: isDark)
+            if p2.hop < 0.2 && p2.speed > 0.35 && (localT < 9.4 || localT > 10.6) {
+                drawIceSpraySparks(in: &context, originX: p2.flipX ? (drawX + spriteW - 4.0) : (drawX + 4.0), baselineY: p2.y - 1.0, directionX: p2.flipX ? 1 : -1, phase: localT + 0.38, isDark: isDark)
             }
         }
 
@@ -3546,25 +4999,25 @@ private enum PixelWinterDioramaRenderer {
             drawIndigoSkater(in: &context)
         }
 
-        // 5. Glowing Pixel `λ` Puck + luminous cyan streak when passing/shooting
+        // 5. Glowing Crystal `λ` Puck + luminous 60fps cyan streak when passing/shooting
         if puckAlpha > 0.02 && (p1.active || p2.active || goalAlpha > 0.02) {
-            let puckFrame = Int(floor(localT * 6.0)) % 2
+            let puckFrame = Int(floor(localT * 8.0)) % 2
             let puckSprite = lambdaPuckFrames[puckFrame]
             let puckW = CGFloat(puckSprite.width) * px
             let puckH = CGFloat(puckSprite.height) * px
             let pxOrigin = snapToRetina(puckPos.x - puckW * 0.5)
-            let pyOrigin = snapToRetina(puckPos.y - puckH + 1.0)
+            let pyOrigin = snapToRetina(puckPos.y - puckH + 1.5)
 
             if puckInFlight {
                 let dir: CGFloat = puckVelocityX >= 0 ? -1.0 : 1.0
-                let streakCount = localT >= 13.15 ? 6 : 4
+                let streakCount = localT >= 13.15 ? 8 : 5
                 for step in 1...streakCount {
-                    let tx = snapToRetina(puckPos.x + dir * CGFloat(step) * 3.4)
-                    let ty = snapToRetina(puckPos.y - 2.5 - CGFloat(step % 2))
+                    let tx = snapToRetina(puckPos.x + dir * CGFloat(step) * 2.8)
+                    let ty = snapToRetina(puckPos.y - 2.5 - CGFloat(step % 2) * 0.5)
                     if tx >= 0 && tx < w {
-                        let alpha = max(0, 0.88 - Double(step) * 0.13)
+                        let alpha = max(0, 0.90 - Double(step) * 0.11)
                         let trailColor = isDark
-                            ? Color(hex: 0x7CE4FF).opacity(alpha)
+                            ? Color(hex: 0x82F7FF).opacity(alpha)
                             : Color(hex: 0x0EA5E9).opacity(alpha)
                         fillFinePixel(in: &context, x: tx, y: ty, width: 2.5, height: 1.0, color: trailColor)
                     }
@@ -3575,22 +5028,22 @@ private enum PixelWinterDioramaRenderer {
             drawSprite(puckSprite, in: &context, originX: pxOrigin, originY: pyOrigin, maxWidth: w, flipX: false, isDark: isDark, opacity: puckAlpha)
         }
 
-        // 6. Miniature red-white hockey goal net drawn over the interior puck so the puck visibly rests inside the mesh!
+        // 6. Checkered Red-White Hockey Goal Net + glossy ice reflection (drawn over interior puck!)
         if goalAlpha > 0.02 {
-            drawContactShadow(in: &context, centerX: goalDrawX + 6.0 * px, baselineY: iceBaseY, radiusX: 8.5, opacityScale: goalAlpha, isDark: isDark)
+            drawContactShadow(in: &context, centerX: goalDrawX + 8.0, baselineY: iceBaseY, radiusX: 8.5, opacityScale: goalAlpha, isDark: isDark)
+            drawIceReflection(hockeyGoalSprite, in: &context, originX: goalDrawX, baselineY: iceBaseY, hopHeight: 0, maxWidth: w, flipX: false, isDark: isDark, opacity: goalAlpha)
             drawSprite(hockeyGoalSprite, in: &context, originX: goalDrawX, originY: goalY, maxWidth: w, flipX: false, isDark: isDark, opacity: goalAlpha)
         }
 
-        // 7. Story Impact Bursts & Crisp Pixel Emotes
-        // Clutch stick-save cyan-white spark burst + Crimson `!` emote (9.42..10.55s)
+        // 7. Story Impact Bursts & Spring-Bobbing Emotes
         if localT >= 9.42 && localT < 10.15 {
             drawSparkleBurst(
                 in: &context,
                 centerX: p1Blade.x,
                 centerY: p1Blade.y - 2.0,
                 progress: (localT - 9.42) / 0.73,
-                radius: 13.0,
-                primary: Color(hex: 0x7CE4FF),
+                radius: 13.5,
+                primary: Color(hex: 0x82F7FF),
                 secondary: Color(hex: 0xFFFFFF)
             )
         }
@@ -3598,7 +5051,7 @@ private enum PixelWinterDioramaRenderer {
             drawEmote(
                 emoteExclaimUrgent,
                 in: &context,
-                anchorX: p2.x + spriteW * 0.5,
+                anchorX: p2.x + 9.0,
                 anchorTopY: p2.y - spriteH,
                 maxWidth: w,
                 phase: localT - 9.45,
@@ -3606,25 +5059,23 @@ private enum PixelWinterDioramaRenderer {
             )
         }
 
-        // Rocket Goal golden pixel `★` celebration explosion at the net (13.85..15.55s)!
         if localT >= 13.85 && localT < 15.55 {
             let gp = (localT - 13.85) / 1.70
             drawSparkleBurst(
                 in: &context,
-                centerX: goalDrawX + 4.0 * px,
-                centerY: goalY + 5.0 * px,
+                centerX: goalDrawX + 5.0,
+                centerY: goalY + 6.0,
                 progress: gp,
                 radius: 19.0,
-                primary: Color(hex: 0xFFD654),
-                secondary: Color(hex: 0x5FF0FF)
+                primary: Color(hex: 0xFFC845),
+                secondary: Color(hex: 0x82F7FF)
             )
-            // Floating golden pixel `★` bursting upward out of the goal net!
-            let starLift = CGFloat(easeOutQuad(min(1.0, gp * 1.4)) * 7.0)
+            let starLift = CGFloat(easeOutCubic(min(1.0, gp * 1.4)) * 7.5)
             let starAlpha = gp > 0.75 ? max(0, 1.0 - (gp - 0.75) / 0.25) : 1.0
             drawEmote(
                 emoteStarSprite,
                 in: &context,
-                anchorX: goalDrawX + 3.0 * px,
+                anchorX: goalDrawX + 4.5,
                 anchorTopY: goalY - starLift + 2.0,
                 maxWidth: w,
                 phase: localT - 13.85,
@@ -3633,12 +5084,11 @@ private enum PixelWinterDioramaRenderer {
             )
         }
 
-        // Celebratory `★` (Indigo) & `♪` (Crimson) emotes during victory & synchronized hop!
         if localT >= 14.0 && localT < 17.8 && p1.active {
             drawEmote(
                 emoteStarSprite,
                 in: &context,
-                anchorX: p1.x + spriteW * 0.42,
+                anchorX: p1.x + 9.0,
                 anchorTopY: p1.y - spriteH - p1.hop,
                 maxWidth: w,
                 phase: localT - 14.0,
@@ -3649,7 +5099,7 @@ private enum PixelWinterDioramaRenderer {
             drawEmote(
                 emoteMusicSprite,
                 in: &context,
-                anchorX: p2.x + spriteW * 0.48,
+                anchorX: p2.x + 9.5,
                 anchorTopY: p2.y - spriteH - p2.hop,
                 maxWidth: w,
                 phase: localT - 16.0,
@@ -3667,14 +5117,14 @@ private enum PixelWinterDioramaRenderer {
         pose: (Double, CGFloat, CGFloat) -> HockeySkaterPose
     ) {
         let trailColorBase = isDark ? Color(hex: 0xBEE8FF) : Color(hex: 0xFFFFFF)
-        let samples = 18
+        let samples = 26
         for i in 1...samples {
-            let dt = Double(i) * 0.055
+            let dt = Double(i) * 0.036
             let sampleT = localT - dt
             guard sampleT > 0 else { break }
             let pt = pose(sampleT, width, iceBaseY)
             guard pt.active, pt.hop < 0.4 else { continue }
-            let tx = snapToRetina(pt.x + 8.0 * px)
+            let tx = snapToRetina(pt.x + 9.0)
             guard tx >= 0 && tx < width else { continue }
 
             let fade = 1.0 - (Double(i) / Double(samples + 1))
@@ -3690,91 +5140,96 @@ private enum PixelWinterDioramaRenderer {
         let x: CGFloat
         let groundY: CGFloat
         let hopHeight: CGFloat
+        let speed: Double
         let flipX: Bool
         let frame: Int
         let carving: Bool
+        let tumbled: Bool
         let active: Bool
     }
 
     private static func skierStoryPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> SkierStoryPose {
-        let margin: CGFloat = 36.0
+        let margin: CGFloat = 32.0
         guard t >= 0.0 && t <= 20.85 else {
-            return SkierStoryPose(x: t < 0 ? -margin : width + margin, groundY: iceBaseY - 2.0, hopHeight: 0, flipX: false, frame: 0, carving: false, active: false)
+            return SkierStoryPose(x: t < 0 ? -margin : width + margin, groundY: iceBaseY - 2.0, hopHeight: 0, speed: 0, flipX: false, frame: 0, carving: false, tumbled: false, active: false)
         }
 
         let rampX = snapToRetina(min(max(width * 0.37, 82.0), width - 118.0))
-        let rampLipX = rampX + CGFloat(skiRampSprite.width) * px - 11.0
+        let rampLipX = rampX + CGFloat(skiRampSprite.width) * px - 10.0
         let landX = min(width - 54.0, rampLipX + 54.0)
         let tumbleX = landX + 9.0
         let baseY = iceBaseY - 2.0
 
         if t < 4.5 {
-            // 起: Graceful S-turn entry from left edge
+            // 起: Silky 6-frame S-turn carving entry from left edge
             let u = clamp01(t / 4.5)
-            let x = -margin + (rampX - 24.0 + margin) * CGFloat(u)
+            let x = -margin + (rampX - 22.0 + margin) * CGFloat(u)
             let gy = baseY + CGFloat(sin(u * 4.0 * .pi) * 2.4)
-            let frame = Int(floor(t * 7.0)) % 4
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, flipX: false, frame: frame, carving: true, active: true)
+            let frame = Int(floor(t * 10.0)) % 6
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: 0.95, flipX: false, frame: frame, carving: true, tumbled: false, active: true)
         } else if t < 6.6 {
-            // 承: Crouch into speed tuck approaching the snowy jump ramp!
-            let u = smoothstep((t - 4.5) / 2.1)
-            let x = lerpCG(rampX - 24.0, rampX - 6.0, u)
-            let gy = baseY + CGFloat(sin(u * .pi) * 0.8)
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, flipX: false, frame: 1, carving: true, active: true)
+            // 承: Crouch into rhythmic 2-frame aerodynamic speed tuck approaching ramp!
+            let u = easeInOutCubic((t - 4.5) / 2.1)
+            let x = lerpCG(rampX - 22.0, rampX - 5.0, u)
+            let gy = baseY + CGFloat(sin(u * .pi) * 0.7)
+            let tuckFrame = 6 + (Int(floor((t - 4.5) * 6.0)) % 2)
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: 1.15, flipX: false, frame: tuckFrame, carving: true, tumbled: false, active: true)
         } else if t < 7.45 {
-            // 承: Climbing smoothly up the sloped ramp lip
+            // 承: Climbing smoothly up the curved snow ramp lip!
             let u = clamp01((t - 6.6) / 0.85)
-            let x = lerpCG(rampX - 6.0, rampLipX, u)
-            let lift = CGFloat(u * 8.2)
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: lift, flipX: false, frame: 1, carving: false, active: true)
+            let x = lerpCG(rampX - 5.0, rampLipX, u)
+            let lift = CGFloat(pow(u, 1.2) * 8.5)
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: lift, speed: 1.25, flipX: false, frame: 6, carving: false, tumbled: false, active: true)
         } else if t < 9.85 {
             // 承: Acrobatic mid-air grab spin!
             let u = clamp01((t - 7.45) / 2.40)
             let x = lerpCG(rampLipX, landX, u)
-            // Smooth parabolic flight from ramp lip height (8.2) up to 11.5 peak and down to 0
-            let hop = CGFloat(8.2 * (1.0 - u) + 10.5 * sin(u * .pi))
+            let hop = CGFloat(8.5 * (1.0 - u) + 10.5 * sin(u * .pi))
             let cappedHop = min(hop, 11.5)
             let isGrab = u >= 0.20 && u <= 0.78
             let isSpinFlip = u >= 0.38 && u <= 0.58
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: cappedHop, flipX: isSpinFlip, frame: isGrab ? 6 : 4, carving: false, active: true)
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: cappedHop, speed: 1.35, flipX: isSpinFlip, frame: isGrab ? 9 : 8, carving: false, tumbled: false, active: true)
         } else if t < 10.55 {
-            // 转: Slightly off-balance touchdown & comic tumble slide into snow puff!
-            let u = easeOutQuad((t - 9.85) / 0.70)
+            // 转: Squash-on-landing compression → comic tumble into snow puff!
+            let u = easeOutCubic((t - 9.85) / 0.70)
             let x = lerpCG(landX, tumbleX, u)
-            let frame = u < 0.30 ? 5 : 7
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, flipX: false, frame: frame, carving: false, active: true)
+            let isLandSquash = u < 0.28
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, speed: isLandSquash ? 0.6 : 0.1, flipX: false, frame: isLandSquash ? 10 : 11, carving: false, tumbled: !isLandSquash, active: true)
         } else if t < 12.4 {
-            // 转: Adorable comic snow tumble pause (dizzy `?` & spinning stars!)
-            return SkierStoryPose(x: tumbleX, groundY: baseY, hopHeight: 0, flipX: false, frame: 7, carving: false, active: true)
+            // 转: Adorable comic snow tumble pause (dizzy `?` & orbiting stars!)
+            return SkierStoryPose(x: tumbleX, groundY: baseY, hopHeight: 0, speed: 0.05, flipX: false, frame: 11, carving: false, tumbled: true, active: true)
         } else if t < 13.7 {
-            // 转: Shake off the snow!
-            let shake = CGFloat(sin((t - 12.4) * 30.0) * 1.3)
-            return SkierStoryPose(x: tumbleX + shake, groundY: baseY, hopHeight: 0, flipX: false, frame: 8, carving: false, active: true)
+            // 转: Energetic snow shake-off!
+            let shake = CGFloat(sin((t - 12.4) * 32.0) * 1.25)
+            return SkierStoryPose(x: tumbleX + shake, groundY: baseY, hopHeight: 0, speed: 0.3, flipX: false, frame: 12, carving: false, tumbled: false, active: true)
         } else if t < 15.5 {
-            // 转: Spring energetically back onto skis!
+            // 转: Anticipation crouch → spring back onto skis → cushioned squash landing!
             let u = clamp01((t - 13.7) / 1.8)
             let springHop: CGFloat
             let frame: Int
-            if u < 0.38 {
-                let hp = u / 0.38
-                springHop = CGFloat(sin(hp * .pi) * 5.2)
-                frame = 4
-            } else if u < 0.58 {
+            if u < 0.12 {
                 springHop = 0
-                frame = 5
+                frame = 10 // anticipation crouch
+            } else if u < 0.44 {
+                let hp = (u - 0.12) / 0.32
+                springHop = CGFloat(sin(hp * .pi) * 5.6)
+                frame = 8 // stretch air pose
+            } else if u < 0.64 {
+                springHop = 0
+                frame = 10 // cushioned squash landing
             } else {
                 springHop = 0
                 frame = 0
             }
-            return SkierStoryPose(x: tumbleX, groundY: baseY, hopHeight: springHop, flipX: false, frame: frame, carving: false, active: true)
+            return SkierStoryPose(x: tumbleX, groundY: baseY, hopHeight: springHop, speed: 0.35, flipX: false, frame: frame, carving: false, tumbled: false, active: true)
         } else {
             // 合: Triumphant high-speed final carve & cheerful wave OUT right edge!
-            let u = easeInQuad((t - 15.5) / 5.3)
+            let u = easeInCubic((t - 15.5) / 5.3)
             let x = lerpCG(tumbleX, width + margin, u)
             let gy = baseY + CGFloat(sin(u * 4.5 * .pi) * 2.6)
             let isWaving = t >= 16.2 && t <= 18.8
-            let frame = isWaving ? 9 : (Int(floor(t * 9.0)) % 4)
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, flipX: false, frame: frame, carving: true, active: true)
+            let frame = isWaving ? 13 : (Int(floor(t * 11.0)) % 6)
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: 0.6 + 0.9 * u, flipX: false, frame: frame, carving: true, tumbled: false, active: true)
         }
     }
 
@@ -3793,40 +5248,41 @@ private enum PixelWinterDioramaRenderer {
         let pineX = snapToRetina(max(8.0, rampX - 18.0))
         let pineY = snapToRetina(iceBaseY - CGFloat(snowPineSprite.height) * px - 1.0)
 
-        // 1. Snowy pixel jump ramp & miniature pine emerge ahead (3.0..4.5s) and frost away (17.0..18.8s)
+        // 1. Sculpted snow jump ramp & layered alpine pine emerge (3.0..4.5s) and frost away (17.0..18.8s)
         let propAlpha: Double
         if localT < 3.0 {
             propAlpha = 0
         } else if localT < 4.5 {
-            propAlpha = easeOutQuad((localT - 3.0) / 1.5)
+            propAlpha = easeOutCubic((localT - 3.0) / 1.5)
         } else if localT < 17.0 {
             propAlpha = 1.0
         } else if localT < 18.8 {
-            propAlpha = 1.0 - easeInQuad((localT - 17.0) / 1.8)
+            propAlpha = 1.0 - easeInCubic((localT - 17.0) / 1.8)
         } else {
             propAlpha = 0
         }
 
         if propAlpha > 0.02 {
-            drawContactShadow(in: &context, centerX: pineX + 5.5 * px, baselineY: iceBaseY - 1.0, radiusX: 6.5, opacityScale: propAlpha, isDark: isDark)
+            drawContactShadow(in: &context, centerX: pineX + 7.5, baselineY: iceBaseY - 1.0, radiusX: 6.5, opacityScale: propAlpha, isDark: isDark)
+            drawIceReflection(snowPineSprite, in: &context, originX: pineX, baselineY: iceBaseY - 1.0, hopHeight: 0, maxWidth: w, flipX: false, isDark: isDark, opacity: propAlpha)
             drawSprite(snowPineSprite, in: &context, originX: pineX, originY: pineY, maxWidth: w, flipX: false, isDark: isDark, opacity: propAlpha)
 
-            drawContactShadow(in: &context, centerX: rampX + 9.0 * px, baselineY: iceBaseY, radiusX: 12.0, opacityScale: propAlpha, isDark: isDark)
+            drawContactShadow(in: &context, centerX: rampX + 12.0, baselineY: iceBaseY, radiusX: 12.0, opacityScale: propAlpha, isDark: isDark)
             drawSprite(skiRampSprite, in: &context, originX: rampX, originY: rampY, maxWidth: w, flipX: false, isDark: isDark, opacity: propAlpha)
         }
 
         let pose = skierStoryPose(at: localT, width: w, iceBaseY: iceBaseY)
         guard pose.active else { return }
 
-        // 2. Twin carved 1px ski tracks across the ice (breaks cleanly while airborne or tumbled!)
+        // 2. Silky 60fps twin carved ski tracks across the ice
         let trackBase = isDark ? Color(hex: 0xC8ECFF) : Color(hex: 0xFFFFFF)
-        let samples = 24
+        let samples = 30
         for i in 1...samples {
-            let sampleT = localT - Double(i) * 0.055
+            let sampleT = localT - Double(i) * 0.036
             guard sampleT > 0 else { break }
             let past = skierStoryPose(at: sampleT, width: w, iceBaseY: iceBaseY)
             guard past.active, past.carving, past.hopHeight < 0.6 else { continue }
-            let tx = snapToRetina(past.x + 8.0 * px)
+            let tx = snapToRetina(past.x + 11.0)
             guard tx >= 0 && tx < w else { continue }
 
             let fade = 1.0 - (Double(i) / Double(samples + 1))
@@ -3841,8 +5297,8 @@ private enum PixelWinterDioramaRenderer {
         let drawX = snapToRetina(pose.x)
         let drawY = snapToRetina(pose.groundY - spriteH - pose.hopHeight)
 
-        // 3. Ground contact shadow (shrinks softly while airborne!)
-        let shadowScale = max(0.50, 1.0 - Double(pose.hopHeight) * 0.042)
+        // 3. Ground contact shadow + glossy ice reflection (fades naturally while airborne!)
+        let shadowScale = max(0.48, 1.0 - Double(pose.hopHeight) * 0.042)
         drawContactShadow(
             in: &context,
             centerX: drawX + spriteW * 0.5,
@@ -3851,21 +5307,32 @@ private enum PixelWinterDioramaRenderer {
             opacityScale: shadowScale,
             isDark: isDark
         )
+        drawIceReflection(
+            sprite,
+            in: &context,
+            originX: drawX,
+            baselineY: pose.groundY,
+            hopHeight: pose.hopHeight,
+            maxWidth: w,
+            flipX: pose.flipX,
+            isDark: isDark
+        )
 
-        // 4. Frothy pixel snow-powder rooster tail when carving (extra big plumes during final triumphant carve!)
+        // 4. Frothy 60fps snow-powder rooster tail when carving
         if pose.carving && pose.hopHeight < 0.5 {
             let isFinale = localT >= 15.5
             let powderBase = isDark ? Color(hex: 0xE6F7FF) : Color(hex: 0xFFFFFF)
-            let tick = localT * (isFinale ? 22.0 : 18.0)
-            let count = isFinale ? 9 : 6
+            let tick = localT * (isFinale ? 24.0 : 19.0)
+            let count = isFinale ? 11 : 7
             for p in 0..<count {
-                let phase = (tick + Double(p) * 0.95).truncatingRemainder(dividingBy: 5.0)
-                let dist = CGFloat(phase) * (isFinale ? 3.5 : 2.8) + 1.5
-                let lift = CGFloat(sin(phase / 5.0 * .pi)) * (isFinale ? 6.2 : 4.2) + CGFloat(p % 2) * 1.2
+                let phase = (tick + Double(p) * 0.85).truncatingRemainder(dividingBy: 5.0)
+                let norm = phase / 5.0
+                let dist = CGFloat(phase) * (isFinale ? 3.5 : 2.8) + 2.0
+                let lift = CGFloat(sin(norm * .pi)) * (isFinale ? 6.8 : 4.6) + CGFloat(p % 2) * 1.1
                 let sx = snapToRetina(drawX + 3.0 - dist)
                 let sy = snapToRetina(pose.groundY - 1.5 - lift)
                 if sx >= 0 && sx < w {
-                    let alpha = max(0, (1.0 - phase / 5.0) * (isDark ? 0.86 : 0.96))
+                    let alpha = max(0, (1.0 - norm) * (isDark ? 0.88 : 0.96))
                     let pSize: CGFloat = (p % 2 == 0) ? 1.5 : 1.0
                     fillFinePixel(in: &context, x: sx, y: sy, width: pSize, height: pSize, color: powderBase.opacity(alpha))
                 }
@@ -3880,7 +5347,7 @@ private enum PixelWinterDioramaRenderer {
                 centerY: drawY + spriteH * 0.5,
                 progress: (localT - 7.9) / 1.2,
                 radius: 14.0,
-                primary: Color(hex: 0xFFD654),
+                primary: Color(hex: 0xFFC845),
                 secondary: Color(hex: 0xFFFFFF)
             )
         }
@@ -3892,53 +5359,66 @@ private enum PixelWinterDioramaRenderer {
                 centerX: drawX + spriteW * 0.45,
                 centerY: pose.groundY - 3.0,
                 progress: (localT - 9.85) / 1.15,
-                radius: 17.0,
+                radius: 17.5,
                 primary: Color(hex: 0xFFFFFF),
-                secondary: Color(hex: 0xA8E8FF)
+                secondary: Color(hex: 0xB8DCFA)
             )
         }
 
         // 7. Shake-off flying pixel snow flecks (12.4..13.7s)
         if localT >= 12.4 && localT < 13.7 {
-            let sp = (localT - 12.4).truncatingRemainder(dividingBy: 0.45) / 0.45
+            let sp = (localT - 12.4).truncatingRemainder(dividingBy: 0.42) / 0.42
             drawSparkleBurst(
                 in: &context,
                 centerX: drawX + spriteW * 0.5,
                 centerY: drawY + spriteH * 0.5,
                 progress: sp,
-                radius: 12.0,
+                radius: 12.5,
                 primary: Color(hex: 0xFFFFFF),
-                secondary: Color(hex: 0xC6E2FF)
+                secondary: Color(hex: 0xB8DCFA)
             )
         }
 
-        // 8. Draw Alpine Skier sprite
+        // 8. Live 60fps Crimson-Gold Alpine Scarf Physics + Skier Sprite!
+        if !pose.tumbled {
+            let scarfX = pose.flipX ? (drawX + 14.5) : (drawX + 9.5)
+            let scarfY = drawY + (pose.frame == 6 || pose.frame == 7 || pose.frame == 10 ? 10.5 : 8.5)
+            drawFlowingScarfTail(
+                in: &context,
+                anchorX: scarfX,
+                anchorY: scarfY,
+                trailDir: pose.flipX ? 1.0 : -1.0,
+                speed: pose.speed,
+                time: localT,
+                highlight: Color(hex: 0xFF6B7B),
+                shadow: Color(hex: 0xFFC845),
+                segments: 5,
+                opacity: 1.0
+            )
+        }
         drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: w, flipX: pose.flipX, isDark: isDark)
 
         // 9. Story Emotes & Orbiting Dizzy Stars
-        // Comic tumble dizzy `?` + orbiting tiny golden pixel stars (10.55..12.4s)
         if localT >= 10.55 && localT < 12.4 {
             let dt = localT - 10.55
             drawEmote(
                 emoteQuestionSprite,
                 in: &context,
-                anchorX: drawX + 7.0 * px,
-                anchorTopY: drawY + 6.5 * px,
+                anchorX: drawX + 8.5,
+                anchorTopY: drawY + 8.5,
                 maxWidth: w,
                 phase: dt,
                 isDark: isDark
             )
-            // Two tiny golden dizzy stars orbiting above the tumbled helmet!
             for s in 0..<2 {
-                let ang = dt * 5.4 + Double(s) * .pi
-                let ox = snapToRetina(drawX + 7.5 * px + CGFloat(cos(ang)) * 8.5)
-                let oy = snapToRetina(max(2.0, drawY + 5.0 * px + CGFloat(sin(ang)) * 2.2))
-                fillFinePixel(in: &context, x: ox, y: oy, width: 2.0, height: 2.0, color: Color(hex: 0xFFD654))
+                let ang = dt * 5.8 + Double(s) * .pi
+                let ox = snapToRetina(drawX + 8.5 + CGFloat(cos(ang)) * 8.5)
+                let oy = snapToRetina(max(2.0, drawY + 7.0 + CGFloat(sin(ang)) * 2.2))
+                fillFinePixel(in: &context, x: ox, y: oy, width: 2.0, height: 2.0, color: Color(hex: 0xFFC845))
                 fillFinePixel(in: &context, x: ox + 0.5, y: oy + 0.5, width: 1.0, height: 1.0, color: Color(hex: 0xFFFFFF))
             }
         }
 
-        // Determined `!` on spring-up recovery (14.15..15.35s)
         if localT >= 14.15 && localT < 15.35 {
             drawEmote(
                 emoteExclaimGold,
@@ -3951,12 +5431,11 @@ private enum PixelWinterDioramaRenderer {
             )
         }
 
-        // Triumphant `♪` emote while waving goodbye on the final carve (16.2..19.0s)
         if localT >= 16.2 && localT < 19.0 {
             drawEmote(
                 emoteMusicSprite,
                 in: &context,
-                anchorX: drawX + spriteW * 0.62,
+                anchorX: drawX + spriteW * 0.58,
                 anchorTopY: drawY,
                 maxWidth: w,
                 phase: localT - 16.2,
@@ -3965,7 +5444,7 @@ private enum PixelWinterDioramaRenderer {
         }
     }
 
-    // MARK: Scene 2 — Ice Fishing Story: Old Boot First, Giant Fish Next! (`fishing`, 0–22s)
+    // MARK: Scene 2 — Ice Fishing Story: Old Boot First, Gleaming Trout Next! (`fishing`, 0–22s)
 
     private static func drawFishingScene(
         in context: inout GraphicsContext,
@@ -3977,14 +5456,13 @@ private enum PixelWinterDioramaRenderer {
 
         let w = size.width
         let iceBaseY = size.height - 4.5
-        let margin: CGFloat = 34.0
+        let margin: CGFloat = 30.0
 
-        // Position angler, bucket, ice-hole & discarded-boot spot harmoniously across the search pill
         let stopX = snapToRetina(min(max(w * 0.36, 44.0), w - 92.0))
         let holeCenterX = snapToRetina(stopX + 38.0)
         let holeCenterY = snapToRetina(iceBaseY - 1.5)
         let groundedBucketX = snapToRetina(stopX - 11.5)
-        let bootRestX = snapToRetina(min(w - 15.0, holeCenterX + 16.0))
+        let bootRestX = snapToRetina(min(w - 16.0, holeCenterX + 16.0))
         let bootRestY = snapToRetina(iceBaseY - CGFloat(oldBootSprite.height) * px)
 
         // 1. Shimmering pixel ice-hole smoothly opens (1.6..3.4s) & gently refrosts (18.8..20.6s)
@@ -3992,11 +5470,11 @@ private enum PixelWinterDioramaRenderer {
         if localT < 1.6 {
             holeAlpha = 0
         } else if localT < 3.4 {
-            holeAlpha = easeOutQuad((localT - 1.6) / 1.8)
+            holeAlpha = easeOutCubic((localT - 1.6) / 1.8)
         } else if localT < 18.8 {
             holeAlpha = 1.0
         } else if localT < 20.6 {
-            holeAlpha = 1.0 - easeOutQuad((localT - 18.8) / 1.8)
+            holeAlpha = 1.0 - easeOutCubic((localT - 18.8) / 1.8)
         } else {
             holeAlpha = 0
         }
@@ -4012,49 +5490,50 @@ private enum PixelWinterDioramaRenderer {
             )
         }
 
-        // Discarded old boot sitting comically beside the ice-hole from 10.1s until the hole refrosts!
+        // Discarded laced leather old boot sitting comically beside the ice-hole (10.1s+)
         if localT >= 10.1 && holeAlpha > 0.02 {
-            drawContactShadow(in: &context, centerX: bootRestX + 3.5 * px, baselineY: iceBaseY, radiusX: 4.5, opacityScale: holeAlpha, isDark: isDark)
+            drawContactShadow(in: &context, centerX: bootRestX + 5.0, baselineY: iceBaseY, radiusX: 4.5, opacityScale: holeAlpha, isDark: isDark)
+            drawIceReflection(oldBootSprite, in: &context, originX: bootRestX, baselineY: iceBaseY, hopHeight: 0, maxWidth: w, flipX: false, isDark: isDark, opacity: holeAlpha)
             drawSprite(oldBootSprite, in: &context, originX: bootRestX, originY: bootRestY, maxWidth: w, flipX: false, isDark: isDark, opacity: holeAlpha)
         }
 
-        let walkTick = Int(floor(localT * 6.5)) % 4
-        let fishWiggleTick = Int(floor(localT * 7.5)) % 2
+        // Smooth 8-frame cozy walk & 4-frame energetic trout wiggle!
+        let walkTick = Int(floor(localT * 10.0)) % 8
+        let fishWiggleTick = Int(floor(localT * 12.0)) % 4
         let lineColor = isDark
             ? Color(hex: 0xD8F2FF).opacity(0.68)
             : Color(hex: 0x263E59).opacity(0.65)
 
         // 2. 4-Act Story Choreography
         if localT < 3.2 {
-            // 起 (0..3.2s): Bundled winter angler waddles smoothly IN from offscreen left
-            let p = easeOutQuad(localT / 3.2)
+            // 起 (0..3.2s): Fur-hooded winter angler waddles smoothly IN from offscreen left
+            let p = easeOutCubic(localT / 3.2)
             let x = snapToRetina(-margin + (stopX + margin) * CGFloat(p))
             let sprite = anglerWalkEmptyFrames[walkTick]
             let drawY = snapToRetina(iceBaseY - CGFloat(sprite.height) * px)
             drawBootFootprints(in: &context, upToX: x + 4.0, fromX: max(2.0, x - 34.0), baselineY: iceBaseY, isDark: isDark)
-            drawContactShadow(in: &context, centerX: x + 8.5 * px, baselineY: iceBaseY, radiusX: 9.0, isDark: isDark)
+            drawContactShadow(in: &context, centerX: x + 8.5, baselineY: iceBaseY, radiusX: 8.5, isDark: isDark)
+            drawIceReflection(sprite, in: &context, originX: x, baselineY: iceBaseY, hopHeight: 0, maxWidth: w, flipX: false, isDark: isDark)
             drawSprite(sprite, in: &context, originX: x, originY: drawY, maxWidth: w, flipX: false, isDark: isDark)
         } else if localT < 18.0 {
-            // Active fishing & story beats beside the ice-hole (3.2..18.0s)
             let isBootYank = localT >= 6.75 && localT < 9.75
             let isBigBite = localT >= 11.5 && localT < 12.4
             let isTugOfWar = localT >= 12.4 && localT < 14.3
             let isFishLeaping = localT >= 14.3 && localT < 15.9
+            let isAnticipationCrouch = localT >= 16.28 && localT < 16.50
             let isCelebrating = localT >= 16.5 && localT < 18.0
             let fishLandedInBucket = localT >= 15.85
 
-            // Joyful celebration double-hop (16.5..18.0s)
+            // Joyful celebration double-hop with smooth damped bounce (16.5..18.0s)
             let hopOffset: CGFloat
             if isCelebrating {
-                let hp = (localT - 16.5) / 1.5
-                hopOffset = CGFloat(abs(sin(hp * 2.0 * .pi)) * 3.8)
+                hopOffset = CGFloat(dampedHop((localT - 16.5) / 0.75, height: 4.0))
             } else {
                 hopOffset = 0
             }
 
-            // Slight dramatic pull strain tremor during tug-of-war
             let tugStrainX: CGFloat = isTugOfWar
-                ? CGFloat(sin((localT - 12.4) * 26.0) * 0.9 - 1.0)
+                ? CGFloat(sin((localT - 12.4) * 28.0) * 0.9 - 1.0)
                 : 0
 
             let anglerSprite: PixelSprite
@@ -4062,58 +5541,64 @@ private enum PixelWinterDioramaRenderer {
             let rodTipOffsetY: CGFloat
             if isCelebrating {
                 anglerSprite = anglerJoyHopSprite
-                rodTipOffsetX = 15.5 * px
-                rodTipOffsetY = 0.5 * px
+                rodTipOffsetX = 18.5
+                rodTipOffsetY = 1.0
+            } else if isAnticipationCrouch {
+                anglerSprite = anglerCrouchSprite
+                rodTipOffsetX = 19.5
+                rodTipOffsetY = 7.0
             } else if isTugOfWar {
-                let tugHard = Int(floor((localT - 12.4) * 5.0)) % 2 == 0
+                let tugHard = Int(floor((localT - 12.4) * 6.0)) % 2 == 0
                 anglerSprite = tugHard ? anglerTugHardSprite : anglerReelSprite
-                rodTipOffsetX = tugHard ? 17.5 * px : 19.5 * px
-                rodTipOffsetY = tugHard ? 2.5 * px : 1.5 * px
+                rodTipOffsetX = 20.5
+                rodTipOffsetY = tugHard ? 4.0 : 2.0
             } else if isBootYank || isBigBite || isFishLeaping {
                 anglerSprite = anglerReelSprite
-                rodTipOffsetX = 19.5 * px
-                rodTipOffsetY = 1.5 * px
+                rodTipOffsetX = 20.5
+                rodTipOffsetY = 2.0
             } else {
                 anglerSprite = anglerCastSprite
-                rodTipOffsetX = 20.5 * px
-                rodTipOffsetY = 4.5 * px
+                rodTipOffsetX = 22.5
+                rodTipOffsetY = 6.0
             }
 
             let anglerDrawX = snapToRetina(stopX + tugStrainX)
             let anglerY = snapToRetina(iceBaseY - CGFloat(anglerSprite.height) * px - hopOffset)
             let rodTip = CGPoint(x: anglerDrawX + rodTipOffsetX, y: anglerY + rodTipOffsetY)
 
-            // Draw grounded wooden bucket beside angler's left boot
+            // Grounded strapped wooden bucket + glossy ice reflection
             let bucketSprite = fishLandedInBucket ? bucketFishFrames[fishWiggleTick] : bucketEmptySprite
             let bucketY = snapToRetina(iceBaseY - CGFloat(bucketSprite.height) * px)
-            drawContactShadow(in: &context, centerX: groundedBucketX + 3.0 * px, baselineY: iceBaseY, radiusX: 4.5, isDark: isDark)
+            drawContactShadow(in: &context, centerX: groundedBucketX + 4.5, baselineY: iceBaseY, radiusX: 4.5, isDark: isDark)
+            drawIceReflection(bucketSprite, in: &context, originX: groundedBucketX, baselineY: iceBaseY, hopHeight: 0, maxWidth: w, flipX: false, isDark: isDark)
             drawSprite(bucketSprite, in: &context, originX: groundedBucketX, originY: bucketY, maxWidth: w, flipX: false, isDark: isDark)
 
-            // Draw Angler
-            let shadowScale = max(0.65, 1.0 - Double(hopOffset) * 0.08)
-            drawContactShadow(in: &context, centerX: anglerDrawX + 6.5 * px, baselineY: iceBaseY, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+            // Angler + contact shadow + glossy ice reflection
+            let shadowScale = max(0.62, 1.0 - Double(hopOffset) * 0.08)
+            drawContactShadow(in: &context, centerX: anglerDrawX + 7.5, baselineY: iceBaseY, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+            drawIceReflection(anglerSprite, in: &context, originX: anglerDrawX, baselineY: iceBaseY, hopHeight: hopOffset, maxWidth: w, flipX: false, isDark: isDark)
             drawSprite(anglerSprite, in: &context, originX: anglerDrawX, originY: anglerY, maxWidth: w, flipX: false, isDark: isDark)
 
             // --- Act 1–2: First Cast (3.2..6.75s) & Patient Waiting `...` (4.5..6.4s) ---
             if localT < 6.75 {
-                let castProgress = clamp01((localT - 3.2) / 0.9)
+                let castProgress = easeOutCubic(clamp01((localT - 3.2) / 0.9))
                 let isNibble = localT >= 6.4
                 let bobDip: CGFloat = isNibble
-                    ? CGFloat(1.8 + sin((localT - 6.4) * 28.0) * 1.0)
-                    : CGFloat(sin(localT * 4.2) * 0.8)
+                    ? CGFloat(1.8 + sin((localT - 6.4) * 30.0) * 1.1)
+                    : CGFloat(sin(localT * 4.5) * 0.85)
                 let endPt = lerpPoint(rodTip, CGPoint(x: holeCenterX, y: snapToRetina(holeCenterY - 0.5 + bobDip)), CGFloat(castProgress))
                 drawSteppedLine(in: &context, from: rodTip, to: endPt, color: lineColor)
 
                 if castProgress > 0.85 {
-                    fillFinePixel(in: &context, x: endPt.x - 1.0, y: endPt.y - 2.0, width: 2.0, height: 1.5, color: Color(hex: 0xF24459))
+                    fillFinePixel(in: &context, x: endPt.x - 1.0, y: endPt.y - 2.0, width: 2.0, height: 1.5, color: Color(hex: 0xE63950))
                     fillFinePixel(in: &context, x: endPt.x - 1.0, y: endPt.y - 0.5, width: 2.0, height: 1.0, color: Color(hex: 0xFFFFFF))
                 }
                 if localT >= 4.5 && localT < 6.4 {
-                    let dotIdx = Int(floor((localT - 4.5) * 2.2)) % 3
+                    let dotIdx = Int(floor((localT - 4.5) * 2.4)) % 3
                     drawEmote(
                         emoteDotsFrames[dotIdx],
                         in: &context,
-                        anchorX: anglerDrawX + 5.5 * px,
+                        anchorX: anglerDrawX + 7.5,
                         anchorTopY: anglerY + 1.0,
                         maxWidth: w,
                         phase: localT - 4.5,
@@ -4122,43 +5607,39 @@ private enum PixelWinterDioramaRenderer {
                 }
             }
 
-            // --- Act 2 Twist: Fishing up the Funny Pixel Old Boot (6.75..10.1s) & `?` Emote! ---
+            // --- Act 2 Twist: Fishing up the Humorous Laced Leather Old Boot (6.75..10.1s) & `?` ---
             if localT >= 6.75 && localT < 10.1 {
                 let bootDanglePt = CGPoint(x: snapToRetina(stopX + 27.5), y: snapToRetina(iceBaseY - 17.0))
                 let bootCenter: CGPoint
                 if localT < 7.9 {
-                    // Yank boot smoothly out of the ice-hole!
-                    let u = easeOutQuad((localT - 6.75) / 1.15)
-                    let arcLift = CGFloat(sin(u * .pi) * 7.5)
+                    let u = easeOutCubic((localT - 6.75) / 1.15)
+                    let arcLift = CGFloat(sin(u * .pi) * 7.8)
                     let basePt = lerpPoint(CGPoint(x: holeCenterX, y: holeCenterY), bootDanglePt, CGFloat(u))
                     bootCenter = CGPoint(x: basePt.x, y: basePt.y - arcLift)
                     drawSteppedLine(in: &context, from: rodTip, to: bootCenter, color: lineColor)
 
-                    // Small water droplets splashing from the old boot
-                    let dropColor = isDark ? Color(hex: 0x9EEBFF).opacity(max(0, 1.0 - u)) : Color(hex: 0x38BDF8).opacity(max(0, 1.0 - u))
-                    fillFinePixel(in: &context, x: snapToRetina(holeCenterX - 5.0 * CGFloat(u)), y: snapToRetina(holeCenterY - 6.0 * CGFloat(sin(u * .pi))), width: 1.5, height: 1.5, color: dropColor)
-                    fillFinePixel(in: &context, x: snapToRetina(holeCenterX + 6.0 * CGFloat(u)), y: snapToRetina(holeCenterY - 5.0 * CGFloat(sin(u * .pi))), width: 1.5, height: 1.5, color: dropColor)
+                    let dropColor = isDark ? Color(hex: 0x82F7FF).opacity(max(0, 1.0 - u)) : Color(hex: 0x38BDF8).opacity(max(0, 1.0 - u))
+                    fillFinePixel(in: &context, x: snapToRetina(holeCenterX - 5.5 * CGFloat(u)), y: snapToRetina(holeCenterY - 6.5 * CGFloat(sin(u * .pi))), width: 1.5, height: 1.5, color: dropColor)
+                    fillFinePixel(in: &context, x: snapToRetina(holeCenterX + 6.5 * CGFloat(u)), y: snapToRetina(holeCenterY - 5.5 * CGFloat(sin(u * .pi))), width: 1.5, height: 1.5, color: dropColor)
                 } else if localT < 9.3 {
-                    // Comic pause: old boot sways gently on the line while `?` pops above angler!
-                    let sway = CGFloat(sin((localT - 7.9) * 5.0) * 1.4)
+                    let sway = CGFloat(sin((localT - 7.9) * 5.2) * 1.5)
                     bootCenter = CGPoint(x: bootDanglePt.x + sway, y: bootDanglePt.y)
                     drawSteppedLine(in: &context, from: rodTip, to: bootCenter, color: lineColor)
 
                     drawEmote(
                         emoteQuestionSprite,
                         in: &context,
-                        anchorX: anglerDrawX + 5.0 * px,
+                        anchorX: anglerDrawX + 7.5,
                         anchorTopY: anglerY,
                         maxWidth: w,
                         phase: localT - 7.9,
                         isDark: isDark
                     )
                 } else {
-                    // Angler tosses the old boot neatly aside onto the right ice!
                     let u = clamp01((localT - 9.3) / 0.8)
-                    let target = CGPoint(x: bootRestX + 3.5 * px, y: bootRestY + 3.5 * px)
+                    let target = CGPoint(x: bootRestX + 5.0, y: bootRestY + 5.0)
                     let basePt = lerpPoint(bootDanglePt, target, CGFloat(u))
-                    bootCenter = CGPoint(x: basePt.x, y: basePt.y - CGFloat(sin(u * .pi) * 10.0))
+                    bootCenter = CGPoint(x: basePt.x, y: basePt.y - CGFloat(sin(u * .pi) * 10.5))
                 }
 
                 let bx = snapToRetina(bootCenter.x - CGFloat(oldBootSprite.width) * px * 0.5)
@@ -4166,35 +5647,34 @@ private enum PixelWinterDioramaRenderer {
                 drawSprite(oldBootSprite, in: &context, originX: bx, originY: by, maxWidth: w, flipX: false, isDark: isDark)
             }
 
-            // --- Act 2->3: Re-cast (10.1..11.5s), Hard Bite `!` (11.5..12.4s) & Dramatic Tug-of-War (12.4..14.3s) ---
+            // --- Act 2->3: Re-cast (10.1..11.5s), Hard Bite `!` (11.5..12.4s) & Tug-of-War (12.4..14.3s) ---
             if localT >= 10.1 && localT < 14.3 {
-                let recastProgress = clamp01((localT - 10.1) / 0.45)
+                let recastProgress = easeOutCubic(clamp01((localT - 10.1) / 0.45))
                 let bobDip: CGFloat
                 if isTugOfWar {
-                    bobDip = CGFloat(2.2 + sin((localT - 12.4) * 34.0) * 1.4)
+                    bobDip = CGFloat(2.2 + sin((localT - 12.4) * 36.0) * 1.4)
                 } else if isBigBite {
-                    bobDip = CGFloat(2.4 + sin((localT - 11.5) * 38.0) * 1.4)
+                    bobDip = CGFloat(2.4 + sin((localT - 11.5) * 40.0) * 1.4)
                 } else {
                     bobDip = CGFloat(sin(localT * 4.5) * 0.7)
                 }
                 let waterPt = CGPoint(x: holeCenterX, y: snapToRetina(holeCenterY - 0.5 + bobDip))
                 let lineEnd = lerpPoint(rodTip, waterPt, CGFloat(recastProgress))
 
-                // During tug-of-war, bow the taut line dramatically!
                 if isTugOfWar {
                     let midPt = CGPoint(
-                        x: (rodTip.x + lineEnd.x) * 0.5 + CGFloat(sin((localT - 12.4) * 30.0) * 1.2),
+                        x: (rodTip.x + lineEnd.x) * 0.5 + CGFloat(sin((localT - 12.4) * 32.0) * 1.3),
                         y: (rodTip.y + lineEnd.y) * 0.5 + 3.2
                     )
                     drawSteppedLine(in: &context, from: rodTip, to: midPt, color: lineColor)
                     drawSteppedLine(in: &context, from: midPt, to: lineEnd, color: lineColor)
 
-                    // Continuous energetic water splashes bursting from the ice-hole!
-                    let splashCycle = (localT - 12.4).truncatingRemainder(dividingBy: 0.48) / 0.48
+                    // 60fps parabolic water droplet arcs bursting from ice-hole!
+                    let splashCycle = (localT - 12.4).truncatingRemainder(dividingBy: 0.45) / 0.45
                     let splashColor = isDark
-                        ? Color(hex: 0x9EEBFF).opacity(max(0, 1.0 - splashCycle))
+                        ? Color(hex: 0x82F7FF).opacity(max(0, 1.0 - splashCycle))
                         : Color(hex: 0x38BDF8).opacity(max(0, 1.0 - splashCycle))
-                    let offsets: [(CGFloat, CGFloat)] = [(-7, -6), (-3, -9), (2, -10), (7, -7)]
+                    let offsets: [(CGFloat, CGFloat)] = [(-8, -6), (-4, -10), (0, -11), (4, -10), (8, -7)]
                     for (dx, dy) in offsets {
                         let dpx = snapToRetina(holeCenterX + dx * CGFloat(splashCycle))
                         let dpy = snapToRetina(holeCenterY + dy * CGFloat(sin(splashCycle * .pi)))
@@ -4202,19 +5682,18 @@ private enum PixelWinterDioramaRenderer {
                     }
                 } else {
                     drawSteppedLine(in: &context, from: rodTip, to: lineEnd, color: lineColor)
-                    if recastProgress > 0.8 && (!isBigBite || sin((localT - 11.5) * 30.0) > -0.1) {
-                        fillFinePixel(in: &context, x: lineEnd.x - 1.0, y: lineEnd.y - 2.0, width: 2.0, height: 1.5, color: Color(hex: 0xF24459))
+                    if recastProgress > 0.8 && (!isBigBite || sin((localT - 11.5) * 32.0) > -0.1) {
+                        fillFinePixel(in: &context, x: lineEnd.x - 1.0, y: lineEnd.y - 2.0, width: 2.0, height: 1.5, color: Color(hex: 0xE63950))
                         fillFinePixel(in: &context, x: lineEnd.x - 1.0, y: lineEnd.y - 0.5, width: 2.0, height: 1.0, color: Color(hex: 0xFFFFFF))
                     }
                 }
             }
 
-            // Bright crimson-gold urgent `!` during hard bite & tug-of-war (11.5..14.6s)
             if localT >= 11.5 && localT < 14.6 {
                 drawEmote(
                     emoteExclaimUrgent,
                     in: &context,
-                    anchorX: anglerDrawX + 5.0 * px,
+                    anchorX: anglerDrawX + 7.5,
                     anchorTopY: anglerY,
                     maxWidth: w,
                     phase: localT - 11.5,
@@ -4222,29 +5701,28 @@ private enum PixelWinterDioramaRenderer {
                 )
             }
 
-            // --- Act 3 Climax: WHOOSH! Large Silver-Cyan Fish Leaping into the Bucket (14.3..15.9s) ---
+            // --- Act 3 Climax: Gleaming 16×9 Silver-Cyan Trout Leaping into the Bucket (14.3..15.9s) ---
             if isFishLeaping {
                 let lp = clamp01((localT - 14.3) / 1.60)
                 let startPt = CGPoint(x: holeCenterX, y: holeCenterY - 1.0)
-                let endPt = CGPoint(x: groundedBucketX + 3.0 * px, y: iceBaseY - 7.5)
+                let endPt = CGPoint(x: groundedBucketX + 4.5, y: iceBaseY - 8.0)
                 let fishX = snapToRetina(startPt.x + (endPt.x - startPt.x) * CGFloat(lp))
-                let arcLift = CGFloat(sin(lp * .pi) * 14.5)
+                let arcLift = CGFloat(sin(lp * .pi) * 15.0)
                 let fishY = snapToRetina(startPt.y + (endPt.y - startPt.y) * CGFloat(lp) - arcLift)
 
                 drawSteppedLine(
                     in: &context,
                     from: rodTip,
-                    to: CGPoint(x: fishX + 2.0, y: fishY + 2.0),
+                    to: CGPoint(x: fishX + 1.5, y: fishY + 1.5),
                     color: lineColor
                 )
 
-                // Big celebratory water droplet spray bursting from the ice-hole!
-                if lp < 0.72 {
-                    let dropPhase = lp / 0.72
+                if lp < 0.74 {
+                    let dropPhase = lp / 0.74
                     let dropColor = isDark
-                        ? Color(hex: 0x9EEBFF).opacity(max(0, 1.0 - dropPhase))
+                        ? Color(hex: 0x82F7FF).opacity(max(0, 1.0 - dropPhase))
                         : Color(hex: 0x38BDF8).opacity(max(0, 1.0 - dropPhase))
-                    let offsets: [(CGFloat, CGFloat)] = [(-9, -7), (-5, -11), (0, -12), (5, -10), (9, -7)]
+                    let offsets: [(CGFloat, CGFloat)] = [(-10, -7), (-6, -11), (-2, -13), (3, -12), (7, -10), (10, -7)]
                     for (dx, dy) in offsets {
                         let dpx = snapToRetina(holeCenterX + dx * CGFloat(dropPhase))
                         let dpy = snapToRetina(holeCenterY + dy * CGFloat(sin(dropPhase * .pi)))
@@ -4258,25 +5736,23 @@ private enum PixelWinterDioramaRenderer {
                 drawSprite(fishSprite, in: &context, originX: fx, originY: fy, maxWidth: w, flipX: false, isDark: isDark)
             }
 
-            // Splash puff right as the big fish lands in the bucket (15.85..16.5s)!
             if localT >= 15.85 && localT < 16.55 {
                 drawSparkleBurst(
                     in: &context,
-                    centerX: groundedBucketX + 3.0 * px,
-                    centerY: iceBaseY - 8.0,
+                    centerX: groundedBucketX + 4.5,
+                    centerY: iceBaseY - 8.5,
                     progress: (localT - 15.85) / 0.70,
-                    radius: 12.0,
-                    primary: Color(hex: 0x5FF0FF),
+                    radius: 12.5,
+                    primary: Color(hex: 0x82F7FF),
                     secondary: Color(hex: 0xFFFFFF)
                 )
             }
 
-            // --- Act 4: Joyful Double-Hop Emotes (`★` & `♥`, 16.5..18.0s) ---
             if isCelebrating {
                 drawEmote(
                     localT < 17.25 ? emoteStarSprite : emoteHeartSprite,
                     in: &context,
-                    anchorX: anglerDrawX + 5.0 * px,
+                    anchorX: anglerDrawX + 7.5,
                     anchorTopY: anglerY,
                     maxWidth: w,
                     phase: localT - 16.5,
@@ -4284,19 +5760,20 @@ private enum PixelWinterDioramaRenderer {
                 )
             }
         } else {
-            // 合 (18.0..20.95s): Angler shoulders rod & fish-filled bucket (tail poking out!) and strolls merrily OUT right!
-            let p = easeInQuad(clamp01((localT - 18.0) / 2.9))
+            // 合 (18.0..20.95s): Angler shoulders rod & fish-filled bucket and strolls merrily OUT right!
+            let p = easeInCubic(clamp01((localT - 18.0) / 2.9))
             let x = snapToRetina(stopX + (w + margin - stopX) * CGFloat(p))
             let sprite = anglerWalkFishFrames[walkTick]
             let drawY = snapToRetina(iceBaseY - CGFloat(sprite.height) * px)
             drawBootFootprints(in: &context, upToX: min(w - 2.0, x + 2.0), fromX: max(stopX, x - 34.0), baselineY: iceBaseY, isDark: isDark)
-            drawContactShadow(in: &context, centerX: x + 8.5 * px, baselineY: iceBaseY, radiusX: 9.0, isDark: isDark)
+            drawContactShadow(in: &context, centerX: x + 8.5, baselineY: iceBaseY, radiusX: 8.5, isDark: isDark)
+            drawIceReflection(sprite, in: &context, originX: x, baselineY: iceBaseY, hopHeight: 0, maxWidth: w, flipX: false, isDark: isDark)
             drawSprite(sprite, in: &context, originX: x, originY: drawY, maxWidth: w, flipX: false, isDark: isDark)
             if localT < 19.6 {
                 drawEmote(
                     emoteMusicSprite,
                     in: &context,
-                    anchorX: x + 6.5 * px,
+                    anchorX: x + 8.0,
                     anchorTopY: drawY,
                     maxWidth: w,
                     phase: localT - 18.0,
@@ -4318,7 +5795,7 @@ private enum PixelWinterDioramaRenderer {
 
         let w = size.width
         let iceBaseY = size.height - 4.5
-        let margin: CGFloat = 34.0
+        let margin: CGFloat = 30.0
 
         let snowmanCenterX = snapToRetina(min(max(w * 0.62, 118.0), w - 42.0))
         let snowmanW = CGFloat(snowmanStage1Base.width) * px
@@ -4326,17 +5803,17 @@ private enum PixelWinterDioramaRenderer {
         let snowmanOriginX = snapToRetina(snowmanCenterX - snowmanW * 0.5)
         let snowmanOriginY = snapToRetina(iceBaseY - snowmanH)
         let travH = CGFloat(travelerWalkFrames[0].height) * px
-        let buildStandX = snapToRetina(snowmanOriginX - 18.5)
+        let buildStandX = snapToRetina(snowmanOriginX - 18.0)
 
-        let walkTick = Int(floor(localT * 6.5)) % 4
-        let pushTick = Int(floor(localT * 5.5)) % 2
+        let walkTick = Int(floor(localT * 10.0)) % 8
+        let pushTick = Int(floor(localT * 8.0)) % 4
 
-        // 1. Rolled-snow path left across the ice as the traveler rolls snowballs (0..18.5s, fades gently at end)
+        // 1. Rolled-snow path across the ice (0..18.5s)
         let pathAlpha: Double = localT < 18.0 ? 1.0 : max(0, 1.0 - (localT - 18.0) / 2.2)
         if pathAlpha > 0.02 {
             let maxPathX: CGFloat
             if localT < 5.0 {
-                let p = easeOutQuad(localT / 5.0)
+                let p = easeOutCubic(localT / 5.0)
                 maxPathX = -margin + (snowmanCenterX + margin) * CGFloat(p)
             } else {
                 maxPathX = snowmanCenterX
@@ -4356,21 +5833,21 @@ private enum PixelWinterDioramaRenderer {
             }
         }
 
-        // 2. Snowman progression & frost-mist dissolve (5.0..20.9s)
+        // 2. Living Snowman progression & frost-mist dissolve (5.0..20.9s)
         let snowmanAlpha: Double
         if localT < 5.0 {
             snowmanAlpha = 0
         } else if localT < 18.6 {
             snowmanAlpha = 1.0
         } else if localT < 20.9 {
-            snowmanAlpha = 1.0 - easeInQuad((localT - 18.6) / 2.3)
+            snowmanAlpha = 1.0 - easeInCubic((localT - 18.6) / 2.3)
         } else {
             snowmanAlpha = 0
         }
 
-        // Compute snowman sprite for the current story beat
         let snowmanSprite: PixelSprite?
         var snowmanBounceY: CGFloat = 0
+        var snowmanAlive = false
         if snowmanAlpha > 0.02 {
             if localT < 7.75 {
                 snowmanSprite = snowmanStage1Base
@@ -4381,24 +5858,26 @@ private enum PixelWinterDioramaRenderer {
             } else if localT < 13.0 {
                 snowmanSprite = snowmanStage4HatCarrot
             } else if localT < 16.0 {
-                // MAGIC MOMENT: Blinks alive & waves happily with crimson scarf!
+                // MAGIC MOMENT: Blinks alive, bounces & waves happily with live fluttering crimson scarf!
+                snowmanAlive = true
                 let mt = localT - 13.0
-                let frameSeq = [1, 0, 2, 0, 1, 2, 0, 2]
-                let frameIdx = frameSeq[Int(floor(mt * 3.2)) % frameSeq.count]
+                let frameSeq = [1, 0, 2, 3, 4, 1, 2, 3, 0, 4]
+                let frameIdx = frameSeq[Int(floor(mt * 4.2)) % frameSeq.count]
                 snowmanSprite = snowmanAliveFrames[frameIdx]
                 if frameIdx == 2 {
-                    snowmanBounceY = 1.5
+                    snowmanBounceY = CGFloat(abs(sin(mt * 4.2 * .pi)) * 2.2)
                 }
             } else {
-                // Fond goodbye wave as traveler departs!
-                let waveTick = Int(floor((localT - 16.0) * 3.2)) % 2
-                snowmanSprite = snowmanAliveFrames[waveTick == 0 ? 3 : 0]
+                // Warm fond goodbye wave as traveler departs!
+                snowmanAlive = true
+                let waveTick = Int(floor((localT - 16.0) * 3.8)) % 2
+                snowmanSprite = snowmanAliveFrames[waveTick == 0 ? 5 : 0]
             }
         } else {
             snowmanSprite = nil
         }
 
-        // 3. Draw Snowman behind traveler when traveler walks past in Act 4 (and normally in Acts 2–3)
+        // 3. Draw Living Snowman + Glossy Ice Reflection + 60fps Live Crimson Scarf Physics!
         if let sSprite = snowmanSprite {
             drawContactShadow(
                 in: &context,
@@ -4408,6 +5887,31 @@ private enum PixelWinterDioramaRenderer {
                 opacityScale: snowmanAlpha,
                 isDark: isDark
             )
+            drawIceReflection(
+                sSprite,
+                in: &context,
+                originX: snowmanOriginX,
+                baselineY: iceBaseY,
+                hopHeight: snowmanBounceY,
+                maxWidth: w,
+                flipX: false,
+                isDark: isDark,
+                opacity: snowmanAlpha
+            )
+            if snowmanAlive {
+                drawFlowingScarfTail(
+                    in: &context,
+                    anchorX: snowmanOriginX + 12.5,
+                    anchorY: snapToRetina(snowmanOriginY - snowmanBounceY + 10.0),
+                    trailDir: 1.0,
+                    speed: 0.45,
+                    time: localT,
+                    highlight: Color(hex: 0xFF6B7B),
+                    shadow: Color(hex: 0xE63950),
+                    segments: 4,
+                    opacity: snowmanAlpha
+                )
+            }
             drawSprite(
                 sSprite,
                 in: &context,
@@ -4419,7 +5923,6 @@ private enum PixelWinterDioramaRenderer {
                 opacity: snowmanAlpha
             )
 
-            // Gentle rising translucent frost-mist sparkles as the living snowman dissolves (18.6..20.9s)
             if localT >= 18.6 {
                 let dp = clamp01((localT - 18.6) / 2.3)
                 let mistColor = (isDark ? Color(hex: 0xD8F2FF) : Color(hex: 0xFFFFFF)).opacity(max(0, (1.0 - dp) * 0.85))
@@ -4434,18 +5937,19 @@ private enum PixelWinterDioramaRenderer {
             }
         }
 
-        // 4. Blue-Beanie Pixel Traveler & Active Rolling / Lifted Snowball Choreography
+        // 4. Blue-Beanie Traveler & Growing Snowballs Choreography
         var travX: CGFloat = buildStandX
         var travHop: CGFloat = 0
+        var travSpeed: Double = 0.2
         var travFlipX = false
         var travSprite: PixelSprite = travelerWalkFrames[0]
         var travActive = true
 
         if localT < 5.0 {
-            // 起 (0..5.0s): Traveler enters smoothly from left edge rolling a GROWING snowball!
-            let p = easeOutQuad(localT / 5.0)
+            let p = easeOutCubic(localT / 5.0)
             travX = snapToRetina(-margin + (buildStandX + margin) * CGFloat(p))
             travSprite = travelerPushFrames[pushTick]
+            travSpeed = 0.85 - 0.35 * p
 
             let ballSprite: PixelSprite
             if localT < 1.65 {
@@ -4457,96 +5961,99 @@ private enum PixelWinterDioramaRenderer {
             }
             let ballW = CGFloat(ballSprite.width) * px
             let ballH = CGFloat(ballSprite.height) * px
-            let ballRollBob = CGFloat(abs(sin(localT * 8.0)) * 0.8)
-            let ballX = snapToRetina(travX + 14.5 * px)
+            let ballRollBob = CGFloat(abs(sin(localT * 9.0)) * 0.75)
+            let ballX = snapToRetina(travX + 17.5)
             let ballY = snapToRetina(iceBaseY - ballH - ballRollBob)
-            drawContactShadow(in: &context, centerX: ballX + ballW * 0.5, baselineY: iceBaseY, radiusX: ballW * 0.45, isDark: isDark)
+            drawContactShadow(in: &context, centerX: ballX + ballW * 0.5, baselineY: iceBaseY, radiusX: ballW * 0.44, isDark: isDark)
+            drawIceReflection(ballSprite, in: &context, originX: ballX, baselineY: iceBaseY, hopHeight: ballRollBob, maxWidth: w, flipX: false, isDark: isDark)
             drawSprite(ballSprite, in: &context, originX: ballX, originY: ballY, maxWidth: w, flipX: false, isDark: isDark)
         } else if localT < 5.8 {
-            // 承 (5.0..5.8s): Parks base snowball and steps back to roll torso!
-            let u = smoothstep((localT - 5.0) / 0.8)
+            let u = easeInOutCubic((localT - 5.0) / 0.8)
             travX = snapToRetina(lerpCG(buildStandX, buildStandX - 20.0, u))
             travFlipX = u < 0.85
             travSprite = travelerWalkFrames[walkTick]
+            travSpeed = 0.65
         } else if localT < 7.75 {
-            // 承 (5.8..7.75s): Rolls medium torso snowball in & lifts it onto the base!
             if localT < 7.05 {
-                let u = smoothstep((localT - 5.8) / 1.25)
+                let u = easeInOutCubic((localT - 5.8) / 1.25)
                 travX = snapToRetina(lerpCG(buildStandX - 20.0, buildStandX, u))
                 travSprite = travelerPushFrames[pushTick]
+                travSpeed = 0.6
                 let bw = CGFloat(snowballMediumSprite.width) * px
                 let bh = CGFloat(snowballMediumSprite.height) * px
-                let bx = snapToRetina(travX + 14.5 * px)
+                let bx = snapToRetina(travX + 17.5)
                 let by = snapToRetina(iceBaseY - bh)
-                drawContactShadow(in: &context, centerX: bx + bw * 0.5, baselineY: iceBaseY, radiusX: bw * 0.45, isDark: isDark)
+                drawContactShadow(in: &context, centerX: bx + bw * 0.5, baselineY: iceBaseY, radiusX: bw * 0.44, isDark: isDark)
+                drawIceReflection(snowballMediumSprite, in: &context, originX: bx, baselineY: iceBaseY, hopHeight: 0, maxWidth: w, flipX: false, isDark: isDark)
                 drawSprite(snowballMediumSprite, in: &context, originX: bx, originY: by, maxWidth: w, flipX: false, isDark: isDark)
             } else {
-                let u = easeOutQuad((localT - 7.05) / 0.70)
+                let u = easeOutCubic((localT - 7.05) / 0.70)
                 travX = buildStandX
-                travSprite = travelerLiftSprite
-                let startPt = CGPoint(x: buildStandX + 14.5 * px, y: iceBaseY - 7.0 * px)
-                let endPt = CGPoint(x: snowmanCenterX - 3.5 * px, y: iceBaseY - 12.0 * px)
+                travSprite = u < 0.16 ? travelerCrouchSprite : travelerLiftSprite
+                let startPt = CGPoint(x: buildStandX + 17.5, y: iceBaseY - 11.0)
+                let endPt = CGPoint(x: snowmanCenterX - 5.5, y: iceBaseY - 16.0)
                 let liftPt = lerpPoint(startPt, endPt, CGFloat(u))
                 let arc = CGFloat(sin(u * .pi) * 4.5)
                 drawSprite(snowballMediumSprite, in: &context, originX: snapToRetina(liftPt.x), originY: snapToRetina(liftPt.y - arc), maxWidth: w, flipX: false, isDark: isDark)
             }
         } else if localT < 9.75 {
-            // 承 (7.75..9.75s): Scoops small head snowball & pops it onto the torso!
             if localT < 8.45 {
-                let u = smoothstep((localT - 7.75) / 0.70)
+                let u = easeInOutCubic((localT - 7.75) / 0.70)
                 travX = snapToRetina(lerpCG(buildStandX, buildStandX - 11.0, u))
                 travFlipX = u < 0.8
                 travSprite = travelerWalkFrames[walkTick]
+                travSpeed = 0.55
             } else if localT < 9.10 {
-                let u = smoothstep((localT - 8.45) / 0.65)
+                let u = easeInOutCubic((localT - 8.45) / 0.65)
                 travX = snapToRetina(lerpCG(buildStandX - 11.0, buildStandX + 1.0, u))
                 travSprite = travelerPushFrames[pushTick]
-                let bx = snapToRetina(travX + 14.5 * px)
+                travSpeed = 0.55
+                let bx = snapToRetina(travX + 17.5)
                 let by = snapToRetina(iceBaseY - CGFloat(snowballSmallSprite.height) * px)
                 drawSprite(snowballSmallSprite, in: &context, originX: bx, originY: by, maxWidth: w, flipX: false, isDark: isDark)
             } else {
-                let u = easeOutQuad((localT - 9.10) / 0.65)
+                let u = easeOutCubic((localT - 9.10) / 0.65)
                 travX = snapToRetina(buildStandX + 1.0)
-                travHop = CGFloat(sin(u * .pi) * 2.4)
-                travSprite = travelerLiftSprite
-                let startPt = CGPoint(x: travX + 13.0 * px, y: iceBaseY - 9.0 * px)
-                let endPt = CGPoint(x: snowmanCenterX - 2.5 * px, y: iceBaseY - 14.5 * px)
+                travHop = CGFloat(sin(u * .pi) * 2.5)
+                travSprite = u < 0.15 ? travelerCrouchSprite : travelerLiftSprite
+                let startPt = CGPoint(x: travX + 16.5, y: iceBaseY - 11.0)
+                let endPt = CGPoint(x: snowmanCenterX - 4.0, y: iceBaseY - 19.0)
                 let liftPt = lerpPoint(startPt, endPt, CGFloat(u))
                 let arc = CGFloat(sin(u * .pi) * 4.0)
                 drawSprite(snowballSmallSprite, in: &context, originX: snapToRetina(liftPt.x), originY: snapToRetina(liftPt.y - arc), maxWidth: w, flipX: false, isDark: isDark)
             }
         } else if localT < 13.0 {
-            // 转 (9.75..13.0s): Places black top-hat & carrot nose (11.35s), then wraps cozy crimson scarf (12.0..13.0s)!
             travX = snapToRetina(buildStandX + 2.5)
             travSprite = (localT >= 10.6 && localT < 12.95) ? travelerLiftSprite : travelerWalkFrames[0]
             if localT >= 10.6 && localT < 11.35 {
-                travHop = CGFloat(sin((localT - 10.6) / 0.75 * .pi) * 2.0)
+                travHop = CGFloat(sin((localT - 10.6) / 0.75 * .pi) * 2.2)
             }
-            // Cozy crimson scarf ribbon wrapping from traveler's mittens onto snowman's neck (11.95..12.98s)!
+            // Traveler wraps cozy crimson scarf onto the snowman's neck (11.95..12.98s)!
             if localT >= 11.95 && localT < 12.98 {
-                let sw = clamp01((localT - 11.95) / 1.03)
-                let sx = snapToRetina(lerpCG(travX + 12.5 * px, snowmanOriginX + 4.0 * px, sw))
-                let sy = snapToRetina(snowmanOriginY + 7.2 * px)
-                fillFinePixel(in: &context, x: sx, y: sy, width: 6.5, height: 2.0, color: Color(hex: 0xF24459))
-                fillFinePixel(in: &context, x: sx + 1.0, y: sy + 1.5, width: 4.5, height: 1.0, color: Color(hex: 0xA61C31))
+                let sw = easeInOutCubic((localT - 11.95) / 1.03)
+                let sx = snapToRetina(lerpCG(travX + 15.0, snowmanOriginX + 5.5, sw))
+                let sy = snapToRetina(snowmanOriginY + 9.5)
+                fillFinePixel(in: &context, x: sx, y: sy, width: 7.0, height: 2.0, color: Color(hex: 0xFF6B7B))
+                fillFinePixel(in: &context, x: sx + 1.0, y: sy + 1.5, width: 5.0, height: 1.0, color: Color(hex: 0x9E1B36))
             }
         } else if localT < 16.0 {
-            // 转 (13.0..16.0s): Delighted surprise jump backward as snowman comes ALIVE!
-            let u = easeOutQuad(min(1.0, (localT - 13.0) / 0.65))
+            // Delighted surprise jump backward as snowman comes ALIVE!
+            let u = easeOutCubic(min(1.0, (localT - 13.0) / 0.65))
             travX = snapToRetina(lerpCG(buildStandX + 2.5, buildStandX - 9.0, u))
             travSprite = travelerJumpSprite
-            let jumpCycle = (localT - 13.0).truncatingRemainder(dividingBy: 0.95) / 0.95
-            travHop = CGFloat(sin(jumpCycle * .pi) * 3.8)
+            travHop = CGFloat(dampedHop((localT - 13.0) / 0.95, height: 4.0))
+            travSpeed = 0.5
         } else if localT < 17.4 {
-            // 合 (16.0..17.4s): Friendly goodbye wave!
+            // Smooth 4-frame friendly goodbye wave!
             travX = snapToRetina(buildStandX - 9.0)
-            let waveTick = Int(floor((localT - 16.0) * 4.5)) % 2
+            let waveTick = Int(floor((localT - 16.0) * 6.5)) % 4
             travSprite = travelerWaveFrames[waveTick]
+            travSpeed = 0.15
         } else if localT < 20.85 {
-            // 合 (17.4..20.85s): Trots happily ALL THE WAY out the right edge!
-            let u = easeInQuad(clamp01((localT - 17.4) / 3.4))
+            let u = easeInCubic(clamp01((localT - 17.4) / 3.4))
             travX = snapToRetina(lerpCG(buildStandX - 9.0, w + margin, u))
             travSprite = travelerWalkFrames[walkTick]
+            travSpeed = 0.4 + 0.85 * u
         } else {
             travActive = false
         }
@@ -4554,35 +6061,51 @@ private enum PixelWinterDioramaRenderer {
         if travActive {
             let travY = snapToRetina(iceBaseY - travH - travHop)
             let shadowScale = max(0.62, 1.0 - Double(travHop) * 0.08)
-            drawContactShadow(in: &context, centerX: travX + 7.5 * px, baselineY: iceBaseY, radiusX: 8.0 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+            drawContactShadow(in: &context, centerX: travX + 9.5, baselineY: iceBaseY, radiusX: 8.0 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+            drawIceReflection(travSprite, in: &context, originX: travX, baselineY: iceBaseY, hopHeight: travHop, maxWidth: w, flipX: travFlipX, isDark: isDark)
+
+            // Live 60fps trailing crimson scarf on Traveler BEFORE gifting it to the snowman at 11.95s!
+            if localT < 11.95 {
+                let scarfX = travFlipX ? (travX + 12.5) : (travX + 7.5)
+                drawFlowingScarfTail(
+                    in: &context,
+                    anchorX: scarfX,
+                    anchorY: travY + 10.5,
+                    trailDir: travFlipX ? 1.0 : -1.0,
+                    speed: travSpeed,
+                    time: localT,
+                    highlight: Color(hex: 0xFF6B7B),
+                    shadow: Color(hex: 0xE63950),
+                    segments: 4,
+                    opacity: 1.0
+                )
+            }
             drawSprite(travSprite, in: &context, originX: travX, originY: travY, maxWidth: w, flipX: travFlipX, isDark: isDark)
         }
 
         // 5. Crisp Snow-Dust Sparkle Bursts on Each Stacked Tier & Magic Awakening!
         if localT >= 5.0 && localT < 5.75 {
-            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: iceBaseY - 4.0, progress: (localT - 5.0) / 0.75, radius: 11.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xA8E8FF))
+            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: iceBaseY - 4.0, progress: (localT - 5.0) / 0.75, radius: 11.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8DCFA))
         }
         if localT >= 7.75 && localT < 8.45 {
-            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: iceBaseY - 10.5, progress: (localT - 7.75) / 0.70, radius: 12.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xA8E8FF))
+            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: iceBaseY - 10.5, progress: (localT - 7.75) / 0.70, radius: 12.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8DCFA))
         }
         if localT >= 9.75 && localT < 10.45 {
-            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: iceBaseY - 16.5, progress: (localT - 9.75) / 0.70, radius: 12.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xA8E8FF))
+            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: iceBaseY - 16.5, progress: (localT - 9.75) / 0.70, radius: 12.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8DCFA))
         }
         if localT >= 11.35 && localT < 12.0 {
-            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: snowmanOriginY + 3.0, progress: (localT - 11.35) / 0.65, radius: 11.0, primary: Color(hex: 0xFFD654), secondary: Color(hex: 0xFFFFFF))
+            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: snowmanOriginY + 3.0, progress: (localT - 11.35) / 0.65, radius: 11.0, primary: Color(hex: 0xFFC845), secondary: Color(hex: 0xFFFFFF))
         }
-        // Crimson scarf magic awakening sparkle ring (13.0..14.3s)!
         if localT >= 13.0 && localT < 14.3 {
-            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: snowmanOriginY + 10.5, progress: (localT - 13.0) / 1.3, radius: 18.0, primary: Color(hex: 0xFFD654), secondary: Color(hex: 0xFF6B9D))
+            drawSparkleBurst(in: &context, centerX: snowmanCenterX, centerY: snowmanOriginY + 10.5, progress: (localT - 13.0) / 1.3, radius: 18.0, primary: Color(hex: 0xFFC845), secondary: Color(hex: 0xFF8EB6))
         }
 
-        // 6. Story Pixel Emotes: Snowman `♥` Heart, Traveler `!` -> `♥` -> `♪`!
+        // 6. Story Pixel Emotes: Snowman `♥`, Traveler `!` -> `♥` -> `♪`!
         if localT >= 13.2 && localT < 16.4 && snowmanAlpha > 0.2 {
-            // Place warm pixel `♥` cleanly beside/above the top hat so it never clips!
             drawEmote(
                 emoteHeartSprite,
                 in: &context,
-                anchorX: snowmanCenterX + 11.0,
+                anchorX: snowmanCenterX + 11.5,
                 anchorTopY: snowmanOriginY + 9.0,
                 maxWidth: w,
                 phase: localT - 13.2,
@@ -4594,7 +6117,7 @@ private enum PixelWinterDioramaRenderer {
             drawEmote(
                 localT < 14.15 ? emoteExclaimGold : emoteHeartSprite,
                 in: &context,
-                anchorX: travX + 7.0 * px,
+                anchorX: travX + 9.5,
                 anchorTopY: travTopY,
                 maxWidth: w,
                 phase: localT - 13.1,
@@ -4606,7 +6129,7 @@ private enum PixelWinterDioramaRenderer {
             drawEmote(
                 emoteMusicSprite,
                 in: &context,
-                anchorX: travX + 7.5 * px,
+                anchorX: travX + 9.5,
                 anchorTopY: travTopY,
                 maxWidth: w,
                 phase: localT - 16.0,
@@ -4623,7 +6146,6 @@ private enum PixelWinterDioramaRenderer {
         localT: Double,
         isDark: Bool
     ) {
-        // Outer frosty ice rim
         let rimColor = (isDark ? Color(hex: 0xB8E6FF) : Color(hex: 0xFFFFFF)).opacity(0.62 * alpha)
         let waterOuter = (isDark ? Color(hex: 0x0A2440) : Color(hex: 0x255B8A)).opacity(0.76 * alpha)
         let waterCore = (isDark ? Color(hex: 0x051529) : Color(hex: 0x133B61)).opacity(0.86 * alpha)
@@ -4635,9 +6157,8 @@ private enum PixelWinterDioramaRenderer {
         fillFinePixel(in: &context, x: centerX - 9.5, y: centerY - 1.0, width: 19.0, height: 2.0, color: waterOuter)
         fillFinePixel(in: &context, x: centerX - 6.5, y: centerY - 1.0, width: 13.0, height: 2.0, color: waterCore)
 
-        // Subtle shimmering water ripple pixel glint inside the hole
         let rippleOffset = CGFloat(sin(localT * 5.0) * 2.0)
-        let glintColor = Color(hex: 0x7CE6FF).opacity(0.65 * alpha)
+        let glintColor = Color(hex: 0x82F7FF).opacity(0.65 * alpha)
         fillFinePixel(in: &context, x: snapToRetina(centerX - 3.5 + rippleOffset), y: centerY - 0.5, width: 3.0, height: 1.0, color: glintColor)
     }
 
@@ -4662,7 +6183,84 @@ private enum PixelWinterDioramaRenderer {
         }
     }
 
-    // MARK: Shared Grounding, Particles & Pixel Drawing Primitives
+    // MARK: Shared Grounding, Glossy Ice Reflections, 60fps Scarf Physics & Pixel Primitives
+
+    /// Renders a subtle vertically-flipped glossy ice reflection (14–18% fading down to 3%) beneath
+    /// grounded characters & major props on the frozen glass surface.
+    private static func drawIceReflection(
+        _ sprite: PixelSprite,
+        in context: inout GraphicsContext,
+        originX: CGFloat,
+        baselineY: CGFloat,
+        hopHeight: CGFloat,
+        maxWidth: CGFloat,
+        flipX: Bool,
+        isDark: Bool,
+        opacity: Double = 1.0
+    ) {
+        let hopFade = max(0.0, 1.0 - Double(hopHeight) * 0.085)
+        let baseAlpha = (isDark ? 0.17 : 0.15) * opacity * hopFade
+        guard baseAlpha > 0.015 else { return }
+
+        let reflectionRows = min(9, sprite.height)
+        let minSourceY = sprite.height - reflectionRows
+        let gapY = hopHeight * 0.32
+
+        for span in sprite.spans where span.y >= minSourceY {
+            let distFromBottom = sprite.height - 1 - span.y
+            let rowFalloff = max(0.0, 1.0 - Double(distFromBottom) / Double(reflectionRows))
+            let alpha = baseAlpha * rowFalloff
+            guard alpha > 0.015 else { continue }
+
+            let localX = flipX ? (sprite.width - span.x - span.length) : span.x
+            let rx = originX + CGFloat(localX) * px
+            let rw = CGFloat(span.length) * px
+            if rx + rw < 0 || rx > maxWidth { continue }
+
+            let ry = snapToRetina(baselineY + 0.5 + gapY + CGFloat(distFromBottom) * 0.45)
+            let resolved = resolveColor(span.colorKey, isDark: isDark)
+            context.fill(
+                Path(CGRect(x: rx, y: ry, width: rw, height: 0.55)),
+                with: .color(resolved.opacity(alpha))
+            )
+        }
+    }
+
+    /// 60fps independent secondary scarf & ribbon physics: draws 4–5 articulated trailing pixel
+    /// segments oscillating smoothly with velocity & alpine breeze.
+    private static func drawFlowingScarfTail(
+        in context: inout GraphicsContext,
+        anchorX: CGFloat,
+        anchorY: CGFloat,
+        trailDir: CGFloat,
+        speed: Double,
+        time: Double,
+        highlight: Color,
+        shadow: Color,
+        segments: Int,
+        opacity: Double
+    ) {
+        guard opacity > 0.02 else { return }
+        let clampedSpeed = min(max(speed, 0.0), 1.4)
+        let freq = 7.2 + clampedSpeed * 4.8
+        let stretch = 1.15 + clampedSpeed * 0.55
+        let droopPerSeg = max(0.12, 0.55 - clampedSpeed * 0.32)
+
+        for i in 0..<segments {
+            let idx = Double(i)
+            let wave = sin(time * freq - idx * 0.88) * (0.55 + clampedSpeed * 0.55)
+            let sx = snapToRetina(anchorX + trailDir * CGFloat(idx * stretch + 0.8))
+            let sy = snapToRetina(anchorY + CGFloat(wave + idx * droopPerSeg))
+            let segW: CGFloat = (i == segments - 1) ? 1.0 : 1.5
+            let segColor = (i % 2 == 0) ? highlight : shadow
+
+            // Sunlit top pixel + deeper shaded underside pixel
+            fillFinePixel(in: &context, x: sx, y: sy, width: segW, height: 1.0, color: segColor.opacity(opacity))
+            if i < segments - 1 {
+                fillFinePixel(in: &context, x: sx, y: sy + 1.0, width: segW, height: 0.5, color: shadow.opacity(opacity * 0.85))
+            }
+        }
+    }
 
     private static func drawContactShadow(
         in context: inout GraphicsContext,
@@ -4672,7 +6270,7 @@ private enum PixelWinterDioramaRenderer {
         opacityScale: Double = 1.0,
         isDark: Bool
     ) {
-        let shadowAlpha = (isDark ? 0.48 : 0.30) * opacityScale
+        let shadowAlpha = (isDark ? 0.44 : 0.28) * opacityScale
         let shadowColor = isDark
             ? Color(hex: 0x05101D).opacity(shadowAlpha)
             : Color(hex: 0x4573A0).opacity(shadowAlpha)
@@ -4680,12 +6278,11 @@ private enum PixelWinterDioramaRenderer {
             x: snapToRetina(centerX - radiusX),
             y: snapToRetina(baselineY - 1.2),
             width: radiusX * 2.0,
-            height: 2.8
+            height: 2.6
         )
         context.fill(Path(ellipseIn: oval), with: .color(shadowColor))
 
-        // Subtle icy mirror sheen glint right underneath the shadow on the frozen glass
-        let glintAlpha = (isDark ? 0.16 : 0.32) * opacityScale
+        let glintAlpha = (isDark ? 0.15 : 0.30) * opacityScale
         let glintColor = isDark
             ? Color(hex: 0xB6E4FF).opacity(glintAlpha)
             : Color(hex: 0xFFFFFF).opacity(glintAlpha)
@@ -4694,7 +6291,7 @@ private enum PixelWinterDioramaRenderer {
             x: snapToRetina(centerX - radiusX * 0.55),
             y: snapToRetina(baselineY + 1.5),
             width: radiusX * 1.1,
-            height: 1.0,
+            height: 0.5,
             color: glintColor
         )
     }
@@ -4708,11 +6305,11 @@ private enum PixelWinterDioramaRenderer {
         isDark: Bool
     ) {
         let sparkBase = isDark ? Color(hex: 0xD4F3FF) : Color(hex: 0xFFFFFF)
-        for i in 0..<3 {
-            let p = (phase * 3.0 + Double(i) * 0.35).truncatingRemainder(dividingBy: 1.0)
-            let sx = snapToRetina(originX + directionX * CGFloat(p * 6.5 + Double(i) * 1.5))
-            let sy = snapToRetina(baselineY - CGFloat(sin(p * .pi) * 3.5 + Double(i)))
-            let alpha = max(0, (1.0 - p) * (isDark ? 0.78 : 0.90))
+        for i in 0..<4 {
+            let p = (phase * 3.4 + Double(i) * 0.26).truncatingRemainder(dividingBy: 1.0)
+            let sx = snapToRetina(originX + directionX * CGFloat(p * 7.2 + Double(i) * 1.3))
+            let sy = snapToRetina(baselineY - CGFloat(sin(p * .pi) * 4.0 + Double(i) * 0.7))
+            let alpha = max(0, (1.0 - p) * (isDark ? 0.82 : 0.92))
             fillFinePixel(in: &context, x: sx, y: sy, width: 1.0, height: 1.0, color: sparkBase.opacity(alpha))
         }
     }
@@ -4752,7 +6349,6 @@ private enum PixelWinterDioramaRenderer {
         let steps = max(Int(max(abs(dx), abs(dy))), 1)
         for i in 0...steps {
             let t = CGFloat(i) / CGFloat(steps)
-            // Tiny deterministic crystalline jag (1px lateral offset) so fractures look organically cracked
             let jag = ((i + seed * 3) % 7 == 0) ? CGFloat((seed % 2 == 0) ? 1.0 : -1.0) : 0
             let gx = floor(start.x + dx * t + jag)
             let gy = floor(start.y + dy * t)
@@ -4789,8 +6385,8 @@ private enum PixelWinterDioramaRenderer {
         opacity: Double = 1.0
     ) {
         guard opacity > 0.02 else { return }
-        let popLift = CGFloat(easeOutQuad(min(1.0, phase / 0.22)) * 1.8)
-        let bob = CGFloat(sin(phase * 5.2) * 1.1)
+        let popLift = CGFloat(easeOutBack(min(1.0, phase / 0.24)) * 2.0)
+        let bob = CGFloat(sin(phase * 5.6) * 1.15)
         let emoteW = CGFloat(sprite.width) * px
         let emoteH = CGFloat(sprite.height) * px
         let clampedX = min(max(anchorX - emoteW * 0.5, 2.0), max(2.0, maxWidth - emoteW - 2.0))
@@ -4821,7 +6417,7 @@ private enum PixelWinterDioramaRenderer {
         guard alpha > 0.02 else { return }
         let angles: [Double] = [-2.8, -2.25, -1.7, -1.15, -0.6, -0.1, 0.45, 2.55]
         for (idx, ang) in angles.enumerated() {
-            let r = CGFloat(easeOutQuad(p)) * (radius + CGFloat(idx % 3) * 2.0)
+            let r = CGFloat(easeOutCubic(p)) * (radius + CGFloat(idx % 3) * 2.0)
             let sx = snapToRetina(centerX + CGFloat(cos(ang)) * r)
             let sy = snapToRetina(max(1.5, centerY + CGFloat(sin(ang)) * r * 0.68))
             let color = (idx % 2 == 0 ? primary : secondary).opacity(alpha)
@@ -4888,6 +6484,7 @@ private enum PixelWinterDioramaRenderer {
         context.fill(Path(CGRect(x: x, y: y, width: width, height: height)), with: .color(color))
     }
 
+    /// Snaps sprite origins to exact `@2x` Retina `0.5pt` physical pixel increments (zero 1.5pt stair-stepping!).
     private static func snapToRetina(_ value: CGFloat) -> CGFloat {
         (value * 2.0).rounded() * 0.5
     }
@@ -4896,19 +6493,33 @@ private enum PixelWinterDioramaRenderer {
         min(max(value, 0.0), 1.0)
     }
 
-    private static func easeOutQuad(_ t: Double) -> Double {
-        let u = clamp01(t)
-        return 1.0 - (1.0 - u) * (1.0 - u)
+    private static func easeOutCubic(_ t: Double) -> Double {
+        let u = 1.0 - clamp01(t)
+        return 1.0 - u * u * u
     }
 
-    private static func easeInQuad(_ t: Double) -> Double {
+    private static func easeInCubic(_ t: Double) -> Double {
         let u = clamp01(t)
-        return u * u
+        return u * u * u
     }
 
-    private static func smoothstep(_ t: Double) -> Double {
+    private static func easeInOutCubic(_ t: Double) -> Double {
         let u = clamp01(t)
-        return u * u * (3.0 - 2.0 * u)
+        return u < 0.5 ? 4.0 * u * u * u : 1.0 - pow(-2.0 * u + 2.0, 3.0) / 2.0
+    }
+
+    private static func easeOutBack(_ t: Double) -> Double {
+        let u = clamp01(t)
+        let c1 = 1.45
+        let c3 = c1 + 1.0
+        return 1.0 + c3 * pow(u - 1.0, 3.0) + c1 * pow(u - 1.0, 2.0)
+    }
+
+    /// Smooth parabolic hop with soft deceleration near apex (zero sharp sine kinks).
+    private static func dampedHop(_ cyclePhase: Double, height: Double) -> Double {
+        let frac = cyclePhase.truncatingRemainder(dividingBy: 1.0)
+        let u = frac < 0 ? frac + 1.0 : frac
+        return sin(u * .pi) * height
     }
 
     private static func lerpCG(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat {

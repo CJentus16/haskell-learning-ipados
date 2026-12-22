@@ -313,6 +313,7 @@ public final class AppStateStore {
     #if DEBUG
     public var debugShowPixelEasterEgg: Bool = false
     public var debugPixelEasterEggScene: String? = nil
+    public var debugPixelEasterEggOffset: Double? = nil
     #endif
 
     // MARK: Reader State
@@ -500,8 +501,24 @@ public final class AppStateStore {
             if let rawScene = candidateScene?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased(),
-               rawScene == "hockey" || rawScene == "skiing" || rawScene == "fishing" {
+               rawScene == "hockey" || rawScene == "skiing" || rawScene == "fishing" || rawScene == "snowman" {
                 self.debugPixelEasterEggScene = rawScene
+            }
+
+            let candidateOffset: String?
+            if argument.hasPrefix("--debug-pixel-offset=") {
+                candidateOffset = String(argument.dropFirst("--debug-pixel-offset=".count))
+            } else if (argument == "--debug-pixel-offset" || argument == "-debugPixelOffset"),
+                      index + 1 < launchArguments.count {
+                candidateOffset = launchArguments[index + 1]
+            } else {
+                candidateOffset = nil
+            }
+            if let rawOffset = candidateOffset?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let parsedOffset = Double(rawOffset),
+               parsedOffset.isFinite,
+               parsedOffset >= 0 {
+                self.debugPixelEasterEggOffset = parsedOffset
             }
         }
         #endif

@@ -1,6 +1,7 @@
 import Observation
 import QuartzCore
 import SwiftUI
+import UIKit
 
 // MARK: - Cross-Column Typeclass Studio State (Scoped to Typeclass Module)
 
@@ -13,6 +14,13 @@ private final class TypeclassStudioCoordinator {
     var selectedClusterFilter: String = "ALL"
     var focusRequestToken: Int = 0
     var focusRequestNodeId: String? = nil
+    var focusRequestForceCenter: Bool = false
+
+    /// Direct imperative focus channel registered by the mounted `TypeclassGraphStageHost`.
+    /// Bypasses `focusRequestToken` observation churn on the 99% common path where the graph
+    /// is already mounted and the tapped node lives inside the active cluster filter.
+    @ObservationIgnored var directFocusHandler: ((_ nodeId: String, _ forceCenter: Bool) -> Void)? = nil
+    @ObservationIgnored var directFocusOwnerId: UUID? = nil
 
     // Typed Holes ephemeral UI session state (candidate selections & solved state persist in `AppStateStore`)
     var revealedStepsCountByHole: [String: Int] = [:]
@@ -21,14 +29,255 @@ private final class TypeclassStudioCoordinator {
 
     private init() {}
 
-    func requestFocus(on nodeId: String, in repository: CurriculumRepository) {
-        if selectedClusterFilter != "ALL",
-           let node = repository.typeclassNode(id: nodeId),
-           node.cluster != selectedClusterFilter {
-            selectedClusterFilter = "ALL"
+    func registerDirectFocusHandler(
+        ownerId: UUID,
+        handler: @escaping (_ nodeId: String, _ forceCenter: Bool) -> Void
+    ) {
+        directFocusOwnerId = ownerId
+        directFocusHandler = handler
+    }
+
+    func unregisterDirectFocusHandler(ownerId: UUID) {
+        if directFocusOwnerId == ownerId {
+            directFocusOwnerId = nil
+            directFocusHandler = nil
         }
-        focusRequestNodeId = nodeId
-        focusRequestToken += 1
+    }
+
+    func requestFocus(
+        on nodeId: String,
+        in repository: CurriculumRepository,
+        forceCenter: Bool = false
+    ) {
+        let needsFilterReset: Bool = {
+            guard selectedClusterFilter != "ALL",
+                  let node = repository.typeclassNode(id: nodeId) else {
+                return false
+            }
+            return node.cluster != selectedClusterFilter
+        }()
+
+        if needsFilterReset {
+            focusRequestNodeId = nodeId
+            focusRequestForceCenter = forceCenter
+            focusRequestToken += 1
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                selectedClusterFilter = "ALL"
+            }
+            return
+        }
+
+        if let directFocusHandler {
+            directFocusHandler(nodeId, forceCenter)
+        } else {
+            focusRequestNodeId = nodeId
+            focusRequestForceCenter = forceCenter
+            focusRequestToken += 1
+        }
+    }
+}
+
+// MARK: - O(1) Precomputed Sidebar Adjacency & Per-Row Isolated Selection Store
+
+private enum TypeclassRowRelation: Int, Equatable {
+    case none = 0
+    case ancestor = 1
+    case descendant = 2
+    case companion = 3
+
+    var label: String? {
+        switch self {
+        case .none: return nil
+        case .ancestor: return "超类"
+        case .descendant: return "子类"
+        case .companion: return "关联"
+        }
+    }
+}
+
+/// Narrowly-scoped per-row observable state so tapping a Typeclass node in the sidebar
+/// ONLY invalidates the handful of rows whose `(isSelected, relation)` actually changed,
+/// leaving unrelated rows at strictly 0 SwiftUI body evaluations.
+@MainActor
+@Observable
+private final class TypeclassSidebarRowState {
+    var isSelected: Bool
+    var relation: TypeclassRowRelation
+
+    init(isSelected: Bool = false, relation: TypeclassRowRelation = .none) {
+        self.isSelected = isSelected
+        self.relation = relation
+    }
+}
+
+/// Narrowly-scoped per-row observable state for Typed Holes sidebar rows:
+/// tapping Hole B while Hole A was selected invalidates ONLY 2 rows out of 20 (90% reduction).
+@MainActor
+@Observable
+private final class TypedHoleSidebarRowState {
+    var isSelected: Bool
+    var isSolved: Bool
+
+    init(isSelected: Bool = false, isSolved: Bool = false) {
+        self.isSelected = isSelected
+        self.isSolved = isSolved
+    }
+}
+
+/// Non-observable sidebar selection coordinator backed by O(1) precomputed static adjacency tables.
+/// Never triggers `TypeclassSidebarView.body` invalidation; pushes minimal delta updates strictly
+/// to the individual affected `TypeclassSidebarRowState` / `TypedHoleSidebarRowState` leaf boxes.
+@MainActor
+private final class TypeclassSidebarSelectionStore {
+    struct AdjacencySets {
+        let ancestors: Set<String>
+        let descendants: Set<String>
+        let companions: Set<String>
+    }
+
+    private var cachedNodeCount: Int = -1
+    private var cachedEdgeCount: Int = -1
+    private var adjacencyById: [String: AdjacencySets] = [:]
+
+    private var graphRowStates: [String: TypeclassSidebarRowState] = [:]
+    private var holeRowStates: [String: TypedHoleSidebarRowState] = [:]
+
+    private var currentSelectedNodeId: String? = nil
+    private var activeAffectedNodeIds: Set<String> = []
+
+    private var currentSelectedHoleId: String? = nil
+    private var currentSolvedHoleIds: Set<String> = []
+
+    func prepareAdjacencyIfNeeded(
+        dataset: TypeclassGraphDataset,
+        repository: CurriculumRepository
+    ) {
+        guard cachedNodeCount != dataset.nodes.count || cachedEdgeCount != dataset.edges.count else {
+            return
+        }
+        cachedNodeCount = dataset.nodes.count
+        cachedEdgeCount = dataset.edges.count
+        currentSelectedNodeId = nil
+        activeAffectedNodeIds.removeAll(keepingCapacity: true)
+
+        var table: [String: AdjacencySets] = [:]
+        table.reserveCapacity(dataset.nodes.count)
+        for node in dataset.nodes {
+            table[node.id] = AdjacencySets(
+                ancestors: repository.typeclassAncestors(for: node.id),
+                descendants: repository.typeclassDescendants(for: node.id),
+                companions: repository.typeclassCompanions(for: node.id)
+            )
+            if graphRowStates[node.id] == nil {
+                graphRowStates[node.id] = TypeclassSidebarRowState()
+            }
+        }
+        adjacencyById = table
+
+        for hole in dataset.typedHoles where holeRowStates[hole.id] == nil {
+            holeRowStates[hole.id] = TypedHoleSidebarRowState()
+        }
+    }
+
+    func graphRowState(for nodeId: String) -> TypeclassSidebarRowState {
+        if let existing = graphRowStates[nodeId] {
+            return existing
+        }
+        let isSelected = (currentSelectedNodeId == nodeId)
+        let relation = computeRelation(for: nodeId, relativeTo: currentSelectedNodeId)
+        let created = TypeclassSidebarRowState(isSelected: isSelected, relation: relation)
+        graphRowStates[nodeId] = created
+        return created
+    }
+
+    func holeRowState(for holeId: String) -> TypedHoleSidebarRowState {
+        if let existing = holeRowStates[holeId] {
+            return existing
+        }
+        let created = TypedHoleSidebarRowState(
+            isSelected: currentSelectedHoleId == holeId,
+            isSolved: currentSolvedHoleIds.contains(holeId)
+        )
+        holeRowStates[holeId] = created
+        return created
+    }
+
+    private func computeRelation(for nodeId: String, relativeTo selectedId: String?) -> TypeclassRowRelation {
+        guard let selectedId, nodeId != selectedId, let sets = adjacencyById[selectedId] else {
+            return .none
+        }
+        if sets.ancestors.contains(nodeId) { return .ancestor }
+        if sets.descendants.contains(nodeId) { return .descendant }
+        if sets.companions.contains(nodeId) { return .companion }
+        return .none
+    }
+
+    func syncGraphSelection(to newSelectedId: String?) {
+        guard newSelectedId != currentSelectedNodeId || (newSelectedId != nil && activeAffectedNodeIds.isEmpty) else {
+            return
+        }
+
+        var nextAffected: Set<String> = []
+        if let newSelectedId {
+            nextAffected.insert(newSelectedId)
+            if let sets = adjacencyById[newSelectedId] {
+                nextAffected.formUnion(sets.ancestors)
+                nextAffected.formUnion(sets.descendants)
+                nextAffected.formUnion(sets.companions)
+            }
+        }
+
+        let deltaIds = activeAffectedNodeIds.union(nextAffected)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            for id in deltaIds {
+                guard let box = graphRowStates[id] else { continue }
+                let nextSelected = (id == newSelectedId)
+                let nextRelation = computeRelation(for: id, relativeTo: newSelectedId)
+                if box.isSelected != nextSelected {
+                    box.isSelected = nextSelected
+                }
+                if box.relation != nextRelation {
+                    box.relation = nextRelation
+                }
+            }
+        }
+
+        currentSelectedNodeId = newSelectedId
+        activeAffectedNodeIds = nextAffected
+    }
+
+    func syncHoleSelection(to newSelectedId: String?, solvedIds: Set<String>) {
+        let selectionChanged = (newSelectedId != currentSelectedHoleId)
+        let solvedDelta = currentSolvedHoleIds.symmetricDifference(solvedIds)
+        guard selectionChanged || !solvedDelta.isEmpty else { return }
+
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if selectionChanged {
+                if let oldId = currentSelectedHoleId, let oldBox = holeRowStates[oldId], oldBox.isSelected {
+                    oldBox.isSelected = false
+                }
+                if let newId = newSelectedId, let newBox = holeRowStates[newId], !newBox.isSelected {
+                    newBox.isSelected = true
+                }
+            }
+            for changedHoleId in solvedDelta {
+                if let box = holeRowStates[changedHoleId] {
+                    let solvedNow = solvedIds.contains(changedHoleId)
+                    if box.isSolved != solvedNow {
+                        box.isSolved = solvedNow
+                    }
+                }
+            }
+        }
+
+        currentSelectedHoleId = newSelectedId
+        currentSolvedHoleIds = solvedIds
     }
 }
 
@@ -250,6 +499,7 @@ public struct TypeclassSidebarView: View {
 
     @State private var studio = TypeclassStudioCoordinator.shared
     @State private var switchController = TypeclassSwitchController()
+    @State private var selectionStore = TypeclassSidebarSelectionStore()
     @State private var localClusterFilter: String = TypeclassStudioCoordinator.shared.selectedClusterFilter
     @State private var graphSearchQuery: String = ""
     @State private var holeSearchQuery: String = ""
@@ -427,6 +677,13 @@ public struct TypeclassSidebarView: View {
     }
 
     private func rebuildInitialSidebarCache() {
+        selectionStore.prepareAdjacencyIfNeeded(dataset: dataset, repository: repository)
+        selectionStore.syncGraphSelection(to: store.selectedTypeclassId ?? defaultNodeId)
+        selectionStore.syncHoleSelection(
+            to: store.selectedTypedHoleId ?? defaultHoleId,
+            solvedIds: store.solvedTypedHoleIds
+        )
+
         let needsNodes = indexedNodes.count != dataset.nodes.count || (unfilteredNodeGroups.isEmpty && !dataset.nodes.isEmpty)
         let needsHoles = indexedHoles.count != dataset.typedHoles.count
 
@@ -646,6 +903,13 @@ public struct TypeclassSidebarView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .studioSidebarStyle()
+        .background {
+            TypeclassSidebarSelectionBridge(
+                selectionStore: selectionStore,
+                defaultNodeId: defaultNodeId,
+                defaultHoleId: defaultHoleId
+            )
+        }
         .onAppear {
             rebuildInitialSidebarCache()
         }
@@ -733,8 +997,6 @@ public struct TypeclassSidebarView: View {
 
     @ViewBuilder
     private func graphDirectorySections(groups: [TypeclassSidebarGroup]) -> some View {
-        let fallbackNodeId = defaultNodeId
-
         if dataset.nodes.isEmpty {
             Section {
                 StudioSidebarEmptyState(
@@ -772,7 +1034,8 @@ public struct TypeclassSidebarView: View {
                         TypeclassGraphSidebarRow(
                             node: entry.node,
                             compactModule: entry.compactModule,
-                            defaultNodeId: fallbackNodeId,
+                            rowState: selectionStore.graphRowState(for: entry.node.id),
+                            selectionStore: selectionStore,
                             studio: studio
                         )
                     }
@@ -785,8 +1048,6 @@ public struct TypeclassSidebarView: View {
 
     @ViewBuilder
     private func typedHolesDirectorySections(items: [IndexedTypedHoleSidebarItem]) -> some View {
-        let fallbackHoleId = defaultHoleId
-
         if dataset.typedHoles.isEmpty {
             Section {
                 StudioSidebarEmptyState(
@@ -812,7 +1073,8 @@ public struct TypeclassSidebarView: View {
                 ForEach(items) { entry in
                     TypedHoleSidebarRow(
                         item: entry,
-                        defaultHoleId: fallbackHoleId
+                        rowState: selectionStore.holeRowState(for: entry.holeId),
+                        selectionStore: selectionStore
                     )
                 }
             } header: {
@@ -855,6 +1117,152 @@ public struct TypeclassSidebarView: View {
 
 // MARK: - Zero-Truncation Isolated Sidebar Rows (`TypeclassGraphSidebarRow` & `TypedHoleSidebarRow`)
 
+/// Isolated zero-layout bridge observing `store.selectedTypeclassId`, `store.selectedTypedHoleId`,
+/// and `store.solvedTypedHoleIds` so `TypeclassSidebarView.body` NEVER invalidates on row tap,
+/// while pushing O(degree)/O(1) delta updates strictly to affected per-row observable boxes.
+private struct TypeclassSidebarSelectionBridge: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+
+    let selectionStore: TypeclassSidebarSelectionStore
+    let defaultNodeId: String?
+    let defaultHoleId: String?
+
+    var body: some View {
+        let resolvedNodeId = store.selectedTypeclassId ?? defaultNodeId
+        let resolvedHoleId = store.selectedTypedHoleId ?? defaultHoleId
+        let solvedIds = store.solvedTypedHoleIds
+        let datasetNodeCount = repository.typeclassGraph.nodes.count
+
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                selectionStore.prepareAdjacencyIfNeeded(dataset: repository.typeclassGraph, repository: repository)
+                selectionStore.syncGraphSelection(to: resolvedNodeId)
+                selectionStore.syncHoleSelection(to: resolvedHoleId, solvedIds: solvedIds)
+            }
+            .onChange(of: datasetNodeCount) { _, _ in
+                selectionStore.prepareAdjacencyIfNeeded(dataset: repository.typeclassGraph, repository: repository)
+                selectionStore.syncGraphSelection(to: resolvedNodeId)
+                selectionStore.syncHoleSelection(to: resolvedHoleId, solvedIds: solvedIds)
+            }
+            .onChange(of: resolvedNodeId) { _, nextNodeId in
+                selectionStore.syncGraphSelection(to: nextNodeId)
+            }
+            .onChange(of: resolvedHoleId) { _, nextHoleId in
+                selectionStore.syncHoleSelection(to: nextHoleId, solvedIds: store.solvedTypedHoleIds)
+            }
+            .onChange(of: solvedIds) { _, nextSolved in
+                selectionStore.syncHoleSelection(to: store.selectedTypedHoleId ?? defaultHoleId, solvedIds: nextSolved)
+            }
+    }
+}
+
+private struct TypeclassGraphSidebarRowContent: View, Equatable {
+    let nodeId: String
+    let moduleName: String
+    let compactModule: String
+    let kindShort: String
+    let isSelected: Bool
+    let relation: TypeclassRowRelation
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+
+    var body: some View {
+        let relationLabel = relation.label
+        let hasRelation = relationLabel != nil
+
+        HStack(alignment: .center, spacing: 9) {
+            // Fixed 3pt frame with pure-GPU horizontal scale avoids horizontal row relayout on selection
+            RoundedRectangle(cornerRadius: 1.25, style: .continuous)
+                .fill(
+                    isSelected
+                        ? palette.accent
+                        : (hasRelation ? palette.secondaryInk.opacity(0.60) : palette.structuralRule.opacity(0.65))
+                )
+                .frame(width: 3.0, height: max(14, round(14 * fontScale.scaleMultiplier)))
+                .scaleEffect(x: isSelected ? 1.0 : (2.0 / 3.0), y: 1.0, anchor: .center)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(nodeId)
+                        .font(EditorialFonts.scaledCode(
+                            13.5,
+                            weight: EditorialFonts.weight(
+                                for: legibilityWeight,
+                                regular: isSelected ? .semibold : .medium,
+                                bold: .bold
+                            ),
+                            scale: fontScale
+                        ))
+                        .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.80)
+                        .allowsTightening(true)
+                        .layoutPriority(2)
+
+                    Spacer(minLength: 4)
+
+                    // Constant-structure trailing ZStack: zero UICollectionView subview swap or width jitter
+                    ZStack(alignment: .trailing) {
+                        Text(kindShort)
+                            .font(EditorialFonts.scaledCode(10.5, weight: .regular, scale: fontScale))
+                            .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                            .allowsTightening(true)
+                            .opacity(hasRelation ? 0 : 1)
+                            .accessibilityHidden(hasRelation)
+
+                        Text(relationLabel ?? "超类")
+                            .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Capsule().fill(palette.linen))
+                            .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
+                            .opacity(hasRelation ? 1 : 0)
+                            .accessibilityHidden(!hasRelation)
+                    }
+                    .layoutPriority(1)
+                }
+
+                Text(compactModule)
+                    .font(EditorialFonts.scaledCode(10.5, weight: .regular, scale: fontScale))
+                    .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.74)
+                    .allowsTightening(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7.5)
+        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                .fill(isSelected ? palette.accentTint : Color.clear)
+        )
+        .overlay(alignment: .leading) {
+            // Always mounted with pure-GPU opacity so cell tree topology stays 100% invariant
+            Capsule()
+                .fill(palette.accent)
+                .frame(width: 2.5, height: 18)
+                .padding(.leading, 2.5)
+                .opacity(isSelected ? 1 : 0)
+                .accessibilityHidden(true)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+    }
+}
+
 private struct TypeclassGraphSidebarRow: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -864,107 +1272,39 @@ private struct TypeclassGraphSidebarRow: View {
 
     let node: TypeclassNode
     let compactModule: String
-    let defaultNodeId: String?
+    let rowState: TypeclassSidebarRowState
+    let selectionStore: TypeclassSidebarSelectionStore
     let studio: TypeclassStudioCoordinator
 
     var body: some View {
-        let currentSelectedId = store.selectedTypeclassId ?? defaultNodeId
-        let isSelected = currentSelectedId == node.id
-        let relationLabel: String? = {
-            guard let currentSelectedId, node.id != currentSelectedId else { return nil }
-            if repository.typeclassAncestors(for: currentSelectedId).contains(node.id) { return "超类" }
-            if repository.typeclassDescendants(for: currentSelectedId).contains(node.id) { return "子类" }
-            if repository.typeclassCompanions(for: currentSelectedId).contains(node.id) { return "关联" }
-            return nil
-        }()
+        let isSelected = rowState.isSelected
+        let relation = rowState.relation
+        let relationLabel = relation.label
 
         Button {
             StudioHaptics.selection()
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
-                store.selectedTypeclassId = node.id
+                selectionStore.syncGraphSelection(to: node.id)
+                if store.selectedTypeclassId != node.id {
+                    store.selectedTypeclassId = node.id
+                }
             }
-            studio.requestFocus(on: node.id, in: repository)
+            studio.requestFocus(on: node.id, in: repository, forceCenter: false)
         } label: {
-            HStack(alignment: .center, spacing: 9) {
-                RoundedRectangle(cornerRadius: 1.25, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? palette.accent
-                            : (relationLabel != nil ? palette.secondaryInk.opacity(0.60) : palette.structuralRule.opacity(0.65))
-                    )
-                    .frame(width: isSelected ? 3.0 : 2.0, height: max(14, round(14 * fontScale.scaleMultiplier)))
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(node.id)
-                            .font(EditorialFonts.scaledCode(
-                                13.5,
-                                weight: EditorialFonts.weight(
-                                    for: legibilityWeight,
-                                    regular: isSelected ? .semibold : .medium,
-                                    bold: .bold
-                                ),
-                                scale: fontScale
-                            ))
-                            .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.80)
-                            .allowsTightening(true)
-                            .layoutPriority(2)
-
-                        Spacer(minLength: 4)
-
-                        if let relationLabel {
-                            Text(relationLabel)
-                                .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(Capsule().fill(palette.linen))
-                                .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
-                        } else {
-                            Text(node.kindShort)
-                                .font(EditorialFonts.scaledCode(10.5, weight: .regular, scale: fontScale))
-                                .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.72)
-                                .allowsTightening(true)
-                                .layoutPriority(1)
-                        }
-                    }
-
-                    Text(compactModule)
-                        .font(EditorialFonts.scaledCode(10.5, weight: .regular, scale: fontScale))
-                        .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.74)
-                        .allowsTightening(true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.leading, 9)
-            .padding(.trailing, 8)
-            .padding(.vertical, 7.5)
-            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                    .fill(isSelected ? palette.accentTint : Color.clear)
+            TypeclassGraphSidebarRowContent(
+                nodeId: node.id,
+                moduleName: node.module,
+                compactModule: compactModule,
+                kindShort: node.kindShort,
+                isSelected: isSelected,
+                relation: relation,
+                palette: palette,
+                fontScale: fontScale,
+                legibilityWeight: legibilityWeight
             )
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(width: 2.5, height: 18)
-                        .padding(.leading, 2.5)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+            .equatable()
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
@@ -976,6 +1316,78 @@ private struct TypeclassGraphSidebarRow: View {
     }
 }
 
+private struct TypedHoleSidebarRowContent: View, Equatable {
+    let indexText: String
+    let displayTitle: String
+    let compactSignature: String
+    let allowsTwoLineSignature: Bool
+    let isSelected: Bool
+    let isSolved: Bool
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            StudioSidebarIndexBadge(
+                indexText,
+                isSelected: isSelected,
+                isCompleted: isSolved
+            )
+
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(displayTitle)
+                    .font(EditorialFonts.scaled(
+                        13.5,
+                        weight: EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isSelected ? .semibold : .medium,
+                            bold: .bold
+                        ),
+                        scale: fontScale
+                    ))
+                    .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.76)
+                    .allowsTightening(true)
+
+                Text(compactSignature)
+                    .font(EditorialFonts.scaledCode(11.0, weight: .regular, scale: fontScale))
+                    .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
+                    .lineLimit(allowsTwoLineSignature ? 2 : 1)
+                    .minimumScaleFactor(allowsTwoLineSignature ? 0.82 : 0.70)
+                    .allowsTightening(true)
+                    .fixedSize(horizontal: false, vertical: allowsTwoLineSignature)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if isSolved {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isSelected ? palette.accent : palette.verified)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7.5)
+        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                .fill(isSelected ? palette.accentTint : Color.clear)
+        )
+        .overlay(alignment: .leading) {
+            Capsule()
+                .fill(palette.accent)
+                .frame(width: 2.5, height: 18)
+                .padding(.leading, 2.5)
+                .opacity(isSelected ? 1 : 0)
+                .accessibilityHidden(true)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+    }
+}
+
 private struct TypedHoleSidebarRow: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
@@ -983,11 +1395,12 @@ private struct TypedHoleSidebarRow: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     let item: IndexedTypedHoleSidebarItem
-    let defaultHoleId: String?
+    let rowState: TypedHoleSidebarRowState
+    let selectionStore: TypeclassSidebarSelectionStore
 
     var body: some View {
-        let isSelected = (store.selectedTypedHoleId ?? defaultHoleId) == item.holeId
-        let isSolved = store.solvedTypedHoleIds.contains(item.holeId)
+        let isSelected = rowState.isSelected
+        let isSolved = rowState.isSolved
 
         Button {
             guard !isSelected else { return }
@@ -995,67 +1408,22 @@ private struct TypedHoleSidebarRow: View {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
+                selectionStore.syncHoleSelection(to: item.holeId, solvedIds: store.solvedTypedHoleIds)
                 store.selectedTypedHoleId = item.holeId
             }
         } label: {
-            HStack(alignment: .center, spacing: 8) {
-                StudioSidebarIndexBadge(
-                    item.indexText,
-                    isSelected: isSelected,
-                    isCompleted: isSolved
-                )
-
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text(item.displayTitle)
-                        .font(EditorialFonts.scaled(
-                            13.5,
-                            weight: EditorialFonts.weight(
-                                for: legibilityWeight,
-                                regular: isSelected ? .semibold : .medium,
-                                bold: .bold
-                            ),
-                            scale: fontScale
-                        ))
-                        .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.76)
-                        .allowsTightening(true)
-
-                    Text(item.compactSignature)
-                        .font(EditorialFonts.scaledCode(11.0, weight: .regular, scale: fontScale))
-                        .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
-                        .lineLimit(item.allowsTwoLineSignature ? 2 : 1)
-                        .minimumScaleFactor(item.allowsTwoLineSignature ? 0.82 : 0.70)
-                        .allowsTightening(true)
-                        .fixedSize(horizontal: false, vertical: item.allowsTwoLineSignature)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if isSolved {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isSelected ? palette.accent : palette.verified)
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(.leading, 9)
-            .padding(.trailing, 8)
-            .padding(.vertical, 7.5)
-            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                    .fill(isSelected ? palette.accentTint : Color.clear)
+            TypedHoleSidebarRowContent(
+                indexText: item.indexText,
+                displayTitle: item.displayTitle,
+                compactSignature: item.compactSignature,
+                allowsTwoLineSignature: item.allowsTwoLineSignature,
+                isSelected: isSelected,
+                isSolved: isSolved,
+                palette: palette,
+                fontScale: fontScale,
+                legibilityWeight: legibilityWeight
             )
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(width: 2.5, height: 18)
-                        .padding(.leading, 2.5)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+            .equatable()
         }
         .buttonStyle(.plain)
         .hoverEffect(.highlight)
@@ -1104,6 +1472,7 @@ private struct TypeclassZoomPercentReadout: View {
 public struct TypeclassDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.studioFontScale) private var fontScale
 
     // Keep-alive sub-tab mount flags: both `TypeclassGraphStageHost` (24-node algebra graph) and
     // `TypedHolesWorkbenchView` (20 Typed Holes) remain cleanly alive inside a single ZStack.
@@ -1196,8 +1565,44 @@ public struct TypeclassDetailView: View {
             let dataset = repository.typeclassGraph
             if !hasPrewarmedGecko && !dataset.nodes.isEmpty {
                 hasPrewarmedGecko = true
+                let activeFontScale = fontScale
+                let adjacencySnapshot: [String: TypeclassCanvasRenderCache.AdjacencySnapshot] = Dictionary(
+                    uniqueKeysWithValues: dataset.nodes.map { node in
+                        (
+                            node.id,
+                            TypeclassCanvasRenderCache.AdjacencySnapshot(
+                                ancestors: repository.typeclassAncestors(for: node.id),
+                                descendants: repository.typeclassDescendants(for: node.id),
+                                companions: repository.typeclassCompanions(for: node.id)
+                            )
+                        )
+                    }
+                )
                 Task.detached(priority: .utility) {
                     GeckoTypeSignatureParser.prewarm(dataset: dataset)
+                    let allLayout = TypeclassLayoutCache.shared.layout(for: dataset, clusterFilter: "ALL")
+                    TypeclassCanvasRenderCache.shared.prewarm(
+                        layout: allLayout,
+                        adjacencyById: adjacencySnapshot,
+                        fontScale: activeFontScale
+                    )
+                    // Prewarm adaptive monograph syntax highlights so sheet opens & live switches hit O(1) cache
+                    for node in dataset.nodes {
+                        if !node.coreSignature.isEmpty {
+                            _ = HaskellSyntaxHighlighter.highlight(node.coreSignature)
+                        }
+                        if !node.minimalDefinition.isEmpty {
+                            _ = HaskellSyntaxHighlighter.highlight(node.minimalDefinition)
+                        }
+                        for law in node.laws {
+                            _ = HaskellSyntaxHighlighter.highlight(law.equation)
+                        }
+                        for inst in node.instances {
+                            if let example = inst.example, !example.isEmpty {
+                                _ = HaskellSyntaxHighlighter.highlight(example)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1276,7 +1681,7 @@ private struct TypedHoleRelatedToolbarButton: View {
                     store.selectedTypeclassId = relatedTC
                     store.typeclassSubmode = .graph
                 }
-                studio.requestFocus(on: relatedTC, in: repository)
+                studio.requestFocus(on: relatedTC, in: repository, forceCenter: true)
             } label: {
                 Label("查看 \(relatedTC)", systemImage: "point.3.connected.trianglepath.dotted")
             }
@@ -1286,7 +1691,8 @@ private struct TypedHoleRelatedToolbarButton: View {
 }
 
 /// Isolated keep-alive host for the 120fps Spatial Graph Canvas, floating specimen dock, and monograph sheet.
-/// Never re-evaluates while the learner switches between Typed Holes.
+/// Strictly NEVER observes `store.selectedTypeclassId`, `camera.scale`, or `camera.offset` inside `body`,
+/// so tapping any sidebar node or gliding the 120Hz camera triggers ZERO host or dock re-evaluations.
 private struct TypeclassGraphStageHost: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -1294,34 +1700,25 @@ private struct TypeclassGraphStageHost: View {
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.legibilityWeight) private var legibilityWeight
 
     let stageWidth: CGFloat
     let isGraphActive: Bool
 
     @State private var studio = TypeclassStudioCoordinator.shared
-    @State private var cameraHUD = TypeclassCameraHUDState()
+    @State private var camera = TypeclassCameraState()
+    @State private var directFocusOwnerId = UUID()
 
     private static let sheetMediumDetent: PresentationDetent = .fraction(0.64)
 
     // Full-bleed graph camera & spatial sheet state
     @State private var showConceptualEdges: Bool = true
-    @State private var cameraRequest: GraphCameraRequest? = nil
-    @State private var pendingFocusNodeId: String? = nil
     @State private var lastHandledFocusToken: Int = 0
     @State private var presentedSheet: TypeclassSheetDestination? = nil
     @State private var sheetDetent: PresentationDetent = TypeclassGraphStageHost.sheetMediumDetent
     @State private var asyncLayoutByKey: [String: PrecomputedTypeclassLayout] = [:]
 
-    // Zero-latency single-tap selection + double-tap sheet open tracking
-    @State private var lastTappedNodeId: String? = nil
-    @State private var lastNodeTapTime: Date = .distantPast
-
-    // Discrete SF Symbol micro-bounce tokens for HUD controls
-    @State private var zoomOutBounceCount: Int = 0
-    @State private var zoomInBounceCount: Int = 0
-    @State private var focusBounceCount: Int = 0
-    @State private var fitBounceCount: Int = 0
+    // Zero-latency single-tap selection + double-tap sheet open tracking (non-observable scratch)
+    @State private var tapTracker = TypeclassNodeTapTracker()
 
     // MARK: - O(1) Derived Lookups (Zero Main-Thread Layout or DFS)
 
@@ -1350,28 +1747,6 @@ private struct TypeclassGraphStageHost: View {
         return asyncLayoutByKey[layoutCacheKey]
     }
 
-    private var selectedNode: TypeclassNode? {
-        if let id = store.selectedTypeclassId, let node = repository.typeclassNode(id: id) {
-            return node
-        }
-        return repository.typeclassNode(id: "Monad") ?? dataset.nodes.first
-    }
-
-    private var activeAncestors: Set<String> {
-        guard let id = selectedNode?.id else { return [] }
-        return repository.typeclassAncestors(for: id)
-    }
-
-    private var activeDescendants: Set<String> {
-        guard let id = selectedNode?.id else { return [] }
-        return repository.typeclassDescendants(for: id)
-    }
-
-    private var activeCompanions: Set<String> {
-        guard let id = selectedNode?.id else { return [] }
-        return repository.typeclassCompanions(for: id)
-    }
-
     var body: some View {
         graphStudioStage(isGraphActive: isGraphActive)
             .background {
@@ -1380,16 +1755,17 @@ private struct TypeclassGraphStageHost: View {
                         presentedSheet = nil
                     }
                 }
+                TypeclassClusterFilterSyncObserver(
+                    isGraphActive: isGraphActive,
+                    camera: camera,
+                    studio: studio
+                )
             }
             .sheet(item: $presentedSheet) { _ in
-                TypeclassSpecimenSheetView(
-                    node: selectedNode,
+                TypeclassSpecimenSheetHost(
                     dataset: dataset,
-                    repository: repository,
-                    orderedAncestors: orderedAncestors(for: selectedNode),
-                    activeDescendantsCount: activeDescendants.count,
                     onSelectRelatedNode: { targetId in
-                        selectNode(targetId, focusOnCanvas: true)
+                        selectNode(targetId, focusOnCanvas: true, forceCenter: true)
                     },
                     onOpenChapter: { chapterId in
                         dismissStudioKeyboard()
@@ -1422,8 +1798,26 @@ private struct TypeclassGraphStageHost: View {
                 .presentationBackground(palette.folio)
             }
             .onAppear {
+                camera.reduceMotion = reduceMotion
+                camera.isDetailSheetOpen = (presentedSheet != nil)
+                camera.isGraphActive = isGraphActive
+                if let layout = resolvedLayout {
+                    camera.layout = layout
+                }
+                studio.registerDirectFocusHandler(ownerId: directFocusOwnerId) { nodeId, forceCenter in
+                    handleDirectFocusRequest(nodeId: nodeId, forceCenter: forceCenter)
+                }
                 consumeDebugSheetFlagIfNeeded()
                 consumeFocusRequestIfNeeded()
+            }
+            .onDisappear {
+                studio.unregisterDirectFocusHandler(ownerId: directFocusOwnerId)
+            }
+            .onChange(of: reduceMotion) { _, next in
+                camera.reduceMotion = next
+            }
+            .onChange(of: presentedSheet != nil) { _, open in
+                camera.isDetailSheetOpen = open
             }
             .onChange(of: store.debugOpenTypeclassSheet) { _, shouldOpen in
                 if shouldOpen {
@@ -1431,6 +1825,7 @@ private struct TypeclassGraphStageHost: View {
                 }
             }
             .onChange(of: isGraphActive) { _, active in
+                camera.isGraphActive = active
                 if !active && presentedSheet != nil {
                     presentedSheet = nil
                 }
@@ -1471,28 +1866,10 @@ private struct TypeclassGraphStageHost: View {
             }
             .onChange(of: resolvedLayout?.layoutKey) { _, _ in
                 guard let layout = resolvedLayout else { return }
-                if let pendingId = pendingFocusNodeId, layout.nodesById[pendingId] != nil {
-                    pendingFocusNodeId = nil
-                    cameraRequest = .focusNode(pendingId)
-                } else {
-                    cameraRequest = .fitToScreen
-                }
+                camera.handleLayoutChange(layout)
             }
             .onChange(of: studio.focusRequestToken) { _, _ in
                 consumeFocusRequestIfNeeded()
-            }
-            .onChange(of: store.selectedTypeclassId) { _, newId in
-                guard let newId, isGraphActive else { return }
-                if studio.selectedClusterFilter != "ALL",
-                   let node = repository.typeclassNode(id: newId),
-                   node.cluster != studio.selectedClusterFilter {
-                    pendingFocusNodeId = newId
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        studio.selectedClusterFilter = "ALL"
-                    }
-                }
             }
     }
 
@@ -1512,15 +1889,9 @@ private struct TypeclassGraphStageHost: View {
             ZStack {
                 TypeclassGraphStageView(
                     layout: layout,
-                    selectedNodeId: selectedNode?.id,
-                    ancestors: activeAncestors,
-                    descendants: activeDescendants,
-                    companions: activeCompanions,
+                    camera: camera,
                     showConceptualEdges: showConceptualEdges,
-                    isDetailSheetOpen: isSheetOpen,
                     isGraphActive: isGraphActive,
-                    cameraHUD: cameraHUD,
-                    cameraRequest: $cameraRequest,
                     onTapNode: { nodeId in
                         handleNodeTap(nodeId)
                     }
@@ -1530,7 +1901,7 @@ private struct TypeclassGraphStageHost: View {
                 // Floating Spatial Specimen Card + Camera Control Pill (smooth weighted spring hide/reveal with sheet)
                 VStack {
                     Spacer(minLength: 0)
-                    floatingBottomDock(isSheetOpen: isSheetOpen)
+                    floatingBottomDock(layout: layout, isSheetOpen: isSheetOpen)
                 }
                 .opacity(isSheetOpen ? 0 : 1)
                 .offset(y: reduceMotion ? 0 : (isSheetOpen ? 22 : 0))
@@ -1553,50 +1924,90 @@ private struct TypeclassGraphStageHost: View {
     // MARK: - Floating Spatial Specimen Dock + Camera Pill (Single-Tier Width Routing — Zero Multi-Glass Cloning)
 
     @ViewBuilder
-    private func floatingBottomDock(isSheetOpen: Bool) -> some View {
-        let wideCardMax: CGFloat = fontScale == .large ? 464 : 420
-        let medCardMax: CGFloat = fontScale == .large ? 412 : 380
+    private func floatingBottomDock(layout: PrecomputedTypeclassLayout, isSheetOpen: Bool) -> some View {
         let availableWidth = max(stageWidth - 32, 240)
+        let cameraPillBudget: CGFloat = fontScale == .large ? 366 : 344
+        let wideCardCeiling: CGFloat = fontScale == .large ? 548 : 504
+        let wideCardMax: CGFloat = min(wideCardCeiling, max(fontScale == .large ? 464 : 420, availableWidth - cameraPillBudget - 16))
+        let medCardMax: CGFloat = fontScale == .large ? 412 : 380
 
         let dockContent = Group {
             if availableWidth >= 780 {
                 // 1. Wide (Full-bleed portrait >= 812pt & Landscape): Specimen Card leading + full-label Camera Pill trailing
                 HStack(alignment: .bottom, spacing: 10) {
-                    if let node = selectedNode {
-                        floatingSpecimenCard(for: node, compact: false, isSheetOpen: isSheetOpen)
-                            .frame(minWidth: 356, idealWidth: wideCardMax - 16, maxWidth: wideCardMax, alignment: .leading)
-                    }
+                    TypeclassFloatingSpecimenCardHost(
+                        compact: false,
+                        isSheetOpen: isSheetOpen,
+                        onOpenDetailSheet: { openDetailSheet() }
+                    )
+                    .frame(minWidth: 356, idealWidth: wideCardMax, maxWidth: wideCardMax, alignment: .leading)
+
                     Spacer(minLength: 6)
-                    floatingCameraControlPill(compactLabels: false, iconOnlyConceptual: false)
+
+                    TypeclassFloatingCameraPill(
+                        layout: layout,
+                        camera: camera,
+                        showConceptualEdges: $showConceptualEdges,
+                        compactLabels: false,
+                        iconOnlyConceptual: false
+                    )
                 }
             } else if availableWidth >= 650 {
                 // 2. Medium (~682pt...811pt): Compact Specimen Card leading + icon-led Camera Pill trailing
                 HStack(alignment: .bottom, spacing: 8) {
-                    if let node = selectedNode {
-                        floatingSpecimenCard(for: node, compact: true, isSheetOpen: isSheetOpen)
-                            .frame(minWidth: 304, idealWidth: medCardMax - 18, maxWidth: medCardMax, alignment: .leading)
-                    }
+                    TypeclassFloatingSpecimenCardHost(
+                        compact: true,
+                        isSheetOpen: isSheetOpen,
+                        onOpenDetailSheet: { openDetailSheet() }
+                    )
+                    .frame(minWidth: 304, idealWidth: medCardMax - 18, maxWidth: medCardMax, alignment: .leading)
+
                     Spacer(minLength: 6)
-                    floatingCameraControlPill(compactLabels: true, iconOnlyConceptual: false)
+
+                    TypeclassFloatingCameraPill(
+                        layout: layout,
+                        camera: camera,
+                        showConceptualEdges: $showConceptualEdges,
+                        compactLabels: true,
+                        iconOnlyConceptual: false
+                    )
                 }
             } else if availableWidth >= 390 {
                 // 3. Narrow Split / Sidebar Open (~422pt...681pt): Clean vertical stack with 12pt glass-halo clearance
                 VStack(alignment: .trailing, spacing: 12) {
-                    if let node = selectedNode {
-                        floatingSpecimenCard(for: node, compact: false, isSheetOpen: isSheetOpen)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    floatingCameraControlPill(compactLabels: false, iconOnlyConceptual: false)
+                    TypeclassFloatingSpecimenCardHost(
+                        compact: false,
+                        isSheetOpen: isSheetOpen,
+                        onOpenDetailSheet: { openDetailSheet() }
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    TypeclassFloatingCameraPill(
+                        layout: layout,
+                        camera: camera,
+                        showConceptualEdges: $showConceptualEdges,
+                        compactLabels: false,
+                        iconOnlyConceptual: false
+                    )
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
                 // 4. Compact Slide Over (< 422pt): Compact Specimen Card + compact icon-only Camera Pill with 12pt clearance
                 VStack(alignment: .trailing, spacing: 12) {
-                    if let node = selectedNode {
-                        floatingSpecimenCard(for: node, compact: true, isSheetOpen: isSheetOpen)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    floatingCameraControlPill(compactLabels: true, iconOnlyConceptual: true)
+                    TypeclassFloatingSpecimenCardHost(
+                        compact: true,
+                        isSheetOpen: isSheetOpen,
+                        onOpenDetailSheet: { openDetailSheet() }
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    TypeclassFloatingCameraPill(
+                        layout: layout,
+                        camera: camera,
+                        showConceptualEdges: $showConceptualEdges,
+                        compactLabels: true,
+                        iconOnlyConceptual: true
+                    )
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -1613,13 +2024,207 @@ private struct TypeclassGraphStageHost: View {
         }
     }
 
+    // MARK: - Actions & Helpers
+
+    private func handleDirectFocusRequest(nodeId: String, forceCenter: Bool) {
+        if store.typeclassSubmode != .graph {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                store.typeclassSubmode = .graph
+            }
+        }
+        if let layout = resolvedLayout, layout.nodesById[nodeId] != nil {
+            camera.layout = layout
+            camera.focusNode(nodeId, forceCenter: forceCenter)
+        } else {
+            camera.queuePendingFocus(nodeId: nodeId, forceCenter: forceCenter)
+        }
+    }
+
+    private func consumeFocusRequestIfNeeded() {
+        guard studio.focusRequestToken != lastHandledFocusToken,
+              let targetId = studio.focusRequestNodeId else { return }
+        lastHandledFocusToken = studio.focusRequestToken
+        handleDirectFocusRequest(nodeId: targetId, forceCenter: studio.focusRequestForceCenter)
+    }
+
+    private func consumeDebugSheetFlagIfNeeded() {
+        guard store.debugOpenTypeclassSheet else { return }
+        store.debugOpenTypeclassSheet = false
+        if store.typeclassSubmode != .graph {
+            store.typeclassSubmode = .graph
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 280_000_000)
+            openDetailSheet(initialDetent: .large)
+        }
+    }
+
+    private func openDetailSheet(initialDetent: PresentationDetent = TypeclassGraphStageHost.sheetMediumDetent) {
+        dismissStudioKeyboard()
+        StudioHaptics.tap()
+        sheetDetent = initialDetent
+        camera.isDetailSheetOpen = true
+        if reduceMotion {
+            presentedSheet = .specimen
+        } else {
+            withAnimation(EditorialMotion.disclosure) {
+                presentedSheet = .specimen
+            }
+        }
+    }
+
+    private func handleNodeTap(_ nodeId: String) {
+        let now = CACurrentMediaTime()
+        let isDoubleTap = (tapTracker.lastNodeId == nodeId) && (now - tapTracker.lastTapTime <= 0.42)
+        tapTracker.lastNodeId = nodeId
+        tapTracker.lastTapTime = now
+
+        selectNode(nodeId, focusOnCanvas: false, forceCenter: false)
+        if isDoubleTap {
+            openDetailSheet()
+        }
+    }
+
+    private func selectNode(_ id: String, focusOnCanvas: Bool, forceCenter: Bool) {
+        guard let node = repository.typeclassNode(id: id) else { return }
+        if store.selectedTypeclassId != id {
+            StudioHaptics.selection()
+        }
+        let needsFilterReset = studio.selectedClusterFilter != "ALL" && node.cluster != studio.selectedClusterFilter
+        if needsFilterReset && focusOnCanvas {
+            camera.queuePendingFocus(nodeId: id, forceCenter: forceCenter)
+        }
+
+        // Commit selection in a non-animated transaction so sidebar rows, specimen dock, and Canvas update
+        // crisply on Frame 0 with zero layout churn.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            if needsFilterReset {
+                studio.selectedClusterFilter = "ALL"
+            }
+            if store.selectedTypeclassId != id {
+                store.selectedTypeclassId = id
+            }
+        }
+
+        if focusOnCanvas && !needsFilterReset {
+            camera.focusNode(id, forceCenter: forceCenter)
+        }
+    }
+}
+
+/// Non-observable double-tap scratch box so direct canvas taps never dirty `TypeclassGraphStageHost.body`.
+@MainActor
+private final class TypeclassNodeTapTracker {
+    var lastNodeId: String? = nil
+    var lastTapTime: TimeInterval = 0
+}
+
+/// Isolated zero-layout observer resetting `studio.selectedClusterFilter` to `"ALL"` only when an
+/// external deep-link selects a node outside the active cluster filter, keeping `TypeclassGraphStageHost.body`
+/// completely insulated from `store.selectedTypeclassId` mutations.
+private struct TypeclassClusterFilterSyncObserver: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+
+    let isGraphActive: Bool
+    let camera: TypeclassCameraState
+    let studio: TypeclassStudioCoordinator
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: store.selectedTypeclassId) { _, newId in
+                guard let newId, isGraphActive else { return }
+                if studio.selectedClusterFilter != "ALL",
+                   let node = repository.typeclassNode(id: newId),
+                   node.cluster != studio.selectedClusterFilter {
+                    camera.queuePendingFocus(nodeId: newId, forceCenter: false)
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        studio.selectedClusterFilter = "ALL"
+                    }
+                }
+            }
+    }
+}
+
+/// Isolated sheet content leaf so `TypeclassGraphStageHost.body` never observes `store.selectedTypeclassId`
+/// while the monograph sheet is closed.
+private struct TypeclassSpecimenSheetHost: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+
+    let dataset: TypeclassGraphDataset
+    let onSelectRelatedNode: (String) -> Void
+    let onOpenChapter: (Int) -> Void
+    let onOpenHackage: (String) -> Void
+    let onOpenPattern: (String) -> Void
+    let onOpenTypedHole: (String) -> Void
+
+    private var selectedNode: TypeclassNode? {
+        if let id = store.selectedTypeclassId, let node = repository.typeclassNode(id: id) {
+            return node
+        }
+        return repository.typeclassNode(id: "Monad") ?? dataset.nodes.first
+    }
+
+    var body: some View {
+        let node = selectedNode
+        let orderedAncestors = node.map { repository.typeclassOrderedAncestors(for: $0.id) } ?? []
+        let descendantsCount = node.map { repository.typeclassDescendants(for: $0.id).count } ?? 0
+
+        TypeclassSpecimenSheetView(
+            node: node,
+            dataset: dataset,
+            repository: repository,
+            orderedAncestors: orderedAncestors,
+            activeDescendantsCount: descendantsCount,
+            onSelectRelatedNode: onSelectRelatedNode,
+            onOpenChapter: onOpenChapter,
+            onOpenHackage: onOpenHackage,
+            onOpenPattern: onOpenPattern,
+            onOpenTypedHole: onOpenTypedHole
+        )
+    }
+}
+
+/// Isolated floating specimen card leaf observing ONLY `store.selectedTypeclassId`.
+/// Uses plain `Text` for all 24 curated 1-line summaries (zero synchronous markdown parsing on tap)
+/// and crisp immediate lineage counts (zero 45-frame Liquid Glass `.contentTransition` animation churn).
+private struct TypeclassFloatingSpecimenCardHost: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let compact: Bool
+    let isSheetOpen: Bool
+    let onOpenDetailSheet: () -> Void
+
+    private var selectedNode: TypeclassNode? {
+        if let id = store.selectedTypeclassId, let node = repository.typeclassNode(id: id) {
+            return node
+        }
+        return repository.typeclassNode(id: "Monad") ?? repository.typeclassGraph.nodes.first
+    }
+
     private func specimenLineageReadout(for node: TypeclassNode) -> String {
-        let anc = activeAncestors.count
-        let desc = activeDescendants.count
+        let anc = repository.typeclassAncestors(for: node.id).count
+        let desc = repository.typeclassDescendants(for: node.id).count
         if anc > 0 || desc > 0 {
             return "超类 \(anc) · 子类 \(desc)"
         }
-        let comp = activeCompanions.count
+        let comp = repository.typeclassCompanions(for: node.id).count
         if comp > 0 {
             return "关联 \(comp) · \(node.laws.count) 定律"
         }
@@ -1668,145 +2273,215 @@ private struct TypeclassGraphStageHost: View {
         }
     }
 
-    private func floatingSpecimenCard(
-        for node: TypeclassNode,
-        compact: Bool,
-        isSheetOpen: Bool
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let lineageText = specimenLineageReadout(for: node)
-        let summaryText = Self.conciseSpecimenSummary(for: node)
+    var body: some View {
+        if let node = selectedNode {
+            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            let lineageText = specimenLineageReadout(for: node)
+            let summaryText = Self.conciseSpecimenSummary(for: node)
+            let hasInlineMarkdown = summaryText.contains("`") || summaryText.contains("**")
 
-        let cardBody = HStack(alignment: .center, spacing: compact ? 10 : 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .center, spacing: 7) {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(palette.accent)
-                        .frame(width: 3, height: 14)
-                        .accessibilityHidden(true)
+            let cardBody = HStack(alignment: .center, spacing: compact ? 10 : 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    if compact {
+                        HStack(alignment: .center, spacing: 7) {
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(palette.accent)
+                                .frame(width: 3, height: 14)
+                                .accessibilityHidden(true)
 
-                    Text(node.id)
-                        .font(EditorialFonts.scaledCode(compact ? 15.5 : 16.5, weight: .bold, scale: fontScale))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                        .layoutPriority(2)
+                            Text(node.id)
+                                .font(EditorialFonts.scaledCode(15.5, weight: .bold, scale: fontScale))
+                                .foregroundStyle(palette.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+                                .layoutPriority(2)
 
-                    Text(node.kindShort)
-                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.80)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(
-                            Capsule()
-                                .fill(palette.linen)
+                            specimenKindCapsule(node.kindShort, shrinkable: true)
+                                .layoutPriority(1)
+                        }
+                    } else {
+                        // Zero-truncation header: renders full `node.id + kindShort + lineageText` whenever all 3
+                        // fit untruncated, cleanly falling back without ever clipping `超类...` at tighter widths.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .center, spacing: 7) {
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(palette.accent)
+                                    .frame(width: 3, height: 14)
+                                    .accessibilityHidden(true)
+
+                                Text(node.id)
+                                    .font(EditorialFonts.scaledCode(16.5, weight: .bold, scale: fontScale))
+                                    .foregroundStyle(palette.ink)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+
+                                specimenKindCapsule(node.kindShort, shrinkable: false)
+
+                                Text(lineageText)
+                                    .font(EditorialFonts.scaled(12, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(palette.mutedInk)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+
+                            HStack(alignment: .center, spacing: 7) {
+                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                    .fill(palette.accent)
+                                    .frame(width: 3, height: 14)
+                                    .accessibilityHidden(true)
+
+                                Text(node.id)
+                                    .font(EditorialFonts.scaledCode(16.0, weight: .bold, scale: fontScale))
+                                    .foregroundStyle(palette.ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.82)
+                                    .layoutPriority(2)
+
+                                specimenKindCapsule(node.kindShort, shrinkable: true)
+                                    .layoutPriority(1)
+                            }
+                        }
+                    }
+
+                    if hasInlineMarkdown {
+                        EditorialInlineText(
+                            summaryText,
+                            font: EditorialFonts.scaledFootnote(fontScale),
+                            color: palette.secondaryInk,
+                            codePointSize: 12,
+                            lineSpacing: 1,
+                            lineLimit: 1,
+                            showCodeBackground: false
                         )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(palette.hairline, lineWidth: 0.5)
-                        )
-                        .layoutPriority(1)
-
-                    if !compact {
-                        Text(lineageText)
-                            .font(EditorialFonts.scaled(12, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.mutedInk)
-                            .contentTransition(.numericText())
-                            .animation(
-                                EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
-                                value: lineageText
-                            )
+                        .minimumScaleFactor(0.88)
+                        .allowsTightening(true)
+                    } else {
+                        Text(summaryText)
+                            .font(EditorialFonts.scaledFootnote(fontScale))
+                            .foregroundStyle(palette.secondaryInk)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.80)
+                            .minimumScaleFactor(0.88)
+                            .allowsTightening(true)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                EditorialInlineText(
-                    summaryText,
-                    font: EditorialFonts.scaledFootnote(fontScale),
-                    color: palette.secondaryInk,
-                    codePointSize: 12,
-                    lineSpacing: 1,
-                    lineLimit: 1,
-                    showCodeBackground: false
-                )
-                .minimumScaleFactor(0.88)
-                .allowsTightening(true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Weighted Spring Primary Capsule Action (>= 44pt tap target) opening the Spatial Detail Sheet
-            Button {
-                openDetailSheet()
-            } label: {
-                HStack(spacing: 4) {
-                    Text("定律与定义")
-                        .font(
-                            EditorialFonts.scaled(
-                                13,
-                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                                scale: fontScale
+                // Weighted Spring Primary Capsule Action (>= 44pt tap target) opening the Spatial Detail Sheet
+                Button {
+                    onOpenDetailSheet()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("定律与定义")
+                            .font(
+                                EditorialFonts.scaled(
+                                    13,
+                                    weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                    scale: fontScale
+                                )
                             )
-                        )
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
 
-                    Image(systemName: "chevron.up")
-                        .font(.system(size: max(10, round(10 * fontScale.scaleMultiplier)), weight: .bold))
-                        .rotationEffect(.degrees(isSheetOpen ? 180 : 0))
-                        .animation(
-                            EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
-                            value: isSheetOpen
-                        )
-                        .accessibilityHidden(true)
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: max(10, round(10 * fontScale.scaleMultiplier)), weight: .bold))
+                            .rotationEffect(.degrees(isSheetOpen ? 180 : 0))
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+                                value: isSheetOpen
+                            )
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(palette.accentForeground)
+                    .padding(.horizontal, compact ? 12 : 14)
+                    .frame(minHeight: EditorialMetrics.minTapTarget)
+                    .background(
+                        Capsule()
+                            .fill(palette.accent)
+                    )
+                    .contentShape(Capsule())
                 }
-                .foregroundStyle(palette.accentForeground)
-                .padding(.horizontal, compact ? 12 : 14)
-                .frame(minHeight: EditorialMetrics.minTapTarget)
-                .background(
-                    Capsule()
-                        .fill(palette.accent)
-                )
-                .contentShape(Capsule())
+                .buttonStyle(ConstellationWeightedButtonStyle())
+                .hoverEffect(.highlight)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("查看 \(node.id) 的定律与定义")
+                .accessibilityHint("打开悬浮详情抽屉，查看超类关系、最小完整定义、代数定律与经典实例")
             }
-            .buttonStyle(ConstellationWeightedButtonStyle())
-            .hoverEffect(.highlight)
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel("查看 \(node.id) 的定律与定义")
-            .accessibilityHint("打开悬浮详情抽屉，查看超类关系、最小完整定义、代数定律与经典实例")
-        }
-        .padding(.horizontal, compact ? 12 : 14)
-        .padding(.vertical, 10)
+            .padding(.horizontal, compact ? 12 : 14)
+            .padding(.vertical, 10)
 
-        return Group {
-            if reduceTransparency {
-                cardBody
-                    .background(palette.elevatedSurface, in: shape)
-                    .overlay(
-                        shape
-                            .strokeBorder(palette.structuralRule, lineWidth: palette.isHighContrast ? 1.25 : 0.75)
-                    )
-            } else if #available(iOS 26.0, *) {
-                cardBody
-                    .glassEffect(.regular, in: shape)
-            } else {
-                cardBody
-                    .background(.regularMaterial, in: shape)
-                    .overlay(
-                        shape
-                            .strokeBorder(palette.hairline, lineWidth: 0.5)
-                    )
+            Group {
+                if reduceTransparency {
+                    cardBody
+                        .background(palette.elevatedSurface, in: shape)
+                        .overlay(
+                            shape
+                                .strokeBorder(palette.structuralRule, lineWidth: palette.isHighContrast ? 1.25 : 0.75)
+                        )
+                } else if #available(iOS 26.0, *) {
+                    cardBody
+                        .glassEffect(.regular, in: shape)
+                } else {
+                    cardBody
+                        .background(.regularMaterial, in: shape)
+                        .overlay(
+                            shape
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                }
             }
+            .accessibilityElement(children: .contain)
         }
-        .accessibilityElement(children: .contain)
     }
 
-    private func floatingCameraControlPill(
-        compactLabels: Bool,
-        iconOnlyConceptual: Bool
-    ) -> some View {
+    @ViewBuilder
+    private func specimenKindCapsule(_ text: String, shrinkable: Bool) -> some View {
+        let label = Text(text)
+            .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+            .foregroundStyle(palette.secondaryInk)
+            .lineLimit(1)
+
+        Group {
+            if shrinkable {
+                label.minimumScaleFactor(0.80)
+            } else {
+                label.fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2.5)
+        .background(
+            Capsule()
+                .fill(palette.linen)
+        )
+        .overlay(
+            Capsule()
+                .strokeBorder(palette.hairline, lineWidth: 0.5)
+        )
+    }
+}
+
+/// Isolated bottom-right floating camera control pill with ZERO observation of `store.selectedTypeclassId`
+/// or `camera.scale`/`camera.offset`, so tapping sidebar rows or dragging the graph triggers ZERO pill redraws.
+private struct TypeclassFloatingCameraPill: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    let layout: PrecomputedTypeclassLayout
+    let camera: TypeclassCameraState
+    @Binding var showConceptualEdges: Bool
+    let compactLabels: Bool
+    let iconOnlyConceptual: Bool
+
+    @State private var zoomOutBounceCount: Int = 0
+    @State private var zoomInBounceCount: Int = 0
+    @State private var focusBounceCount: Int = 0
+    @State private var fitBounceCount: Int = 0
+
+    var body: some View {
         let controlLabelFont = EditorialFonts.scaled(12, weight: .medium, scale: fontScale)
         let activeLabelFont = EditorialFonts.scaled(12, weight: .semibold, scale: fontScale)
 
@@ -1863,7 +2538,7 @@ private struct TypeclassGraphStageHost: View {
             Button {
                 StudioHaptics.selection()
                 zoomOutBounceCount &+= 1
-                cameraRequest = .zoomBy(-0.2)
+                camera.zoomBy(-0.2)
             } label: {
                 Image(systemName: "minus")
                     .font(.caption.weight(.semibold))
@@ -1878,13 +2553,13 @@ private struct TypeclassGraphStageHost: View {
             .accessibilityLabel("缩小图谱")
 
             // Isolated 120fps zoom percentage readout leaf
-            TypeclassZoomPercentReadout(hud: cameraHUD)
+            TypeclassZoomPercentReadout(hud: camera.hud)
 
             // Zoom in (>= 44x44pt hit target)
             Button {
                 StudioHaptics.selection()
                 zoomInBounceCount &+= 1
-                cameraRequest = .zoomBy(0.2)
+                camera.zoomBy(0.2)
             } label: {
                 Image(systemName: "plus")
                     .font(.caption.weight(.semibold))
@@ -1900,42 +2575,46 @@ private struct TypeclassGraphStageHost: View {
 
             hudDivider
 
-            // Focus selected node (>= 44x44pt hit target)
-            if let node = selectedNode, resolvedLayout?.nodesById[node.id] != nil {
-                Button {
-                    StudioHaptics.selection()
-                    focusBounceCount &+= 1
-                    cameraRequest = .focusNode(node.id)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "scope")
-                            .font(.caption.weight(.semibold))
-                            .symbolEffect(.bounce, value: focusBounceCount)
-                            .symbolEffectsRemoved(reduceMotion)
-                            .accessibilityHidden(!compactLabels)
-                        if !compactLabels {
-                            Text("聚焦")
-                                .font(controlLabelFont)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.86)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
-                    .foregroundStyle(palette.accent)
-                    .padding(.horizontal, compactLabels ? 0 : 8)
-                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-                    .contentShape(Capsule())
+            // Focus selected node (>= 44x44pt hit target) — reads selectedTypeclassId ONLY on tap (0 body tracking!)
+            Button {
+                StudioHaptics.selection()
+                focusBounceCount &+= 1
+                let fallbackId = repository.typeclassNode(id: "Monad")?.id ?? layout.nodes.first?.id
+                if let targetId = store.selectedTypeclassId ?? fallbackId,
+                   layout.nodesById[targetId] != nil {
+                    camera.focusNode(targetId, forceCenter: true)
+                } else if let firstId = layout.nodes.first?.id {
+                    camera.focusNode(firstId, forceCenter: true)
                 }
-                .buttonStyle(ConstellationTactileButtonStyle())
-                .hoverEffect(.highlight)
-                .accessibilityLabel("将视图聚焦到 \(node.id)")
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "scope")
+                        .font(.caption.weight(.semibold))
+                        .symbolEffect(.bounce, value: focusBounceCount)
+                        .symbolEffectsRemoved(reduceMotion)
+                        .accessibilityHidden(!compactLabels)
+                    if !compactLabels {
+                        Text("聚焦")
+                            .font(controlLabelFont)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.86)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, compactLabels ? 0 : 8)
+                .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                .contentShape(Capsule())
             }
+            .buttonStyle(ConstellationTactileButtonStyle())
+            .hoverEffect(.highlight)
+            .accessibilityLabel("将视图聚焦到当前选中类型类")
 
             // Fit panorama (>= 44x44pt hit target)
             Button {
                 StudioHaptics.selection()
                 fitBounceCount &+= 1
-                cameraRequest = .fitToScreen
+                camera.fitToScreen(animated: true)
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.up.left.and.down.right.magnifyingglass")
@@ -1964,7 +2643,7 @@ private struct TypeclassGraphStageHost: View {
         .padding(.vertical, 2)
         .fixedSize(horizontal: true, vertical: false)
 
-        return Group {
+        Group {
             if reduceTransparency {
                 controlsRow
                     .background(palette.elevatedSurface, in: Capsule())
@@ -1994,102 +2673,18 @@ private struct TypeclassGraphStageHost: View {
             .padding(.horizontal, 2)
             .accessibilityHidden(true)
     }
+}
 
-    // MARK: - Actions & Helpers
-
-    private func consumeFocusRequestIfNeeded() {
-        guard studio.focusRequestToken != lastHandledFocusToken,
-              let targetId = studio.focusRequestNodeId else { return }
-        lastHandledFocusToken = studio.focusRequestToken
-        if store.typeclassSubmode != .graph {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                store.typeclassSubmode = .graph
-            }
-        }
-        if resolvedLayout?.nodesById[targetId] != nil {
-            cameraRequest = .focusNode(targetId)
-        } else {
-            pendingFocusNodeId = targetId
-        }
-    }
-
-    private func consumeDebugSheetFlagIfNeeded() {
-        guard store.debugOpenTypeclassSheet else { return }
-        store.debugOpenTypeclassSheet = false
-        if store.typeclassSubmode != .graph {
-            store.typeclassSubmode = .graph
-        }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 280_000_000)
-            openDetailSheet(initialDetent: .large)
-        }
-    }
-
-    private func openDetailSheet(initialDetent: PresentationDetent = TypeclassGraphStageHost.sheetMediumDetent) {
-        dismissStudioKeyboard()
-        StudioHaptics.tap()
-        sheetDetent = initialDetent
-        if reduceMotion {
-            presentedSheet = .specimen
-        } else {
-            withAnimation(EditorialMotion.disclosure) {
-                presentedSheet = .specimen
-            }
-        }
-    }
-
-    /// O(1) lookup for transitive superclass ancestors in canonical root-to-parent topological order.
-    private func orderedAncestors(for node: TypeclassNode?) -> [String] {
-        guard let node else { return [] }
-        return repository.typeclassOrderedAncestors(for: node.id)
-    }
-
-    private func handleNodeTap(_ nodeId: String) {
-        let now = Date()
-        let isDoubleTap = (lastTappedNodeId == nodeId) && (now.timeIntervalSince(lastNodeTapTime) <= 0.42)
-        lastTappedNodeId = nodeId
-        lastNodeTapTime = now
-
-        selectNode(nodeId, focusOnCanvas: false)
-        if isDoubleTap {
-            openDetailSheet()
-        }
-    }
-
-    private func selectNode(_ id: String, focusOnCanvas: Bool) {
-        guard let node = repository.typeclassNode(id: id) else { return }
-        if store.selectedTypeclassId != id {
-            StudioHaptics.selection()
-        }
-        let needsFilterReset = studio.selectedClusterFilter != "ALL" && node.cluster != studio.selectedClusterFilter
-        if needsFilterReset {
-            if focusOnCanvas {
-                pendingFocusNodeId = id
-            }
-        }
-
-        // Commit selection in a non-animated transaction so sidebar rows and specimen dock update
-        // crisply on Frame 1 while `TypeclassGraphStageView` drives smooth 120fps GPU lineage reveal.
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if needsFilterReset {
-                studio.selectedClusterFilter = "ALL"
-            }
-            store.selectedTypeclassId = id
-        }
-
-        if focusOnCanvas && !needsFilterReset {
-            cameraRequest = .focusNode(id)
-        }
-    }
+/// Non-observable fallback cache box for `TypeclassHolesWorkspaceHost` so switching holes NEVER
+/// triggers a second full-tree body evaluation via `@State` mutation.
+@MainActor
+private final class LastPreparedTypedHoleBox {
+    var value: PreparedTypedHole? = nil
 }
 
 /// Isolated host for the Typed Holes Workbench.
-/// Consumes strictly non-blocking `cachedPreparedTypedHole` lookups so cold entries render
-/// `EditorialLottieLoadingView` on Frame 1 while all 20 holes prewarm asynchronously off-main-thread.
+/// Consumes strictly non-blocking `cachedPreparedTypedHole` lookups so prewarmed holes render in
+/// a single pass (<0.1ms) while cold misses prioritize off-main-thread building without blocking `@MainActor`.
 private struct TypeclassHolesWorkspaceHost: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -2101,7 +2696,7 @@ private struct TypeclassHolesWorkspaceHost: View {
     let isHolesActive: Bool
 
     @State private var studio = TypeclassStudioCoordinator.shared
-    @State private var lastRenderedPreparedHole: PreparedTypedHole? = nil
+    @State private var fallbackBox = LastPreparedTypedHoleBox()
 
     private var dataset: TypeclassGraphDataset {
         repository.typeclassGraph
@@ -2123,7 +2718,7 @@ private struct TypeclassHolesWorkspaceHost: View {
         ) {
             return cached
         }
-        if let fallback = lastRenderedPreparedHole, fallback.id == hole.id {
+        if let fallback = fallbackBox.value, fallback.id == hole.id {
             return fallback
         }
         return nil
@@ -2133,6 +2728,9 @@ private struct TypeclassHolesWorkspaceHost: View {
         let hole = activeHole
         let prepared = activePreparedHole
         let selectedCandidateId = hole.flatMap { store.selectedTypedHoleCandidateById[$0.id] }
+        let coldMissTaskKey: String? = (isHolesActive && prepared == nil)
+            ? hole.map { "\($0.id)::\(palette.isHighContrast)::\(fontScale.rawValue)" }
+            : nil
 
         TypedHolesWorkbenchView(
             hole: hole,
@@ -2154,18 +2752,26 @@ private struct TypeclassHolesWorkspaceHost: View {
         )
         .onAppear {
             if let prepared {
-                lastRenderedPreparedHole = prepared
+                fallbackBox.value = prepared
             }
         }
         .onChange(of: hole?.id) { _, _ in
             if let prepared = activePreparedHole {
-                lastRenderedPreparedHole = prepared
+                fallbackBox.value = prepared
             }
         }
         .onChange(of: repository.preparedTypedHolesRevision) { _, _ in
             if let prepared = activePreparedHole {
-                lastRenderedPreparedHole = prepared
+                fallbackBox.value = prepared
             }
+        }
+        .task(id: coldMissTaskKey) {
+            guard coldMissTaskKey != nil, let targetId = hole?.id else { return }
+            await repository.prewarmTypedHoles(
+                isHighContrast: palette.isHighContrast,
+                fontScale: fontScale,
+                priorityHoleId: targetId
+            )
         }
     }
 
@@ -2221,9 +2827,31 @@ public struct TypeclassGraphView: View {
 
 // MARK: - Zero-Lag Pre-Warmed Typed Holes Workbench (`TypedHolesWorkbenchView`)
 
+/// Pure-GPU 0.14s `.easeOut` content cross-fade inside persistent scroll chrome on hole switch:
+/// never tears down the `ScrollView` and never triggers a parent `body` re-evaluation.
+private struct TypedHoleSwitchFadeModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let holeId: String
+
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.keyframeAnimator(initialValue: 1.0, trigger: holeId) { view, value in
+                view.opacity(value)
+            } keyframes: { _ in
+                KeyframeTrack {
+                    LinearKeyframe(0.84, duration: 0.01)
+                    CubicKeyframe(1.0, duration: 0.14)
+                }
+            }
+        }
+    }
+}
+
 /// Isolated keep-alive workbench consuming off-main-thread `PreparedTypedHole` instances.
 /// Zero synchronous `HaskellSyntaxHighlighter` or `EditorialInlineMarkdown` calls on tab switch;
-/// silky `EditorialFluidDisclosure` GHC diagnostics & full `@Environment(\.studioFontScale)` typography.
+/// persistent `ScrollView` chrome with non-animated top reset and pure-GPU 0.14s content fade.
 private struct TypedHolesWorkbenchView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
@@ -2248,8 +2876,13 @@ private struct TypedHolesWorkbenchView: View {
             if let prepared = preparedHole {
                 let selectedPreparedCandidate = selectedCandidateId.flatMap { prepared.candidatesById[$0] }
 
-                ScrollView {
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
+                            Color.clear
+                                .frame(height: 0)
+                                .id("typed-hole-top")
+
                             // Open editorial challenge header directly on canvas
                             typedHoleHeader(prepared: prepared)
 
@@ -2371,7 +3004,16 @@ private struct TypedHolesWorkbenchView: View {
                         .padding(.top, 20)
                         .padding(.bottom, 36)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        .modifier(TypedHoleSwitchFadeModifier(holeId: hole.id))
                     }
+                    .onChange(of: hole.id) { _, _ in
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            scrollProxy.scrollTo("typed-hole-top", anchor: .top)
+                        }
+                    }
+                }
             } else if isHolesActive {
                 // Cold-entry calm Lottie loader while `prewarmTypedHoles` builds off-main-thread (0ms main-thread stall)
                 EditorialLottieLoadingView(title: "正在准备类型空洞推导…")
@@ -2571,10 +3213,6 @@ private struct TypedHolesWorkbenchView: View {
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 4)
             .contentTransition(.opacity)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                value: holeText
-            )
     }
 
     private func typedHoleSingleLineExpression(
@@ -2730,10 +3368,6 @@ private struct TypedHolesWorkbenchView: View {
                                     isChosen ? statusColor.opacity(0.55) : palette.hairline,
                                     lineWidth: isChosen ? 1.25 : 0.5
                                 )
-                        )
-                        .animation(
-                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                            value: isChosen
                         )
                     }
                     .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.88))
@@ -2977,10 +3611,6 @@ private struct TypedHolesWorkbenchView: View {
                                         lineWidth: 0.75
                                     )
                             )
-                            .animation(
-                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                                value: isLatestStep
-                            )
 
                         VStack(alignment: .leading, spacing: 7) {
                             ViewThatFits(in: .horizontal) {
@@ -3035,10 +3665,6 @@ private struct TypedHolesWorkbenchView: View {
                     )
                 }
             }
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
-                value: revealedCount
-            )
         }
     }
 }
@@ -3459,7 +4085,9 @@ private struct TypeclassSpecimenSheetView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .onChange(of: node.id) { _, _ in
-                        withAnimation(EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion)) {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
                             scrollProxy.scrollTo("specimen-top", anchor: .top)
                         }
                     }
@@ -3702,17 +4330,79 @@ private struct TypeclassChipFlowLayout: Layout {
     }
 }
 
-// MARK: - Camera Command Model
+// MARK: - Shared Pure Camera Geometry Helpers
 
-private enum GraphCameraRequest: Equatable {
-    case fitToScreen
-    case focusNode(String)
-    case zoomBy(CGFloat)
+private enum TypeclassCameraGeometry {
+    static let minZoomLimit: CGFloat = 0.35
+    static let maxZoomLimit: CGFloat = 2.40
+
+    static func dockMetrics(for viewport: CGSize) -> (topInset: CGFloat, bottomInset: CGFloat, sideInset: CGFloat) {
+        if viewport.width >= 660 {
+            return (topInset: 18, bottomInset: 122, sideInset: 22)
+        } else {
+            return (topInset: 18, bottomInset: 184, sideInset: 16)
+        }
+    }
+
+    static func usableCenter(for viewport: CGSize) -> CGPoint {
+        let m = dockMetrics(for: viewport)
+        let cy = m.topInset + max(120, viewport.height - m.topInset - m.bottomInset) * 0.5
+        return CGPoint(x: viewport.width * 0.5, y: cy)
+    }
+
+    static func computeFitScale(for viewport: CGSize, canvasSize: CGSize) -> CGFloat {
+        guard viewport.width.isFinite, viewport.height.isFinite,
+              viewport.width > 40, viewport.height > 40,
+              canvasSize.width.isFinite, canvasSize.height.isFinite,
+              canvasSize.width > 10, canvasSize.height > 10 else {
+            return 0.78
+        }
+        let metrics = dockMetrics(for: viewport)
+        let usableW = max(200, viewport.width - metrics.sideInset * 2)
+        let usableH = max(200, viewport.height - metrics.topInset - metrics.bottomInset)
+        let sx = usableW / canvasSize.width
+        let sy = usableH / canvasSize.height
+        let candidate = min(sx, sy)
+        guard candidate.isFinite else { return 0.78 }
+        return min(max(candidate, 0.40), 1.24)
+    }
+
+    static func fitOffset(for viewport: CGSize, canvasSize: CGSize, scale targetScale: CGFloat) -> CGSize {
+        let center = usableCenter(for: viewport)
+        return CGSize(
+            width: center.x - canvasSize.width * 0.5 * targetScale,
+            height: center.y - canvasSize.height * 0.5 * targetScale
+        )
+    }
+
+    static func fitTransform(for viewport: CGSize, canvasSize: CGSize) -> (scale: CGFloat, offset: CGSize) {
+        let s = computeFitScale(for: viewport, canvasSize: canvasSize)
+        return (s, fitOffset(for: viewport, canvasSize: canvasSize, scale: s))
+    }
+
+    static func sanitizedSize(_ raw: CGSize) -> CGSize {
+        CGSize(
+            width: raw.width.isFinite ? max(raw.width, 0) : 0,
+            height: raw.height.isFinite ? max(raw.height, 0) : 0
+        )
+    }
+
+    static func sanitizedScale(_ raw: CGFloat) -> CGFloat {
+        guard raw.isFinite else { return 0.78 }
+        return min(max(raw, 0.25), maxZoomLimit)
+    }
+
+    static func sanitizedOffset(_ raw: CGSize) -> CGSize {
+        CGSize(
+            width: raw.width.isFinite ? min(max(raw.width, -20_000), 20_000) : 0,
+            height: raw.height.isFinite ? min(max(raw.height, -20_000), 20_000) : 0
+        )
+    }
 }
 
-// MARK: - Single-Canvas 120fps Retina Graph Stage (`TypeclassGraphStageView`)
+// MARK: - Single-Canvas 120fps Retina Graph Stage (`TypeclassCameraState` & `TypeclassGraphStageView`)
 
-private enum GraphNodeRole: Int, CaseIterable {
+private enum GraphNodeRole: Int, CaseIterable, Sendable {
     case neutral = 0
     case companion = 1
     case descendant = 2
@@ -3724,7 +4414,6 @@ private enum GraphNodeRole: Int, CaseIterable {
 /// gesture tracking never triggers extra SwiftUI body invalidations beyond live `scale`/`offset`.
 @MainActor
 private final class TypeclassGestureScratchBox {
-    var lineageRevealToken: Int = 0
     var lastViewportSize: CGSize = .zero
     var userHasManuallyTransformed: Bool = false
 
@@ -3746,473 +4435,265 @@ private final class TypeclassGestureScratchBox {
     var lastEmptyTapLocation: CGPoint = .zero
 }
 
-/// Full-bleed Apple Freeform / Maps-grade spatial graph stage backed by ONE unified GPU `Animatable` `Canvas`:
-/// - Zero per-node SwiftUI child `Button` views (all 24 nodes, edges, cluster frames & drafting dots draw in 1 pass).
-/// - Draws directly in live viewport coordinates (`screen = world * cameraScale + cameraOffset`) so text & vectors
-///   remain razor-sharp at up to 240% zoom with zero bitmap `scaleEffect` blur.
-/// - O(1) `SpatialTapGesture` hit-testing with 6pt ergonomic slack for instant single-tap selection & double-tap sheet/fit.
-/// - Preserves 100% of Wave 5 Freeform physics: 1:1 pixel-locked pan, focal-point pinch zoom, damped momentum glide.
-private struct TypeclassGraphStageView: View {
-    @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// Narrowly-scoped 120fps camera controller observed STRICTLY by the leaf `TypeclassCanvasViewport`.
+/// Keeps `TypeclassGraphStageHost`, `TypeclassGraphStageView` (gestures), and `floatingBottomDock`
+/// at strictly ZERO SwiftUI body evaluations during sidebar taps, inertial pans, pinches, and glides.
+@MainActor
+@Observable
+private final class TypeclassCameraState {
+    // Tracked strictly by `TypeclassCanvasViewport` (direct parent of the `Animatable` Canvas leaf)
+    var scale: CGFloat = 0.85
+    var offset: CGSize = .zero
+    var hasFittedInitial: Bool = false
 
-    let layout: PrecomputedTypeclassLayout
-    let selectedNodeId: String?
-    let ancestors: Set<String>
-    let descendants: Set<String>
-    let companions: Set<String>
-    let showConceptualEdges: Bool
-    let isDetailSheetOpen: Bool
-    let isGraphActive: Bool
-    let cameraHUD: TypeclassCameraHUDState
-    @Binding var cameraRequest: GraphCameraRequest?
-    let onTapNode: (String) -> Void
+    // Non-tracked imperative metrics & scratch boxes (zero SwiftUI invalidation when read/written)
+    @ObservationIgnored var layout: PrecomputedTypeclassLayout = .empty
+    @ObservationIgnored var viewport: CGSize = .zero
+    @ObservationIgnored var isDetailSheetOpen: Bool = false
+    @ObservationIgnored var reduceMotion: Bool = false
+    @ObservationIgnored var isGraphActive: Bool = true
+    @ObservationIgnored private var pendingFocusNodeId: String? = nil
+    @ObservationIgnored private var pendingFocusForceCenter: Bool = false
 
-    // Single source of truth for world -> viewport `.topLeading` transform:
-    //   viewportPoint = worldPoint * scale + offset
-    @State private var scale: CGFloat = 0.85
-    @State private var offset: CGSize = .zero
-    @State private var lineageReveal: CGFloat = 1.0
-    @State private var hasFittedInitial: Bool = false
+    @ObservationIgnored let hud = TypeclassCameraHUDState()
+    @ObservationIgnored let gesture = TypeclassGestureScratchBox()
 
-    // Non-observable reference scratch box for 120Hz continuous gesture tracking (zero extra SwiftUI invalidations)
-    @State private var gesture = TypeclassGestureScratchBox()
-
-    private let minZoomLimit: CGFloat = 0.35
-    private let maxZoomLimit: CGFloat = 2.40
-
-    private func dockMetrics(for viewport: CGSize) -> (topInset: CGFloat, bottomInset: CGFloat, sideInset: CGFloat) {
-        if viewport.width >= 660 {
-            return (topInset: 18, bottomInset: 122, sideInset: 22)
-        } else {
-            return (topInset: 18, bottomInset: 184, sideInset: 16)
+    var effectiveScale: CGFloat {
+        if hasFittedInitial {
+            return TypeclassCameraGeometry.sanitizedScale(scale)
         }
+        return TypeclassCameraGeometry.computeFitScale(for: viewport, canvasSize: layout.canvasSize)
     }
 
-    private func usableCenter(for viewport: CGSize) -> CGPoint {
-        let m = dockMetrics(for: viewport)
-        let cy = m.topInset + max(120, viewport.height - m.topInset - m.bottomInset) * 0.5
-        return CGPoint(x: viewport.width * 0.5, y: cy)
+    var effectiveOffset: CGSize {
+        if hasFittedInitial {
+            return TypeclassCameraGeometry.sanitizedOffset(offset)
+        }
+        let s = effectiveScale
+        return TypeclassCameraGeometry.fitOffset(for: viewport, canvasSize: layout.canvasSize, scale: s)
     }
 
-    private func minZoom(for viewport: CGSize) -> CGFloat {
-        let fit = computeFitScale(for: viewport)
-        return min(minZoomLimit, max(0.28, fit * 0.78))
-    }
-
-    private func fitOffset(for viewport: CGSize, scale targetScale: CGFloat) -> CGSize {
-        let center = usableCenter(for: viewport)
-        return CGSize(
-            width: center.x - layout.canvasSize.width * 0.5 * targetScale,
-            height: center.y - layout.canvasSize.height * 0.5 * targetScale
-        )
-    }
-
-    private func setImmediate(_ updates: () -> Void) {
+    func setImmediate(_ updates: () -> Void) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction, updates)
     }
 
-    private func ensureInitialized(for viewport: CGSize) {
-        guard !hasFittedInitial, viewport.width > 40, viewport.height > 40 else { return }
-        let initialScale = computeFitScale(for: viewport)
-        let initialOffset = fitOffset(for: viewport, scale: initialScale)
-        setImmediate {
-            scale = initialScale
-            offset = initialOffset
-            hasFittedInitial = true
-        }
-        updateZoomHUD(for: initialScale)
+    func minZoom(for size: CGSize) -> CGFloat {
+        let fit = TypeclassCameraGeometry.computeFitScale(for: size, canvasSize: layout.canvasSize)
+        return min(TypeclassCameraGeometry.minZoomLimit, max(0.28, fit * 0.78))
     }
 
-    private func updateZoomHUD(for targetScale: CGFloat) {
+    func updateZoomHUD(for targetScale: CGFloat) {
         guard targetScale.isFinite else { return }
         let clamped = min(max(targetScale, 0.25), 3.0)
         let pct = Int((clamped * 100).rounded())
-        if cameraHUD.zoomPercent != pct {
-            cameraHUD.zoomPercent = pct
+        if hud.zoomPercent != pct {
+            hud.zoomPercent = pct
         }
     }
 
-    private func sanitizedSize(_ raw: CGSize) -> CGSize {
-        CGSize(
-            width: raw.width.isFinite ? max(raw.width, 0) : 0,
-            height: raw.height.isFinite ? max(raw.height, 0) : 0
+    func ensureInitialized(for size: CGSize) {
+        guard !hasFittedInitial, size.width > 40, size.height > 40 else { return }
+        let fit = TypeclassCameraGeometry.fitTransform(for: size, canvasSize: layout.canvasSize)
+        setImmediate {
+            scale = fit.scale
+            offset = fit.offset
+            hasFittedInitial = true
+        }
+        updateZoomHUD(for: fit.scale)
+    }
+
+    func queuePendingFocus(nodeId: String, forceCenter: Bool) {
+        pendingFocusNodeId = nodeId
+        pendingFocusForceCenter = forceCenter
+    }
+
+    func handleLayoutChange(_ newLayout: PrecomputedTypeclassLayout) {
+        layout = newLayout
+        guard viewport.width > 40, viewport.height > 40 else { return }
+        if let pendingId = pendingFocusNodeId, newLayout.nodesById[pendingId] != nil {
+            let force = pendingFocusForceCenter
+            pendingFocusNodeId = nil
+            pendingFocusForceCenter = false
+            focusNode(pendingId, forceCenter: force)
+        } else {
+            gesture.userHasManuallyTransformed = false
+            fitToViewport(viewport, animated: isGraphActive)
+        }
+    }
+
+    func updateViewport(_ rawSize: CGSize, isTypeclassModeActive: Bool) {
+        let newSize = CGSize(
+            width: rawSize.width.isFinite ? floor(max(rawSize.width, 0)) : 0,
+            height: rawSize.height.isFinite ? floor(max(rawSize.height, 0)) : 0
         )
+        viewport = newSize
+        guard newSize.width > 40, newSize.height > 40 else { return }
+
+        let previousSize = gesture.lastViewportSize
+        guard previousSize != newSize || !hasFittedInitial else { return }
+        let wasEmpty = previousSize.width <= 40 || previousSize.height <= 40
+        let sizeDelta = abs(newSize.width - previousSize.width) + abs(newSize.height - previousSize.height)
+        gesture.lastViewportSize = newSize
+
+        if wasEmpty || !hasFittedInitial {
+            if let pendingId = pendingFocusNodeId, layout.nodesById[pendingId] != nil {
+                let force = pendingFocusForceCenter
+                pendingFocusNodeId = nil
+                pendingFocusForceCenter = false
+                fitToViewport(newSize, animated: false)
+                focusNode(pendingId, forceCenter: force)
+            } else {
+                fitToViewport(newSize, animated: false)
+            }
+        } else if !gesture.userHasManuallyTransformed && sizeDelta > 20 {
+            fitToViewport(newSize, animated: isGraphActive && isTypeclassModeActive)
+        } else if previousSize.width > 40 && previousSize.height > 40 {
+            // Keep the world point at viewport center anchored across sidebar/split resizes
+            let oldCenterWorldX = (previousSize.width * 0.5 - offset.width) / max(scale, 0.001)
+            let oldCenterWorldY = (previousSize.height * 0.5 - offset.height) / max(scale, 0.001)
+            let preserved = CGSize(
+                width: newSize.width * 0.5 - oldCenterWorldX * scale,
+                height: newSize.height * 0.5 - oldCenterWorldY * scale
+            )
+            let nextOffset = clampedOffset(preserved, scale: scale, viewport: newSize)
+            if nextOffset != offset {
+                setImmediate {
+                    offset = nextOffset
+                }
+            }
+        }
     }
 
-    private func sanitizedScale(_ raw: CGFloat) -> CGFloat {
-        guard raw.isFinite else { return 0.78 }
-        return min(max(raw, 0.25), maxZoomLimit)
+    func fitToScreen(animated: Bool) {
+        guard viewport.width > 40, viewport.height > 40 else { return }
+        gesture.userHasManuallyTransformed = false
+        fitToViewport(viewport, animated: animated)
     }
 
-    private func sanitizedOffset(_ raw: CGSize) -> CGSize {
-        CGSize(
-            width: raw.width.isFinite ? min(max(raw.width, -20_000), 20_000) : 0,
-            height: raw.height.isFinite ? min(max(raw.height, -20_000), 20_000) : 0
+    func fitToViewport(_ size: CGSize, animated: Bool) {
+        let fit = TypeclassCameraGeometry.fitTransform(for: size, canvasSize: layout.canvasSize)
+        let apply = {
+            self.scale = fit.scale
+            self.offset = fit.offset
+            self.hasFittedInitial = true
+        }
+        if animated && !reduceMotion {
+            withAnimation(EditorialMotion.smooth, apply)
+        } else {
+            setImmediate(apply)
+        }
+        updateZoomHUD(for: fit.scale)
+    }
+
+    func zoomBy(_ delta: CGFloat) {
+        guard viewport.width > 40, viewport.height > 40 else { return }
+        ensureInitialized(for: viewport)
+        let minZ = minZoom(for: viewport)
+        gesture.userHasManuallyTransformed = true
+        let nextScale = min(max(scale + delta, minZ), TypeclassCameraGeometry.maxZoomLimit)
+        let scaleRatio = nextScale / max(scale, 0.001)
+        let anchor = TypeclassCameraGeometry.usableCenter(for: viewport)
+        let anchoredOffset = CGSize(
+            width: anchor.x - (anchor.x - offset.width) * scaleRatio,
+            height: anchor.y - (anchor.y - offset.height) * scaleRatio
         )
+        let clamped = clampedOffset(anchoredOffset, scale: nextScale, viewport: viewport)
+        let apply = {
+            self.scale = nextScale
+            self.offset = clamped
+        }
+        if reduceMotion {
+            setImmediate(apply)
+        } else {
+            withAnimation(EditorialMotion.snappy, apply)
+        }
+        updateZoomHUD(for: nextScale)
     }
 
-    var body: some View {
-        GeometryReader { geo in
-            let viewport = sanitizedSize(geo.size)
-            let minZ = minZoom(for: viewport)
-            // Frame 0 uses computed dock-aware fit immediately so there is ZERO initial jump
-            let effectiveScale = sanitizedScale(hasFittedInitial ? scale : computeFitScale(for: viewport))
-            let effectiveOffset = sanitizedOffset(hasFittedInitial ? offset : fitOffset(for: viewport, scale: effectiveScale))
-
-            let spatialTapGesture = SpatialTapGesture(count: 1, coordinateSpace: .local)
-                .onEnded { value in
-                    handleSpatialTap(
-                        at: value.location,
-                        viewport: viewport,
-                        currentScale: effectiveScale,
-                        currentOffset: effectiveOffset
-                    )
-                }
-
-            let dragGesture = DragGesture(minimumDistance: 5, coordinateSpace: .local)
-                .onChanged { value in
-                    ensureInitialized(for: viewport)
-                    gesture.userHasManuallyTransformed = true
-                    gesture.currentDragTranslation = value.translation
-
-                    if !gesture.isDragging {
-                        gesture.isDragging = true
-                        gesture.dragStartOffset = offset
-                        gesture.dragStartTranslation = .zero
-                        if gesture.isPinching {
-                            gesture.pinchStartDragTranslation = value.translation
-                        }
-                    }
-
-                    setImmediate {
-                        if gesture.isPinching {
-                            applyPinchTransform(
-                                magnification: gesture.currentPinchMagnification,
-                                startAnchor: gesture.currentPinchAnchorUnit,
-                                viewport: viewport,
-                                minZ: minZ
-                            )
-                        } else {
-                            let dx = value.translation.width - gesture.dragStartTranslation.width
-                            let dy = value.translation.height - gesture.dragStartTranslation.height
-                            let candidate = CGSize(
-                                width: gesture.dragStartOffset.width + dx,
-                                height: gesture.dragStartOffset.height + dy
-                            )
-                            offset = rubberBandedOffset(candidate, scale: scale, viewport: viewport)
-                        }
-                    }
-                }
-                .onEnded { value in
-                    gesture.lastGestureEndTimestamp = CACurrentMediaTime()
-                    let wasPinching = gesture.isPinching
-                    gesture.isDragging = false
-
-                    if wasPinching {
-                        let panDx = value.translation.width - gesture.pinchStartDragTranslation.width
-                        let panDy = value.translation.height - gesture.pinchStartDragTranslation.height
-                        gesture.accumulatedPinchPan = CGSize(
-                            width: gesture.accumulatedPinchPan.width + panDx,
-                            height: gesture.accumulatedPinchPan.height + panDy
-                        )
-                        gesture.pinchStartDragTranslation = .zero
-                        gesture.currentDragTranslation = .zero
-                        gesture.dragStartTranslation = .zero
-                        return
-                    }
-
-                    let dx = value.translation.width - gesture.dragStartTranslation.width
-                    let dy = value.translation.height - gesture.dragStartTranslation.height
-                    let releaseRaw = CGSize(
-                        width: gesture.dragStartOffset.width + dx,
-                        height: gesture.dragStartOffset.height + dy
-                    )
-                    let releaseOffset = rubberBandedOffset(releaseRaw, scale: scale, viewport: viewport)
-                    gesture.currentDragTranslation = .zero
-                    gesture.dragStartTranslation = .zero
-
-                    // Natural damped inertial deceleration from predictedEndTranslation - translation
-                    let rawMomentumX = value.predictedEndTranslation.width - value.translation.width
-                    let rawMomentumY = value.predictedEndTranslation.height - value.translation.height
-                    let momentumFactor: CGFloat = 0.42
-                    let maxMomentum: CGFloat = 280
-                    let momentumX = min(max(rawMomentumX * momentumFactor, -maxMomentum), maxMomentum)
-                    let momentumY = min(max(rawMomentumY * momentumFactor, -maxMomentum), maxMomentum)
-
-                    let projected = CGSize(
-                        width: releaseOffset.width + momentumX,
-                        height: releaseOffset.height + momentumY
-                    )
-                    let finalOffset = clampedOffset(projected, scale: scale, viewport: viewport)
-                    let needsSettle = hypot(finalOffset.width - releaseOffset.width, finalOffset.height - releaseOffset.height) > 0.5
-
-                    if reduceMotion || !needsSettle {
-                        setImmediate {
-                            offset = finalOffset
-                        }
-                    } else {
-                        let deceleration = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.38)
-                        withAnimation(deceleration) {
-                            offset = finalOffset
-                        }
-                    }
-                }
-
-            let magnifyGesture = MagnifyGesture()
-                .onChanged { value in
-                    ensureInitialized(for: viewport)
-                    gesture.userHasManuallyTransformed = true
-                    gesture.currentPinchMagnification = value.magnification
-                    gesture.currentPinchAnchorUnit = value.startAnchor
-
-                    if !gesture.isPinching {
-                        gesture.isPinching = true
-                        gesture.pinchStartScale = scale
-                        gesture.pinchStartOffset = offset
-                        gesture.accumulatedPinchPan = .zero
-                        gesture.pinchStartDragTranslation = gesture.isDragging ? gesture.currentDragTranslation : .zero
-                    }
-
-                    setImmediate {
-                        applyPinchTransform(
-                            magnification: value.magnification,
-                            startAnchor: value.startAnchor,
-                            viewport: viewport,
-                            minZ: minZ
-                        )
-                    }
-                }
-                .onEnded { value in
-                    gesture.lastGestureEndTimestamp = CACurrentMediaTime()
-                    let baseScale = gesture.pinchStartScale
-                    let baseOffset = gesture.pinchStartOffset
-                    let finalScale = min(max(baseScale * value.magnification, minZ), maxZoomLimit)
-                    let scaleRatio = finalScale / max(baseScale, 0.001)
-                    let anchor = CGPoint(
-                        x: value.startAnchor.x * viewport.width,
-                        y: value.startAnchor.y * viewport.height
-                    )
-                    let activePanDx = gesture.isDragging ? (gesture.currentDragTranslation.width - gesture.pinchStartDragTranslation.width) : 0
-                    let activePanDy = gesture.isDragging ? (gesture.currentDragTranslation.height - gesture.pinchStartDragTranslation.height) : 0
-                    let totalPanX = gesture.accumulatedPinchPan.width + activePanDx
-                    let totalPanY = gesture.accumulatedPinchPan.height + activePanDy
-
-                    let rawEndOffset = CGSize(
-                        width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + totalPanX,
-                        height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + totalPanY
-                    )
-                    let settledOffset = clampedOffset(rawEndOffset, scale: finalScale, viewport: viewport)
-
-                    gesture.isPinching = false
-                    gesture.currentPinchMagnification = 1.0
-                    gesture.accumulatedPinchPan = .zero
-                    gesture.pinchStartDragTranslation = .zero
-
-                    if gesture.isDragging {
-                        // One finger stayed down after pinch: seamlessly re-anchor drag with ZERO jump
-                        gesture.dragStartOffset = rawEndOffset
-                        gesture.dragStartTranslation = gesture.currentDragTranslation
-                        setImmediate {
-                            scale = finalScale
-                            offset = rawEndOffset
-                        }
-                        updateZoomHUD(for: finalScale)
-                    } else {
-                        let applySettle = {
-                            scale = finalScale
-                            offset = settledOffset
-                        }
-                        if reduceMotion || settledOffset == rawEndOffset {
-                            setImmediate(applySettle)
-                        } else {
-                            withAnimation(EditorialMotion.snappy, applySettle)
-                        }
-                        updateZoomHUD(for: finalScale)
-                    }
-                }
-
-            ZStack(alignment: .topLeading) {
-                if viewport.width > 1 && viewport.height > 1 {
-                    // Layer 1–4: ONE unified GPU-backed Animatable Retina Canvas (dots + clusters + curves + all 24 nodes)
-                    // Wrapped in an isolated leaf so `TypeclassGraphStageView.body` never re-evaluates on tab switch.
-                    TypeclassActiveGraphCanvas(
-                        cameraScale: effectiveScale,
-                        offsetX: effectiveOffset.width,
-                        offsetY: effectiveOffset.height,
-                        lineageReveal: lineageReveal,
-                        layout: layout,
-                        selectedNodeId: selectedNodeId,
-                        ancestors: ancestors,
-                        descendants: descendants,
-                        companions: companions,
-                        showConceptualEdges: showConceptualEdges,
-                        isGraphActive: isGraphActive,
-                        fontScale: fontScale,
-                        palette: palette,
-                        reduceMotion: reduceMotion
-                    )
-                    .frame(width: viewport.width, height: viewport.height)
-                    .allowsHitTesting(false)
-                } else {
-                    Color.clear
-                }
-            }
-            .frame(width: max(viewport.width, 1), height: max(viewport.height, 1), alignment: .topLeading)
-            .clipped()
-            .contentShape(Rectangle())
-            .simultaneousGesture(spatialTapGesture)
-            .simultaneousGesture(dragGesture)
-            .simultaneousGesture(magnifyGesture)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Haskell Typeclassopedia 代数图谱，共 \(layout.nodes.count) 个类型类节点")
-            .accessibilityValue(selectedNodeId.map { "当前选中 \($0)" } ?? "未选中节点")
-            .accessibilityHint("轻点节点查看超类与子类谱系，双击节点打开定律与定义，双指缩放或拖动浏览，双击空白恢复全景")
-            .onAppear {
-                let floored = CGSize(width: floor(viewport.width), height: floor(viewport.height))
-                gesture.lastViewportSize = floored
-                if floored.width > 40 && floored.height > 40 {
-                    hasFittedInitial = true
-                    if let pending = cameraRequest {
-                        handleCameraRequest(pending, viewport: floored)
-                        cameraRequest = nil
-                    } else {
-                        fitToViewport(floored, animated: false)
-                    }
-                }
-            }
-            .onChange(of: selectedNodeId) { _, _ in
-                triggerLineageRevealAnimation()
-            }
-            .onGeometryChange(for: CGSize.self) { proxy in
-                CGSize(
-                    width: proxy.size.width.isFinite ? floor(max(proxy.size.width, 0)) : 0,
-                    height: proxy.size.height.isFinite ? floor(max(proxy.size.height, 0)) : 0
-                )
-            } action: { newSize in
-                guard newSize.width > 40, newSize.height > 40 else { return }
-                let previousSize = gesture.lastViewportSize
-                guard previousSize != newSize || !hasFittedInitial else { return }
-                let wasEmpty = previousSize.width <= 40 || previousSize.height <= 40
-                let sizeDelta = abs(newSize.width - previousSize.width) + abs(newSize.height - previousSize.height)
-                gesture.lastViewportSize = newSize
-
-                if wasEmpty || !hasFittedInitial {
-                    hasFittedInitial = true
-                    if let pending = cameraRequest {
-                        handleCameraRequest(pending, viewport: newSize)
-                        cameraRequest = nil
-                    } else {
-                        fitToViewport(newSize, animated: false)
-                    }
-                } else if !gesture.userHasManuallyTransformed && sizeDelta > 20 {
-                    fitToViewport(newSize, animated: isGraphActive && store.activeMode == .typeclass)
-                } else if previousSize.width > 40 && previousSize.height > 40 {
-                    // Keep the world point at viewport center anchored across sidebar/split resizes
-                    let oldCenterWorldX = (previousSize.width * 0.5 - offset.width) / max(scale, 0.001)
-                    let oldCenterWorldY = (previousSize.height * 0.5 - offset.height) / max(scale, 0.001)
-                    let preserved = CGSize(
-                        width: newSize.width * 0.5 - oldCenterWorldX * scale,
-                        height: newSize.height * 0.5 - oldCenterWorldY * scale
-                    )
-                    let nextOffset = clampedOffset(preserved, scale: scale, viewport: newSize)
-                    if nextOffset != offset {
-                        setImmediate {
-                            offset = nextOffset
-                        }
-                    }
-                }
-            }
-            .onChange(of: cameraRequest) { _, request in
-                guard let request else { return }
-                handleCameraRequest(request, viewport: viewport)
-                cameraRequest = nil
-            }
+    /// Smart 120fps camera focus:
+    /// - For sidebar taps (`forceCenter == false`), keeps the panorama rock-solid when the tapped node is
+    ///   ALREADY comfortably visible inside the dock-cleared safe viewport (0ms camera cost, zero jarring jump).
+    /// - Smoothly glides purely on the isolated `Animatable` Canvas leaf when the node is clipped, behind the
+    ///   floating dock, off-screen while zoomed in, when the sheet is open, or on explicit `聚焦` (`forceCenter == true`).
+    func focusNode(_ nodeId: String, forceCenter: Bool) {
+        guard viewport.width > 40, viewport.height > 40 else {
+            queuePendingFocus(nodeId: nodeId, forceCenter: forceCenter)
+            return
         }
-    }
-
-    // MARK: - O(1) Spatial Hit-Testing (24 Cached World Rects -> Viewport Space + 6pt Touch Slack)
-
-    private func hitTestNode(
-        at viewportPoint: CGPoint,
-        cameraScale: CGFloat,
-        cameraOffset: CGSize
-    ) -> PrecomputedTypeclassNode? {
-        guard viewportPoint.x.isFinite, viewportPoint.y.isFinite,
-              cameraScale.isFinite, cameraScale >= 0.1,
-              cameraOffset.width.isFinite, cameraOffset.height.isFinite else {
-            return nil
-        }
-        let touchSlack: CGFloat = 6.0
-
-        // Check currently selected node first (rendered on top with subtle scale elevation)
-        if let selectedId = selectedNodeId, let selectedItem = layout.nodesById[selectedId] {
-            let screenRect = CGRect(
-                x: selectedItem.rect.minX * cameraScale + cameraOffset.width,
-                y: selectedItem.rect.minY * cameraScale + cameraOffset.height,
-                width: selectedItem.rect.width * cameraScale,
-                height: selectedItem.rect.height * cameraScale
-            ).insetBy(dx: -touchSlack, dy: -touchSlack)
-            if screenRect.contains(viewportPoint) {
-                return selectedItem
-            }
-        }
-
-        // Check all cached nodes in reverse draw order
-        for item in layout.nodes.reversed() {
-            let screenRect = CGRect(
-                x: item.rect.minX * cameraScale + cameraOffset.width,
-                y: item.rect.minY * cameraScale + cameraOffset.height,
-                width: item.rect.width * cameraScale,
-                height: item.rect.height * cameraScale
-            ).insetBy(dx: -touchSlack, dy: -touchSlack)
-            if screenRect.contains(viewportPoint) {
-                return item
-            }
-        }
-        return nil
-    }
-
-    private func handleSpatialTap(
-        at location: CGPoint,
-        viewport: CGSize,
-        currentScale: CGFloat,
-        currentOffset: CGSize
-    ) {
-        let now = CACurrentMediaTime()
-        guard !gesture.isDragging, !gesture.isPinching,
-              (now - gesture.lastGestureEndTimestamp) > 0.14 else {
+        ensureInitialized(for: viewport)
+        guard let target = layout.nodesById[nodeId] else {
+            queuePendingFocus(nodeId: nodeId, forceCenter: forceCenter)
             return
         }
 
-        if let hitNode = hitTestNode(at: location, cameraScale: currentScale, cameraOffset: currentOffset) {
-            gesture.lastEmptyTapTimestamp = 0
-            ensureInitialized(for: viewport)
-            onTapNode(hitNode.node.id)
-            nudgeCameraIfNodeClipped(hitNode, viewport: viewport)
-        } else {
-            let isDoubleTapEmpty = (now - gesture.lastEmptyTapTimestamp) <= 0.40
-                && hypot(location.x - gesture.lastEmptyTapLocation.x, location.y - gesture.lastEmptyTapLocation.y) <= 44
-            if isDoubleTapEmpty {
-                gesture.lastEmptyTapTimestamp = 0
-                StudioHaptics.selection()
-                gesture.userHasManuallyTransformed = false
-                fitToViewport(viewport, animated: true)
-            } else {
-                gesture.lastEmptyTapTimestamp = now
-                gesture.lastEmptyTapLocation = location
+        let currentScale = TypeclassCameraGeometry.sanitizedScale(scale)
+        let currentOffset = TypeclassCameraGeometry.sanitizedOffset(offset)
+        let fitScale = TypeclassCameraGeometry.computeFitScale(for: viewport, canvasSize: layout.canvasSize)
+
+        if !forceCenter && !isDetailSheetOpen {
+            let m = TypeclassCameraGeometry.dockMetrics(for: viewport)
+            let safeRect = CGRect(
+                x: m.sideInset + 20,
+                y: m.topInset + 18,
+                width: max(80, viewport.width - (m.sideInset + 20) * 2),
+                height: max(80, viewport.height - m.topInset - m.bottomInset - 22)
+            )
+            let nodeScreenRect = CGRect(
+                x: target.rect.minX * currentScale + currentOffset.width,
+                y: target.rect.minY * currentScale + currentOffset.height,
+                width: target.rect.width * currentScale,
+                height: target.rect.height * currentScale
+            )
+            if safeRect.contains(nodeScreenRect) && currentScale >= max(fitScale * 0.90, 0.54) {
+                return
             }
         }
+
+        gesture.userHasManuallyTransformed = true
+        let focusScale: CGFloat = {
+            if forceCenter || isDetailSheetOpen {
+                return min(max(max(currentScale, fitScale * 1.22), 0.94), 1.32)
+            }
+            if currentScale >= max(fitScale * 0.92, 0.68) {
+                return currentScale
+            }
+            return min(max(fitScale * 1.08, 0.86), 1.12)
+        }()
+
+        let destX = viewport.width * 0.5
+        let destY: CGFloat = isDetailSheetOpen
+            ? viewport.height * 0.22
+            : TypeclassCameraGeometry.usableCenter(for: viewport).y
+
+        let rawTarget = CGSize(
+            width: destX - target.center.x * focusScale,
+            height: destY - target.center.y * focusScale
+        )
+        let targetOffset = clampedOffset(rawTarget, scale: focusScale, viewport: viewport)
+
+        guard abs(focusScale - currentScale) > 0.002 ||
+                hypot(targetOffset.width - currentOffset.width, targetOffset.height - currentOffset.height) > 0.75 else {
+            return
+        }
+
+        let apply = {
+            self.scale = focusScale
+            self.offset = targetOffset
+        }
+        if reduceMotion {
+            setImmediate(apply)
+        } else {
+            withAnimation(EditorialMotion.smooth, apply)
+        }
+        updateZoomHUD(for: focusScale)
     }
 
     /// Gently glides the camera only when a directly tapped node sits near a viewport edge or behind the floating dock.
-    private func nudgeCameraIfNodeClipped(_ item: PrecomputedTypeclassNode, viewport: CGSize) {
+    func nudgeCameraIfNodeClipped(_ item: PrecomputedTypeclassNode) {
         guard viewport.width > 40, viewport.height > 40 else { return }
-        let m = dockMetrics(for: viewport)
+        let m = TypeclassCameraGeometry.dockMetrics(for: viewport)
         let safeRect = CGRect(
             x: m.sideInset + 24,
             y: m.topInset + 20,
@@ -4243,50 +4724,32 @@ private struct TypeclassGraphStageView: View {
         let candidate = CGSize(width: offset.width + dx, height: offset.height + dy)
         let target = clampedOffset(candidate, scale: scale, viewport: viewport)
         if reduceMotion {
-            setImmediate { offset = target }
+            setImmediate { self.offset = target }
         } else {
             withAnimation(EditorialMotion.smooth) {
-                offset = target
+                self.offset = target
             }
         }
     }
 
-    private func triggerLineageRevealAnimation() {
-        guard !reduceMotion else {
-            setImmediate { lineageReveal = 1.0 }
-            return
-        }
-        gesture.lineageRevealToken &+= 1
-        let token = gesture.lineageRevealToken
-        setImmediate {
-            lineageReveal = 0.18
-        }
-        Task { @MainActor in
-            guard gesture.lineageRevealToken == token else { return }
-            withAnimation(EditorialMotion.heroMorph) {
-                lineageReveal = 1.0
-            }
-        }
-    }
-
-    private func applyPinchTransform(
+    func applyPinchTransform(
         magnification: CGFloat,
         startAnchor: UnitPoint,
-        viewport: CGSize,
+        viewport size: CGSize,
         minZ: CGFloat
     ) {
         guard magnification.isFinite, magnification > 0.01,
-              viewport.width > 1, viewport.height > 1 else { return }
-        let baseScale = sanitizedScale(gesture.pinchStartScale)
-        let baseOffset = sanitizedOffset(gesture.pinchStartOffset)
-        let clampedScale = min(max(baseScale * magnification, max(minZ, 0.25)), maxZoomLimit)
+              size.width > 1, size.height > 1 else { return }
+        let baseScale = TypeclassCameraGeometry.sanitizedScale(gesture.pinchStartScale)
+        let baseOffset = TypeclassCameraGeometry.sanitizedOffset(gesture.pinchStartOffset)
+        let clampedScale = min(max(baseScale * magnification, max(minZ, 0.25)), TypeclassCameraGeometry.maxZoomLimit)
         let scaleRatio = clampedScale / max(baseScale, 0.001)
-        let anchorX = startAnchor.x.isFinite ? startAnchor.x * viewport.width : viewport.width * 0.5
-        let anchorY = startAnchor.y.isFinite ? startAnchor.y * viewport.height : viewport.height * 0.5
+        let anchorX = startAnchor.x.isFinite ? startAnchor.x * size.width : size.width * 0.5
+        let anchorY = startAnchor.y.isFinite ? startAnchor.y * size.height : size.height * 0.5
         let anchor = CGPoint(x: anchorX, y: anchorY)
         let activePanDx = gesture.isDragging ? (gesture.currentDragTranslation.width - gesture.pinchStartDragTranslation.width) : 0
         let activePanDy = gesture.isDragging ? (gesture.currentDragTranslation.height - gesture.pinchStartDragTranslation.height) : 0
-        let adjustedOffset = sanitizedOffset(CGSize(
+        let adjustedOffset = TypeclassCameraGeometry.sanitizedOffset(CGSize(
             width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + gesture.accumulatedPinchPan.width + activePanDx,
             height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + gesture.accumulatedPinchPan.height + activePanDy
         ))
@@ -4295,118 +4758,27 @@ private struct TypeclassGraphStageView: View {
         updateZoomHUD(for: clampedScale)
     }
 
-    private func computeFitScale(for viewport: CGSize) -> CGFloat {
-        guard viewport.width.isFinite, viewport.height.isFinite,
-              viewport.width > 40, viewport.height > 40,
-              layout.canvasSize.width.isFinite, layout.canvasSize.height.isFinite,
-              layout.canvasSize.width > 10, layout.canvasSize.height > 10 else {
-            return 0.78
-        }
-        let metrics = dockMetrics(for: viewport)
-        let usableW = max(200, viewport.width - metrics.sideInset * 2)
-        let usableH = max(200, viewport.height - metrics.topInset - metrics.bottomInset)
-        let sx = usableW / layout.canvasSize.width
-        let sy = usableH / layout.canvasSize.height
-        let candidate = min(sx, sy)
-        guard candidate.isFinite else { return 0.78 }
-        return min(max(candidate, 0.40), 1.24)
-    }
-
-    private func fitToViewport(_ viewport: CGSize, animated: Bool) {
-        let targetScale = computeFitScale(for: viewport)
-        let targetOffset = fitOffset(for: viewport, scale: targetScale)
-        let apply = {
-            scale = targetScale
-            offset = targetOffset
-        }
-        if animated && !reduceMotion {
-            withAnimation(EditorialMotion.smooth, apply)
-        } else {
-            setImmediate(apply)
-        }
-        updateZoomHUD(for: targetScale)
-    }
-
-    private func handleCameraRequest(_ request: GraphCameraRequest, viewport: CGSize) {
-        ensureInitialized(for: viewport)
-        let minZ = minZoom(for: viewport)
-
-        switch request {
-        case .fitToScreen:
-            gesture.userHasManuallyTransformed = false
-            fitToViewport(viewport, animated: true)
-
-        case .zoomBy(let delta):
-            gesture.userHasManuallyTransformed = true
-            let nextScale = min(max(scale + delta, minZ), maxZoomLimit)
-            let scaleRatio = nextScale / max(scale, 0.001)
-            let anchor = usableCenter(for: viewport)
-            let anchoredOffset = CGSize(
-                width: anchor.x - (anchor.x - offset.width) * scaleRatio,
-                height: anchor.y - (anchor.y - offset.height) * scaleRatio
-            )
-            let clamped = clampedOffset(anchoredOffset, scale: nextScale, viewport: viewport)
-            let apply = {
-                scale = nextScale
-                offset = clamped
-            }
-            if reduceMotion {
-                setImmediate(apply)
-            } else {
-                withAnimation(EditorialMotion.snappy, apply)
-            }
-            updateZoomHUD(for: nextScale)
-
-        case .focusNode(let nodeId):
-            guard let target = layout.nodesById[nodeId] else { return }
-            gesture.userHasManuallyTransformed = true
-            let fitScale = computeFitScale(for: viewport)
-            let focusScale = min(max(max(scale, fitScale * 1.22), 0.94), 1.32)
-            let destX = viewport.width * 0.5
-            // When the 0.64 spatial sheet is open, frame the focused node in the open upper 36% sky
-            let destY: CGFloat = isDetailSheetOpen
-                ? viewport.height * 0.22
-                : usableCenter(for: viewport).y
-            let rawTarget = CGSize(
-                width: destX - target.center.x * focusScale,
-                height: destY - target.center.y * focusScale
-            )
-            let targetOffset = clampedOffset(rawTarget, scale: focusScale, viewport: viewport)
-            let apply = {
-                scale = focusScale
-                offset = targetOffset
-            }
-            if reduceMotion {
-                setImmediate(apply)
-            } else {
-                withAnimation(EditorialMotion.smooth, apply)
-            }
-            updateZoomHUD(for: focusScale)
-        }
-    }
-
-    private func offsetBounds(scale targetScale: CGFloat, viewport: CGSize) -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
+    func offsetBounds(scale targetScale: CGFloat, viewport size: CGSize) -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
         let scaledW = layout.canvasSize.width * targetScale
         let scaledH = layout.canvasSize.height * targetScale
-        let m = dockMetrics(for: viewport)
+        let m = TypeclassCameraGeometry.dockMetrics(for: size)
 
-        // Keep at least a generous portion of the graph reachable while allowing any edge node to center cleanly
-        let minVisibleX = min(max(140, viewport.width * 0.28), 240)
+        let minVisibleX = min(max(140, size.width * 0.28), 240)
         let minVisibleTop = max(110, m.topInset + 84)
         let minVisibleBottom = max(140, m.bottomInset + 64)
 
         var minTx = minVisibleX - scaledW
-        var maxTx = viewport.width - minVisibleX
+        var maxTx = size.width - minVisibleX
         if minTx > maxTx {
-            let centerTx = (viewport.width - scaledW) * 0.5
+            let centerTx = (size.width - scaledW) * 0.5
             minTx = centerTx
             maxTx = centerTx
         }
 
         var minTy = minVisibleTop - scaledH
-        var maxTy = viewport.height - minVisibleBottom
+        var maxTy = size.height - minVisibleBottom
         if minTy > maxTy {
-            let centerTy = usableCenter(for: viewport).y - scaledH * 0.5
+            let centerTy = TypeclassCameraGeometry.usableCenter(for: size).y - scaledH * 0.5
             minTy = centerTy
             maxTy = centerTy
         }
@@ -4414,9 +4786,9 @@ private struct TypeclassGraphStageView: View {
         return (minTx, maxTx, minTy, maxTy)
     }
 
-    private func clampedOffset(_ proposed: CGSize, scale targetScale: CGFloat, viewport: CGSize) -> CGSize {
-        guard viewport.width > 40, viewport.height > 40 else { return proposed }
-        let b = offsetBounds(scale: targetScale, viewport: viewport)
+    func clampedOffset(_ proposed: CGSize, scale targetScale: CGFloat, viewport size: CGSize) -> CGSize {
+        guard size.width > 40, size.height > 40 else { return proposed }
+        let b = offsetBounds(scale: targetScale, viewport: size)
         return CGSize(
             width: min(max(proposed.width, b.minX), b.maxX),
             height: min(max(proposed.height, b.minY), b.maxY)
@@ -4424,9 +4796,9 @@ private struct TypeclassGraphStageView: View {
     }
 
     /// Strict 1:1 tracking inside bounds; gentle Apple-native 0.30× rubber-band resistance only past world bounds.
-    private func rubberBandedOffset(_ proposed: CGSize, scale targetScale: CGFloat, viewport: CGSize) -> CGSize {
-        guard viewport.width > 40, viewport.height > 40 else { return proposed }
-        let b = offsetBounds(scale: targetScale, viewport: viewport)
+    func rubberBandedOffset(_ proposed: CGSize, scale targetScale: CGFloat, viewport size: CGSize) -> CGSize {
+        guard size.width > 40, size.height > 40 else { return proposed }
+        let b = offsetBounds(scale: targetScale, viewport: size)
         return CGSize(
             width: rubberBand(proposed.width, min: b.minX, max: b.maxX),
             height: rubberBand(proposed.height, min: b.minY, max: b.maxY)
@@ -4444,424 +4816,675 @@ private struct TypeclassGraphStageView: View {
     }
 }
 
-// MARK: - Thread-Safe 120Hz Canvas Geometry & Typography Metrics Cache
+/// Full-bleed Apple Freeform / Maps-grade spatial graph gesture & viewport shell.
+/// Strictly ZERO `GeometryReader`, ZERO `camera.scale`/`offset` observation, and ZERO `store.selectedTypeclassId`
+/// observation inside `body` — gestures mount ONCE and never recreate during 120Hz drags, pinches, glides, or taps.
+private struct TypeclassGraphStageView: View {
+    @Environment(AppStateStore.self) private var store
 
-/// Caches batched world-space dependency edge `Path`s (rebuilt only on layout/selection change, never on pan/zoom)
-/// and per-string monospaced unit glyph metrics (measured once at 20pt so every 120Hz frame resolves text ONCE
-/// with zero `measure()` calls and zero double-resolve overflow retries).
-private final class TypeclassCanvasRenderCache: @unchecked Sendable {
-    static let shared = TypeclassCanvasRenderCache()
+    let layout: PrecomputedTypeclassLayout
+    let camera: TypeclassCameraState
+    let showConceptualEdges: Bool
+    let isGraphActive: Bool
+    let onTapNode: (String) -> Void
 
-    struct UnitTextMetrics {
-        let widthPerPt: CGFloat
-        let heightPerPt: CGFloat
+    var body: some View {
+        let spatialTapGesture = SpatialTapGesture(count: 1, coordinateSpace: .local)
+            .onEnded { value in
+                handleSpatialTap(at: value.location)
+            }
+
+        let dragGesture = DragGesture(minimumDistance: 5, coordinateSpace: .local)
+            .onChanged { value in
+                let viewport = camera.viewport
+                guard viewport.width > 1, viewport.height > 1 else { return }
+                camera.ensureInitialized(for: viewport)
+                let minZ = camera.minZoom(for: viewport)
+                let g = camera.gesture
+                g.userHasManuallyTransformed = true
+                g.currentDragTranslation = value.translation
+
+                if !g.isDragging {
+                    g.isDragging = true
+                    g.dragStartOffset = camera.offset
+                    g.dragStartTranslation = .zero
+                    if g.isPinching {
+                        g.pinchStartDragTranslation = value.translation
+                    }
+                }
+
+                camera.setImmediate {
+                    if g.isPinching {
+                        camera.applyPinchTransform(
+                            magnification: g.currentPinchMagnification,
+                            startAnchor: g.currentPinchAnchorUnit,
+                            viewport: viewport,
+                            minZ: minZ
+                        )
+                    } else {
+                        let dx = value.translation.width - g.dragStartTranslation.width
+                        let dy = value.translation.height - g.dragStartTranslation.height
+                        let candidate = CGSize(
+                            width: g.dragStartOffset.width + dx,
+                            height: g.dragStartOffset.height + dy
+                        )
+                        camera.offset = camera.rubberBandedOffset(candidate, scale: camera.scale, viewport: viewport)
+                    }
+                }
+            }
+            .onEnded { value in
+                let viewport = camera.viewport
+                let g = camera.gesture
+                g.lastGestureEndTimestamp = CACurrentMediaTime()
+                let wasPinching = g.isPinching
+                g.isDragging = false
+
+                if wasPinching {
+                    let panDx = value.translation.width - g.pinchStartDragTranslation.width
+                    let panDy = value.translation.height - g.pinchStartDragTranslation.height
+                    g.accumulatedPinchPan = CGSize(
+                        width: g.accumulatedPinchPan.width + panDx,
+                        height: g.accumulatedPinchPan.height + panDy
+                    )
+                    g.pinchStartDragTranslation = .zero
+                    g.currentDragTranslation = .zero
+                    g.dragStartTranslation = .zero
+                    return
+                }
+
+                let dx = value.translation.width - g.dragStartTranslation.width
+                let dy = value.translation.height - g.dragStartTranslation.height
+                let releaseRaw = CGSize(
+                    width: g.dragStartOffset.width + dx,
+                    height: g.dragStartOffset.height + dy
+                )
+                let releaseOffset = camera.rubberBandedOffset(releaseRaw, scale: camera.scale, viewport: viewport)
+                g.currentDragTranslation = .zero
+                g.dragStartTranslation = .zero
+
+                // Natural damped inertial deceleration from predictedEndTranslation - translation
+                let rawMomentumX = value.predictedEndTranslation.width - value.translation.width
+                let rawMomentumY = value.predictedEndTranslation.height - value.translation.height
+                let momentumFactor: CGFloat = 0.42
+                let maxMomentum: CGFloat = 280
+                let momentumX = min(max(rawMomentumX * momentumFactor, -maxMomentum), maxMomentum)
+                let momentumY = min(max(rawMomentumY * momentumFactor, -maxMomentum), maxMomentum)
+
+                let projected = CGSize(
+                    width: releaseOffset.width + momentumX,
+                    height: releaseOffset.height + momentumY
+                )
+                let finalOffset = camera.clampedOffset(projected, scale: camera.scale, viewport: viewport)
+                let needsSettle = hypot(finalOffset.width - releaseOffset.width, finalOffset.height - releaseOffset.height) > 0.5
+
+                if camera.reduceMotion || !needsSettle {
+                    camera.setImmediate {
+                        camera.offset = finalOffset
+                    }
+                } else {
+                    let deceleration = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.38)
+                    withAnimation(deceleration) {
+                        camera.offset = finalOffset
+                    }
+                }
+            }
+
+        let magnifyGesture = MagnifyGesture()
+            .onChanged { value in
+                let viewport = camera.viewport
+                guard viewport.width > 1, viewport.height > 1 else { return }
+                camera.ensureInitialized(for: viewport)
+                let minZ = camera.minZoom(for: viewport)
+                let g = camera.gesture
+                g.userHasManuallyTransformed = true
+                g.currentPinchMagnification = value.magnification
+                g.currentPinchAnchorUnit = value.startAnchor
+
+                if !g.isPinching {
+                    g.isPinching = true
+                    g.pinchStartScale = camera.scale
+                    g.pinchStartOffset = camera.offset
+                    g.accumulatedPinchPan = .zero
+                    g.pinchStartDragTranslation = g.isDragging ? g.currentDragTranslation : .zero
+                }
+
+                camera.setImmediate {
+                    camera.applyPinchTransform(
+                        magnification: value.magnification,
+                        startAnchor: value.startAnchor,
+                        viewport: viewport,
+                        minZ: minZ
+                    )
+                }
+            }
+            .onEnded { value in
+                let viewport = camera.viewport
+                let minZ = camera.minZoom(for: viewport)
+                let g = camera.gesture
+                g.lastGestureEndTimestamp = CACurrentMediaTime()
+                let baseScale = g.pinchStartScale
+                let baseOffset = g.pinchStartOffset
+                let finalScale = min(max(baseScale * value.magnification, minZ), TypeclassCameraGeometry.maxZoomLimit)
+                let scaleRatio = finalScale / max(baseScale, 0.001)
+                let anchor = CGPoint(
+                    x: value.startAnchor.x * viewport.width,
+                    y: value.startAnchor.y * viewport.height
+                )
+                let activePanDx = g.isDragging ? (g.currentDragTranslation.width - g.pinchStartDragTranslation.width) : 0
+                let activePanDy = g.isDragging ? (g.currentDragTranslation.height - g.pinchStartDragTranslation.height) : 0
+                let totalPanX = g.accumulatedPinchPan.width + activePanDx
+                let totalPanY = g.accumulatedPinchPan.height + activePanDy
+
+                let rawEndOffset = CGSize(
+                    width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + totalPanX,
+                    height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + totalPanY
+                )
+                let settledOffset = camera.clampedOffset(rawEndOffset, scale: finalScale, viewport: viewport)
+
+                g.isPinching = false
+                g.currentPinchMagnification = 1.0
+                g.accumulatedPinchPan = .zero
+                g.pinchStartDragTranslation = .zero
+
+                if g.isDragging {
+                    // One finger stayed down after pinch: seamlessly re-anchor drag with ZERO jump
+                    g.dragStartOffset = rawEndOffset
+                    g.dragStartTranslation = g.currentDragTranslation
+                    camera.setImmediate {
+                        camera.scale = finalScale
+                        camera.offset = rawEndOffset
+                    }
+                    camera.updateZoomHUD(for: finalScale)
+                } else {
+                    let applySettle = {
+                        camera.scale = finalScale
+                        camera.offset = settledOffset
+                    }
+                    if camera.reduceMotion || settledOffset == rawEndOffset {
+                        camera.setImmediate(applySettle)
+                    } else {
+                        withAnimation(EditorialMotion.snappy, applySettle)
+                    }
+                    camera.updateZoomHUD(for: finalScale)
+                }
+            }
+
+        TypeclassCanvasViewport(
+            layout: layout,
+            camera: camera,
+            showConceptualEdges: showConceptualEdges
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(spatialTapGesture)
+        .simultaneousGesture(dragGesture)
+        .simultaneousGesture(magnifyGesture)
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(
+                width: proxy.size.width.isFinite ? floor(max(proxy.size.width, 0)) : 0,
+                height: proxy.size.height.isFinite ? floor(max(proxy.size.height, 0)) : 0
+            )
+        } action: { newSize in
+            camera.layout = layout
+            camera.updateViewport(newSize, isTypeclassModeActive: store.activeMode == .typeclass)
+        }
     }
 
-    struct EdgeLabelSpec {
-        let text: String
-        let worldPoint: CGPoint
+    // MARK: - O(1) Spatial Hit-Testing (24 Cached World Rects -> Viewport Space + 6pt Touch Slack)
+
+    private func hitTestNode(
+        at viewportPoint: CGPoint,
+        cameraScale: CGFloat,
+        cameraOffset: CGSize
+    ) -> PrecomputedTypeclassNode? {
+        guard viewportPoint.x.isFinite, viewportPoint.y.isFinite,
+              cameraScale.isFinite, cameraScale >= 0.1,
+              cameraOffset.width.isFinite, cameraOffset.height.isFinite else {
+            return nil
+        }
+        let touchSlack: CGFloat = 6.0
+
+        // Check currently selected node first (rendered on top with subtle scale elevation)
+        if let selectedId = store.selectedTypeclassId, let selectedItem = layout.nodesById[selectedId] {
+            let screenRect = CGRect(
+                x: selectedItem.rect.minX * cameraScale + cameraOffset.width,
+                y: selectedItem.rect.minY * cameraScale + cameraOffset.height,
+                width: selectedItem.rect.width * cameraScale,
+                height: selectedItem.rect.height * cameraScale
+            ).insetBy(dx: -touchSlack, dy: -touchSlack)
+            if screenRect.contains(viewportPoint) {
+                return selectedItem
+            }
+        }
+
+        // Check all cached nodes in reverse draw order
+        for item in layout.nodes.reversed() {
+            let screenRect = CGRect(
+                x: item.rect.minX * cameraScale + cameraOffset.width,
+                y: item.rect.minY * cameraScale + cameraOffset.height,
+                width: item.rect.width * cameraScale,
+                height: item.rect.height * cameraScale
+            ).insetBy(dx: -touchSlack, dy: -touchSlack)
+            if screenRect.contains(viewportPoint) {
+                return item
+            }
+        }
+        return nil
     }
 
-    struct BatchedWorldEdgeGeometry {
-        let dimmedSuperCurves: Path
-        let dimmedSuperArrows: Path
-        let dimmedConceptCurves: Path
-        let dimmedConceptArrows: Path
-        let dimmedLabels: [EdgeLabelSpec]
+    private func handleSpatialTap(at location: CGPoint) {
+        let now = CACurrentMediaTime()
+        let g = camera.gesture
+        guard !g.isDragging, !g.isPinching,
+              (now - g.lastGestureEndTimestamp) > 0.14 else {
+            return
+        }
 
-        let ancestorCurves: Path
-        let ancestorArrows: Path
-        let ancestorLabels: [EdgeLabelSpec]
+        let viewport = camera.viewport
+        let currentScale = camera.effectiveScale
+        let currentOffset = camera.effectiveOffset
 
-        let descendantCurves: Path
-        let descendantArrows: Path
-        let descendantLabels: [EdgeLabelSpec]
+        if let hitNode = hitTestNode(at: location, cameraScale: currentScale, cameraOffset: currentOffset) {
+            g.lastEmptyTapTimestamp = 0
+            camera.ensureInitialized(for: viewport)
+            onTapNode(hitNode.node.id)
+            camera.nudgeCameraIfNodeClipped(hitNode)
+        } else {
+            let isDoubleTapEmpty = (now - g.lastEmptyTapTimestamp) <= 0.40
+                && hypot(location.x - g.lastEmptyTapLocation.x, location.y - g.lastEmptyTapLocation.y) <= 44
+            if isDoubleTapEmpty {
+                g.lastEmptyTapTimestamp = 0
+                StudioHaptics.selection()
+                camera.fitToScreen(animated: true)
+            } else {
+                g.lastEmptyTapTimestamp = now
+                g.lastEmptyTapLocation = location
+            }
+        }
+    }
+}
 
-        let conceptualActiveCurves: Path
-        let conceptualActiveArrows: Path
-        let conceptualActiveLabels: [EdgeLabelSpec]
+/// Narrowly-scoped viewport leaf observing ONLY `store.activeMode`, `store.selectedTypeclassId`,
+/// and `camera.scale`/`camera.offset`. Resolves all static/per-selection geometry caches ONCE per tap
+/// (NEVER inside the 120Hz `Canvas` closure) and hands them directly to the `Animatable` GPU `Canvas`.
+private struct TypeclassCanvasViewport: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let layout: PrecomputedTypeclassLayout
+    let camera: TypeclassCameraState
+    let showConceptualEdges: Bool
+
+    var body: some View {
+        if store.activeMode == .typeclass {
+            let selectedId = store.selectedTypeclassId
+                ?? repository.typeclassNode(id: "Monad")?.id
+                ?? layout.nodes.first?.id
+            let ancestors = selectedId.map { repository.typeclassAncestors(for: $0) } ?? []
+            let descendants = selectedId.map { repository.typeclassDescendants(for: $0) } ?? []
+            let companions = selectedId.map { repository.typeclassCompanions(for: $0) } ?? []
+
+            let staticGeometry = TypeclassCanvasRenderCache.shared.staticGeometry(
+                for: layout,
+                fontScale: fontScale
+            )
+            let selectionOverlay = TypeclassCanvasRenderCache.shared.selectionOverlay(
+                for: layout,
+                staticGeometry: staticGeometry,
+                selectedNodeId: selectedId,
+                ancestors: ancestors,
+                descendants: descendants,
+                companions: companions,
+                showConceptualEdges: showConceptualEdges
+            )
+            let gridTiles = TypeclassDraftingTileCache.shared.tiles(for: palette)
+
+            TypeclassUnifiedGraphCanvas(
+                cameraScale: camera.scale,
+                offsetX: camera.offset.width,
+                offsetY: camera.offset.height,
+                hasFittedInitial: camera.hasFittedInitial,
+                canvasSize: layout.canvasSize,
+                staticGeometry: staticGeometry,
+                selectionOverlay: selectionOverlay,
+                gridTiles: gridTiles,
+                selectedNodeId: selectedId,
+                showConceptualEdges: showConceptualEdges,
+                palette: palette,
+                reduceMotion: reduceMotion
+            )
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Haskell Typeclassopedia 代数图谱，共 \(layout.nodes.count) 个类型类节点")
+            .accessibilityValue(selectedId.map { "当前选中 \($0)" } ?? "未选中节点")
+            .accessibilityHint("轻点节点查看超类与子类谱系，双击节点打开定律与定义，双指缩放或拖动浏览，双击空白恢复全景")
+        } else {
+            // Strictly 0 Canvas draw passes and 0 backing texture allocations while off-tab!
+            Color.clear
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+// MARK: - GPU-Tiled Drafting Dot Grid Cache (2 GPU Draw Calls vs 3,100 CPU Path Ops)
+
+@MainActor
+private final class TypeclassDraftingTileCache {
+    static let shared = TypeclassDraftingTileCache()
+
+    struct DraftingGridTiles {
+        let minorTile: Image
+        let majorTile: Image
     }
 
-    private let lock = NSLock()
-    private var edgeBatchCache: [String: BatchedWorldEdgeGeometry] = [:]
-    private var monospacedMetricsCache: [String: UnitTextMetrics] = [:]
+    private var cacheByPaletteKey: [String: DraftingGridTiles] = [:]
 
     private init() {}
 
-    func batchedEdges(
-        key: String,
-        builder: () -> BatchedWorldEdgeGeometry
-    ) -> BatchedWorldEdgeGeometry {
-        lock.lock()
-        if let cached = edgeBatchCache[key] {
-            lock.unlock()
-            return cached
+    func tiles(for palette: EditorialPalette) -> DraftingGridTiles {
+        let key = palette.cacheKey
+        if let hit = cacheByPaletteKey[key] {
+            return hit
         }
-        lock.unlock()
 
-        let built = builder()
-
-        lock.lock()
-        if edgeBatchCache.count >= 40 {
-            edgeBatchCache.removeAll(keepingCapacity: true)
-        }
-        edgeBatchCache[key] = built
-        lock.unlock()
+        let built = buildTiles(inkColor: UIColor(palette.ink))
+        cacheByPaletteKey[key] = built
         return built
     }
 
-    func monospacedUnitMetrics(
-        text: String,
-        weight: Font.Weight,
-        in context: inout GraphicsContext
-    ) -> UnitTextMetrics {
-        let weightTag: String
-        switch weight {
-        case .bold: weightTag = "b"
-        case .semibold: weightTag = "sb"
-        case .medium: weightTag = "m"
-        default: weightTag = "r"
-        }
-        let cacheKey = "\(weightTag)|\(text)"
+    /// Renders two 128×128pt @ 3× Retina tiles (`minorTile` with 15 minor dots, `majorTile` with 1 major dot).
+    /// Dot centers lie at `{16, 48, 80, 112}` (>= 14pt away from tile boundaries -> zero seams/clipping);
+    /// tiling at world origin `(-16, -16)` places major dots at exact `(128k, 128m)` and minor dots at `(32i, 32j)`.
+    private func buildTiles(inkColor: UIColor) -> DraftingGridTiles {
+        let tileSize = CGSize(width: 128, height: 128)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = false
 
+        let minorRadius: CGFloat = 0.85
+        let minorDiameter = minorRadius * 2.0
+        let minorUIImage = UIGraphicsImageRenderer(size: tileSize, format: format).image { _ in
+            inkColor.setFill()
+            for col in 0..<4 {
+                for row in 0..<4 {
+                    if col == 0 && row == 0 { continue }
+                    let cx = 16.0 + CGFloat(col) * 32.0
+                    let cy = 16.0 + CGFloat(row) * 32.0
+                    let rect = CGRect(
+                        x: cx - minorRadius,
+                        y: cy - minorRadius,
+                        width: minorDiameter,
+                        height: minorDiameter
+                    )
+                    UIBezierPath(ovalIn: rect).fill()
+                }
+            }
+        }
+
+        let majorRadius: CGFloat = 1.28
+        let majorDiameter = majorRadius * 2.0
+        let majorUIImage = UIGraphicsImageRenderer(size: tileSize, format: format).image { _ in
+            inkColor.setFill()
+            let rect = CGRect(
+                x: 16.0 - majorRadius,
+                y: 16.0 - majorRadius,
+                width: majorDiameter,
+                height: majorDiameter
+            )
+            UIBezierPath(ovalIn: rect).fill()
+        }
+
+        return DraftingGridTiles(
+            minorTile: Image(uiImage: minorUIImage),
+            majorTile: Image(uiImage: majorUIImage)
+        )
+    }
+}
+
+// MARK: - Thread-Safe Static + Per-Selection 120Hz World Geometry Cache
+
+/// Separates **static world-space graph geometry** (built ONCE per `(layoutKey, fontScale)`, independent of selection)
+/// from **per-node selection highlight batches** (built lazily & prewarmed off-main-thread for all 24 nodes).
+/// Guarantees 0 `NSLock` calls, 0 `Path(roundedRect:)` allocations, 0 `Set.contains`, and 0 fractional CoreText
+/// font allocations inside the 120Hz `Canvas` draw closure.
+private final class TypeclassCanvasRenderCache: @unchecked Sendable {
+    static let shared = TypeclassCanvasRenderCache()
+
+    struct AdjacencySnapshot: Sendable {
+        let ancestors: Set<String>
+        let descendants: Set<String>
+        let companions: Set<String>
+    }
+
+    struct EdgeLabelSpec: Sendable {
+        let text: String
+        let worldPoint: CGPoint
+        let pillRect: CGRect
+        let pillPath: Path
+    }
+
+    struct PrecomputedClusterSpec: Sendable {
+        let clusterId: String
+        let labelZh: String
+        let rect: CGRect
+        let framePath: Path
+        let tickPath: Path
+        let titlePoint: CGPoint
+    }
+
+    struct NodeTextLayoutSpec: Sendable {
+        let textLeft: CGFloat
+        let titleFontSize: CGFloat
+        let titleCenterY: CGFloat
+        let kindFontSize: CGFloat
+        let kindCenterY: CGFloat
+        let tagRect: CGRect?
+        let tagPath: Path?
+        let tagCenter: CGPoint?
+    }
+
+    struct PrecomputedNodeSpec: Sendable {
+        let id: String
+        let kindShort: String
+        let clusterId: String
+        let rect: CGRect
+        let center: CGPoint
+        let cardPath: Path
+        let haloPath: Path
+        let notchPath: Path
+        let neutralText: NodeTextLayoutSpec
+        let selectedText: NodeTextLayoutSpec
+        let lineageNoTagText: NodeTextLayoutSpec
+        let lineageWithTagText: NodeTextLayoutSpec
+    }
+
+    /// Static world-space geometry independent of `selectedNodeId` (built ONCE per layout + fontScale).
+    struct StaticWorldGeometry: Sendable {
+        let cacheKey: String
+        let clusters: [PrecomputedClusterSpec]
+        let nodes: [PrecomputedNodeSpec]
+        let nodesById: [String: PrecomputedNodeSpec]
+        let allSuperCurves: Path
+        let allSuperArrows: Path
+        let allSuperLabels: [EdgeLabelSpec]
+        let allConceptCurves: Path
+        let allConceptArrows: Path
+        let allConceptLabels: [EdgeLabelSpec]
+    }
+
+    struct OrderedNodeDrawItem: Sendable {
+        let spec: PrecomputedNodeSpec
+        let role: GraphNodeRole
+    }
+
+    /// Dynamic selection overlay cached per `(layoutKey, fontScale, selectedNodeId, showConceptualEdges)`.
+    struct SelectionOverlayBatch: Sendable {
+        let activeClusterId: String?
+        let dimmedConceptCurves: Path
+        let dimmedConceptArrows: Path
+        let ancestorCurves: Path
+        let ancestorArrows: Path
+        let ancestorLabels: [EdgeLabelSpec]
+        let descendantCurves: Path
+        let descendantArrows: Path
+        let descendantLabels: [EdgeLabelSpec]
+        let conceptualActiveCurves: Path
+        let conceptualActiveArrows: Path
+        let conceptualActiveLabels: [EdgeLabelSpec]
+        let orderedNodes: [OrderedNodeDrawItem]
+    }
+
+    private let lock = NSLock()
+    private var staticCache: [String: StaticWorldGeometry] = [:]
+    private var selectionCache: [String: SelectionOverlayBatch] = [:]
+    private var prewarmedKeys: Set<String> = []
+
+    private init() {}
+
+    func prewarm(
+        layout: PrecomputedTypeclassLayout,
+        adjacencyById: [String: AdjacencySnapshot],
+        fontScale: ReaderFontScale
+    ) {
+        let prewarmKey = "\(layout.layoutKey)|\(fontScale.rawValue)"
         lock.lock()
-        if let hit = monospacedMetricsCache[cacheKey] {
+        let inserted = prewarmedKeys.insert(prewarmKey).inserted
+        lock.unlock()
+        guard inserted else { return }
+
+        let staticGeom = staticGeometry(for: layout, fontScale: fontScale)
+        for node in layout.nodes {
+            let adj = adjacencyById[node.id] ?? AdjacencySnapshot(ancestors: [], descendants: [], companions: [])
+            _ = selectionOverlay(
+                for: layout,
+                staticGeometry: staticGeom,
+                selectedNodeId: node.id,
+                ancestors: adj.ancestors,
+                descendants: adj.descendants,
+                companions: adj.companions,
+                showConceptualEdges: true
+            )
+        }
+    }
+
+    func staticGeometry(
+        for layout: PrecomputedTypeclassLayout,
+        fontScale: ReaderFontScale
+    ) -> StaticWorldGeometry {
+        let key = "\(layout.layoutKey)|\(fontScale.rawValue)"
+        lock.lock()
+        if let hit = staticCache[key] {
             lock.unlock()
             return hit
         }
         lock.unlock()
 
-        let referenceSize: CGFloat = 20.0
-        let resolved = context.resolve(
-            Text(text).font(.system(size: referenceSize, weight: weight, design: .monospaced))
-        )
-        let measured = resolved.measure(in: CGSize(width: 1200, height: 120))
-        let metrics = UnitTextMetrics(
-            widthPerPt: max(measured.width / referenceSize, 0.2),
-            heightPerPt: max(measured.height / referenceSize, 0.5)
+        let built = Self.buildStaticGeometry(key: key, layout: layout, fontScale: fontScale)
+
+        lock.lock()
+        if staticCache.count >= 24 {
+            staticCache.removeAll(keepingCapacity: true)
+        }
+        staticCache[key] = built
+        lock.unlock()
+        return built
+    }
+
+    func selectionOverlay(
+        for layout: PrecomputedTypeclassLayout,
+        staticGeometry: StaticWorldGeometry,
+        selectedNodeId: String?,
+        ancestors: Set<String>,
+        descendants: Set<String>,
+        companions: Set<String>,
+        showConceptualEdges: Bool
+    ) -> SelectionOverlayBatch {
+        let key = "\(staticGeometry.cacheKey)|\(selectedNodeId ?? "none")|\(showConceptualEdges ? 1 : 0)"
+        lock.lock()
+        if let hit = selectionCache[key] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
+        let built = Self.buildSelectionOverlay(
+            layout: layout,
+            staticGeometry: staticGeometry,
+            selectedNodeId: selectedNodeId,
+            ancestors: ancestors,
+            descendants: descendants,
+            companions: companions,
+            showConceptualEdges: showConceptualEdges
         )
 
         lock.lock()
-        if monospacedMetricsCache.count >= 256 {
-            monospacedMetricsCache.removeAll(keepingCapacity: true)
+        if selectionCache.count >= 96 {
+            selectionCache.removeAll(keepingCapacity: true)
         }
-        monospacedMetricsCache[cacheKey] = metrics
+        selectionCache[key] = built
         lock.unlock()
-        return metrics
+        return built
     }
-}
 
-// MARK: - Unified 120Hz Animatable Retina Vector Graph Canvas (`TypeclassUnifiedGraphCanvas`)
+    // MARK: - Pure Thread-Safe World Geometry Builders (CoreText Typographic Metrics)
 
-/// Single GPU-backed `Animatable` SwiftUI `Canvas` rendering the entire Typeclassopedia diagram directly
-/// in viewport coordinates (`screen = world * cameraScale + offset`):
-///   - Layer 1: Infinite world-space architectural drafting dot grid (32pt minor / 128pt major).
-///   - Layer 2: Calm monochrome translucent architectural cluster frames + top-left titles.
-///   - Layer 3: Cubic Bézier dependency curves, crisp arrowheads & glyph-measured pill labels.
-///   - Layer 4: All 24 sculpted monochrome/lineage node cards with crisp vector-resolved typography (sharp at 240% zoom).
-private struct TypeclassUnifiedGraphCanvas: View, Animatable {
-    var cameraScale: CGFloat
-    var offsetX: CGFloat
-    var offsetY: CGFloat
-    var lineageReveal: CGFloat
-
-    let layout: PrecomputedTypeclassLayout
-    let selectedNodeId: String?
-    let ancestors: Set<String>
-    let descendants: Set<String>
-    let companions: Set<String>
-    let showConceptualEdges: Bool
-    let isActive: Bool
-    let fontScale: ReaderFontScale
-    let palette: EditorialPalette
-    let reduceMotion: Bool
-
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
-        get {
-            AnimatablePair(
-                AnimatablePair(cameraScale, lineageReveal),
-                AnimatablePair(offsetX, offsetY)
-            )
-        }
-        set {
-            cameraScale = newValue.first.first
-            lineageReveal = newValue.first.second
-            offsetX = newValue.second.first
-            offsetY = newValue.second.second
+    private static func baseTitleFontSize(for fontScale: ReaderFontScale) -> CGFloat {
+        switch fontScale {
+        case .compact: return 13.0
+        case .standard: return 13.8
+        case .large: return 14.6
         }
     }
 
-    private static let minorWorldStep: CGFloat = 32.0
-    private static let majorMultiplier: Int = 4
-    private static let maxGridAxisLines: Int = 160
-
-    private var safeScale: CGFloat {
-        guard cameraScale.isFinite else { return 0.78 }
-        return min(max(cameraScale, 0.25), 3.0)
-    }
-
-    private var safeOffsetX: CGFloat {
-        offsetX.isFinite ? min(max(offsetX, -20_000), 20_000) : 0
-    }
-
-    private var safeOffsetY: CGFloat {
-        offsetY.isFinite ? min(max(offsetY, -20_000), 20_000) : 0
-    }
-
-    private var safeLineageReveal: CGFloat {
-        guard lineageReveal.isFinite else { return 1.0 }
-        return min(max(lineageReveal, 0.0), 1.0)
-    }
-
-    var body: some View {
-        Canvas(rendersAsynchronously: false) { context, size in
-            guard isActive,
-                  size.width.isFinite, size.height.isFinite,
-                  size.width > 1, size.height > 1,
-                  cameraScale.isFinite, cameraScale > 0.05,
-                  offsetX.isFinite, offsetY.isFinite else { return }
-            let viewportBounds = CGRect(origin: .zero, size: size)
-            let cullBounds = viewportBounds.insetBy(dx: -64, dy: -64)
-
-            drawDraftingGrid(in: &context, size: size)
-            drawClusterFrames(in: &context, cullBounds: cullBounds)
-            drawDependencyEdges(in: &context, cullBounds: cullBounds)
-            drawNodeCards(in: &context, cullBounds: cullBounds)
+    private static func baseKindFontSize(for fontScale: ReaderFontScale) -> CGFloat {
+        switch fontScale {
+        case .compact: return 9.5
+        case .standard: return 10.0
+        case .large: return 10.8
         }
-        .accessibilityHidden(true)
     }
 
-    // MARK: - Viewport Coordinate Mapping
-
-    @inline(__always)
-    private func toScreen(_ pt: CGPoint) -> CGPoint {
-        let s = safeScale
-        return CGPoint(x: pt.x * s + safeOffsetX, y: pt.y * s + safeOffsetY)
-    }
-
-    @inline(__always)
-    private func toScreen(_ rect: CGRect) -> CGRect {
-        let s = safeScale
-        return CGRect(
-            x: rect.minX * s + safeOffsetX,
-            y: rect.minY * s + safeOffsetY,
-            width: rect.width * s,
-            height: rect.height * s
+    private static func measureMonospacedUnit(text: String, weight: UIFont.Weight) -> (widthPerPt: CGFloat, heightPerPt: CGFloat) {
+        let refSize: CGFloat = 20.0
+        let font = UIFont.monospacedSystemFont(ofSize: refSize, weight: weight)
+        let attr = NSAttributedString(string: text, attributes: [.font: font])
+        let bounds = attr.boundingRect(
+            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        let width = ceil(bounds.width)
+        let height = max(ceil(bounds.height), font.lineHeight, refSize * 1.15)
+        return (
+            widthPerPt: max(width / refSize, 0.2),
+            heightPerPt: max(height / refSize, 0.5)
         )
     }
 
-    @inline(__always)
-    private func isDrawableRect(_ rect: CGRect) -> Bool {
-        rect.origin.x.isFinite && rect.origin.y.isFinite &&
-            rect.size.width.isFinite && rect.size.height.isFinite &&
-            rect.size.width > 0.5 && rect.size.height > 0.5
-    }
-
-    // MARK: - Layer 1: World-Space Infinite Architectural Drafting Dot Grid
-
-    private func drawDraftingGrid(in context: inout GraphicsContext, size: CGSize) {
-        let scale = safeScale
-        let ox = safeOffsetX
-        let oy = safeOffsetY
-        let screenMinor = Self.minorWorldStep * scale
-        let majorWorldStep = Self.minorWorldStep * CGFloat(Self.majorMultiplier)
-
-        // Smoothly fade minor dots when zoomed far out so the grid never aliases or pops
-        let minorFade = Double(min(max((screenMinor - 11.0) / 9.0, 0.0), 1.0))
-
-        let baseMinorAlpha: Double = palette.isHighContrast
-            ? (palette.isDark ? 0.20 : 0.16)
-            : (palette.isDark ? 0.115 : 0.095)
-        let baseMajorAlpha: Double = palette.isHighContrast
-            ? (palette.isDark ? 0.32 : 0.26)
-            : (palette.isDark ? 0.20 : 0.165)
-
-        let minorRadius: CGFloat = 0.85
-        let majorRadius: CGFloat = 1.30
-        let minorDiameter = minorRadius * 2
-        let majorDiameter = majorRadius * 2
-
-        if minorFade > 0.01 {
-            let rawStartCol = floor((-ox / scale) / Self.minorWorldStep) - 1
-            let rawEndCol = ceil(((size.width - ox) / scale) / Self.minorWorldStep) + 1
-            let rawStartRow = floor((-oy / scale) / Self.minorWorldStep) - 1
-            let rawEndRow = ceil(((size.height - oy) / scale) / Self.minorWorldStep) + 1
-
-            guard rawStartCol.isFinite, rawEndCol.isFinite,
-                  rawStartRow.isFinite, rawEndRow.isFinite,
-                  abs(rawStartCol) < 50_000, abs(rawEndCol) < 50_000,
-                  abs(rawStartRow) < 50_000, abs(rawEndRow) < 50_000 else { return }
-
-            let startCol = Int(rawStartCol)
-            let endCol = min(Int(rawEndCol), startCol + Self.maxGridAxisLines)
-            let startRow = Int(rawStartRow)
-            let endRow = min(Int(rawEndRow), startRow + Self.maxGridAxisLines)
-            guard startCol <= endCol, startRow <= endRow else { return }
-
-            var minorPath = Path()
-            var majorPath = Path()
-
-            for col in startCol...endCol {
-                let sx = CGFloat(col) * screenMinor + ox
-                guard sx >= -4 && sx <= size.width + 4 else { continue }
-                let isMajorCol = col.isMultiple(of: Self.majorMultiplier)
-
-                for row in startRow...endRow {
-                    let sy = CGFloat(row) * screenMinor + oy
-                    guard sy >= -4 && sy <= size.height + 4 else { continue }
-
-                    if isMajorCol && row.isMultiple(of: Self.majorMultiplier) {
-                        majorPath.addEllipse(in: CGRect(
-                            x: sx - majorRadius,
-                            y: sy - majorRadius,
-                            width: majorDiameter,
-                            height: majorDiameter
-                        ))
-                    } else {
-                        // 1.7pt minor drafting dots use 4-vertex rects (4x faster CGPath tessellation at 120Hz,
-                        // visually indistinguishable from 3px Retina ellipses).
-                        minorPath.addRect(CGRect(
-                            x: sx - minorRadius,
-                            y: sy - minorRadius,
-                            width: minorDiameter,
-                            height: minorDiameter
-                        ))
-                    }
-                }
-            }
-
-            context.fill(minorPath, with: .color(palette.ink.opacity(baseMinorAlpha * minorFade)))
-            context.fill(majorPath, with: .color(palette.ink.opacity(baseMajorAlpha)))
-        } else {
-            let screenMajor = majorWorldStep * scale
-            let rawStartCol = floor((-ox / scale) / majorWorldStep) - 1
-            let rawEndCol = ceil(((size.width - ox) / scale) / majorWorldStep) + 1
-            let rawStartRow = floor((-oy / scale) / majorWorldStep) - 1
-            let rawEndRow = ceil(((size.height - oy) / scale) / majorWorldStep) + 1
-
-            guard rawStartCol.isFinite, rawEndCol.isFinite,
-                  rawStartRow.isFinite, rawEndRow.isFinite,
-                  abs(rawStartCol) < 50_000, abs(rawEndCol) < 50_000,
-                  abs(rawStartRow) < 50_000, abs(rawEndRow) < 50_000 else { return }
-
-            let startCol = Int(rawStartCol)
-            let endCol = min(Int(rawEndCol), startCol + Self.maxGridAxisLines)
-            let startRow = Int(rawStartRow)
-            let endRow = min(Int(rawEndRow), startRow + Self.maxGridAxisLines)
-            guard startCol <= endCol, startRow <= endRow else { return }
-
-            var majorPath = Path()
-
-            for col in startCol...endCol {
-                let sx = CGFloat(col) * screenMajor + ox
-                guard sx >= -4 && sx <= size.width + 4 else { continue }
-                for row in startRow...endRow {
-                    let sy = CGFloat(row) * screenMajor + oy
-                    guard sy >= -4 && sy <= size.height + 4 else { continue }
-                    majorPath.addEllipse(in: CGRect(
-                        x: sx - majorRadius,
-                        y: sy - majorRadius,
-                        width: majorDiameter,
-                        height: majorDiameter
-                    ))
-                }
-            }
-
-            context.fill(majorPath, with: .color(palette.ink.opacity(baseMajorAlpha)))
-        }
-    }
-
-    // MARK: - Layer 2: Calm Monochrome Translucent Architectural Cluster Frames
-
-    private func drawClusterFrames(in context: inout GraphicsContext, cullBounds: CGRect) {
-        let scale = safeScale
-        let activeClusterId = selectedNodeId.flatMap { layout.nodesById[$0]?.node.cluster }
-        let cornerRadius = max(8.0, 18.0 * scale)
-        let titleFontSize = min(max(12.5 * scale, 9.5), 22.0)
-
-        for clusterItem in layout.clusters {
-            let screenRect = toScreen(clusterItem.rect)
-            guard isDrawableRect(screenRect), screenRect.intersects(cullBounds) else { continue }
-
-            let isActiveCluster = activeClusterId == clusterItem.cluster.id
-            let framePath = Path(roundedRect: screenRect, cornerRadius: min(cornerRadius, min(screenRect.width, screenRect.height) * 0.5), style: .continuous)
-
-            // Calm monochrome architectural veil letting the drafting dot grid breathe underneath
-            let fillOpacity: Double = palette.isDark
-                ? (isActiveCluster ? 0.56 : 0.34)
-                : (isActiveCluster ? 0.78 : 0.54)
-
-            let borderColor: Color = isActiveCluster
-                ? palette.structuralRule.opacity(palette.isDark ? 0.78 : 0.90)
-                : palette.hairline.opacity(palette.isHighContrast ? 0.95 : (palette.isDark ? 0.75 : 0.88))
-
-            context.fill(framePath, with: .color(palette.folio.opacity(fillOpacity)))
-            context.stroke(
-                framePath,
-                with: .color(borderColor),
-                style: StrokeStyle(lineWidth: isActiveCluster ? max(0.85, 1.0 * scale) : 0.65)
-            )
-
-            // Subtle architectural top-left rule tick (Signature Indigo ONLY on active cluster; monochrome neutral elsewhere)
-            let tickW = max(2.0, 2.5 * scale)
-            let tickH = max(8.5, 12.0 * scale)
-            let tickRect = CGRect(
-                x: screenRect.minX + 16.0 * scale,
-                y: screenRect.minY + 15.5 * scale,
-                width: tickW,
-                height: tickH
-            )
-            let tickColor: Color = isActiveCluster
-                ? palette.accent.opacity(0.85)
-                : palette.mutedInk.opacity(0.42)
-            context.fill(Path(roundedRect: tickRect, cornerRadius: tickW * 0.5), with: .color(tickColor))
-
-            // Crisp vector top-left cluster title
-            let titleColor: Color = isActiveCluster
-                ? palette.ink
-                : palette.secondaryInk.opacity(palette.isDark ? 0.72 : 0.78)
-            let titleText = Text(clusterItem.cluster.labelZh)
-                .font(.system(size: titleFontSize, weight: .semibold, design: .default))
-                .foregroundStyle(titleColor)
-            context.draw(
-                titleText,
-                at: CGPoint(
-                    x: screenRect.minX + 25.0 * scale,
-                    y: screenRect.minY + 21.5 * scale
-                ),
-                anchor: .leading
-            )
-        }
-    }
-
-    // MARK: - Layer 3: Cubic Bézier Dependency Curves & Crisp Arrowheads
-
-    private enum HighlightEdgeKind {
-        case dimmed
-        case ancestorChain
-        case descendantChain
-        case conceptualActive
-    }
-
-    private func highlightKind(for item: PrecomputedTypeclassEdge) -> HighlightEdgeKind {
-        guard let selectedId = selectedNodeId else { return .dimmed }
-        let from = item.edge.from
-        let to = item.edge.to
-
-        if item.isSuperclass {
-            if (from == selectedId || ancestors.contains(from)) && (to == selectedId || ancestors.contains(to)) {
-                return .ancestorChain
-            }
-            if (from == selectedId || descendants.contains(from)) && (to == selectedId || descendants.contains(to)) {
-                return .descendantChain
-            }
-            return .dimmed
-        } else {
-            if from == selectedId || to == selectedId {
-                return .conceptualActive
-            }
-            return .dimmed
-        }
+    private static func buildEdgeLabelSpec(text: String, at worldPoint: CGPoint, isHighlighted: Bool) -> EdgeLabelSpec {
+        let fontSize: CGFloat = 9.8
+        let unit = measureMonospacedUnit(text: text, weight: isHighlighted ? .semibold : .medium)
+        let measuredW = unit.widthPerPt * fontSize * 1.04
+        let measuredH = unit.heightPerPt * fontSize
+        let pillW = measuredW + 15.0
+        let pillH = measuredH + 6.4
+        let pillRect = CGRect(
+            x: worldPoint.x - pillW * 0.5,
+            y: worldPoint.y - pillH * 0.5,
+            width: pillW,
+            height: pillH
+        )
+        return EdgeLabelSpec(
+            text: text,
+            worldPoint: worldPoint,
+            pillRect: pillRect,
+            pillPath: Path(roundedRect: pillRect, cornerRadius: pillH * 0.5)
+        )
     }
 
     private static func appendWorldCurve(of item: PrecomputedTypeclassEdge, to path: inout Path) {
@@ -4876,70 +5499,271 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         path.closeSubpath()
     }
 
-    private func buildBatchedWorldEdges() -> TypeclassCanvasRenderCache.BatchedWorldEdgeGeometry {
-        var dimmedSuperCurves = Path()
-        var dimmedSuperArrows = Path()
-        var dimmedConceptCurves = Path()
-        var dimmedConceptArrows = Path()
-        var dimmedLabels: [TypeclassCanvasRenderCache.EdgeLabelSpec] = []
+    private static func buildStaticGeometry(
+        key: String,
+        layout: PrecomputedTypeclassLayout,
+        fontScale: ReaderFontScale
+    ) -> StaticWorldGeometry {
+        // 1. Precompute cluster frame & tick world paths
+        let clusters: [PrecomputedClusterSpec] = layout.clusters.map { clusterItem in
+            let rect = clusterItem.rect
+            let corner = min(18.0, min(rect.width, rect.height) * 0.5)
+            let framePath = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
+            let tickRect = CGRect(x: rect.minX + 16.0, y: rect.minY + 15.5, width: 2.5, height: 12.0)
+            let tickPath = Path(roundedRect: tickRect, cornerRadius: 1.25)
+            return PrecomputedClusterSpec(
+                clusterId: clusterItem.cluster.id,
+                labelZh: clusterItem.cluster.labelZh,
+                rect: rect,
+                framePath: framePath,
+                tickPath: tickPath,
+                titlePoint: CGPoint(x: rect.minX + 25.0, y: rect.minY + 21.5)
+            )
+        }
 
-        var ancestorCurves = Path()
-        var ancestorArrows = Path()
-        var ancestorLabels: [TypeclassCanvasRenderCache.EdgeLabelSpec] = []
-
-        var descendantCurves = Path()
-        var descendantArrows = Path()
-        var descendantLabels: [TypeclassCanvasRenderCache.EdgeLabelSpec] = []
-
-        var conceptualActiveCurves = Path()
-        var conceptualActiveArrows = Path()
-        var conceptualActiveLabels: [TypeclassCanvasRenderCache.EdgeLabelSpec] = []
+        // 2. Precompute static world edges (all superclass curves/arrows + all conceptual curves/arrows)
+        var allSuperCurves = Path()
+        var allSuperArrows = Path()
+        var allSuperLabels: [EdgeLabelSpec] = []
+        var allConceptCurves = Path()
+        var allConceptArrows = Path()
+        var allConceptLabels: [EdgeLabelSpec] = []
 
         for item in layout.edges {
-            if !item.isSuperclass && !showConceptualEdges { continue }
-
-            switch highlightKind(for: item) {
-            case .dimmed:
-                if item.isSuperclass {
-                    Self.appendWorldCurve(of: item, to: &dimmedSuperCurves)
-                    Self.appendWorldArrow(of: item, to: &dimmedSuperArrows)
-                } else {
-                    Self.appendWorldCurve(of: item, to: &dimmedConceptCurves)
-                    Self.appendWorldArrow(of: item, to: &dimmedConceptArrows)
-                }
+            if item.isSuperclass {
+                appendWorldCurve(of: item, to: &allSuperCurves)
+                appendWorldArrow(of: item, to: &allSuperArrows)
                 if let label = item.labelText, let pt = item.labelCenter {
-                    dimmedLabels.append(.init(text: label, worldPoint: pt))
+                    allSuperLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: false))
                 }
-
-            case .ancestorChain:
-                Self.appendWorldCurve(of: item, to: &ancestorCurves)
-                Self.appendWorldArrow(of: item, to: &ancestorArrows)
+            } else {
+                appendWorldCurve(of: item, to: &allConceptCurves)
+                appendWorldArrow(of: item, to: &allConceptArrows)
                 if let label = item.labelText, let pt = item.labelCenter {
-                    ancestorLabels.append(.init(text: label, worldPoint: pt))
-                }
-
-            case .descendantChain:
-                Self.appendWorldCurve(of: item, to: &descendantCurves)
-                Self.appendWorldArrow(of: item, to: &descendantArrows)
-                if let label = item.labelText, let pt = item.labelCenter {
-                    descendantLabels.append(.init(text: label, worldPoint: pt))
-                }
-
-            case .conceptualActive:
-                Self.appendWorldCurve(of: item, to: &conceptualActiveCurves)
-                Self.appendWorldArrow(of: item, to: &conceptualActiveArrows)
-                if let label = item.labelText, let pt = item.labelCenter {
-                    conceptualActiveLabels.append(.init(text: label, worldPoint: pt))
+                    allConceptLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: false))
                 }
             }
         }
 
-        return TypeclassCanvasRenderCache.BatchedWorldEdgeGeometry(
-            dimmedSuperCurves: dimmedSuperCurves,
-            dimmedSuperArrows: dimmedSuperArrows,
+        // 3. Precompute all 24 node cards, halo rings, left notches & constant world-space text layouts
+        let desiredTitleSize = baseTitleFontSize(for: fontScale)
+        let desiredKindSize = baseKindFontSize(for: fontScale)
+        let tagFontSize: CGFloat = 8.4
+        let tagUnit = measureMonospacedUnit(text: "超类", weight: .semibold)
+        let tagPillSize = CGSize(
+            width: tagUnit.widthPerPt * tagFontSize * 1.04 + 8.5,
+            height: tagUnit.heightPerPt * tagFontSize + 3.2
+        )
+
+        var nodes: [PrecomputedNodeSpec] = []
+        nodes.reserveCapacity(layout.nodes.count)
+        var nodesById: [String: PrecomputedNodeSpec] = [:]
+        nodesById.reserveCapacity(layout.nodes.count)
+
+        for item in layout.nodes {
+            let rect = item.rect
+            let cornerRadius = min(11.5, min(rect.width, rect.height) * 0.5)
+            let cardPath = Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous)
+            let haloRect = rect.insetBy(dx: -3.6, dy: -3.6)
+            let haloPath = Path(roundedRect: haloRect, cornerRadius: cornerRadius + 3.2, style: .continuous)
+
+            let notchW: CGFloat = 3.0
+            let notchH = min(rect.height * 0.52, 28.0)
+            let notchRect = CGRect(
+                x: rect.minX + 9.5,
+                y: rect.midY - notchH * 0.5,
+                width: notchW,
+                height: notchH
+            )
+            let notchPath = Path(roundedRect: notchRect, cornerRadius: notchW * 0.5)
+
+            let titleSemiUnit = measureMonospacedUnit(text: item.node.id, weight: .semibold)
+            let titleBoldUnit = measureMonospacedUnit(text: item.node.id, weight: .bold)
+            let kindUnit = measureMonospacedUnit(text: item.node.kindShort, weight: .regular)
+
+            func makeTextLayout(
+                hasNotch: Bool,
+                includeTag: Bool,
+                titleUnit: (widthPerPt: CGFloat, heightPerPt: CGFloat)
+            ) -> NodeTextLayoutSpec {
+                let padLeft: CGFloat = hasNotch ? 9.5 : 11.5
+                let padRight: CGFloat = 9.5
+                let textLeft = rect.minX + padLeft + (hasNotch ? (notchW + 7.0) : 0)
+                let textRight = rect.maxX - padRight
+                let availableWidth = max(24.0, textRight - textLeft)
+                let reservedTagWidth: CGFloat = includeTag ? (tagPillSize.width + 4.0) : 0
+                let titleMaxWidth = max(20.0, availableWidth - reservedTagWidth)
+
+                let measuredTitleW = titleUnit.widthPerPt * desiredTitleSize
+                let fittedTitleSize: CGFloat = measuredTitleW > titleMaxWidth
+                    ? max(6.0, desiredTitleSize * max(0.68, (titleMaxWidth / max(measuredTitleW, 1)) * 0.975))
+                    : desiredTitleSize
+                let titleHeight = titleUnit.heightPerPt * fittedTitleSize
+
+                let measuredKindW = kindUnit.widthPerPt * desiredKindSize
+                let fittedKindSize: CGFloat = measuredKindW > availableWidth
+                    ? max(6.0, desiredKindSize * max(0.66, (availableWidth / max(measuredKindW, 1)) * 0.975))
+                    : desiredKindSize
+                let kindHeight = kindUnit.heightPerPt * fittedKindSize
+
+                let rowSpacing: CGFloat = 2.4
+                let totalTextH = titleHeight + rowSpacing + kindHeight
+                let textTop = rect.midY - totalTextH * 0.5
+                let titleCenterY = textTop + titleHeight * 0.5
+                let kindCenterY = textTop + titleHeight + rowSpacing + kindHeight * 0.5
+
+                let tagRect: CGRect?
+                let tagPath: Path?
+                let tagCenter: CGPoint?
+                if includeTag {
+                    let r = CGRect(
+                        x: textRight - tagPillSize.width,
+                        y: titleCenterY - tagPillSize.height * 0.5,
+                        width: tagPillSize.width,
+                        height: tagPillSize.height
+                    )
+                    tagRect = r
+                    tagPath = Path(roundedRect: r, cornerRadius: tagPillSize.height * 0.5)
+                    tagCenter = CGPoint(x: r.midX, y: r.midY)
+                } else {
+                    tagRect = nil
+                    tagPath = nil
+                    tagCenter = nil
+                }
+
+                return NodeTextLayoutSpec(
+                    textLeft: textLeft,
+                    titleFontSize: fittedTitleSize,
+                    titleCenterY: titleCenterY,
+                    kindFontSize: fittedKindSize,
+                    kindCenterY: kindCenterY,
+                    tagRect: tagRect,
+                    tagPath: tagPath,
+                    tagCenter: tagCenter
+                )
+            }
+
+            let spec = PrecomputedNodeSpec(
+                id: item.node.id,
+                kindShort: item.node.kindShort,
+                clusterId: item.node.cluster,
+                rect: rect,
+                center: item.center,
+                cardPath: cardPath,
+                haloPath: haloPath,
+                notchPath: notchPath,
+                neutralText: makeTextLayout(hasNotch: false, includeTag: false, titleUnit: titleSemiUnit),
+                selectedText: makeTextLayout(hasNotch: true, includeTag: false, titleUnit: titleBoldUnit),
+                lineageNoTagText: makeTextLayout(hasNotch: true, includeTag: false, titleUnit: titleSemiUnit),
+                lineageWithTagText: makeTextLayout(hasNotch: true, includeTag: true, titleUnit: titleSemiUnit)
+            )
+            nodes.append(spec)
+            nodesById[spec.id] = spec
+        }
+
+        return StaticWorldGeometry(
+            cacheKey: key,
+            clusters: clusters,
+            nodes: nodes,
+            nodesById: nodesById,
+            allSuperCurves: allSuperCurves,
+            allSuperArrows: allSuperArrows,
+            allSuperLabels: allSuperLabels,
+            allConceptCurves: allConceptCurves,
+            allConceptArrows: allConceptArrows,
+            allConceptLabels: allConceptLabels
+        )
+    }
+
+    private static func buildSelectionOverlay(
+        layout: PrecomputedTypeclassLayout,
+        staticGeometry: StaticWorldGeometry,
+        selectedNodeId: String?,
+        ancestors: Set<String>,
+        descendants: Set<String>,
+        companions: Set<String>,
+        showConceptualEdges: Bool
+    ) -> SelectionOverlayBatch {
+        var dimmedConceptCurves = Path()
+        var dimmedConceptArrows = Path()
+
+        var ancestorCurves = Path()
+        var ancestorArrows = Path()
+        var ancestorLabels: [EdgeLabelSpec] = []
+
+        var descendantCurves = Path()
+        var descendantArrows = Path()
+        var descendantLabels: [EdgeLabelSpec] = []
+
+        var conceptualActiveCurves = Path()
+        var conceptualActiveArrows = Path()
+        var conceptualActiveLabels: [EdgeLabelSpec] = []
+
+        if let selectedId = selectedNodeId {
+            for item in layout.edges {
+                let from = item.edge.from
+                let to = item.edge.to
+                if item.isSuperclass {
+                    if (from == selectedId || ancestors.contains(from)) && (to == selectedId || ancestors.contains(to)) {
+                        appendWorldCurve(of: item, to: &ancestorCurves)
+                        appendWorldArrow(of: item, to: &ancestorArrows)
+                        if let label = item.labelText, let pt = item.labelCenter {
+                            ancestorLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: true))
+                        }
+                    } else if (from == selectedId || descendants.contains(from)) && (to == selectedId || descendants.contains(to)) {
+                        appendWorldCurve(of: item, to: &descendantCurves)
+                        appendWorldArrow(of: item, to: &descendantArrows)
+                        if let label = item.labelText, let pt = item.labelCenter {
+                            descendantLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: true))
+                        }
+                    }
+                } else if showConceptualEdges {
+                    if from == selectedId || to == selectedId {
+                        appendWorldCurve(of: item, to: &conceptualActiveCurves)
+                        appendWorldArrow(of: item, to: &conceptualActiveArrows)
+                        if let label = item.labelText, let pt = item.labelCenter {
+                            conceptualActiveLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: true))
+                        }
+                    } else {
+                        appendWorldCurve(of: item, to: &dimmedConceptCurves)
+                        appendWorldArrow(of: item, to: &dimmedConceptArrows)
+                    }
+                }
+            }
+        } else if showConceptualEdges {
+            dimmedConceptCurves = staticGeometry.allConceptCurves
+            dimmedConceptArrows = staticGeometry.allConceptArrows
+        }
+
+        // Pre-sort all 24 nodes into exact z-draw order ONCE per selection (zero 5-pass loops or Set.contains at 120Hz!)
+        var buckets: [[OrderedNodeDrawItem]] = Array(repeating: [], count: GraphNodeRole.allCases.count)
+        for spec in staticGeometry.nodes {
+            let role: GraphNodeRole
+            if spec.id == selectedNodeId {
+                role = .selected
+            } else if ancestors.contains(spec.id) {
+                role = .ancestor
+            } else if descendants.contains(spec.id) {
+                role = .descendant
+            } else if companions.contains(spec.id) {
+                role = .companion
+            } else {
+                role = .neutral
+            }
+            buckets[role.rawValue].append(OrderedNodeDrawItem(spec: spec, role: role))
+        }
+        var orderedNodes: [OrderedNodeDrawItem] = []
+        orderedNodes.reserveCapacity(staticGeometry.nodes.count)
+        for bucket in buckets {
+            orderedNodes.append(contentsOf: bucket)
+        }
+
+        let activeClusterId = selectedNodeId.flatMap { staticGeometry.nodesById[$0]?.clusterId }
+
+        return SelectionOverlayBatch(
+            activeClusterId: activeClusterId,
             dimmedConceptCurves: dimmedConceptCurves,
             dimmedConceptArrows: dimmedConceptArrows,
-            dimmedLabels: dimmedLabels,
             ancestorCurves: ancestorCurves,
             ancestorArrows: ancestorArrows,
             ancestorLabels: ancestorLabels,
@@ -4948,482 +5772,470 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             descendantLabels: descendantLabels,
             conceptualActiveCurves: conceptualActiveCurves,
             conceptualActiveArrows: conceptualActiveArrows,
-            conceptualActiveLabels: conceptualActiveLabels
+            conceptualActiveLabels: conceptualActiveLabels,
+            orderedNodes: orderedNodes
         )
     }
+}
 
-    private func drawDependencyEdges(in context: inout GraphicsContext, cullBounds: CGRect) {
-        let scale = safeScale
-        let invScale = 1.0 / scale
+// MARK: - Unified 120Hz Animatable Retina Vector Graph Canvas (`TypeclassUnifiedGraphCanvas`)
+
+/// Single GPU-backed `Animatable` SwiftUI `Canvas` rendering the entire Typeclassopedia diagram in world space
+/// through ONE affine transform (`worldCtx.translateBy(ox, oy); worldCtx.scaleBy(scale, scale)`):
+///   - Layer 1: GPU-tiled architectural drafting dot grid (2 draw calls vs 3,100 CPU path loops).
+///   - Layer 2: Pre-cached static cluster frames + constant world-space titles (zero fractional CTFont churn).
+///   - Layer 3: Static dimmed superclass spine + per-node pre-cached active lineage beams & pill labels.
+///   - Layer 4: Single linear pass over pre-sorted 24 sculpted node cards with pre-fitted world-space typography.
+private struct TypeclassUnifiedGraphCanvas: View, Animatable {
+    var cameraScale: CGFloat
+    var offsetX: CGFloat
+    var offsetY: CGFloat
+
+    let hasFittedInitial: Bool
+    let canvasSize: CGSize
+    let staticGeometry: TypeclassCanvasRenderCache.StaticWorldGeometry
+    let selectionOverlay: TypeclassCanvasRenderCache.SelectionOverlayBatch
+    let gridTiles: TypeclassDraftingTileCache.DraftingGridTiles
+    let selectedNodeId: String?
+    let showConceptualEdges: Bool
+    let palette: EditorialPalette
+    let reduceMotion: Bool
+
+    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(cameraScale, AnimatablePair(offsetX, offsetY))
+        }
+        set {
+            cameraScale = newValue.first
+            offsetX = newValue.second.first
+            offsetY = newValue.second.second
+        }
+    }
+
+    var body: some View {
+        Canvas(rendersAsynchronously: false) { context, size in
+            guard size.width.isFinite, size.height.isFinite,
+                  size.width > 1, size.height > 1 else { return }
+
+            let resolvedScale: CGFloat
+            let resolvedOX: CGFloat
+            let resolvedOY: CGFloat
+            if hasFittedInitial, cameraScale.isFinite, cameraScale > 0.05, offsetX.isFinite, offsetY.isFinite {
+                resolvedScale = TypeclassCameraGeometry.sanitizedScale(cameraScale)
+                resolvedOX = min(max(offsetX, -20_000), 20_000)
+                resolvedOY = min(max(offsetY, -20_000), 20_000)
+            } else {
+                let fit = TypeclassCameraGeometry.fitTransform(for: size, canvasSize: canvasSize)
+                resolvedScale = fit.scale
+                resolvedOX = fit.offset.width
+                resolvedOY = fit.offset.height
+            }
+
+            let invScale = 1.0 / resolvedScale
+            let worldCullBounds = CGRect(
+                x: (-resolvedOX - 72.0) * invScale,
+                y: (-resolvedOY - 72.0) * invScale,
+                width: (size.width + 144.0) * invScale,
+                height: (size.height + 144.0) * invScale
+            )
+
+            var worldCtx = context
+            worldCtx.translateBy(x: resolvedOX, y: resolvedOY)
+            worldCtx.scaleBy(x: resolvedScale, y: resolvedScale)
+
+            drawDraftingGrid(in: &worldCtx, worldBounds: worldCullBounds, scale: resolvedScale)
+            drawClusterFrames(in: &worldCtx, worldCullBounds: worldCullBounds, scale: resolvedScale, invScale: invScale)
+            drawDependencyEdges(in: &worldCtx, worldCullBounds: worldCullBounds, scale: resolvedScale, invScale: invScale)
+            drawNodeCards(in: &worldCtx, worldCullBounds: worldCullBounds, scale: resolvedScale, invScale: invScale)
+        }
+        .accessibilityHidden(true)
+    }
+
+    // MARK: - Layer 1: GPU-Tiled Infinite Architectural Drafting Dot Grid (2 Draw Calls)
+
+    private func drawDraftingGrid(in worldCtx: inout GraphicsContext, worldBounds: CGRect, scale: CGFloat) {
+        let screenMinor = 32.0 * scale
+        let minorFade = Double(min(max((screenMinor - 11.0) / 9.0, 0.0), 1.0))
+        // Gently attenuate alpha at extreme zoom (> 135%) so world-scaled dots remain crisp and understated
+        let zoomDamp = Double(min(1.0, 1.35 / max(scale, 0.01)))
+
+        let baseMinorAlpha: Double = (palette.isHighContrast
+            ? (palette.isDark ? 0.20 : 0.16)
+            : (palette.isDark ? 0.115 : 0.095)) * zoomDamp
+        let baseMajorAlpha: Double = (palette.isHighContrast
+            ? (palette.isDark ? 0.32 : 0.26)
+            : (palette.isDark ? 0.20 : 0.165)) * zoomDamp
+
+        let fillPath = Path(worldBounds)
+        let tileOrigin = CGPoint(x: -16.0, y: -16.0)
+
+        if minorFade > 0.01 {
+            worldCtx.opacity = baseMinorAlpha * minorFade
+            worldCtx.fill(fillPath, with: .tiledImage(gridTiles.minorTile, origin: tileOrigin))
+        }
+        worldCtx.opacity = baseMajorAlpha
+        worldCtx.fill(fillPath, with: .tiledImage(gridTiles.majorTile, origin: tileOrigin))
+        worldCtx.opacity = 1.0
+    }
+
+    // MARK: - Layer 2: Pre-Cached Architectural Cluster Frames & Constant-Size World Titles
+
+    private func drawClusterFrames(
+        in worldCtx: inout GraphicsContext,
+        worldCullBounds: CGRect,
+        scale: CGFloat,
+        invScale: CGFloat
+    ) {
+        let activeClusterId = selectionOverlay.activeClusterId
+        let activeBorderWidth = max(0.85, 1.0 * scale) * invScale
+        let inactiveBorderWidth = 0.65 * invScale
+
+        for cluster in staticGeometry.clusters {
+            guard cluster.rect.intersects(worldCullBounds) else { continue }
+
+            let isActiveCluster = activeClusterId == cluster.clusterId
+            let fillOpacity: Double = palette.isDark
+                ? (isActiveCluster ? 0.56 : 0.34)
+                : (isActiveCluster ? 0.78 : 0.54)
+            let borderColor: Color = isActiveCluster
+                ? palette.structuralRule.opacity(palette.isDark ? 0.78 : 0.90)
+                : palette.hairline.opacity(palette.isHighContrast ? 0.95 : (palette.isDark ? 0.75 : 0.88))
+
+            worldCtx.fill(cluster.framePath, with: .color(palette.folio.opacity(fillOpacity)))
+            worldCtx.stroke(
+                cluster.framePath,
+                with: .color(borderColor),
+                style: StrokeStyle(lineWidth: isActiveCluster ? activeBorderWidth : inactiveBorderWidth)
+            )
+
+            let tickColor: Color = isActiveCluster
+                ? palette.accent.opacity(0.85)
+                : palette.mutedInk.opacity(0.42)
+            worldCtx.fill(cluster.tickPath, with: .color(tickColor))
+
+            let titleColor: Color = isActiveCluster
+                ? palette.ink
+                : palette.secondaryInk.opacity(palette.isDark ? 0.72 : 0.78)
+            worldCtx.draw(
+                Text(cluster.labelZh)
+                    .font(.system(size: 12.5, weight: .semibold, design: .default))
+                    .foregroundStyle(titleColor),
+                at: cluster.titlePoint,
+                anchor: .leading
+            )
+        }
+    }
+
+    // MARK: - Layer 3: Static Dimmed Spine + Per-Node Active Lineage Beams & Precomputed Pill Labels
+
+    private func drawDependencyEdges(
+        in worldCtx: inout GraphicsContext,
+        worldCullBounds: CGRect,
+        scale: CGFloat,
+        invScale: CGFloat
+    ) {
         let hasFocus = selectedNodeId != nil
         let showMutedLabels = !hasFocus && scale >= 0.90
-        let reveal = Double(reduceMotion ? 1.0 : safeLineageReveal)
-        let beamAlpha = 0.25 + 0.75 * reveal
-        let strokeAlpha = 0.58 + 0.42 * reveal
 
-        let batchKey = "\(layout.layoutKey)|\(selectedNodeId ?? "none")|\(showConceptualEdges ? 1 : 0)"
-        let batch = TypeclassCanvasRenderCache.shared.batchedEdges(key: batchKey) {
-            buildBatchedWorldEdges()
-        }
-
-        // Transform a copy of `GraphicsContext` once into world space so cached combined `Path`s
-        // draw in a handful of GPU submissions with ZERO per-edge Path allocations on 120Hz pan/zoom.
-        var worldCtx = context
-        worldCtx.translateBy(x: safeOffsetX, y: safeOffsetY)
-        worldCtx.scaleBy(x: scale, y: scale)
-
-        // Pass 1: Batched calm monochrome peripheral dependency edges & arrowheads
+        // Pass 1: Static dimmed superclass spine (cached ONCE for entire graph, zero rebuild on tap)
         let dimmedSuperWidth = max(0.85, min(1.6, 1.15 * scale)) * invScale
         let dimmedConceptWidth = max(0.75, min(1.3, 0.95 * scale)) * invScale
         let dimmedDash: [CGFloat] = [max(3.0, 4.5 * scale) * invScale, max(2.5, 3.8 * scale) * invScale]
 
-        if !batch.dimmedSuperCurves.isEmpty {
+        if !staticGeometry.allSuperCurves.isEmpty {
             let superColor = palette.structuralRule.opacity(
                 hasFocus ? (palette.isDark ? 0.24 : 0.36) : (palette.isDark ? 0.48 : 0.54)
             )
             worldCtx.stroke(
-                batch.dimmedSuperCurves,
+                staticGeometry.allSuperCurves,
                 with: .color(superColor),
                 style: StrokeStyle(lineWidth: dimmedSuperWidth, lineCap: .round, lineJoin: .round)
             )
-            worldCtx.fill(batch.dimmedSuperArrows, with: .color(superColor))
+            worldCtx.fill(staticGeometry.allSuperArrows, with: .color(superColor))
         }
 
-        if !batch.dimmedConceptCurves.isEmpty {
+        if showConceptualEdges && !selectionOverlay.dimmedConceptCurves.isEmpty {
             let conceptColor = palette.mutedInk.opacity(hasFocus ? 0.14 : 0.30)
             worldCtx.stroke(
-                batch.dimmedConceptCurves,
+                selectionOverlay.dimmedConceptCurves,
                 with: .color(conceptColor),
                 style: StrokeStyle(lineWidth: dimmedConceptWidth, lineCap: .round, lineJoin: .round, dash: dimmedDash)
             )
-            worldCtx.fill(batch.dimmedConceptArrows, with: .color(conceptColor))
+            worldCtx.fill(selectionOverlay.dimmedConceptArrows, with: .color(conceptColor))
         }
 
         if showMutedLabels {
-            for spec in batch.dimmedLabels {
-                let pt = toScreen(spec.worldPoint)
-                guard cullBounds.contains(pt) else { continue }
-                drawEdgeLabel(
-                    spec.text,
-                    at: pt,
-                    textColor: palette.secondaryInk,
-                    borderColor: palette.hairline,
-                    isHighlighted: false,
-                    in: &context
-                )
+            for spec in staticGeometry.allSuperLabels where worldCullBounds.intersects(spec.pillRect) {
+                drawEdgeLabel(spec, textColor: palette.secondaryInk, borderColor: palette.hairline, isHighlighted: false, invScale: invScale, in: &worldCtx)
+            }
+            if showConceptualEdges {
+                for spec in staticGeometry.allConceptLabels where worldCullBounds.intersects(spec.pillRect) {
+                    drawEdgeLabel(spec, textColor: palette.secondaryInk, borderColor: palette.hairline, isHighlighted: false, invScale: invScale, in: &worldCtx)
+                }
             }
         }
 
-        // Pass 2: Batched luminous active lineage spine on top (at most 2 disciplined hues: Indigo superclasses, Muted Sage subclasses; quiet monochrome conceptual curves)
+        // Pass 2: Pre-cached active lineage beams on top (crisp Frame 0 highlight, 0ms reveal delay)
         let activeSuperWidth = max(1.8, min(2.35, 2.0 * scale)) * invScale
         let activeConceptWidth = max(1.3, min(1.9, 1.55 * scale)) * invScale
         let activeBeamWidth = max(4.5, min(8.8, 6.2 * scale)) * invScale
         let activeConceptBeamWidth = max(3.5, 4.4 * scale) * invScale
         let activeDash: [CGFloat] = [max(4.0, 5.5 * scale) * invScale, max(3.0, 4.0 * scale) * invScale]
 
-        if !batch.ancestorCurves.isEmpty {
+        if !selectionOverlay.ancestorCurves.isEmpty {
             let color = palette.accent
             worldCtx.stroke(
-                batch.ancestorCurves,
-                with: .color(color.opacity((palette.isDark ? 0.22 : 0.13) * beamAlpha)),
+                selectionOverlay.ancestorCurves,
+                with: .color(color.opacity(palette.isDark ? 0.22 : 0.13)),
                 style: StrokeStyle(lineWidth: activeBeamWidth, lineCap: .round, lineJoin: .round)
             )
             worldCtx.stroke(
-                batch.ancestorCurves,
-                with: .color(color.opacity(strokeAlpha)),
+                selectionOverlay.ancestorCurves,
+                with: .color(color),
                 style: StrokeStyle(lineWidth: activeSuperWidth, lineCap: .round, lineJoin: .round)
             )
-            worldCtx.fill(batch.ancestorArrows, with: .color(color.opacity(strokeAlpha)))
+            worldCtx.fill(selectionOverlay.ancestorArrows, with: .color(color))
 
-            for spec in batch.ancestorLabels {
-                let pt = toScreen(spec.worldPoint)
-                guard cullBounds.contains(pt) else { continue }
-                drawEdgeLabel(
-                    spec.text,
-                    at: pt,
-                    textColor: color,
-                    borderColor: color.opacity(0.45),
-                    isHighlighted: true,
-                    in: &context
-                )
+            for spec in selectionOverlay.ancestorLabels where worldCullBounds.intersects(spec.pillRect) {
+                drawEdgeLabel(spec, textColor: color, borderColor: color.opacity(0.45), isHighlighted: true, invScale: invScale, in: &worldCtx)
             }
         }
 
-        if !batch.descendantCurves.isEmpty {
+        if !selectionOverlay.descendantCurves.isEmpty {
             let color = palette.jade
             worldCtx.stroke(
-                batch.descendantCurves,
-                with: .color(color.opacity((palette.isDark ? 0.20 : 0.12) * beamAlpha)),
+                selectionOverlay.descendantCurves,
+                with: .color(color.opacity(palette.isDark ? 0.20 : 0.12)),
                 style: StrokeStyle(lineWidth: activeBeamWidth, lineCap: .round, lineJoin: .round)
             )
             worldCtx.stroke(
-                batch.descendantCurves,
-                with: .color(color.opacity(strokeAlpha)),
+                selectionOverlay.descendantCurves,
+                with: .color(color),
                 style: StrokeStyle(lineWidth: activeSuperWidth, lineCap: .round, lineJoin: .round)
             )
-            worldCtx.fill(batch.descendantArrows, with: .color(color.opacity(strokeAlpha)))
+            worldCtx.fill(selectionOverlay.descendantArrows, with: .color(color))
 
-            for spec in batch.descendantLabels {
-                let pt = toScreen(spec.worldPoint)
-                guard cullBounds.contains(pt) else { continue }
-                drawEdgeLabel(
-                    spec.text,
-                    at: pt,
-                    textColor: color,
-                    borderColor: color.opacity(0.45),
-                    isHighlighted: true,
-                    in: &context
-                )
+            for spec in selectionOverlay.descendantLabels where worldCullBounds.intersects(spec.pillRect) {
+                drawEdgeLabel(spec, textColor: color, borderColor: color.opacity(0.45), isHighlighted: true, invScale: invScale, in: &worldCtx)
             }
         }
 
-        if !batch.conceptualActiveCurves.isEmpty {
+        if showConceptualEdges && !selectionOverlay.conceptualActiveCurves.isEmpty {
             let mono = palette.secondaryInk
             worldCtx.stroke(
-                batch.conceptualActiveCurves,
-                with: .color(mono.opacity((palette.isDark ? 0.14 : 0.09) * beamAlpha)),
+                selectionOverlay.conceptualActiveCurves,
+                with: .color(mono.opacity(palette.isDark ? 0.14 : 0.09)),
                 style: StrokeStyle(lineWidth: activeConceptBeamWidth, lineCap: .round, lineJoin: .round)
             )
             worldCtx.stroke(
-                batch.conceptualActiveCurves,
-                with: .color(mono.opacity(0.84 * strokeAlpha)),
+                selectionOverlay.conceptualActiveCurves,
+                with: .color(mono.opacity(0.84)),
                 style: StrokeStyle(lineWidth: activeConceptWidth, lineCap: .round, lineJoin: .round, dash: activeDash)
             )
-            worldCtx.fill(batch.conceptualActiveArrows, with: .color(mono.opacity(0.84 * strokeAlpha)))
+            worldCtx.fill(selectionOverlay.conceptualActiveArrows, with: .color(mono.opacity(0.84)))
 
-            for spec in batch.conceptualActiveLabels {
-                let pt = toScreen(spec.worldPoint)
-                guard cullBounds.contains(pt) else { continue }
-                drawEdgeLabel(
-                    spec.text,
-                    at: pt,
-                    textColor: palette.secondaryInk,
-                    borderColor: palette.structuralRule,
-                    isHighlighted: true,
-                    in: &context
-                )
+            for spec in selectionOverlay.conceptualActiveLabels where worldCullBounds.intersects(spec.pillRect) {
+                drawEdgeLabel(spec, textColor: palette.secondaryInk, borderColor: palette.structuralRule, isHighlighted: true, invScale: invScale, in: &worldCtx)
             }
         }
     }
 
     private func drawEdgeLabel(
-        _ label: String,
-        at point: CGPoint,
+        _ spec: TypeclassCanvasRenderCache.EdgeLabelSpec,
         textColor: Color,
         borderColor: Color,
         isHighlighted: Bool,
-        in context: inout GraphicsContext
+        invScale: CGFloat,
+        in worldCtx: inout GraphicsContext
     ) {
-        guard point.x.isFinite, point.y.isFinite else { return }
-        let scale = safeScale
-        let labelFontSize = min(max(9.8 * scale, 8.0), 16.0)
-        let weight: Font.Weight = isHighlighted ? .semibold : .medium
-        let unit = TypeclassCanvasRenderCache.shared.monospacedUnitMetrics(
-            text: label,
-            weight: weight,
-            in: &context
-        )
-        let measuredW = unit.widthPerPt * labelFontSize * 1.02
-        let measuredH = unit.heightPerPt * labelFontSize
-
-        let padH = max(6.0, 7.5 * scale)
-        let padV = max(2.5, 3.2 * scale)
-        let pillW = measuredW + padH * 2
-        let pillH = measuredH + padV * 2
-        let pillRect = CGRect(
-            x: point.x - pillW * 0.5,
-            y: point.y - pillH * 0.5,
-            width: pillW,
-            height: pillH
-        )
-        guard isDrawableRect(pillRect) else { return }
-        let pillPath = Path(roundedRect: pillRect, cornerRadius: pillH * 0.5)
-        context.fill(pillPath, with: .color(palette.elevatedSurface.opacity(isHighlighted ? 0.96 : 0.88)))
-        context.stroke(
-            pillPath,
+        worldCtx.fill(spec.pillPath, with: .color(palette.elevatedSurface.opacity(isHighlighted ? 0.96 : 0.88)))
+        worldCtx.stroke(
+            spec.pillPath,
             with: .color(borderColor),
-            style: StrokeStyle(lineWidth: isHighlighted ? 0.85 : 0.5)
+            style: StrokeStyle(lineWidth: (isHighlighted ? 0.85 : 0.5) * invScale)
         )
-        let text = Text(label)
-            .font(.system(size: labelFontSize, weight: weight, design: .monospaced))
-            .foregroundStyle(textColor)
-        context.draw(text, at: point, anchor: .center)
+        worldCtx.draw(
+            Text(spec.text)
+                .font(.system(size: 9.8, weight: isHighlighted ? .semibold : .medium, design: .monospaced))
+                .foregroundStyle(textColor),
+            at: spec.worldPoint,
+            anchor: .center
+        )
     }
 
-    // MARK: - Layer 4: All 24 Sculpted Monochrome & Lineage Node Cards (Vector-Resolved Text)
+    // MARK: - Layer 4: Pre-Sorted 24 Sculpted Node Cards (Zero Per-Frame Path/Font/Lock Churn)
 
-    private func nodeRole(for nodeId: String) -> GraphNodeRole {
-        if nodeId == selectedNodeId { return .selected }
-        if ancestors.contains(nodeId) { return .ancestor }
-        if descendants.contains(nodeId) { return .descendant }
-        if companions.contains(nodeId) { return .companion }
-        return .neutral
-    }
-
-    private var baseTitleFontSize: CGFloat {
-        switch fontScale {
-        case .compact: return 13.0
-        case .standard: return 13.8
-        case .large: return 14.6
-        }
-    }
-
-    private var baseKindFontSize: CGFloat {
-        switch fontScale {
-        case .compact: return 9.5
-        case .standard: return 10.0
-        case .large: return 10.8
-        }
-    }
-
-    private func drawNodeCards(in context: inout GraphicsContext, cullBounds: CGRect) {
-        let scale = safeScale
+    private func drawNodeCards(
+        in worldCtx: inout GraphicsContext,
+        worldCullBounds: CGRect,
+        scale: CGFloat,
+        invScale: CGFloat
+    ) {
         let hasSelection = selectedNodeId != nil
-        let reveal = reduceMotion ? 1.0 : safeLineageReveal
+        let showRoleTags = scale >= 0.62
 
-        // Draw peripheral nodes first, active lineage next, and selected node last on top (zero-allocation role buckets)
-        for passRole in GraphNodeRole.allCases {
-            for item in layout.nodes {
-                let role = nodeRole(for: item.node.id)
-                guard role == passRole else { continue }
+        let neutralStrokeW = max(0.65, 0.75 * scale) * invScale
+        let companionStrokeW = max(1.05, min(1.6, 1.2 * scale)) * invScale
+        let descendantStrokeW = max(1.2, min(1.8, 1.35 * scale)) * invScale
+        let ancestorStrokeW = max(1.25, min(1.85, 1.45 * scale)) * invScale
+        let selectedStrokeW = max(0.95, 1.2 * scale) * invScale
+        let haloStrokeW = max(1.4, min(2.6, 2.0 * scale)) * invScale
 
-                let baseScreenRect = toScreen(item.rect)
-                guard isDrawableRect(baseScreenRect), baseScreenRect.intersects(cullBounds) else { continue }
-            let cardScale: CGFloat = (role == .selected && !reduceMotion) ? (1.0 + 0.036 * reveal) : 1.0
-            let cardRect: CGRect = {
-                guard cardScale != 1.0 else { return baseScreenRect }
-                let newW = baseScreenRect.width * cardScale
-                let newH = baseScreenRect.height * cardScale
-                return CGRect(
-                    x: baseScreenRect.midX - newW * 0.5,
-                    y: baseScreenRect.midY - newH * 0.5,
-                    width: newW,
-                    height: newH
+        let neutralFill: Color = hasSelection
+            ? (palette.isDark ? palette.folio.opacity(0.94) : palette.elevatedSurface.opacity(0.94))
+            : palette.elevatedSurface
+        let neutralStroke: Color = palette.structuralRule.opacity(
+            hasSelection
+                ? (palette.isHighContrast ? 0.62 : (palette.isDark ? 0.44 : 0.54))
+                : (palette.isHighContrast ? 0.88 : 0.72)
+        )
+        let neutralTitleColor: Color = hasSelection
+            ? palette.ink.opacity(palette.isHighContrast ? 0.74 : (palette.isDark ? 0.56 : 0.58))
+            : palette.ink
+        let neutralKindColor: Color = hasSelection
+            ? palette.mutedInk.opacity(palette.isHighContrast ? 0.68 : (palette.isDark ? 0.50 : 0.54))
+            : palette.mutedInk
+
+        for entry in selectionOverlay.orderedNodes {
+            let spec = entry.spec
+            guard spec.rect.intersects(worldCullBounds) else { continue }
+            let role = entry.role
+
+            if role == .selected {
+                var selCtx = worldCtx
+                if !reduceMotion {
+                    let cx = spec.center.x
+                    let cy = spec.center.y
+                    selCtx.translateBy(x: cx, y: cy)
+                    selCtx.scaleBy(x: 1.036, y: 1.036)
+                    selCtx.translateBy(x: -cx, y: -cy)
+                }
+
+                selCtx.stroke(
+                    spec.haloPath,
+                    with: .color(palette.accent.opacity(palette.isDark ? 0.42 : 0.28)),
+                    style: StrokeStyle(lineWidth: haloStrokeW)
                 )
-            }()
-            guard isDrawableRect(cardRect) else { continue }
+                selCtx.fill(spec.cardPath, with: .color(palette.accent))
+                selCtx.stroke(
+                    spec.cardPath,
+                    with: .color(palette.isDark ? Color.white.opacity(0.24) : palette.accentDeep.opacity(0.35)),
+                    style: StrokeStyle(lineWidth: selectedStrokeW)
+                )
+                selCtx.fill(spec.notchPath, with: .color(palette.accentForeground.opacity(0.88)))
 
-            let effectiveScale = scale * cardScale
-            let cornerRadius = min(max(6.5, 11.5 * effectiveScale), min(cardRect.width, cardRect.height) * 0.5)
-            let cardPath = Path(roundedRect: cardRect, cornerRadius: cornerRadius, style: .continuous)
+                let layoutSpec = spec.selectedText
+                selCtx.draw(
+                    Text(spec.id)
+                        .font(.system(size: layoutSpec.titleFontSize, weight: .bold, design: .monospaced))
+                        .foregroundStyle(palette.accentForeground),
+                    at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.titleCenterY),
+                    anchor: .leading
+                )
+                selCtx.draw(
+                    Text(spec.kindShort)
+                        .font(.system(size: layoutSpec.kindFontSize, weight: .regular, design: .monospaced))
+                        .foregroundStyle(palette.accentForeground.opacity(0.86)),
+                    at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY),
+                    anchor: .leading
+                )
+                continue
+            }
 
             switch role {
-            case .selected:
-                // Refined Signature Indigo outer focus halo ring
-                let haloInset = -3.6 * effectiveScale
-                let haloRect = cardRect.insetBy(dx: haloInset, dy: haloInset)
-                let haloPath = Path(roundedRect: haloRect, cornerRadius: cornerRadius + 3.2 * effectiveScale, style: .continuous)
-                context.stroke(
-                    haloPath,
-                    with: .color(palette.accent.opacity((palette.isDark ? 0.42 : 0.28) * Double(reveal))),
-                    style: StrokeStyle(lineWidth: max(1.4, min(2.6, 2.0 * effectiveScale)))
-                )
-
-                // Bold Signature Studio Indigo fill
-                context.fill(cardPath, with: .color(palette.accent))
-                context.stroke(
-                    cardPath,
-                    with: .color(palette.isDark ? Color.white.opacity(0.24) : palette.accentDeep.opacity(0.35)),
-                    style: StrokeStyle(lineWidth: max(0.95, 1.2 * effectiveScale))
-                )
-
             case .ancestor:
-                context.fill(cardPath, with: .color(palette.elevatedSurface))
-                context.fill(cardPath, with: .color(palette.accentTint.opacity(palette.isDark ? 0.55 : 0.48)))
-                context.stroke(
-                    cardPath,
+                worldCtx.fill(spec.cardPath, with: .color(palette.elevatedSurface))
+                worldCtx.fill(spec.cardPath, with: .color(palette.accentTint.opacity(palette.isDark ? 0.55 : 0.48)))
+                worldCtx.stroke(
+                    spec.cardPath,
                     with: .color(palette.accent.opacity(palette.isDark ? 0.80 : 0.74)),
-                    style: StrokeStyle(lineWidth: max(1.25, min(1.85, 1.45 * effectiveScale)))
+                    style: StrokeStyle(lineWidth: ancestorStrokeW)
                 )
+                worldCtx.fill(spec.notchPath, with: .color(palette.accent))
 
             case .descendant:
-                context.fill(cardPath, with: .color(palette.elevatedSurface))
-                context.fill(cardPath, with: .color(palette.jadeTint.opacity(palette.isDark ? 0.52 : 0.45)))
-                context.stroke(
-                    cardPath,
+                worldCtx.fill(spec.cardPath, with: .color(palette.elevatedSurface))
+                worldCtx.fill(spec.cardPath, with: .color(palette.jadeTint.opacity(palette.isDark ? 0.52 : 0.45)))
+                worldCtx.stroke(
+                    spec.cardPath,
                     with: .color(palette.jade.opacity(palette.isDark ? 0.76 : 0.70)),
-                    style: StrokeStyle(lineWidth: max(1.2, min(1.8, 1.35 * effectiveScale)))
+                    style: StrokeStyle(lineWidth: descendantStrokeW)
                 )
+                worldCtx.fill(spec.notchPath, with: .color(palette.jade))
 
             case .companion:
-                context.fill(cardPath, with: .color(palette.elevatedSurface))
-                context.stroke(
-                    cardPath,
+                worldCtx.fill(spec.cardPath, with: .color(palette.elevatedSurface))
+                worldCtx.stroke(
+                    spec.cardPath,
                     with: .color(palette.secondaryInk.opacity(palette.isDark ? 0.62 : 0.54)),
-                    style: StrokeStyle(lineWidth: max(1.05, min(1.6, 1.2 * effectiveScale)))
+                    style: StrokeStyle(lineWidth: companionStrokeW)
                 )
+                worldCtx.fill(spec.notchPath, with: .color(palette.secondaryInk.opacity(0.75)))
 
             case .neutral:
-                // Calm opaque architectural neutral surface with disciplined recessed opacity hierarchy
-                let fillColor: Color = hasSelection
-                    ? (palette.isDark ? palette.folio.opacity(0.94) : palette.elevatedSurface.opacity(0.94))
-                    : palette.elevatedSurface
-                let strokeColor: Color = palette.structuralRule.opacity(
-                    hasSelection
-                        ? (palette.isHighContrast ? 0.62 : (palette.isDark ? 0.44 : 0.54))
-                        : (palette.isHighContrast ? 0.88 : 0.72)
+                worldCtx.fill(spec.cardPath, with: .color(neutralFill))
+                worldCtx.stroke(
+                    spec.cardPath,
+                    with: .color(neutralStroke),
+                    style: StrokeStyle(lineWidth: neutralStrokeW)
                 )
-                context.fill(cardPath, with: .color(fillColor))
-                context.stroke(
-                    cardPath,
-                    with: .color(strokeColor),
-                    style: StrokeStyle(lineWidth: max(0.65, 0.75 * effectiveScale))
-                )
+
+            case .selected:
+                break
             }
 
-            // Crisp left accent notch ONLY on active & lineage nodes (zero decorative color bars on peripheral nodes)
-            let hasNotch = role != .neutral
-            let notchW = max(2.2, 3.0 * effectiveScale)
-            let notchH = min(cardRect.height * 0.52, 28.0 * effectiveScale)
-            let padLeft = (hasNotch ? 9.5 : 11.5) * effectiveScale
-            let padRight = 9.5 * effectiveScale
-            let notchGap = 7.0 * effectiveScale
-
-            if hasNotch {
-                let notchColor: Color = {
-                    switch role {
-                    case .selected: return palette.accentForeground.opacity(0.88)
-                    case .ancestor: return palette.accent
-                    case .descendant: return palette.jade
-                    case .companion: return palette.secondaryInk.opacity(0.75)
-                    case .neutral: return .clear
-                    }
-                }()
-                let notchRect = CGRect(
-                    x: cardRect.minX + padLeft,
-                    y: cardRect.midY - notchH * 0.5,
-                    width: notchW,
-                    height: notchH
-                )
-                context.fill(
-                    Path(roundedRect: notchRect, cornerRadius: notchW * 0.5),
-                    with: .color(notchColor)
-                )
-            }
-
-            let textLeft = cardRect.minX + padLeft + (hasNotch ? (notchW + notchGap) : 0)
-            let textRight = cardRect.maxX - padRight
-            let availableWidth = max(24.0, textRight - textLeft)
-
-            // Optional minimal relation micro-tag on top-right of lineage nodes when zoom >= 0.62
-            let roleTagSpec: (label: String, fg: Color, bg: Color)? = {
-                guard effectiveScale >= 0.62 else { return nil }
-                switch role {
-                case .ancestor: return ("超类", palette.accent, palette.accentTint)
-                case .descendant: return ("子类", palette.jade, palette.jadeTint)
-                case .companion: return ("关联", palette.secondaryInk, palette.linen)
-                case .selected, .neutral: return nil
-                }
+            let isLineage = (role != .neutral)
+            let layoutSpec: TypeclassCanvasRenderCache.NodeTextLayoutSpec = {
+                if !isLineage { return spec.neutralText }
+                return showRoleTags ? spec.lineageWithTagText : spec.lineageNoTagText
             }()
 
-            var reservedTagWidth: CGFloat = 0
-            var tagFontSize: CGFloat = 0
-            var tagPillSize: CGSize = .zero
-
-            if let spec = roleTagSpec {
-                tagFontSize = max(7.2, 8.4 * effectiveScale)
-                let tagUnit = TypeclassCanvasRenderCache.shared.monospacedUnitMetrics(
-                    text: spec.label,
-                    weight: .semibold,
-                    in: &context
-                )
-                let pillW = tagUnit.widthPerPt * tagFontSize * 1.02 + 8.5 * effectiveScale
-                let pillH = tagUnit.heightPerPt * tagFontSize + 3.2 * effectiveScale
-                tagPillSize = CGSize(width: pillW, height: pillH)
-                reservedTagWidth = pillW + 4.0 * effectiveScale
-            }
-
-            // Cached unit-metric width fitting: resolves each node title ONCE per 120Hz frame with ZERO measure() calls
-            let titleColor: Color = {
-                switch role {
-                case .selected: return palette.accentForeground
-                case .ancestor, .descendant, .companion: return palette.ink
-                case .neutral:
-                    return hasSelection
-                        ? palette.ink.opacity(palette.isHighContrast ? 0.74 : (palette.isDark ? 0.56 : 0.58))
-                        : palette.ink
-                }
-            }()
-            let titleMaxWidth = max(20.0, availableWidth - reservedTagWidth)
-            let desiredTitleSize = min(max(baseTitleFontSize * effectiveScale, 6.0), 48.0)
-            let titleWeight: Font.Weight = role == .selected ? .bold : .semibold
-
-            let titleUnit = TypeclassCanvasRenderCache.shared.monospacedUnitMetrics(
-                text: item.node.id,
-                weight: titleWeight,
-                in: &context
-            )
-            let measuredTitleWidth = titleUnit.widthPerPt * desiredTitleSize
-            let fittedTitleSize: CGFloat = measuredTitleWidth > titleMaxWidth
-                ? max(6.0, desiredTitleSize * max(0.68, (titleMaxWidth / max(measuredTitleWidth, 1)) * 0.975))
-                : desiredTitleSize
-            let titleHeight = titleUnit.heightPerPt * fittedTitleSize
-
-            // Cached unit-metric kind fitting: resolves ONCE per 120Hz frame with ZERO measure() calls
+            let titleColor: Color = isLineage ? palette.ink : neutralTitleColor
             let kindColor: Color = {
                 switch role {
-                case .selected: return palette.accentForeground.opacity(0.86)
                 case .ancestor, .descendant: return palette.secondaryInk
                 case .companion: return palette.mutedInk
-                case .neutral:
-                    return hasSelection
-                        ? palette.mutedInk.opacity(palette.isHighContrast ? 0.68 : (palette.isDark ? 0.50 : 0.54))
-                        : palette.mutedInk
+                case .neutral: return neutralKindColor
+                case .selected: return palette.accentForeground
                 }
             }()
-            let desiredKindSize = min(max(baseKindFontSize * effectiveScale, 6.0), 36.0)
-            let kindUnit = TypeclassCanvasRenderCache.shared.monospacedUnitMetrics(
-                text: item.node.kindShort,
-                weight: .regular,
-                in: &context
-            )
-            let measuredKindWidth = kindUnit.widthPerPt * desiredKindSize
-            let fittedKindSize: CGFloat = measuredKindWidth > availableWidth
-                ? max(6.0, desiredKindSize * max(0.66, (availableWidth / max(measuredKindWidth, 1)) * 0.975))
-                : desiredKindSize
-            let kindHeight = kindUnit.heightPerPt * fittedKindSize
 
-            // Vertically center the 2-line typographic block inside the card
-            let rowSpacing = 2.4 * effectiveScale
-            let totalTextH = titleHeight + rowSpacing + kindHeight
-            let textTop = cardRect.midY - totalTextH * 0.5
-            let titleCenterY = textTop + titleHeight * 0.5
-            let kindCenterY = textTop + titleHeight + rowSpacing + kindHeight * 0.5
-
-            context.draw(
-                Text(item.node.id)
-                    .font(.system(size: fittedTitleSize, weight: titleWeight, design: .monospaced))
+            worldCtx.draw(
+                Text(spec.id)
+                    .font(.system(size: layoutSpec.titleFontSize, weight: .semibold, design: .monospaced))
                     .foregroundStyle(titleColor),
-                at: CGPoint(x: textLeft, y: titleCenterY),
+                at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.titleCenterY),
                 anchor: .leading
             )
 
-            if let spec = roleTagSpec {
-                let tagRect = CGRect(
-                    x: textRight - tagPillSize.width,
-                    y: titleCenterY - tagPillSize.height * 0.5,
-                    width: tagPillSize.width,
-                    height: tagPillSize.height
-                )
-                let tagPath = Path(roundedRect: tagRect, cornerRadius: tagPillSize.height * 0.5)
-                context.fill(tagPath, with: .color(spec.bg))
-                context.draw(
-                    Text(spec.label)
-                        .font(.system(size: tagFontSize, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(spec.fg),
-                    at: CGPoint(x: tagRect.midX, y: tagRect.midY),
-                    anchor: .center
-                )
+            if showRoleTags, let tagPath = layoutSpec.tagPath, let tagCenter = layoutSpec.tagCenter {
+                let tagSpec: (label: String, fg: Color, bg: Color)? = {
+                    switch role {
+                    case .ancestor: return ("超类", palette.accent, palette.accentTint)
+                    case .descendant: return ("子类", palette.jade, palette.jadeTint)
+                    case .companion: return ("关联", palette.secondaryInk, palette.linen)
+                    case .neutral, .selected: return nil
+                    }
+                }()
+                if let tagSpec {
+                    worldCtx.fill(tagPath, with: .color(tagSpec.bg))
+                    worldCtx.draw(
+                        Text(tagSpec.label)
+                            .font(.system(size: 8.4, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(tagSpec.fg),
+                        at: tagCenter,
+                        anchor: .center
+                    )
+                }
             }
 
-                context.draw(
-                    Text(item.node.kindShort)
-                        .font(.system(size: fittedKindSize, weight: .regular, design: .monospaced))
-                        .foregroundStyle(kindColor),
-                    at: CGPoint(x: textLeft, y: kindCenterY),
-                    anchor: .leading
-                )
-            }
+            worldCtx.draw(
+                Text(spec.kindShort)
+                    .font(.system(size: layoutSpec.kindFontSize, weight: .regular, design: .monospaced))
+                    .foregroundStyle(kindColor),
+                at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY),
+                anchor: .leading
+            )
         }
     }
 }
@@ -6349,10 +7161,6 @@ private struct GeckoTypeSignatureDiagram: View {
             Rectangle()
                 .fill(leftRailColor)
                 .frame(width: 2.5)
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                    value: holeState
-                )
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 0) {
@@ -6458,10 +7266,6 @@ private struct GeckoTypeSignatureDiagram: View {
                                     : palette.hairline,
                                 lineWidth: holeState.isUnified ? 1.0 : 0.5
                             )
-                    )
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                        value: holeState
                     )
 
                     // Optional compact polymorphic context blueprint (links concrete hole to enclosing typeclass)
@@ -6643,14 +7447,6 @@ private struct GeckoTypeSignatureDiagram: View {
                     .strokeBorder(palette.jade, lineWidth: 1.5)
                     .opacity(isUnified ? 1 : 0)
             }
-        )
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-            value: isUnified
-        )
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-            value: isMismatch
         )
     }
 
@@ -7230,56 +8026,6 @@ private struct TypeclassSidebarSearchBar: View {
             accessibilityIdentifier: "typeclass_sidebar_search_field",
             isActiveWorkspace: store.activeMode == .typeclass
         )
-    }
-}
-
-/// Gates `TypeclassUnifiedGraphCanvas` mounting strictly on `store.activeMode == .typeclass`
-/// without causing `TypeclassDetailView`, `TypeclassGraphStageHost`, or `TypeclassGraphStageView`
-/// to observe `store.activeMode`. Keeping the Canvas alive across `代数图谱 ↔ Typed Holes` sub-tab
-/// switches enables silky 120fps GPU cross-fade with zero texture teardown/rebuild stutter, while
-/// releasing 100% of backing texture memory immediately upon leaving the Typeclass top tab.
-private struct TypeclassActiveGraphCanvas: View {
-    @Environment(AppStateStore.self) private var store
-
-    let cameraScale: CGFloat
-    let offsetX: CGFloat
-    let offsetY: CGFloat
-    let lineageReveal: CGFloat
-    let layout: PrecomputedTypeclassLayout
-    let selectedNodeId: String?
-    let ancestors: Set<String>
-    let descendants: Set<String>
-    let companions: Set<String>
-    let showConceptualEdges: Bool
-    let isGraphActive: Bool
-    let fontScale: ReaderFontScale
-    let palette: EditorialPalette
-    let reduceMotion: Bool
-
-    var body: some View {
-        let isCanvasActive = store.activeMode == .typeclass
-        if isCanvasActive {
-            TypeclassUnifiedGraphCanvas(
-                cameraScale: cameraScale,
-                offsetX: offsetX,
-                offsetY: offsetY,
-                lineageReveal: lineageReveal,
-                layout: layout,
-                selectedNodeId: selectedNodeId,
-                ancestors: ancestors,
-                descendants: descendants,
-                companions: companions,
-                showConceptualEdges: showConceptualEdges,
-                isActive: true,
-                fontScale: fontScale,
-                palette: palette,
-                reduceMotion: reduceMotion
-            )
-        } else {
-            // Strictly 0 Canvas draw passes and 0 backing texture allocations while off-tab!
-            Color.clear
-                .accessibilityHidden(true)
-        }
     }
 }
 

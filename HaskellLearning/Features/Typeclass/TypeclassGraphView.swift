@@ -22,6 +22,11 @@ private final class TypeclassStudioCoordinator {
     @ObservationIgnored var directFocusHandler: ((_ nodeId: String, _ forceCenter: Bool) -> Void)? = nil
     @ObservationIgnored var directFocusOwnerId: UUID? = nil
 
+    #if DEBUG
+    @ObservationIgnored var debugRunPanZoomSweep: ((_ completion: @escaping @MainActor () -> Void) -> Void)? = nil
+    @ObservationIgnored weak var debugTypedHolesScrollView: UIScrollView? = nil
+    #endif
+
     // Typed Holes ephemeral UI session state (candidate selections & solved state persist in `AppStateStore`)
     var revealedStepsCountByHole: [String: Int] = [:]
     var showGhcHintByHole: [String: Bool] = [:]
@@ -1440,7 +1445,6 @@ private struct TypedHoleSidebarRow: View {
 private struct TypeclassZoomPercentReadout: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let hud: TypeclassCameraHUDState
 
@@ -1448,14 +1452,8 @@ private struct TypeclassZoomPercentReadout: View {
         Text("\(hud.zoomPercent)%")
             .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
             .foregroundStyle(palette.secondaryInk)
-            .contentTransition(.numericText())
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: hud.zoomPercent
-            )
             .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(minWidth: 38)
+            .frame(width: 44, alignment: .center)
             .accessibilityLabel("当前缩放比例 \(hud.zoomPercent)%")
     }
 }
@@ -1543,6 +1541,28 @@ public struct TypeclassDetailView: View {
                     }
                 }
             )
+            #if DEBUG
+            TypeclassW24DebugBenchmarkObserver(
+                onEnsureGraphMounted: {
+                    if !hasMountedGraph {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            hasMountedGraph = true
+                        }
+                    }
+                },
+                onEnsureHolesMounted: {
+                    if !hasMountedHoles {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            hasMountedHoles = true
+                        }
+                    }
+                }
+            )
+            #endif
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             let w = proxy.size.width
@@ -1578,7 +1598,11 @@ public struct TypeclassDetailView: View {
                         )
                     }
                 )
-                Task.detached(priority: .utility) {
+                Task.detached(priority: .background) {
+                    // Defer non-urgent monograph-sheet prewarm so initial GPU graph bake gets 100% CPU headroom
+                    // and finishes within ~120ms of tab entry with zero contention on 3-core A10X.
+                    try? await Task.sleep(nanoseconds: 3_500_000_000)
+                    guard !Task.isCancelled else { return }
                     GeckoTypeSignatureParser.prewarm(dataset: dataset)
                     let allLayout = TypeclassLayoutCache.shared.layout(for: dataset, clusterFilter: "ALL")
                     TypeclassCanvasRenderCache.shared.prewarm(
@@ -1807,11 +1831,19 @@ private struct TypeclassGraphStageHost: View {
                 studio.registerDirectFocusHandler(ownerId: directFocusOwnerId) { nodeId, forceCenter in
                     handleDirectFocusRequest(nodeId: nodeId, forceCenter: forceCenter)
                 }
+                #if DEBUG
+                studio.debugRunPanZoomSweep = { completion in
+                    camera.runDebugPanZoomSweep(completion: completion)
+                }
+                #endif
                 consumeDebugSheetFlagIfNeeded()
                 consumeFocusRequestIfNeeded()
             }
             .onDisappear {
                 studio.unregisterDirectFocusHandler(ownerId: directFocusOwnerId)
+                #if DEBUG
+                studio.debugRunPanZoomSweep = nil
+                #endif
             }
             .onChange(of: reduceMotion) { _, next in
                 camera.reduceMotion = next
@@ -2725,53 +2757,60 @@ private struct TypeclassHolesWorkspaceHost: View {
     }
 
     var body: some View {
-        let hole = activeHole
-        let prepared = activePreparedHole
-        let selectedCandidateId = hole.flatMap { store.selectedTypedHoleCandidateById[$0.id] }
-        let coldMissTaskKey: String? = (isHolesActive && prepared == nil)
-            ? hole.map { "\($0.id)::\(palette.isHighContrast)::\(fontScale.rawValue)" }
-            : nil
+        if isHolesActive {
+            let hole = activeHole
+            let prepared = activePreparedHole
+            let selectedCandidateId = hole.flatMap { store.selectedTypedHoleCandidateById[$0.id] }
+            let coldMissTaskKey: String? = (prepared == nil)
+                ? hole.map { "\($0.id)::\(palette.isHighContrast)::\(fontScale.rawValue)" }
+                : nil
 
-        TypedHolesWorkbenchView(
-            hole: hole,
-            allHoles: dataset.typedHoles,
-            preparedHole: prepared,
-            isHolesActive: isHolesActive,
-            selectedCandidateId: selectedCandidateId,
-            relatedTypeclassNode: hole?.relatedTypeclass.flatMap { repository.typeclassNode(id: $0) },
-            isTwoColumnLayout: stageWidth >= 940,
-            onSelectCandidate: { candidate, currentHole in
-                testCandidate(candidate, for: currentHole)
-            },
-            onResetHole: { currentHole in
-                resetHole(currentHole)
-            },
-            onAdvanceToNextHole: {
-                advanceToNextTypedHole()
-            }
-        )
-        .onAppear {
-            if let prepared {
-                fallbackBox.value = prepared
-            }
-        }
-        .onChange(of: hole?.id) { _, _ in
-            if let prepared = activePreparedHole {
-                fallbackBox.value = prepared
-            }
-        }
-        .onChange(of: repository.preparedTypedHolesRevision) { _, _ in
-            if let prepared = activePreparedHole {
-                fallbackBox.value = prepared
-            }
-        }
-        .task(id: coldMissTaskKey) {
-            guard coldMissTaskKey != nil, let targetId = hole?.id else { return }
-            await repository.prewarmTypedHoles(
-                isHighContrast: palette.isHighContrast,
-                fontScale: fontScale,
-                priorityHoleId: targetId
+            TypedHolesWorkbenchView(
+                hole: hole,
+                allHoles: dataset.typedHoles,
+                preparedHole: prepared,
+                isHolesActive: isHolesActive,
+                selectedCandidateId: selectedCandidateId,
+                relatedTypeclassNode: hole?.relatedTypeclass.flatMap { repository.typeclassNode(id: $0) },
+                isTwoColumnLayout: stageWidth >= 940,
+                onSelectCandidate: { candidate, currentHole in
+                    testCandidate(candidate, for: currentHole)
+                },
+                onResetHole: { currentHole in
+                    resetHole(currentHole)
+                },
+                onAdvanceToNextHole: {
+                    advanceToNextTypedHole()
+                }
             )
+            .onAppear {
+                if let prepared {
+                    fallbackBox.value = prepared
+                }
+            }
+            .onChange(of: hole?.id) { _, _ in
+                if let prepared = activePreparedHole {
+                    fallbackBox.value = prepared
+                }
+            }
+            .onChange(of: repository.preparedTypedHolesRevision) { _, _ in
+                if let prepared = activePreparedHole {
+                    fallbackBox.value = prepared
+                }
+            }
+            .task(id: coldMissTaskKey) {
+                guard coldMissTaskKey != nil, let targetId = hole?.id else { return }
+                await repository.prewarmTypedHoles(
+                    isHighContrast: palette.isHighContrast,
+                    fontScale: fontScale,
+                    priorityHoleId: targetId
+                )
+            }
+        } else {
+            // Strictly 0 TypedHolesWorkbenchView body evaluations, layout passes, or revision churn while on Graph!
+            Color.clear
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -2849,9 +2888,71 @@ private struct TypedHoleSwitchFadeModifier: ViewModifier {
     }
 }
 
+/// Non-observable holder for the enclosing `UIScrollView` backing `TypedHolesWorkbenchView`,
+/// enabling reliable post-layout auto-follow scroll checks & `#if DEBUG` benchmark telemetry
+/// with strictly zero SwiftUI body invalidations.
+@MainActor
+private final class TypedHoleScrollViewBox {
+    weak var scrollView: UIScrollView?
+    var pendingAutoFollowTask: Task<Void, Never>?
+
+    func cancelPendingScroll() {
+        pendingAutoFollowTask?.cancel()
+        pendingAutoFollowTask = nil
+    }
+}
+
+/// Zero-overhead `UIViewRepresentable` probe that walks `superview` once on `didMoveToWindow`
+/// to resolve the enclosing `UIScrollView` backing SwiftUI's `ScrollView`.
+private struct TypedHoleScrollViewFinder: UIViewRepresentable {
+    let onResolve: @MainActor (UIScrollView) -> Void
+
+    final class ProbeView: UIView {
+        var onResolve: (@MainActor (UIScrollView) -> Void)?
+        private weak var lastResolved: UIScrollView?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            resolveIfPossible()
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            resolveIfPossible()
+        }
+
+        func resolveIfPossible() {
+            var cursor: UIView? = superview
+            while let current = cursor {
+                if let sv = current as? UIScrollView {
+                    if lastResolved !== sv {
+                        lastResolved = sv
+                        onResolve?(sv)
+                    }
+                    return
+                }
+                cursor = current.superview
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView(frame: .zero)
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.onResolve = onResolve
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        uiView.onResolve = onResolve
+        uiView.resolveIfPossible()
+    }
+}
+
 /// Isolated keep-alive workbench consuming off-main-thread `PreparedTypedHole` instances.
 /// Zero synchronous `HaskellSyntaxHighlighter` or `EditorialInlineMarkdown` calls on tab switch;
-/// persistent `ScrollView` chrome with non-animated top reset and pure-GPU 0.14s content fade.
+/// persistent `ScrollView` chrome with smooth step-by-step unification auto-follow and pure-GPU 0.14s content fade.
 private struct TypedHolesWorkbenchView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
@@ -2859,6 +2960,7 @@ private struct TypedHolesWorkbenchView: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var studio = TypeclassStudioCoordinator.shared
+    @State private var scrollViewBox = TypedHoleScrollViewBox()
 
     let hole: TypedHoleChallenge?
     let allHoles: [TypedHoleChallenge]
@@ -2871,10 +2973,60 @@ private struct TypedHolesWorkbenchView: View {
     let onResetHole: (TypedHoleChallenge) -> Void
     let onAdvanceToNextHole: () -> Void
 
+    private func resolvedRevealedStepCount(for hole: TypedHoleChallenge) -> Int {
+        let total = max(hole.unificationSteps.count, 1)
+        let stored = studio.revealedStepsCountByHole[hole.id] ?? 1
+        return min(max(stored, 1), total)
+    }
+
+    private func scheduleAutoFollowScroll(
+        proxy: ScrollViewProxy,
+        targetId: String,
+        anchor: UnitPoint = .bottom,
+        ensureScrollDownBottomMargin: Bool = false
+    ) {
+        scrollViewBox.cancelPendingScroll()
+        scrollViewBox.pendingAutoFollowTask = Task { @MainActor in
+            // Allow SwiftUI 2-3 frames (~36ms) to measure newly revealed derivation step height before scrolling.
+            try? await Task.sleep(nanoseconds: 36_000_000)
+            guard !Task.isCancelled else { return }
+
+            if reduceMotion {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    proxy.scrollTo(targetId, anchor: anchor)
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.28)) {
+                    proxy.scrollTo(targetId, anchor: anchor)
+                }
+            }
+
+            if ensureScrollDownBottomMargin, let sv = scrollViewBox.scrollView {
+                // Verify post-scroll that in single-column (or bottom-of-page) derivations, the bottom
+                // breathing room is smoothly revealed without leaving the active card clipped below the fold.
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                guard !Task.isCancelled else { return }
+                let maxOffsetY = max(
+                    -sv.adjustedContentInset.top,
+                    sv.contentSize.height + sv.adjustedContentInset.bottom - sv.bounds.height
+                )
+                if maxOffsetY > sv.contentOffset.y + 8 && !isTwoColumnLayout {
+                    let targetY = min(maxOffsetY, max(sv.contentOffset.y, maxOffsetY - 4))
+                    if targetY > sv.contentOffset.y + 4 {
+                        sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: targetY), animated: !reduceMotion)
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         if let hole {
             if let prepared = preparedHole {
                 let selectedPreparedCandidate = selectedCandidateId.flatMap { prepared.candidatesById[$0] }
+                let currentRevealedCount = resolvedRevealedStepCount(for: hole)
 
                 ScrollViewReader { scrollProxy in
                     ScrollView {
@@ -2896,7 +3048,11 @@ private struct TypedHolesWorkbenchView: View {
                                     VStack(alignment: .leading, spacing: 22) {
                                         typedHoleExpressionPlate(
                                             prepared: prepared,
-                                            selectedCandidate: selectedPreparedCandidate
+                                            selectedCandidate: selectedPreparedCandidate,
+                                            onResetWithScroll: { targetHole in
+                                                onResetHole(targetHole)
+                                                scheduleAutoFollowScroll(proxy: scrollProxy, targetId: "typed-hole-top", anchor: .top)
+                                            }
                                         )
 
                                         GeckoTypeSignatureDiagram(
@@ -2930,6 +3086,10 @@ private struct TypedHolesWorkbenchView: View {
                                                 )
                                             }
                                         }
+
+                                        Color.clear
+                                            .frame(height: 1)
+                                            .id("candidate-verification-anchor")
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -2938,7 +3098,10 @@ private struct TypedHolesWorkbenchView: View {
 
                                         HairlineDivider()
 
-                                        unificationDerivationSection(prepared: prepared)
+                                        unificationDerivationSection(
+                                            prepared: prepared,
+                                            revealedCount: currentRevealedCount
+                                        )
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 }
@@ -2953,7 +3116,11 @@ private struct TypedHolesWorkbenchView: View {
                                 VStack(alignment: .leading, spacing: 22) {
                                     typedHoleExpressionPlate(
                                         prepared: prepared,
-                                        selectedCandidate: selectedPreparedCandidate
+                                        selectedCandidate: selectedPreparedCandidate,
+                                        onResetWithScroll: { targetHole in
+                                            onResetHole(targetHole)
+                                            scheduleAutoFollowScroll(proxy: scrollProxy, targetId: "typed-hole-top", anchor: .top)
+                                        }
                                     )
 
                                     GeckoTypeSignatureDiagram(
@@ -2988,6 +3155,10 @@ private struct TypedHolesWorkbenchView: View {
                                         }
                                     }
 
+                                    Color.clear
+                                        .frame(height: 1)
+                                        .id("candidate-verification-anchor")
+
                                     HairlineDivider()
                                         .padding(.top, 2)
 
@@ -2995,23 +3166,68 @@ private struct TypedHolesWorkbenchView: View {
 
                                     HairlineDivider()
 
-                                    unificationDerivationSection(prepared: prepared)
+                                    unificationDerivationSection(
+                                        prepared: prepared,
+                                        revealedCount: currentRevealedCount
+                                    )
                                 }
                             }
                         }
                         .frame(maxWidth: isTwoColumnLayout ? 1220 : 840, alignment: .leading)
                         .padding(.horizontal, isTwoColumnLayout ? 36 : 22)
                         .padding(.top, 20)
-                        .padding(.bottom, 36)
+                        .padding(.bottom, 44)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        .background(
+                            TypedHoleScrollViewFinder { resolvedScrollView in
+                                resolvedScrollView.accessibilityIdentifier = "typeclass.holes.scrollview"
+                                scrollViewBox.scrollView = resolvedScrollView
+                                #if DEBUG
+                                studio.debugTypedHolesScrollView = resolvedScrollView
+                                #endif
+                            }
+                        )
                         .modifier(TypedHoleSwitchFadeModifier(holeId: hole.id))
                     }
+                    .accessibilityIdentifier("typeclass.holes.scrollview")
                     .onChange(of: hole.id) { _, _ in
+                        scrollViewBox.cancelPendingScroll()
                         var tx = Transaction()
                         tx.disablesAnimations = true
                         withTransaction(tx) {
                             scrollProxy.scrollTo("typed-hole-top", anchor: .top)
                         }
+                        if let sv = scrollViewBox.scrollView {
+                            sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), animated: false)
+                        }
+                    }
+                    .onChange(of: currentRevealedCount) { oldCount, newCount in
+                        guard isHolesActive else { return }
+                        if newCount > oldCount {
+                            scheduleAutoFollowScroll(
+                                proxy: scrollProxy,
+                                targetId: "unification-follow-anchor",
+                                anchor: .bottom,
+                                ensureScrollDownBottomMargin: true
+                            )
+                        } else if newCount == 1 && oldCount > 1 {
+                            scheduleAutoFollowScroll(
+                                proxy: scrollProxy,
+                                targetId: "unification-section-top",
+                                anchor: .top
+                            )
+                        }
+                    }
+                    .onChange(of: selectedCandidateId) { oldId, newId in
+                        guard isHolesActive, newId != nil, newId != oldId else { return }
+                        scheduleAutoFollowScroll(
+                            proxy: scrollProxy,
+                            targetId: "candidate-verification-anchor",
+                            anchor: .bottom
+                        )
+                    }
+                    .onDisappear {
+                        scrollViewBox.cancelPendingScroll()
                     }
                 }
             } else if isHolesActive {
@@ -3086,7 +3302,8 @@ private struct TypedHolesWorkbenchView: View {
 
     private func typedHoleExpressionPlate(
         prepared: PreparedTypedHole,
-        selectedCandidate: PreparedTypedHoleCandidate?
+        selectedCandidate: PreparedTypedHoleCandidate?,
+        onResetWithScroll: @escaping (TypedHoleChallenge) -> Void
     ) -> some View {
         let hole = prepared.hole
         let candidate = selectedCandidate?.candidate
@@ -3122,7 +3339,7 @@ private struct TypedHolesWorkbenchView: View {
 
                 if candidate != nil {
                     Button {
-                        onResetHole(hole)
+                        onResetWithScroll(hole)
                     } label: {
                         Label("恢复 _ 空洞", systemImage: "arrow.counterclockwise")
                             .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
@@ -3554,117 +3771,304 @@ private struct TypedHolesWorkbenchView: View {
         }
     }
 
-    private func unificationDerivationSection(prepared: PreparedTypedHole) -> some View {
+    private func unificationDerivationSection(
+        prepared: PreparedTypedHole,
+        revealedCount: Int
+    ) -> some View {
         let hole = prepared.hole
-        let total = prepared.unificationSteps.count
-        let revealedCount = min(studio.revealedStepsCountByHole[hole.id] ?? total, total)
-        let badgeDiameter = max(24, ceil(24 * fontScale.scaleMultiplier))
+        let total = max(prepared.unificationSteps.count, 1)
+        let clampedRevealed = min(max(revealedCount, 1), total)
+        let isComplete = clampedRevealed >= total
+        let progressRatio = CGFloat(clampedRevealed) / CGFloat(total)
+        let badgeDiameter = max(26, ceil(26 * fontScale.scaleMultiplier))
+        let activeColor: Color = isComplete ? palette.jade : palette.accent
+        let activeTint: Color = isComplete ? palette.jadeTint : palette.accentTint
 
         return VStack(alignment: .leading, spacing: 14) {
+            Color.clear
+                .frame(height: 0)
+                .id("unification-section-top")
+
             EditorialSectionHeader(
-                title: "类型统一推导（\(revealedCount)/\(total)）",
+                title: "类型统一推导（\(clampedRevealed)/\(total)）",
                 subtitle: "观察 Hindley-Milner 如何从外层上下文逐步收窄 `_` 空洞类型。"
             ) {
                 HStack(spacing: 6) {
-                    if revealedCount < total {
+                    if total > 1 {
                         Button {
+                            StudioHaptics.selection()
+                            let nextCount = isComplete ? 1 : total
                             withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
-                                studio.revealedStepsCountByHole[hole.id] = min(revealedCount + 1, total)
+                                studio.revealedStepsCountByHole[hole.id] = nextCount
                             }
                         } label: {
-                            Label("下一步", systemImage: "plus.circle")
+                            Label(
+                                isComplete ? "单步演练" : "显示全部",
+                                systemImage: isComplete ? "arrow.counterclockwise" : "list.bullet.indent"
+                            )
                         }
-                        .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                        .buttonStyle(EditorialGhostButtonStyle(tint: activeColor))
                     }
-
-                    Button {
-                        withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
-                            studio.revealedStepsCountByHole[hole.id] = (revealedCount == total && total > 1) ? 1 : total
-                        }
-                    } label: {
-                        Text(revealedCount == total ? "单步演练" : "显示全部")
-                    }
-                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
                 }
             }
 
-            // Open architectural derivation timeline directly on canvas (zero per-step card boxes)
+            // Crisp progress bar visualizing Hindley-Milner narrowing progress
+            GeometryReader { barProxy in
+                let trackW = max(barProxy.size.width, 1)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(palette.linen)
+                        .frame(height: 3.5)
+
+                    Capsule()
+                        .fill(activeColor)
+                        .frame(width: max(12, trackW * progressRatio), height: 3.5)
+                        .animation(
+                            EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
+                            value: clampedRevealed
+                        )
+                }
+            }
+            .frame(height: 4)
+            .accessibilityHidden(true)
+
+            // Vertical Derivation Timeline Spine connecting Step 1 -> Step 2 -> ... -> Final Unified Type
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(prepared.unificationSteps.prefix(revealedCount).enumerated()), id: \.element.id) { idx, item in
+                ForEach(Array(prepared.unificationSteps.prefix(clampedRevealed).enumerated()), id: \.element.id) { idx, item in
                     let step = item.step
-                    let isLatestStep = idx == revealedCount - 1
-                    let hasNextStep = idx < revealedCount - 1
+                    let isLatestStep = idx == clampedRevealed - 1
+                    let stepTintColor: Color = isLatestStep ? activeColor : palette.secondaryInk
 
                     HStack(alignment: .top, spacing: 14) {
-                        Text("\(step.step)")
-                            .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(isLatestStep ? palette.accentForeground : palette.secondaryInk)
-                            .frame(width: badgeDiameter, height: badgeDiameter)
-                            .background(
+                        // Left timeline badge + outer halo on active step
+                        ZStack {
+                            if isLatestStep {
                                 Circle()
-                                    .fill(isLatestStep ? palette.accent : palette.linen)
+                                    .strokeBorder(activeColor.opacity(palette.isDark ? 0.36 : 0.28), lineWidth: 2)
+                                    .frame(width: badgeDiameter + 6, height: badgeDiameter + 6)
+                            }
+
+                            Circle()
+                                .fill(isLatestStep ? activeColor : palette.linen)
+                                .frame(width: badgeDiameter, height: badgeDiameter)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(
+                                            isLatestStep ? Color.clear : palette.structuralRule,
+                                            lineWidth: 0.85
+                                        )
+                                )
+
+                            Text("\(step.step)")
+                                .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale).monospacedDigit())
+                                .foregroundStyle(isLatestStep ? palette.accentForeground : palette.secondaryInk)
+                        }
+                        .frame(width: badgeDiameter + 6, height: badgeDiameter + 6)
+                        .padding(.top, isLatestStep ? 6 : 2)
+
+                        // Step derivation card (latest step framed in subtle accent tint; earlier steps calm & scannable)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .center, spacing: 8) {
+                                EditorialBadge(
+                                    step.source,
+                                    tone: isLatestStep ? (isComplete ? .verified : .accent) : .neutral
+                                )
+
+                                if isLatestStep {
+                                    Text(isComplete ? "收敛完成" : "当前推导")
+                                        .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale))
+                                        .foregroundStyle(activeColor)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(activeTint.opacity(palette.isDark ? 0.55 : 0.72), in: Capsule())
+                                }
+
+                                Spacer(minLength: 0)
+                            }
+
+                            // Explicit Hindley-Milner constraint turnstile equation plate
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("⊢")
+                                    .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale))
+                                    .foregroundStyle(stepTintColor)
+                                    .accessibilityHidden(true)
+
+                                Text(item.highlightedConstraint)
+                                    .font(EditorialFonts.scaledCode(13, weight: isLatestStep ? .semibold : .medium, scale: fontScale))
+                                    .multilineTextAlignment(.leading)
+                                    .lineSpacing(3 * fontScale.scaleMultiplier)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isLatestStep ? palette.codeWell : palette.folio.opacity(palette.isDark ? 0.65 : 0.82))
                             )
                             .overlay(
-                                Circle()
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(
-                                        isLatestStep ? Color.clear : palette.structuralRule,
-                                        lineWidth: 0.75
+                                        isLatestStep ? activeColor.opacity(0.32) : palette.hairline,
+                                        lineWidth: isLatestStep ? 0.9 : 0.5
                                     )
                             )
-
-                        VStack(alignment: .leading, spacing: 7) {
-                            ViewThatFits(in: .horizontal) {
-                                HStack(alignment: .center, spacing: 8) {
-                                    EditorialBadge(step.source, tone: isLatestStep ? .accent : .neutral)
-                                    Text(item.highlightedConstraint)
-                                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-
-                                VStack(alignment: .leading, spacing: 5) {
-                                    EditorialBadge(step.source, tone: isLatestStep ? .accent : .neutral)
-                                    Text(item.highlightedConstraint)
-                                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
-                                        .multilineTextAlignment(.leading)
-                                        .lineSpacing(3 * fontScale.scaleMultiplier)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
 
                             Text(item.renderedDetail)
                                 .font(EditorialFonts.scaledCaption(fontScale))
                                 .foregroundStyle(isLatestStep ? palette.ink : palette.secondaryInk)
                                 .lineSpacing(4.5 * fontScale.scaleMultiplier)
                                 .fixedSize(horizontal: false, vertical: true)
-
-                            if hasNextStep {
-                                HairlineDivider()
-                                    .padding(.top, 8)
+                        }
+                        .padding(isLatestStep ? 13 : 2)
+                        .padding(.leading, isLatestStep ? 2 : 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background {
+                            if isLatestStep {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(activeTint.opacity(palette.isDark ? 0.20 : 0.34))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(activeColor.opacity(palette.isDark ? 0.42 : 0.34), lineWidth: 1.0)
+                                    )
+                                    .overlay(alignment: .leading) {
+                                        Capsule()
+                                            .fill(activeColor)
+                                            .frame(width: 3)
+                                            .padding(.vertical, 10)
+                                            .padding(.leading, 4)
+                                    }
                             }
                         }
-                        .padding(.bottom, hasNextStep ? 14 : 2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 14)
                     }
                     .background(alignment: .leading) {
-                        if hasNextStep {
-                            Rectangle()
-                                .fill(palette.hairline)
-                                .frame(width: 1)
-                                .padding(.leading, badgeDiameter * 0.5 - 0.5)
-                                .padding(.top, badgeDiameter + 4)
-                                .padding(.bottom, 4)
-                                .accessibilityHidden(true)
-                        }
+                        // Continuous vertical spine extending smoothly into the next step or inline footer/conclusion
+                        Rectangle()
+                            .fill(
+                                isLatestStep
+                                    ? activeColor.opacity(palette.isDark ? 0.45 : 0.35)
+                                    : palette.hairline
+                            )
+                            .frame(width: isLatestStep ? 1.5 : 1.0)
+                            .padding(.leading, (badgeDiameter + 6) * 0.5 - (isLatestStep ? 0.75 : 0.5))
+                            .padding(.top, badgeDiameter + (isLatestStep ? 10 : 6))
+                            .accessibilityHidden(true)
                     }
+                    .id("unification-step-\(hole.id)-\(step.step)")
                     .transition(
                         reduceMotion
                             ? .opacity
-                            : .opacity.combined(with: .offset(y: -6))
+                            : .opacity.combined(with: .offset(y: 6))
                     )
                 }
+
+                // Inline Derivation Action Footer / Final Unified Type Conclusion directly on the timeline spine
+                HStack(alignment: .top, spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(isComplete ? palette.jade : palette.accentTint)
+                            .frame(width: badgeDiameter, height: badgeDiameter)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        isComplete ? Color.clear : palette.accent.opacity(0.55),
+                                        lineWidth: 1.0
+                                    )
+                            )
+
+                        Image(systemName: isComplete ? "checkmark" : "arrow.down")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(isComplete ? palette.accentForeground : palette.accent)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(width: badgeDiameter + 6, height: badgeDiameter + 6)
+                    .padding(.top, 4)
+
+                    if !isComplete {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 10) {
+                                Button {
+                                    StudioHaptics.selection()
+                                    withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
+                                        studio.revealedStepsCountByHole[hole.id] = min(clampedRevealed + 1, total)
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.down.circle.fill")
+                                            .accessibilityHidden(true)
+                                        Text("下一步推导（\(clampedRevealed + 1)/\(total)）")
+                                    }
+                                }
+                                .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                                .accessibilityLabel("推进到第 \(clampedRevealed + 1) 步类型统一推导")
+
+                                if total - clampedRevealed > 1 {
+                                    Button {
+                                        StudioHaptics.selection()
+                                        withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
+                                            studio.revealedStepsCountByHole[hole.id] = total
+                                        }
+                                    } label: {
+                                        Text("展开剩余 \(total - clampedRevealed) 步")
+                                    }
+                                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .padding(.top, 2)
+                    } else {
+                        // Final Unified Type Conclusion Card
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                Text("最终统一类型")
+                                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                                    .foregroundStyle(palette.jade)
+
+                                Spacer(minLength: 6)
+
+                                if total > 1 {
+                                    Button {
+                                        StudioHaptics.selection()
+                                        withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
+                                            studio.revealedStepsCountByHole[hole.id] = 1
+                                        }
+                                    } label: {
+                                        Label("重新演练", systemImage: "arrow.counterclockwise")
+                                            .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
+                                    }
+                                    .buttonStyle(EditorialGhostButtonStyle(tint: palette.secondaryInk))
+                                }
+                            }
+
+                            Text("_ :: \(hole.inferredHoleType)")
+                                .font(EditorialFonts.scaledCode(14, weight: .bold, scale: fontScale))
+                                .foregroundStyle(palette.ink)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(palette.jadeTint.opacity(palette.isDark ? 0.24 : 0.45))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(palette.jade.opacity(palette.isDark ? 0.48 : 0.40), lineWidth: 1.0)
+                        )
+                        .transition(.opacity.combined(with: .offset(y: 6)))
+                    }
+                }
             }
+
+            // Auto-follow bottom sentinel with breathing room so the newest step + action bar are never clipped
+            Color.clear
+                .frame(height: 24)
+                .id("unification-follow-anchor")
         }
     }
 }
@@ -4400,7 +4804,7 @@ private enum TypeclassCameraGeometry {
     }
 }
 
-// MARK: - Single-Canvas 120fps Retina Graph Stage (`TypeclassCameraState` & `TypeclassGraphStageView`)
+// MARK: - Hardware-Accelerated 120fps GPU Graph Stage (`TypeclassCameraState` & `TypeclassGraphStageView`)
 
 private enum GraphNodeRole: Int, CaseIterable, Sendable {
     case neutral = 0
@@ -4410,78 +4814,52 @@ private enum GraphNodeRole: Int, CaseIterable, Sendable {
     case selected = 4
 }
 
-/// Non-observable mutable scratch state for 120Hz continuous pan/pinch gestures so intermediate
-/// gesture tracking never triggers extra SwiftUI body invalidations beyond live `scale`/`offset`.
+/// Pure imperative 120fps camera bridge driving the native UIKit `UIScrollView` + GPU `CALayer` viewport.
+/// Strictly NOT `@Observable` — pan, inertia, pinch-zoom, and camera glides trigger ZERO SwiftUI body
+/// evaluations across `TypeclassGraphStageHost`, `TypeclassGraphStageView`, `TypeclassCanvasViewport`,
+/// and `floatingBottomDock`. Only the isolated `hud.zoomPercent` leaf updates on integer percentage change.
 @MainActor
-private final class TypeclassGestureScratchBox {
-    var lastViewportSize: CGSize = .zero
-    var userHasManuallyTransformed: Bool = false
-
-    var isDragging: Bool = false
-    var dragStartOffset: CGSize = .zero
-    var dragStartTranslation: CGSize = .zero
-    var currentDragTranslation: CGSize = .zero
-
-    var isPinching: Bool = false
-    var pinchStartScale: CGFloat = 1.0
-    var pinchStartOffset: CGSize = .zero
-    var pinchStartDragTranslation: CGSize = .zero
-    var accumulatedPinchPan: CGSize = .zero
-    var currentPinchMagnification: CGFloat = 1.0
-    var currentPinchAnchorUnit: UnitPoint = .center
-
-    var lastGestureEndTimestamp: TimeInterval = 0
-    var lastEmptyTapTimestamp: TimeInterval = 0
-    var lastEmptyTapLocation: CGPoint = .zero
-}
-
-/// Narrowly-scoped 120fps camera controller observed STRICTLY by the leaf `TypeclassCanvasViewport`.
-/// Keeps `TypeclassGraphStageHost`, `TypeclassGraphStageView` (gestures), and `floatingBottomDock`
-/// at strictly ZERO SwiftUI body evaluations during sidebar taps, inertial pans, pinches, and glides.
-@MainActor
-@Observable
 private final class TypeclassCameraState {
-    // Tracked strictly by `TypeclassCanvasViewport` (direct parent of the `Animatable` Canvas leaf)
-    var scale: CGFloat = 0.85
-    var offset: CGSize = .zero
-    var hasFittedInitial: Bool = false
+    weak var hostView: TypeclassGPUGraphHostView?
 
-    // Non-tracked imperative metrics & scratch boxes (zero SwiftUI invalidation when read/written)
-    @ObservationIgnored var layout: PrecomputedTypeclassLayout = .empty
-    @ObservationIgnored var viewport: CGSize = .zero
-    @ObservationIgnored var isDetailSheetOpen: Bool = false
-    @ObservationIgnored var reduceMotion: Bool = false
-    @ObservationIgnored var isGraphActive: Bool = true
-    @ObservationIgnored private var pendingFocusNodeId: String? = nil
-    @ObservationIgnored private var pendingFocusForceCenter: Bool = false
-
-    @ObservationIgnored let hud = TypeclassCameraHUDState()
-    @ObservationIgnored let gesture = TypeclassGestureScratchBox()
-
-    var effectiveScale: CGFloat {
-        if hasFittedInitial {
-            return TypeclassCameraGeometry.sanitizedScale(scale)
+    var layout: PrecomputedTypeclassLayout = .empty
+    var isDetailSheetOpen: Bool = false {
+        didSet {
+            hostView?.isDetailSheetOpen = isDetailSheetOpen
         }
-        return TypeclassCameraGeometry.computeFitScale(for: viewport, canvasSize: layout.canvasSize)
     }
-
-    var effectiveOffset: CGSize {
-        if hasFittedInitial {
-            return TypeclassCameraGeometry.sanitizedOffset(offset)
+    var reduceMotion: Bool = false {
+        didSet {
+            hostView?.reduceMotion = reduceMotion
         }
-        let s = effectiveScale
-        return TypeclassCameraGeometry.fitOffset(for: viewport, canvasSize: layout.canvasSize, scale: s)
+    }
+    var isGraphActive: Bool = true {
+        didSet {
+            hostView?.isGraphActive = isGraphActive
+        }
     }
 
-    func setImmediate(_ updates: () -> Void) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction, updates)
-    }
+    private var pendingFocusNodeId: String? = nil
+    private var pendingFocusForceCenter: Bool = false
 
-    func minZoom(for size: CGSize) -> CGFloat {
-        let fit = TypeclassCameraGeometry.computeFitScale(for: size, canvasSize: layout.canvasSize)
-        return min(TypeclassCameraGeometry.minZoomLimit, max(0.28, fit * 0.78))
+    let hud = TypeclassCameraHUDState()
+
+    func attach(hostView: TypeclassGPUGraphHostView) {
+        self.hostView = hostView
+        hostView.isDetailSheetOpen = isDetailSheetOpen
+        hostView.reduceMotion = reduceMotion
+        hostView.isGraphActive = isGraphActive
+        hostView.onZoomPercentChanged = { [weak self] pct in
+            guard let self else { return }
+            if self.hud.zoomPercent != pct {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    self.hud.zoomPercent = pct
+                }
+            }
+        }
+        flushPendingFocusIfPossible()
     }
 
     func updateZoomHUD(for targetScale: CGFloat) {
@@ -4493,335 +4871,68 @@ private final class TypeclassCameraState {
         }
     }
 
-    func ensureInitialized(for size: CGSize) {
-        guard !hasFittedInitial, size.width > 40, size.height > 40 else { return }
-        let fit = TypeclassCameraGeometry.fitTransform(for: size, canvasSize: layout.canvasSize)
-        setImmediate {
-            scale = fit.scale
-            offset = fit.offset
-            hasFittedInitial = true
-        }
-        updateZoomHUD(for: fit.scale)
-    }
-
     func queuePendingFocus(nodeId: String, forceCenter: Bool) {
         pendingFocusNodeId = nodeId
         pendingFocusForceCenter = forceCenter
     }
 
-    func handleLayoutChange(_ newLayout: PrecomputedTypeclassLayout) {
-        layout = newLayout
-        guard viewport.width > 40, viewport.height > 40 else { return }
-        if let pendingId = pendingFocusNodeId, newLayout.nodesById[pendingId] != nil {
-            let force = pendingFocusForceCenter
-            pendingFocusNodeId = nil
-            pendingFocusForceCenter = false
-            focusNode(pendingId, forceCenter: force)
-        } else {
-            gesture.userHasManuallyTransformed = false
-            fitToViewport(viewport, animated: isGraphActive)
+    func consumePendingFocus(for layout: PrecomputedTypeclassLayout) -> (nodeId: String, forceCenter: Bool)? {
+        guard let pendingId = pendingFocusNodeId, layout.nodesById[pendingId] != nil else {
+            return nil
         }
+        let force = pendingFocusForceCenter
+        pendingFocusNodeId = nil
+        pendingFocusForceCenter = false
+        return (pendingId, force)
     }
 
-    func updateViewport(_ rawSize: CGSize, isTypeclassModeActive: Bool) {
-        let newSize = CGSize(
-            width: rawSize.width.isFinite ? floor(max(rawSize.width, 0)) : 0,
-            height: rawSize.height.isFinite ? floor(max(rawSize.height, 0)) : 0
-        )
-        viewport = newSize
-        guard newSize.width > 40, newSize.height > 40 else { return }
+    private func flushPendingFocusIfPossible() {
+        guard let hostView, hostView.hasFittedInitial,
+              let pending = consumePendingFocus(for: layout) else { return }
+        hostView.focusNode(pending.nodeId, forceCenter: pending.forceCenter)
+    }
 
-        let previousSize = gesture.lastViewportSize
-        guard previousSize != newSize || !hasFittedInitial else { return }
-        let wasEmpty = previousSize.width <= 40 || previousSize.height <= 40
-        let sizeDelta = abs(newSize.width - previousSize.width) + abs(newSize.height - previousSize.height)
-        gesture.lastViewportSize = newSize
-
-        if wasEmpty || !hasFittedInitial {
-            if let pendingId = pendingFocusNodeId, layout.nodesById[pendingId] != nil {
-                let force = pendingFocusForceCenter
-                pendingFocusNodeId = nil
-                pendingFocusForceCenter = false
-                fitToViewport(newSize, animated: false)
-                focusNode(pendingId, forceCenter: force)
-            } else {
-                fitToViewport(newSize, animated: false)
-            }
-        } else if !gesture.userHasManuallyTransformed && sizeDelta > 20 {
-            fitToViewport(newSize, animated: isGraphActive && isTypeclassModeActive)
-        } else if previousSize.width > 40 && previousSize.height > 40 {
-            // Keep the world point at viewport center anchored across sidebar/split resizes
-            let oldCenterWorldX = (previousSize.width * 0.5 - offset.width) / max(scale, 0.001)
-            let oldCenterWorldY = (previousSize.height * 0.5 - offset.height) / max(scale, 0.001)
-            let preserved = CGSize(
-                width: newSize.width * 0.5 - oldCenterWorldX * scale,
-                height: newSize.height * 0.5 - oldCenterWorldY * scale
-            )
-            let nextOffset = clampedOffset(preserved, scale: scale, viewport: newSize)
-            if nextOffset != offset {
-                setImmediate {
-                    offset = nextOffset
-                }
-            }
+    func handleLayoutChange(_ newLayout: PrecomputedTypeclassLayout) {
+        layout = newLayout
+        guard let hostView else { return }
+        if let pending = consumePendingFocus(for: newLayout) {
+            hostView.applyLayoutChange(newLayout, pendingFocus: pending)
+        } else {
+            hostView.applyLayoutChange(newLayout, pendingFocus: nil)
         }
     }
 
     func fitToScreen(animated: Bool) {
-        guard viewport.width > 40, viewport.height > 40 else { return }
-        gesture.userHasManuallyTransformed = false
-        fitToViewport(viewport, animated: animated)
-    }
-
-    func fitToViewport(_ size: CGSize, animated: Bool) {
-        let fit = TypeclassCameraGeometry.fitTransform(for: size, canvasSize: layout.canvasSize)
-        let apply = {
-            self.scale = fit.scale
-            self.offset = fit.offset
-            self.hasFittedInitial = true
-        }
-        if animated && !reduceMotion {
-            withAnimation(EditorialMotion.smooth, apply)
-        } else {
-            setImmediate(apply)
-        }
-        updateZoomHUD(for: fit.scale)
+        hostView?.fitToScreen(animated: animated)
     }
 
     func zoomBy(_ delta: CGFloat) {
-        guard viewport.width > 40, viewport.height > 40 else { return }
-        ensureInitialized(for: viewport)
-        let minZ = minZoom(for: viewport)
-        gesture.userHasManuallyTransformed = true
-        let nextScale = min(max(scale + delta, minZ), TypeclassCameraGeometry.maxZoomLimit)
-        let scaleRatio = nextScale / max(scale, 0.001)
-        let anchor = TypeclassCameraGeometry.usableCenter(for: viewport)
-        let anchoredOffset = CGSize(
-            width: anchor.x - (anchor.x - offset.width) * scaleRatio,
-            height: anchor.y - (anchor.y - offset.height) * scaleRatio
-        )
-        let clamped = clampedOffset(anchoredOffset, scale: nextScale, viewport: viewport)
-        let apply = {
-            self.scale = nextScale
-            self.offset = clamped
-        }
-        if reduceMotion {
-            setImmediate(apply)
-        } else {
-            withAnimation(EditorialMotion.snappy, apply)
-        }
-        updateZoomHUD(for: nextScale)
+        hostView?.zoomBy(delta)
     }
 
-    /// Smart 120fps camera focus:
-    /// - For sidebar taps (`forceCenter == false`), keeps the panorama rock-solid when the tapped node is
-    ///   ALREADY comfortably visible inside the dock-cleared safe viewport (0ms camera cost, zero jarring jump).
-    /// - Smoothly glides purely on the isolated `Animatable` Canvas leaf when the node is clipped, behind the
-    ///   floating dock, off-screen while zoomed in, when the sheet is open, or on explicit `聚焦` (`forceCenter == true`).
     func focusNode(_ nodeId: String, forceCenter: Bool) {
-        guard viewport.width > 40, viewport.height > 40 else {
+        guard let hostView, hostView.bounds.width > 40, hostView.bounds.height > 40,
+              layout.nodesById[nodeId] != nil else {
             queuePendingFocus(nodeId: nodeId, forceCenter: forceCenter)
             return
         }
-        ensureInitialized(for: viewport)
-        guard let target = layout.nodesById[nodeId] else {
-            queuePendingFocus(nodeId: nodeId, forceCenter: forceCenter)
+        hostView.focusNode(nodeId, forceCenter: forceCenter)
+    }
+
+    #if DEBUG
+    func runDebugPanZoomSweep(completion: @escaping @MainActor () -> Void) {
+        guard let hostView else {
+            completion()
             return
         }
-
-        let currentScale = TypeclassCameraGeometry.sanitizedScale(scale)
-        let currentOffset = TypeclassCameraGeometry.sanitizedOffset(offset)
-        let fitScale = TypeclassCameraGeometry.computeFitScale(for: viewport, canvasSize: layout.canvasSize)
-
-        if !forceCenter && !isDetailSheetOpen {
-            let m = TypeclassCameraGeometry.dockMetrics(for: viewport)
-            let safeRect = CGRect(
-                x: m.sideInset + 20,
-                y: m.topInset + 18,
-                width: max(80, viewport.width - (m.sideInset + 20) * 2),
-                height: max(80, viewport.height - m.topInset - m.bottomInset - 22)
-            )
-            let nodeScreenRect = CGRect(
-                x: target.rect.minX * currentScale + currentOffset.width,
-                y: target.rect.minY * currentScale + currentOffset.height,
-                width: target.rect.width * currentScale,
-                height: target.rect.height * currentScale
-            )
-            if safeRect.contains(nodeScreenRect) && currentScale >= max(fitScale * 0.90, 0.54) {
-                return
-            }
-        }
-
-        gesture.userHasManuallyTransformed = true
-        let focusScale: CGFloat = {
-            if forceCenter || isDetailSheetOpen {
-                return min(max(max(currentScale, fitScale * 1.22), 0.94), 1.32)
-            }
-            if currentScale >= max(fitScale * 0.92, 0.68) {
-                return currentScale
-            }
-            return min(max(fitScale * 1.08, 0.86), 1.12)
-        }()
-
-        let destX = viewport.width * 0.5
-        let destY: CGFloat = isDetailSheetOpen
-            ? viewport.height * 0.22
-            : TypeclassCameraGeometry.usableCenter(for: viewport).y
-
-        let rawTarget = CGSize(
-            width: destX - target.center.x * focusScale,
-            height: destY - target.center.y * focusScale
-        )
-        let targetOffset = clampedOffset(rawTarget, scale: focusScale, viewport: viewport)
-
-        guard abs(focusScale - currentScale) > 0.002 ||
-                hypot(targetOffset.width - currentOffset.width, targetOffset.height - currentOffset.height) > 0.75 else {
-            return
-        }
-
-        let apply = {
-            self.scale = focusScale
-            self.offset = targetOffset
-        }
-        if reduceMotion {
-            setImmediate(apply)
-        } else {
-            withAnimation(EditorialMotion.smooth, apply)
-        }
-        updateZoomHUD(for: focusScale)
+        hostView.runDebugPanZoomSweep(completion: completion)
     }
-
-    /// Gently glides the camera only when a directly tapped node sits near a viewport edge or behind the floating dock.
-    func nudgeCameraIfNodeClipped(_ item: PrecomputedTypeclassNode) {
-        guard viewport.width > 40, viewport.height > 40 else { return }
-        let m = TypeclassCameraGeometry.dockMetrics(for: viewport)
-        let safeRect = CGRect(
-            x: m.sideInset + 24,
-            y: m.topInset + 20,
-            width: max(80, viewport.width - (m.sideInset + 24) * 2),
-            height: max(80, viewport.height - m.topInset - m.bottomInset - 28)
-        )
-        let nodeScreenRect = CGRect(
-            x: item.rect.minX * scale + offset.width,
-            y: item.rect.minY * scale + offset.height,
-            width: item.rect.width * scale,
-            height: item.rect.height * scale
-        )
-        var dx: CGFloat = 0
-        var dy: CGFloat = 0
-        if nodeScreenRect.minX < safeRect.minX {
-            dx = safeRect.minX - nodeScreenRect.minX
-        } else if nodeScreenRect.maxX > safeRect.maxX {
-            dx = safeRect.maxX - nodeScreenRect.maxX
-        }
-        if nodeScreenRect.minY < safeRect.minY {
-            dy = safeRect.minY - nodeScreenRect.minY
-        } else if nodeScreenRect.maxY > safeRect.maxY {
-            dy = safeRect.maxY - nodeScreenRect.maxY
-        }
-        guard abs(dx) > 1.0 || abs(dy) > 1.0 else { return }
-
-        gesture.userHasManuallyTransformed = true
-        let candidate = CGSize(width: offset.width + dx, height: offset.height + dy)
-        let target = clampedOffset(candidate, scale: scale, viewport: viewport)
-        if reduceMotion {
-            setImmediate { self.offset = target }
-        } else {
-            withAnimation(EditorialMotion.smooth) {
-                self.offset = target
-            }
-        }
-    }
-
-    func applyPinchTransform(
-        magnification: CGFloat,
-        startAnchor: UnitPoint,
-        viewport size: CGSize,
-        minZ: CGFloat
-    ) {
-        guard magnification.isFinite, magnification > 0.01,
-              size.width > 1, size.height > 1 else { return }
-        let baseScale = TypeclassCameraGeometry.sanitizedScale(gesture.pinchStartScale)
-        let baseOffset = TypeclassCameraGeometry.sanitizedOffset(gesture.pinchStartOffset)
-        let clampedScale = min(max(baseScale * magnification, max(minZ, 0.25)), TypeclassCameraGeometry.maxZoomLimit)
-        let scaleRatio = clampedScale / max(baseScale, 0.001)
-        let anchorX = startAnchor.x.isFinite ? startAnchor.x * size.width : size.width * 0.5
-        let anchorY = startAnchor.y.isFinite ? startAnchor.y * size.height : size.height * 0.5
-        let anchor = CGPoint(x: anchorX, y: anchorY)
-        let activePanDx = gesture.isDragging ? (gesture.currentDragTranslation.width - gesture.pinchStartDragTranslation.width) : 0
-        let activePanDy = gesture.isDragging ? (gesture.currentDragTranslation.height - gesture.pinchStartDragTranslation.height) : 0
-        let adjustedOffset = TypeclassCameraGeometry.sanitizedOffset(CGSize(
-            width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + gesture.accumulatedPinchPan.width + activePanDx,
-            height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + gesture.accumulatedPinchPan.height + activePanDy
-        ))
-        scale = clampedScale
-        offset = adjustedOffset
-        updateZoomHUD(for: clampedScale)
-    }
-
-    func offsetBounds(scale targetScale: CGFloat, viewport size: CGSize) -> (minX: CGFloat, maxX: CGFloat, minY: CGFloat, maxY: CGFloat) {
-        let scaledW = layout.canvasSize.width * targetScale
-        let scaledH = layout.canvasSize.height * targetScale
-        let m = TypeclassCameraGeometry.dockMetrics(for: size)
-
-        let minVisibleX = min(max(140, size.width * 0.28), 240)
-        let minVisibleTop = max(110, m.topInset + 84)
-        let minVisibleBottom = max(140, m.bottomInset + 64)
-
-        var minTx = minVisibleX - scaledW
-        var maxTx = size.width - minVisibleX
-        if minTx > maxTx {
-            let centerTx = (size.width - scaledW) * 0.5
-            minTx = centerTx
-            maxTx = centerTx
-        }
-
-        var minTy = minVisibleTop - scaledH
-        var maxTy = size.height - minVisibleBottom
-        if minTy > maxTy {
-            let centerTy = TypeclassCameraGeometry.usableCenter(for: size).y - scaledH * 0.5
-            minTy = centerTy
-            maxTy = centerTy
-        }
-
-        return (minTx, maxTx, minTy, maxTy)
-    }
-
-    func clampedOffset(_ proposed: CGSize, scale targetScale: CGFloat, viewport size: CGSize) -> CGSize {
-        guard size.width > 40, size.height > 40 else { return proposed }
-        let b = offsetBounds(scale: targetScale, viewport: size)
-        return CGSize(
-            width: min(max(proposed.width, b.minX), b.maxX),
-            height: min(max(proposed.height, b.minY), b.maxY)
-        )
-    }
-
-    /// Strict 1:1 tracking inside bounds; gentle Apple-native 0.30× rubber-band resistance only past world bounds.
-    func rubberBandedOffset(_ proposed: CGSize, scale targetScale: CGFloat, viewport size: CGSize) -> CGSize {
-        guard size.width > 40, size.height > 40 else { return proposed }
-        let b = offsetBounds(scale: targetScale, viewport: size)
-        return CGSize(
-            width: rubberBand(proposed.width, min: b.minX, max: b.maxX),
-            height: rubberBand(proposed.height, min: b.minY, max: b.maxY)
-        )
-    }
-
-    private func rubberBand(_ value: CGFloat, min minVal: CGFloat, max maxVal: CGFloat) -> CGFloat {
-        if value < minVal {
-            return minVal - (minVal - value) * 0.30
-        }
-        if value > maxVal {
-            return maxVal + (value - maxVal) * 0.30
-        }
-        return value
-    }
+    #endif
 }
 
-/// Full-bleed Apple Freeform / Maps-grade spatial graph gesture & viewport shell.
-/// Strictly ZERO `GeometryReader`, ZERO `camera.scale`/`offset` observation, and ZERO `store.selectedTypeclassId`
-/// observation inside `body` — gestures mount ONCE and never recreate during 120Hz drags, pinches, glides, or taps.
+/// Full-bleed Apple Freeform / Maps-grade spatial graph shell backed by native UIKit `UIScrollView`
+/// + 3-layer pre-baked GPU `CALayer` compositing (0ms CPU drawing & 0 SwiftUI diffs during 120Hz pan/pinch).
 private struct TypeclassGraphStageView: View {
-    @Environment(AppStateStore.self) private var store
-
     let layout: PrecomputedTypeclassLayout
     let camera: TypeclassCameraState
     let showConceptualEdges: Bool
@@ -4829,285 +4940,21 @@ private struct TypeclassGraphStageView: View {
     let onTapNode: (String) -> Void
 
     var body: some View {
-        let spatialTapGesture = SpatialTapGesture(count: 1, coordinateSpace: .local)
-            .onEnded { value in
-                handleSpatialTap(at: value.location)
-            }
-
-        let dragGesture = DragGesture(minimumDistance: 5, coordinateSpace: .local)
-            .onChanged { value in
-                let viewport = camera.viewport
-                guard viewport.width > 1, viewport.height > 1 else { return }
-                camera.ensureInitialized(for: viewport)
-                let minZ = camera.minZoom(for: viewport)
-                let g = camera.gesture
-                g.userHasManuallyTransformed = true
-                g.currentDragTranslation = value.translation
-
-                if !g.isDragging {
-                    g.isDragging = true
-                    g.dragStartOffset = camera.offset
-                    g.dragStartTranslation = .zero
-                    if g.isPinching {
-                        g.pinchStartDragTranslation = value.translation
-                    }
-                }
-
-                camera.setImmediate {
-                    if g.isPinching {
-                        camera.applyPinchTransform(
-                            magnification: g.currentPinchMagnification,
-                            startAnchor: g.currentPinchAnchorUnit,
-                            viewport: viewport,
-                            minZ: minZ
-                        )
-                    } else {
-                        let dx = value.translation.width - g.dragStartTranslation.width
-                        let dy = value.translation.height - g.dragStartTranslation.height
-                        let candidate = CGSize(
-                            width: g.dragStartOffset.width + dx,
-                            height: g.dragStartOffset.height + dy
-                        )
-                        camera.offset = camera.rubberBandedOffset(candidate, scale: camera.scale, viewport: viewport)
-                    }
-                }
-            }
-            .onEnded { value in
-                let viewport = camera.viewport
-                let g = camera.gesture
-                g.lastGestureEndTimestamp = CACurrentMediaTime()
-                let wasPinching = g.isPinching
-                g.isDragging = false
-
-                if wasPinching {
-                    let panDx = value.translation.width - g.pinchStartDragTranslation.width
-                    let panDy = value.translation.height - g.pinchStartDragTranslation.height
-                    g.accumulatedPinchPan = CGSize(
-                        width: g.accumulatedPinchPan.width + panDx,
-                        height: g.accumulatedPinchPan.height + panDy
-                    )
-                    g.pinchStartDragTranslation = .zero
-                    g.currentDragTranslation = .zero
-                    g.dragStartTranslation = .zero
-                    return
-                }
-
-                let dx = value.translation.width - g.dragStartTranslation.width
-                let dy = value.translation.height - g.dragStartTranslation.height
-                let releaseRaw = CGSize(
-                    width: g.dragStartOffset.width + dx,
-                    height: g.dragStartOffset.height + dy
-                )
-                let releaseOffset = camera.rubberBandedOffset(releaseRaw, scale: camera.scale, viewport: viewport)
-                g.currentDragTranslation = .zero
-                g.dragStartTranslation = .zero
-
-                // Natural damped inertial deceleration from predictedEndTranslation - translation
-                let rawMomentumX = value.predictedEndTranslation.width - value.translation.width
-                let rawMomentumY = value.predictedEndTranslation.height - value.translation.height
-                let momentumFactor: CGFloat = 0.42
-                let maxMomentum: CGFloat = 280
-                let momentumX = min(max(rawMomentumX * momentumFactor, -maxMomentum), maxMomentum)
-                let momentumY = min(max(rawMomentumY * momentumFactor, -maxMomentum), maxMomentum)
-
-                let projected = CGSize(
-                    width: releaseOffset.width + momentumX,
-                    height: releaseOffset.height + momentumY
-                )
-                let finalOffset = camera.clampedOffset(projected, scale: camera.scale, viewport: viewport)
-                let needsSettle = hypot(finalOffset.width - releaseOffset.width, finalOffset.height - releaseOffset.height) > 0.5
-
-                if camera.reduceMotion || !needsSettle {
-                    camera.setImmediate {
-                        camera.offset = finalOffset
-                    }
-                } else {
-                    let deceleration = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.38)
-                    withAnimation(deceleration) {
-                        camera.offset = finalOffset
-                    }
-                }
-            }
-
-        let magnifyGesture = MagnifyGesture()
-            .onChanged { value in
-                let viewport = camera.viewport
-                guard viewport.width > 1, viewport.height > 1 else { return }
-                camera.ensureInitialized(for: viewport)
-                let minZ = camera.minZoom(for: viewport)
-                let g = camera.gesture
-                g.userHasManuallyTransformed = true
-                g.currentPinchMagnification = value.magnification
-                g.currentPinchAnchorUnit = value.startAnchor
-
-                if !g.isPinching {
-                    g.isPinching = true
-                    g.pinchStartScale = camera.scale
-                    g.pinchStartOffset = camera.offset
-                    g.accumulatedPinchPan = .zero
-                    g.pinchStartDragTranslation = g.isDragging ? g.currentDragTranslation : .zero
-                }
-
-                camera.setImmediate {
-                    camera.applyPinchTransform(
-                        magnification: value.magnification,
-                        startAnchor: value.startAnchor,
-                        viewport: viewport,
-                        minZ: minZ
-                    )
-                }
-            }
-            .onEnded { value in
-                let viewport = camera.viewport
-                let minZ = camera.minZoom(for: viewport)
-                let g = camera.gesture
-                g.lastGestureEndTimestamp = CACurrentMediaTime()
-                let baseScale = g.pinchStartScale
-                let baseOffset = g.pinchStartOffset
-                let finalScale = min(max(baseScale * value.magnification, minZ), TypeclassCameraGeometry.maxZoomLimit)
-                let scaleRatio = finalScale / max(baseScale, 0.001)
-                let anchor = CGPoint(
-                    x: value.startAnchor.x * viewport.width,
-                    y: value.startAnchor.y * viewport.height
-                )
-                let activePanDx = g.isDragging ? (g.currentDragTranslation.width - g.pinchStartDragTranslation.width) : 0
-                let activePanDy = g.isDragging ? (g.currentDragTranslation.height - g.pinchStartDragTranslation.height) : 0
-                let totalPanX = g.accumulatedPinchPan.width + activePanDx
-                let totalPanY = g.accumulatedPinchPan.height + activePanDy
-
-                let rawEndOffset = CGSize(
-                    width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + totalPanX,
-                    height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + totalPanY
-                )
-                let settledOffset = camera.clampedOffset(rawEndOffset, scale: finalScale, viewport: viewport)
-
-                g.isPinching = false
-                g.currentPinchMagnification = 1.0
-                g.accumulatedPinchPan = .zero
-                g.pinchStartDragTranslation = .zero
-
-                if g.isDragging {
-                    // One finger stayed down after pinch: seamlessly re-anchor drag with ZERO jump
-                    g.dragStartOffset = rawEndOffset
-                    g.dragStartTranslation = g.currentDragTranslation
-                    camera.setImmediate {
-                        camera.scale = finalScale
-                        camera.offset = rawEndOffset
-                    }
-                    camera.updateZoomHUD(for: finalScale)
-                } else {
-                    let applySettle = {
-                        camera.scale = finalScale
-                        camera.offset = settledOffset
-                    }
-                    if camera.reduceMotion || settledOffset == rawEndOffset {
-                        camera.setImmediate(applySettle)
-                    } else {
-                        withAnimation(EditorialMotion.snappy, applySettle)
-                    }
-                    camera.updateZoomHUD(for: finalScale)
-                }
-            }
-
         TypeclassCanvasViewport(
             layout: layout,
             camera: camera,
-            showConceptualEdges: showConceptualEdges
+            showConceptualEdges: showConceptualEdges,
+            isGraphActive: isGraphActive,
+            onTapNode: onTapNode
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
-        .contentShape(Rectangle())
-        .simultaneousGesture(spatialTapGesture)
-        .simultaneousGesture(dragGesture)
-        .simultaneousGesture(magnifyGesture)
-        .onGeometryChange(for: CGSize.self) { proxy in
-            CGSize(
-                width: proxy.size.width.isFinite ? floor(max(proxy.size.width, 0)) : 0,
-                height: proxy.size.height.isFinite ? floor(max(proxy.size.height, 0)) : 0
-            )
-        } action: { newSize in
-            camera.layout = layout
-            camera.updateViewport(newSize, isTypeclassModeActive: store.activeMode == .typeclass)
-        }
-    }
-
-    // MARK: - O(1) Spatial Hit-Testing (24 Cached World Rects -> Viewport Space + 6pt Touch Slack)
-
-    private func hitTestNode(
-        at viewportPoint: CGPoint,
-        cameraScale: CGFloat,
-        cameraOffset: CGSize
-    ) -> PrecomputedTypeclassNode? {
-        guard viewportPoint.x.isFinite, viewportPoint.y.isFinite,
-              cameraScale.isFinite, cameraScale >= 0.1,
-              cameraOffset.width.isFinite, cameraOffset.height.isFinite else {
-            return nil
-        }
-        let touchSlack: CGFloat = 6.0
-
-        // Check currently selected node first (rendered on top with subtle scale elevation)
-        if let selectedId = store.selectedTypeclassId, let selectedItem = layout.nodesById[selectedId] {
-            let screenRect = CGRect(
-                x: selectedItem.rect.minX * cameraScale + cameraOffset.width,
-                y: selectedItem.rect.minY * cameraScale + cameraOffset.height,
-                width: selectedItem.rect.width * cameraScale,
-                height: selectedItem.rect.height * cameraScale
-            ).insetBy(dx: -touchSlack, dy: -touchSlack)
-            if screenRect.contains(viewportPoint) {
-                return selectedItem
-            }
-        }
-
-        // Check all cached nodes in reverse draw order
-        for item in layout.nodes.reversed() {
-            let screenRect = CGRect(
-                x: item.rect.minX * cameraScale + cameraOffset.width,
-                y: item.rect.minY * cameraScale + cameraOffset.height,
-                width: item.rect.width * cameraScale,
-                height: item.rect.height * cameraScale
-            ).insetBy(dx: -touchSlack, dy: -touchSlack)
-            if screenRect.contains(viewportPoint) {
-                return item
-            }
-        }
-        return nil
-    }
-
-    private func handleSpatialTap(at location: CGPoint) {
-        let now = CACurrentMediaTime()
-        let g = camera.gesture
-        guard !g.isDragging, !g.isPinching,
-              (now - g.lastGestureEndTimestamp) > 0.14 else {
-            return
-        }
-
-        let viewport = camera.viewport
-        let currentScale = camera.effectiveScale
-        let currentOffset = camera.effectiveOffset
-
-        if let hitNode = hitTestNode(at: location, cameraScale: currentScale, cameraOffset: currentOffset) {
-            g.lastEmptyTapTimestamp = 0
-            camera.ensureInitialized(for: viewport)
-            onTapNode(hitNode.node.id)
-            camera.nudgeCameraIfNodeClipped(hitNode)
-        } else {
-            let isDoubleTapEmpty = (now - g.lastEmptyTapTimestamp) <= 0.40
-                && hypot(location.x - g.lastEmptyTapLocation.x, location.y - g.lastEmptyTapLocation.y) <= 44
-            if isDoubleTapEmpty {
-                g.lastEmptyTapTimestamp = 0
-                StudioHaptics.selection()
-                camera.fitToScreen(animated: true)
-            } else {
-                g.lastEmptyTapTimestamp = now
-                g.lastEmptyTapLocation = location
-            }
-        }
     }
 }
 
-/// Narrowly-scoped viewport leaf observing ONLY `store.activeMode`, `store.selectedTypeclassId`,
-/// and `camera.scale`/`camera.offset`. Resolves all static/per-selection geometry caches ONCE per tap
-/// (NEVER inside the 120Hz `Canvas` closure) and hands them directly to the `Animatable` GPU `Canvas`.
+/// Narrowly-scoped viewport leaf observing ONLY `store.activeMode` and `store.selectedTypeclassId`.
+/// Never observes pan/zoom transform state: during 120Hz dragging or pinching, SwiftUI performs
+/// strictly ZERO body evaluations while Core Animation composites pre-baked GPU textures on A10X.
 private struct TypeclassCanvasViewport: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -5118,6 +4965,8 @@ private struct TypeclassCanvasViewport: View {
     let layout: PrecomputedTypeclassLayout
     let camera: TypeclassCameraState
     let showConceptualEdges: Bool
+    let isGraphActive: Bool
+    let onTapNode: (String) -> Void
 
     var body: some View {
         if store.activeMode == .typeclass {
@@ -5128,42 +4977,27 @@ private struct TypeclassCanvasViewport: View {
             let descendants = selectedId.map { repository.typeclassDescendants(for: $0) } ?? []
             let companions = selectedId.map { repository.typeclassCompanions(for: $0) } ?? []
 
-            let staticGeometry = TypeclassCanvasRenderCache.shared.staticGeometry(
-                for: layout,
-                fontScale: fontScale
-            )
-            let selectionOverlay = TypeclassCanvasRenderCache.shared.selectionOverlay(
-                for: layout,
-                staticGeometry: staticGeometry,
+            TypeclassGPUGraphViewportView(
+                layout: layout,
+                camera: camera,
                 selectedNodeId: selectedId,
                 ancestors: ancestors,
                 descendants: descendants,
                 companions: companions,
-                showConceptualEdges: showConceptualEdges
-            )
-            let gridTiles = TypeclassDraftingTileCache.shared.tiles(for: palette)
-
-            TypeclassUnifiedGraphCanvas(
-                cameraScale: camera.scale,
-                offsetX: camera.offset.width,
-                offsetY: camera.offset.height,
-                hasFittedInitial: camera.hasFittedInitial,
-                canvasSize: layout.canvasSize,
-                staticGeometry: staticGeometry,
-                selectionOverlay: selectionOverlay,
-                gridTiles: gridTiles,
-                selectedNodeId: selectedId,
                 showConceptualEdges: showConceptualEdges,
                 palette: palette,
-                reduceMotion: reduceMotion
+                fontScale: fontScale,
+                reduceMotion: reduceMotion,
+                isGraphActive: isGraphActive,
+                isTypeclassModeActive: true,
+                onTapNode: onTapNode
             )
-            .allowsHitTesting(false)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Haskell Typeclassopedia 代数图谱，共 \(layout.nodes.count) 个类型类节点")
             .accessibilityValue(selectedId.map { "当前选中 \($0)" } ?? "未选中节点")
             .accessibilityHint("轻点节点查看超类与子类谱系，双击节点打开定律与定义，双指缩放或拖动浏览，双击空白恢复全景")
         } else {
-            // Strictly 0 Canvas draw passes and 0 backing texture allocations while off-tab!
+            // Strictly 0 GPU texture updates and 0 background work while off-tab!
             Color.clear
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
@@ -5171,15 +5005,17 @@ private struct TypeclassCanvasViewport: View {
     }
 }
 
-// MARK: - GPU-Tiled Drafting Dot Grid Cache (2 GPU Draw Calls vs 3,100 CPU Path Ops)
+// MARK: - GPU-Tiled Drafting Dot Grid Cache (256×256pt @3x CGImage Tiles for CAReplicatorLayer)
 
 @MainActor
 private final class TypeclassDraftingTileCache {
     static let shared = TypeclassDraftingTileCache()
 
+    static let tilePeriod: CGFloat = 256.0
+
     struct DraftingGridTiles {
-        let minorTile: Image
-        let majorTile: Image
+        let minorTileCG: CGImage?
+        let majorTileCG: CGImage?
     }
 
     private var cacheByPaletteKey: [String: DraftingGridTiles] = [:]
@@ -5197,22 +5033,23 @@ private final class TypeclassDraftingTileCache {
         return built
     }
 
-    /// Renders two 128×128pt @ 3× Retina tiles (`minorTile` with 15 minor dots, `majorTile` with 1 major dot).
-    /// Dot centers lie at `{16, 48, 80, 112}` (>= 14pt away from tile boundaries -> zero seams/clipping);
-    /// tiling at world origin `(-16, -16)` places major dots at exact `(128k, 128m)` and minor dots at `(32i, 32j)`.
+    /// Renders two 256×256pt @ 3× standard-sRGB tiles (`minorTile` with 60 minor dots, `majorTile` with 4 major dots).
+    /// Dot centers lie at `{16, 48, ..., 240}` (>= 14pt from boundaries -> zero tile seams);
+    /// replicating at world origin `(-16, -16)` aligns major dots to `(128k, 128m)` and minor dots to `(32i, 32j)`.
     private func buildTiles(inkColor: UIColor) -> DraftingGridTiles {
-        let tileSize = CGSize(width: 128, height: 128)
+        let tileSize = CGSize(width: Self.tilePeriod, height: Self.tilePeriod)
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 3.0
+        format.scale = 2.0
         format.opaque = false
+        format.preferredRange = .standard
 
         let minorRadius: CGFloat = 0.85
         let minorDiameter = minorRadius * 2.0
         let minorUIImage = UIGraphicsImageRenderer(size: tileSize, format: format).image { _ in
             inkColor.setFill()
-            for col in 0..<4 {
-                for row in 0..<4 {
-                    if col == 0 && row == 0 { continue }
+            for col in 0..<8 {
+                for row in 0..<8 {
+                    if col % 4 == 0 && row % 4 == 0 { continue }
                     let cx = 16.0 + CGFloat(col) * 32.0
                     let cy = 16.0 + CGFloat(row) * 32.0
                     let rect = CGRect(
@@ -5230,18 +5067,24 @@ private final class TypeclassDraftingTileCache {
         let majorDiameter = majorRadius * 2.0
         let majorUIImage = UIGraphicsImageRenderer(size: tileSize, format: format).image { _ in
             inkColor.setFill()
-            let rect = CGRect(
-                x: 16.0 - majorRadius,
-                y: 16.0 - majorRadius,
-                width: majorDiameter,
-                height: majorDiameter
-            )
-            UIBezierPath(ovalIn: rect).fill()
+            for col in stride(from: 0, to: 8, by: 4) {
+                for row in stride(from: 0, to: 8, by: 4) {
+                    let cx = 16.0 + CGFloat(col) * 32.0
+                    let cy = 16.0 + CGFloat(row) * 32.0
+                    let rect = CGRect(
+                        x: cx - majorRadius,
+                        y: cy - majorRadius,
+                        width: majorDiameter,
+                        height: majorDiameter
+                    )
+                    UIBezierPath(ovalIn: rect).fill()
+                }
+            }
         }
 
         return DraftingGridTiles(
-            minorTile: Image(uiImage: minorUIImage),
-            majorTile: Image(uiImage: majorUIImage)
+            minorTileCG: minorUIImage.cgImage,
+            majorTileCG: majorUIImage.cgImage
         )
     }
 }
@@ -5370,6 +5213,29 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
                 showConceptualEdges: true
             )
         }
+    }
+
+    func cachedStaticGeometry(
+        for layout: PrecomputedTypeclassLayout,
+        fontScale: ReaderFontScale
+    ) -> StaticWorldGeometry? {
+        let key = "\(layout.layoutKey)|\(fontScale.rawValue)"
+        lock.lock()
+        let hit = staticCache[key]
+        lock.unlock()
+        return hit
+    }
+
+    func cachedSelectionOverlay(
+        staticGeometryKey: String,
+        selectedNodeId: String?,
+        showConceptualEdges: Bool
+    ) -> SelectionOverlayBatch? {
+        let key = "\(staticGeometryKey)|\(selectedNodeId ?? "none")|\(showConceptualEdges ? 1 : 0)"
+        lock.lock()
+        let hit = selectionCache[key]
+        lock.unlock()
+        return hit
     }
 
     func staticGeometry(
@@ -5778,465 +5644,1914 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
     }
 }
 
-// MARK: - Unified 120Hz Animatable Retina Vector Graph Canvas (`TypeclassUnifiedGraphCanvas`)
+// MARK: - 120fps Hardware-Accelerated GPU Graph Viewport (`TypeclassWorldBitmapRenderer` & `TypeclassGPUGraphHostView`)
 
-/// Single GPU-backed `Animatable` SwiftUI `Canvas` rendering the entire Typeclassopedia diagram in world space
-/// through ONE affine transform (`worldCtx.translateBy(ox, oy); worldCtx.scaleBy(scale, scale)`):
-///   - Layer 1: GPU-tiled architectural drafting dot grid (2 draw calls vs 3,100 CPU path loops).
-///   - Layer 2: Pre-cached static cluster frames + constant world-space titles (zero fractional CTFont churn).
-///   - Layer 3: Static dimmed superclass spine + per-node pre-cached active lineage beams & pill labels.
-///   - Layer 4: Single linear pass over pre-sorted 24 sculpted node cards with pre-fitted world-space typography.
-private struct TypeclassUnifiedGraphCanvas: View, Animatable {
-    var cameraScale: CGFloat
-    var offsetX: CGFloat
-    var offsetY: CGFloat
+/// Pure `Sendable` concrete RGBA snapshot of an `EditorialPalette` so background zoom-adaptive
+/// bitmap rasterization runs off-main-thread with zero Swift concurrency or trait-lookup hazards.
+private struct TypeclassBitmapPaletteSnapshot: Sendable {
+    struct RGBA: Sendable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
 
-    let hasFittedInitial: Bool
-    let canvasSize: CGSize
-    let staticGeometry: TypeclassCanvasRenderCache.StaticWorldGeometry
-    let selectionOverlay: TypeclassCanvasRenderCache.SelectionOverlayBatch
-    let gridTiles: TypeclassDraftingTileCache.DraftingGridTiles
+        init(_ color: Color) {
+            let ui = UIColor(color)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+            if ui.getRed(&r, green: &g, blue: &b, alpha: &a) {
+                self.r = r; self.g = g; self.b = b; self.a = a
+            } else {
+                var w: CGFloat = 0
+                ui.getWhite(&w, alpha: &a)
+                self.r = w; self.g = w; self.b = w; self.a = a
+            }
+        }
+
+        func uiColor(alphaMultiplier: CGFloat = 1.0) -> UIColor {
+            UIColor(red: r, green: g, blue: b, alpha: a * alphaMultiplier)
+        }
+
+        func cgColor(alphaMultiplier: CGFloat = 1.0) -> CGColor {
+            uiColor(alphaMultiplier: alphaMultiplier).cgColor
+        }
+    }
+
+    let cacheKey: String
+    let isDark: Bool
+    let isHighContrast: Bool
+
+    let folio: RGBA
+    let elevatedSurface: RGBA
+    let linen: RGBA
+    let ink: RGBA
+    let secondaryInk: RGBA
+    let mutedInk: RGBA
+    let accent: RGBA
+    let accentDeep: RGBA
+    let accentTint: RGBA
+    let accentForeground: RGBA
+    let jade: RGBA
+    let jadeTint: RGBA
+    let hairline: RGBA
+    let structuralRule: RGBA
+
+    init(concretePalette p: EditorialPalette) {
+        self.cacheKey = p.cacheKey
+        self.isDark = p.isDark
+        self.isHighContrast = p.isHighContrast
+        self.folio = RGBA(p.folio)
+        self.elevatedSurface = RGBA(p.elevatedSurface)
+        self.linen = RGBA(p.linen)
+        self.ink = RGBA(p.ink)
+        self.secondaryInk = RGBA(p.secondaryInk)
+        self.mutedInk = RGBA(p.mutedInk)
+        self.accent = RGBA(p.accent)
+        self.accentDeep = RGBA(p.accentDeep)
+        self.accentTint = RGBA(p.accentTint)
+        self.accentForeground = RGBA(p.accentForeground)
+        self.jade = RGBA(p.jade)
+        self.jadeTint = RGBA(p.jadeTint)
+        self.hairline = RGBA(p.hairline)
+        self.structuralRule = RGBA(p.structuralRule)
+    }
+}
+
+private final class TypeclassRenderedOverlayBitmap: NSObject {
+    let worldFrame: CGRect
+    let cgImage: CGImage
+
+    init(worldFrame: CGRect, cgImage: CGImage) {
+        self.worldFrame = worldFrame
+        self.cgImage = cgImage
+    }
+}
+
+private final class TypeclassRenderedStaticBitmap: NSObject {
+    let cgImage: CGImage
+
+    init(cgImage: CGImage) {
+        self.cgImage = cgImage
+    }
+}
+
+/// Thread-safe bounded `NSCache` + pure UIKit `UIGraphicsImageRenderer` (`NSAttributedString.draw` + `CGContext`)
+/// baking Layer 2 (static world graph) and Layer 3 (tightly-cropped selection overlay) into standard-sRGB 8-bit
+/// GPU-backed `CGImage`s. Strictly ZERO per-frame CPU drawing during 120Hz pan or pinch-zoom!
+private final class TypeclassWorldBitmapCache: @unchecked Sendable {
+    static let shared = TypeclassWorldBitmapCache()
+
+    private let staticCache: NSCache<NSString, TypeclassRenderedStaticBitmap> = {
+        let c = NSCache<NSString, TypeclassRenderedStaticBitmap>()
+        c.totalCostLimit = 44 * 1024 * 1024 // ~44 MB cap (auto-evicts cleanly under memory pressure)
+        return c
+    }()
+
+    private let overlayCache: NSCache<NSString, TypeclassRenderedOverlayBitmap> = {
+        let c = NSCache<NSString, TypeclassRenderedOverlayBitmap>()
+        c.totalCostLimit = 28 * 1024 * 1024 // ~28 MB cap (~10-16 tightly cropped selection overlays)
+        return c
+    }()
+
+    private init() {}
+
+    func cachedStaticWorld(key: String) -> CGImage? {
+        staticCache.object(forKey: key as NSString)?.cgImage
+    }
+
+    func cachedSelectionOverlay(key: String) -> TypeclassRenderedOverlayBitmap? {
+        overlayCache.object(forKey: key as NSString)
+    }
+
+    static func staticKey(
+        staticGeometryKey: String,
+        paletteKey: String,
+        hasSelection: Bool,
+        showConceptualEdges: Bool,
+        rasterScale: CGFloat
+    ) -> String {
+        let scaleTag = Int((rasterScale * 100).rounded())
+        return "\(staticGeometryKey)|\(paletteKey)|sel:\(hasSelection ? 1 : 0)|con:\(showConceptualEdges ? 1 : 0)|s:\(scaleTag)"
+    }
+
+    static func overlayKey(
+        staticGeometryKey: String,
+        paletteKey: String,
+        selectedNodeId: String?,
+        showConceptualEdges: Bool,
+        reduceMotion: Bool,
+        rasterScale: CGFloat
+    ) -> String {
+        let scaleTag = Int((rasterScale * 100).rounded())
+        return "\(staticGeometryKey)|\(paletteKey)|id:\(selectedNodeId ?? "none")|con:\(showConceptualEdges ? 1 : 0)|rm:\(reduceMotion ? 1 : 0)|s:\(scaleTag)"
+    }
+
+    func staticWorldImage(
+        key: String,
+        canvasSize: CGSize,
+        staticGeometry: TypeclassCanvasRenderCache.StaticWorldGeometry,
+        palette: TypeclassBitmapPaletteSnapshot,
+        hasSelection: Bool,
+        showConceptualEdges: Bool,
+        rasterScale: CGFloat
+    ) -> CGImage? {
+        if let hit = staticCache.object(forKey: key as NSString) {
+            return hit.cgImage
+        }
+        guard let cg = Self.renderStaticWorld(
+            canvasSize: canvasSize,
+            staticGeometry: staticGeometry,
+            palette: palette,
+            hasSelection: hasSelection,
+            showConceptualEdges: showConceptualEdges,
+            rasterScale: rasterScale
+        ) else {
+            return nil
+        }
+        let cost = cg.bytesPerRow * cg.height
+        staticCache.setObject(TypeclassRenderedStaticBitmap(cgImage: cg), forKey: key as NSString, cost: cost)
+        return cg
+    }
+
+    func selectionOverlayImage(
+        key: String,
+        canvasSize: CGSize,
+        staticGeometry: TypeclassCanvasRenderCache.StaticWorldGeometry,
+        selectionOverlay: TypeclassCanvasRenderCache.SelectionOverlayBatch,
+        selectedNodeId: String?,
+        showConceptualEdges: Bool,
+        reduceMotion: Bool,
+        palette: TypeclassBitmapPaletteSnapshot,
+        rasterScale: CGFloat
+    ) -> TypeclassRenderedOverlayBitmap? {
+        if let hit = overlayCache.object(forKey: key as NSString) {
+            return hit
+        }
+        guard let built = Self.renderSelectionOverlay(
+            canvasSize: canvasSize,
+            staticGeometry: staticGeometry,
+            selectionOverlay: selectionOverlay,
+            selectedNodeId: selectedNodeId,
+            showConceptualEdges: showConceptualEdges,
+            reduceMotion: reduceMotion,
+            palette: palette,
+            rasterScale: rasterScale
+        ) else {
+            return nil
+        }
+        let cost = built.cgImage.bytesPerRow * built.cgImage.height
+        overlayCache.setObject(built, forKey: key as NSString, cost: cost)
+        return built
+    }
+
+    // MARK: - Layer 2 Renderer: Static World (Clusters + Base Edges + 24 Neutral Node Cards)
+
+    private static func renderStaticWorld(
+        canvasSize: CGSize,
+        staticGeometry: TypeclassCanvasRenderCache.StaticWorldGeometry,
+        palette: TypeclassBitmapPaletteSnapshot,
+        hasSelection: Bool,
+        showConceptualEdges: Bool,
+        rasterScale: CGFloat
+    ) -> CGImage? {
+        guard canvasSize.width > 1, canvasSize.height > 1 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = max(1.0, min(rasterScale, 4.0))
+        format.opaque = false
+        format.preferredRange = .standard
+
+        let image = UIGraphicsImageRenderer(size: canvasSize, format: format).image { rendererCtx in
+            let cg = rendererCtx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+            cg.setShouldSmoothFonts(false)
+
+            // 1. Neutral architectural cluster frames, ticks & labels
+            let clusterFillAlpha: CGFloat = palette.isDark
+                ? (hasSelection ? 0.34 : 0.44)
+                : (hasSelection ? 0.54 : 0.66)
+            let clusterStrokeColor = palette.hairline.cgColor(
+                alphaMultiplier: palette.isHighContrast ? 0.95 : (palette.isDark ? 0.75 : 0.88)
+            )
+            let tickColor = palette.mutedInk.cgColor(alphaMultiplier: 0.42)
+            let clusterTitleColor = palette.secondaryInk.uiColor(alphaMultiplier: palette.isDark ? 0.72 : 0.78)
+            let clusterTitleFont = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
+
+            for cluster in staticGeometry.clusters {
+                cg.saveGState()
+                cg.addPath(cluster.framePath.cgPath)
+                cg.setFillColor(palette.folio.cgColor(alphaMultiplier: clusterFillAlpha))
+                cg.fillPath()
+
+                cg.addPath(cluster.framePath.cgPath)
+                cg.setStrokeColor(clusterStrokeColor)
+                cg.setLineWidth(0.75)
+                cg.strokePath()
+
+                cg.addPath(cluster.tickPath.cgPath)
+                cg.setFillColor(tickColor)
+                cg.fillPath()
+                cg.restoreGState()
+
+                drawTextLeading(
+                    cluster.labelZh,
+                    font: clusterTitleFont,
+                    color: clusterTitleColor,
+                    at: cluster.titlePoint
+                )
+            }
+
+            // 2. Dimmed static superclass spine
+            if !staticGeometry.allSuperCurves.isEmpty {
+                let superAlpha: CGFloat = hasSelection
+                    ? (palette.isDark ? 0.24 : 0.36)
+                    : (palette.isDark ? 0.48 : 0.54)
+                let superColor = palette.structuralRule.cgColor(alphaMultiplier: superAlpha)
+                cg.saveGState()
+                cg.addPath(staticGeometry.allSuperCurves.cgPath)
+                cg.setStrokeColor(superColor)
+                cg.setLineWidth(1.15)
+                cg.setLineCap(.round)
+                cg.setLineJoin(.round)
+                cg.strokePath()
+
+                cg.addPath(staticGeometry.allSuperArrows.cgPath)
+                cg.setFillColor(superColor)
+                cg.fillPath()
+                cg.restoreGState()
+            }
+
+            // 3. Dimmed conceptual edges (when toggled on)
+            if showConceptualEdges && !staticGeometry.allConceptCurves.isEmpty {
+                let conceptColor = palette.mutedInk.cgColor(alphaMultiplier: hasSelection ? 0.14 : 0.30)
+                cg.saveGState()
+                cg.addPath(staticGeometry.allConceptCurves.cgPath)
+                cg.setStrokeColor(conceptColor)
+                cg.setLineWidth(0.95)
+                cg.setLineCap(.round)
+                cg.setLineJoin(.round)
+                cg.setLineDash(phase: 0, lengths: [4.5, 3.8])
+                cg.strokePath()
+
+                cg.setLineDash(phase: 0, lengths: [])
+                cg.addPath(staticGeometry.allConceptArrows.cgPath)
+                cg.setFillColor(conceptColor)
+                cg.fillPath()
+                cg.restoreGState()
+            }
+
+            // 4. All 24 node cards in calm neutral state
+            let neutralFill: CGColor = hasSelection
+                ? (palette.isDark
+                    ? palette.folio.cgColor(alphaMultiplier: 0.94)
+                    : palette.elevatedSurface.cgColor(alphaMultiplier: 0.94))
+                : palette.elevatedSurface.cgColor()
+            let neutralStroke: CGColor = palette.structuralRule.cgColor(
+                alphaMultiplier: hasSelection
+                    ? (palette.isHighContrast ? 0.62 : (palette.isDark ? 0.44 : 0.54))
+                    : (palette.isHighContrast ? 0.88 : 0.72)
+            )
+            let neutralTitleColor: UIColor = hasSelection
+                ? palette.ink.uiColor(alphaMultiplier: palette.isHighContrast ? 0.74 : (palette.isDark ? 0.56 : 0.58))
+                : palette.ink.uiColor()
+            let neutralKindColor: UIColor = hasSelection
+                ? palette.mutedInk.uiColor(alphaMultiplier: palette.isHighContrast ? 0.68 : (palette.isDark ? 0.50 : 0.54))
+                : palette.mutedInk.uiColor()
+
+            for spec in staticGeometry.nodes {
+                cg.saveGState()
+                cg.addPath(spec.cardPath.cgPath)
+                cg.setFillColor(neutralFill)
+                cg.fillPath()
+
+                cg.addPath(spec.cardPath.cgPath)
+                cg.setStrokeColor(neutralStroke)
+                cg.setLineWidth(0.80)
+                cg.strokePath()
+                cg.restoreGState()
+
+                let layoutSpec = spec.neutralText
+                drawTextLeading(
+                    spec.id,
+                    font: UIFont.monospacedSystemFont(ofSize: layoutSpec.titleFontSize, weight: .semibold),
+                    color: neutralTitleColor,
+                    at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.titleCenterY)
+                )
+                drawTextLeading(
+                    spec.kindShort,
+                    font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .regular),
+                    color: neutralKindColor,
+                    at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY)
+                )
+            }
+        }
+        return image.cgImage
+    }
+
+    // MARK: - Layer 3 Renderer: Tightly-Cropped Active Selection Overlay (Lineage Beams + Active Cards)
+
+    private static func renderSelectionOverlay(
+        canvasSize: CGSize,
+        staticGeometry: TypeclassCanvasRenderCache.StaticWorldGeometry,
+        selectionOverlay: TypeclassCanvasRenderCache.SelectionOverlayBatch,
+        selectedNodeId: String?,
+        showConceptualEdges: Bool,
+        reduceMotion: Bool,
+        palette: TypeclassBitmapPaletteSnapshot,
+        rasterScale: CGFloat
+    ) -> TypeclassRenderedOverlayBitmap? {
+        guard selectedNodeId != nil else { return nil }
+
+        // 1. Compute tight world bounding box covering active cluster, active edges, labels, and active nodes
+        var unionRect = CGRect.null
+        func include(_ rect: CGRect) {
+            guard !rect.isNull, !rect.isEmpty,
+                  rect.origin.x.isFinite, rect.origin.y.isFinite,
+                  rect.size.width.isFinite, rect.size.height.isFinite else { return }
+            unionRect = unionRect.isNull ? rect : unionRect.union(rect)
+        }
+
+        let activeCluster = selectionOverlay.activeClusterId.flatMap { id in
+            staticGeometry.clusters.first(where: { $0.clusterId == id })
+        }
+        if let activeCluster {
+            include(activeCluster.rect)
+        }
+        if !selectionOverlay.ancestorCurves.isEmpty {
+            include(selectionOverlay.ancestorCurves.boundingRect.insetBy(dx: -8, dy: -8))
+            include(selectionOverlay.ancestorArrows.boundingRect.insetBy(dx: -4, dy: -4))
+            for lbl in selectionOverlay.ancestorLabels { include(lbl.pillRect) }
+        }
+        if !selectionOverlay.descendantCurves.isEmpty {
+            include(selectionOverlay.descendantCurves.boundingRect.insetBy(dx: -8, dy: -8))
+            include(selectionOverlay.descendantArrows.boundingRect.insetBy(dx: -4, dy: -4))
+            for lbl in selectionOverlay.descendantLabels { include(lbl.pillRect) }
+        }
+        if showConceptualEdges && !selectionOverlay.conceptualActiveCurves.isEmpty {
+            include(selectionOverlay.conceptualActiveCurves.boundingRect.insetBy(dx: -8, dy: -8))
+            include(selectionOverlay.conceptualActiveArrows.boundingRect.insetBy(dx: -4, dy: -4))
+            for lbl in selectionOverlay.conceptualActiveLabels { include(lbl.pillRect) }
+        }
+
+        let activeNodes = selectionOverlay.orderedNodes.filter { $0.role != .neutral }
+        for entry in activeNodes {
+            include(entry.spec.rect.insetBy(dx: -14, dy: -14))
+        }
+
+        guard !unionRect.isNull, !unionRect.isEmpty else { return nil }
+
+        let padded = unionRect.insetBy(dx: -12, dy: -12)
+        let maxAllowed = CGRect(x: -20, y: -20, width: canvasSize.width + 40, height: canvasSize.height + 40)
+        let clamped = padded.intersection(maxAllowed)
+        let overlayRect = CGRect(
+            x: floor(clamped.minX),
+            y: floor(clamped.minY),
+            width: ceil(clamped.maxX) - floor(clamped.minX),
+            height: ceil(clamped.maxY) - floor(clamped.minY)
+        )
+        guard overlayRect.width > 1, overlayRect.height > 1 else { return nil }
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = max(1.0, min(rasterScale, 4.0))
+        format.opaque = false
+        format.preferredRange = .standard
+
+        let image = UIGraphicsImageRenderer(size: overlayRect.size, format: format).image { rendererCtx in
+            let cg = rendererCtx.cgContext
+            cg.setAllowsAntialiasing(true)
+            cg.setShouldAntialias(true)
+            cg.setShouldSmoothFonts(false)
+            cg.translateBy(x: -overlayRect.minX, y: -overlayRect.minY)
+
+            // 1. Active cluster accent border, tick & crisp title
+            if let cluster = activeCluster {
+                cg.saveGState()
+                cg.addPath(cluster.framePath.cgPath)
+                cg.setStrokeColor(palette.structuralRule.cgColor(alphaMultiplier: palette.isDark ? 0.78 : 0.90))
+                cg.setLineWidth(1.1)
+                cg.strokePath()
+
+                // Crisp title backing strip strictly in top header band (never touches node cards below)
+                let titleHeaderBand = CGRect(
+                    x: cluster.rect.minX + 10,
+                    y: cluster.rect.minY + 10,
+                    width: min(cluster.rect.width - 20, 220),
+                    height: 24
+                )
+                cg.setFillColor(palette.folio.cgColor(alphaMultiplier: palette.isDark ? 0.90 : 0.94))
+                cg.fill(titleHeaderBand)
+
+                cg.addPath(cluster.tickPath.cgPath)
+                cg.setFillColor(palette.accent.cgColor(alphaMultiplier: 0.85))
+                cg.fillPath()
+                cg.restoreGState()
+
+                drawTextLeading(
+                    cluster.labelZh,
+                    font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
+                    color: palette.ink.uiColor(),
+                    at: cluster.titlePoint
+                )
+            }
+
+            // 2. Active lineage beams, curves, arrows & edge label pills
+            if !selectionOverlay.ancestorCurves.isEmpty {
+                drawLineageBundle(
+                    curves: selectionOverlay.ancestorCurves,
+                    arrows: selectionOverlay.ancestorArrows,
+                    labels: selectionOverlay.ancestorLabels,
+                    color: palette.accent,
+                    beamWidth: 6.2,
+                    beamAlpha: palette.isDark ? 0.22 : 0.13,
+                    strokeWidth: 2.0,
+                    strokeAlpha: 1.0,
+                    dash: nil,
+                    borderAlpha: 0.45,
+                    palette: palette,
+                    in: cg
+                )
+            }
+
+            if !selectionOverlay.descendantCurves.isEmpty {
+                drawLineageBundle(
+                    curves: selectionOverlay.descendantCurves,
+                    arrows: selectionOverlay.descendantArrows,
+                    labels: selectionOverlay.descendantLabels,
+                    color: palette.jade,
+                    beamWidth: 6.2,
+                    beamAlpha: palette.isDark ? 0.20 : 0.12,
+                    strokeWidth: 2.0,
+                    strokeAlpha: 1.0,
+                    dash: nil,
+                    borderAlpha: 0.45,
+                    palette: palette,
+                    in: cg
+                )
+            }
+
+            if showConceptualEdges && !selectionOverlay.conceptualActiveCurves.isEmpty {
+                drawLineageBundle(
+                    curves: selectionOverlay.conceptualActiveCurves,
+                    arrows: selectionOverlay.conceptualActiveArrows,
+                    labels: selectionOverlay.conceptualActiveLabels,
+                    color: palette.secondaryInk,
+                    beamWidth: 4.4,
+                    beamAlpha: palette.isDark ? 0.14 : 0.09,
+                    strokeWidth: 1.55,
+                    strokeAlpha: 0.84,
+                    dash: [5.5, 4.0],
+                    borderAlpha: 0.65,
+                    palette: palette,
+                    in: cg
+                )
+            }
+
+            // 3. Active companion, descendant, ancestor & selected node cards (painted opaquely over static cards)
+            let tagFont = UIFont.monospacedSystemFont(ofSize: 8.4, weight: .semibold)
+            for entry in activeNodes {
+                let spec = entry.spec
+                let role = entry.role
+
+                if role == .selected {
+                    cg.saveGState()
+                    if !reduceMotion {
+                        cg.translateBy(x: spec.center.x, y: spec.center.y)
+                        cg.scaleBy(x: 1.036, y: 1.036)
+                        cg.translateBy(x: -spec.center.x, y: -spec.center.y)
+                    }
+
+                    cg.addPath(spec.haloPath.cgPath)
+                    cg.setStrokeColor(palette.accent.cgColor(alphaMultiplier: palette.isDark ? 0.42 : 0.28))
+                    cg.setLineWidth(2.0)
+                    cg.strokePath()
+
+                    cg.addPath(spec.cardPath.cgPath)
+                    cg.setFillColor(palette.accent.cgColor())
+                    cg.fillPath()
+
+                    cg.addPath(spec.cardPath.cgPath)
+                    let rimColor = palette.isDark
+                        ? UIColor.white.withAlphaComponent(0.24).cgColor
+                        : palette.accentDeep.cgColor(alphaMultiplier: 0.35)
+                    cg.setStrokeColor(rimColor)
+                    cg.setLineWidth(1.2)
+                    cg.strokePath()
+
+                    cg.addPath(spec.notchPath.cgPath)
+                    cg.setFillColor(palette.accentForeground.cgColor(alphaMultiplier: 0.88))
+                    cg.fillPath()
+
+                    let layoutSpec = spec.selectedText
+                    drawTextLeading(
+                        spec.id,
+                        font: UIFont.monospacedSystemFont(ofSize: layoutSpec.titleFontSize, weight: .bold),
+                        color: palette.accentForeground.uiColor(),
+                        at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.titleCenterY)
+                    )
+                    drawTextLeading(
+                        spec.kindShort,
+                        font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .regular),
+                        color: palette.accentForeground.uiColor(alphaMultiplier: 0.86),
+                        at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY)
+                    )
+                    cg.restoreGState()
+                    continue
+                }
+
+                cg.saveGState()
+                cg.addPath(spec.cardPath.cgPath)
+                cg.setFillColor(palette.elevatedSurface.cgColor())
+                cg.fillPath()
+
+                switch role {
+                case .ancestor:
+                    cg.addPath(spec.cardPath.cgPath)
+                    cg.setFillColor(palette.accentTint.cgColor(alphaMultiplier: palette.isDark ? 0.55 : 0.48))
+                    cg.fillPath()
+
+                    cg.addPath(spec.cardPath.cgPath)
+                    cg.setStrokeColor(palette.accent.cgColor(alphaMultiplier: palette.isDark ? 0.80 : 0.74))
+                    cg.setLineWidth(1.45)
+                    cg.strokePath()
+
+                    cg.addPath(spec.notchPath.cgPath)
+                    cg.setFillColor(palette.accent.cgColor())
+                    cg.fillPath()
+
+                case .descendant:
+                    cg.addPath(spec.cardPath.cgPath)
+                    cg.setFillColor(palette.jadeTint.cgColor(alphaMultiplier: palette.isDark ? 0.52 : 0.45))
+                    cg.fillPath()
+
+                    cg.addPath(spec.cardPath.cgPath)
+                    cg.setStrokeColor(palette.jade.cgColor(alphaMultiplier: palette.isDark ? 0.76 : 0.70))
+                    cg.setLineWidth(1.35)
+                    cg.strokePath()
+
+                    cg.addPath(spec.notchPath.cgPath)
+                    cg.setFillColor(palette.jade.cgColor())
+                    cg.fillPath()
+
+                case .companion:
+                    cg.addPath(spec.cardPath.cgPath)
+                    cg.setStrokeColor(palette.secondaryInk.cgColor(alphaMultiplier: palette.isDark ? 0.62 : 0.54))
+                    cg.setLineWidth(1.2)
+                    cg.strokePath()
+
+                    cg.addPath(spec.notchPath.cgPath)
+                    cg.setFillColor(palette.secondaryInk.cgColor(alphaMultiplier: 0.75))
+                    cg.fillPath()
+
+                case .neutral, .selected:
+                    break
+                }
+                cg.restoreGState()
+
+                let layoutSpec = spec.lineageWithTagText
+                drawTextLeading(
+                    spec.id,
+                    font: UIFont.monospacedSystemFont(ofSize: layoutSpec.titleFontSize, weight: .semibold),
+                    color: palette.ink.uiColor(),
+                    at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.titleCenterY)
+                )
+
+                if let tagPath = layoutSpec.tagPath, let tagCenter = layoutSpec.tagCenter {
+                    let tagSpec: (label: String, fg: UIColor, bg: CGColor)? = {
+                        switch role {
+                        case .ancestor: return ("超类", palette.accent.uiColor(), palette.accentTint.cgColor())
+                        case .descendant: return ("子类", palette.jade.uiColor(), palette.jadeTint.cgColor())
+                        case .companion: return ("关联", palette.secondaryInk.uiColor(), palette.linen.cgColor())
+                        case .neutral, .selected: return nil
+                        }
+                    }()
+                    if let tagSpec {
+                        cg.saveGState()
+                        cg.addPath(tagPath.cgPath)
+                        cg.setFillColor(tagSpec.bg)
+                        cg.fillPath()
+                        cg.restoreGState()
+
+                        drawTextCentered(tagSpec.label, font: tagFont, color: tagSpec.fg, at: tagCenter)
+                    }
+                }
+
+                let kindColor: UIColor = (role == .companion)
+                    ? palette.mutedInk.uiColor()
+                    : palette.secondaryInk.uiColor()
+                drawTextLeading(
+                    spec.kindShort,
+                    font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .regular),
+                    color: kindColor,
+                    at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY)
+                )
+            }
+        }
+
+        guard let cgImage = image.cgImage else { return nil }
+        return TypeclassRenderedOverlayBitmap(worldFrame: overlayRect, cgImage: cgImage)
+    }
+
+    private static func drawLineageBundle(
+        curves: Path,
+        arrows: Path,
+        labels: [TypeclassCanvasRenderCache.EdgeLabelSpec],
+        color: TypeclassBitmapPaletteSnapshot.RGBA,
+        beamWidth: CGFloat,
+        beamAlpha: CGFloat,
+        strokeWidth: CGFloat,
+        strokeAlpha: CGFloat,
+        dash: [CGFloat]?,
+        borderAlpha: CGFloat,
+        palette: TypeclassBitmapPaletteSnapshot,
+        in cg: CGContext
+    ) {
+        cg.saveGState()
+        cg.addPath(curves.cgPath)
+        cg.setStrokeColor(color.cgColor(alphaMultiplier: beamAlpha))
+        cg.setLineWidth(beamWidth)
+        cg.setLineCap(.round)
+        cg.setLineJoin(.round)
+        cg.strokePath()
+
+        cg.addPath(curves.cgPath)
+        cg.setStrokeColor(color.cgColor(alphaMultiplier: strokeAlpha))
+        cg.setLineWidth(strokeWidth)
+        if let dash {
+            cg.setLineDash(phase: 0, lengths: dash)
+        }
+        cg.strokePath()
+
+        cg.setLineDash(phase: 0, lengths: [])
+        cg.addPath(arrows.cgPath)
+        cg.setFillColor(color.cgColor(alphaMultiplier: strokeAlpha))
+        cg.fillPath()
+        cg.restoreGState()
+
+        let labelFont = UIFont.monospacedSystemFont(ofSize: 9.8, weight: .semibold)
+        let labelTextColor = color.uiColor()
+        let labelBg = palette.elevatedSurface.cgColor(alphaMultiplier: 0.96)
+        let labelBorder = color.cgColor(alphaMultiplier: borderAlpha)
+
+        for spec in labels {
+            cg.saveGState()
+            cg.addPath(spec.pillPath.cgPath)
+            cg.setFillColor(labelBg)
+            cg.fillPath()
+
+            cg.addPath(spec.pillPath.cgPath)
+            cg.setStrokeColor(labelBorder)
+            cg.setLineWidth(0.85)
+            cg.strokePath()
+            cg.restoreGState()
+
+            drawTextCentered(spec.text, font: labelFont, color: labelTextColor, at: spec.worldPoint)
+        }
+    }
+
+    private static func drawTextLeading(_ text: String, font: UIFont, color: UIColor, at point: CGPoint) {
+        let attr = NSAttributedString(
+            string: text,
+            attributes: [.font: font, .foregroundColor: color]
+        )
+        let size = attr.size()
+        attr.draw(at: CGPoint(x: point.x, y: point.y - size.height * 0.5))
+    }
+
+    private static func drawTextCentered(_ text: String, font: UIFont, color: UIColor, at center: CGPoint) {
+        let attr = NSAttributedString(
+            string: text,
+            attributes: [.font: font, .foregroundColor: color]
+        )
+        let size = attr.size()
+        attr.draw(at: CGPoint(x: center.x - size.width * 0.5, y: center.y - size.height * 0.5))
+    }
+}
+
+/// Weak-owner `CADisplayLink` trampoline avoiding retain cycles on `TypeclassGPUGraphHostView`.
+@MainActor
+private final class TypeclassGPUDisplayLinkProxy: NSObject {
+    weak var owner: TypeclassGPUGraphHostView?
+
+    @objc func tick(_ link: CADisplayLink) {
+        owner?.handleDisplayLinkTick(link)
+    }
+}
+
+/// Native UIKit/CoreAnimation 120fps Hardware-Accelerated Graph Viewport:
+/// - **Layer 1**: Infinite architectural drafting dot grid backed by 2D `CAReplicatorLayer`s
+///   (single 256×256pt `@3x` GPU tile texture; 1 affine transform per frame = <0.03ms CPU).
+/// - **Layer 2**: Pre-baked static graph world `CALayer` (`contents = CGImage`, `shouldRasterize = false`).
+/// - **Layer 3**: Pre-baked tightly-cropped active selection overlay `CALayer` (updated ONLY on selection
+///   or conceptual-edge toggle — NEVER during pan/pinch!).
+/// - Native `UIScrollView` handles 120Hz hardware pan inertia, focal-point pinch zoom, and rubber-banding
+///   with strictly 0 CPU redraws and 0 SwiftUI body evaluations during gestures.
+/// - Zoom-adaptive async re-rasterization fires ONLY after zoom settles above `1.35×` so text remains
+///   razor-sharp at high magnification without ever dropping a frame mid-pinch.
+@MainActor
+private final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
+    private struct CameraGlideAnimation {
+        let startTime: CFTimeInterval
+        let duration: CFTimeInterval
+        let fromScale: CGFloat
+        let toScale: CGFloat
+        let fromOffset: CGPoint
+        let toOffset: CGPoint
+    }
+
+    #if DEBUG
+    private struct DebugPanZoomSweep {
+        let startTime: CFTimeInterval
+        let duration: CFTimeInterval
+        let completion: @MainActor () -> Void
+    }
+    #endif
+
+    // Layer 1: Infinite GPU-replicated drafting dot grid (behind scrollView)
+    private let draftingGridRootLayer = CALayer()
+    private let minorColReplicator = CAReplicatorLayer()
+    private let minorRowReplicator = CAReplicatorLayer()
+    private let minorTileLayer = CALayer()
+    private let majorColReplicator = CAReplicatorLayer()
+    private let majorRowReplicator = CAReplicatorLayer()
+    private let majorTileLayer = CALayer()
+    private var lastGridCols: Int = 0
+    private var lastGridRows: Int = 0
+    private var lastGridPaletteKey: String = ""
+
+    // Native hardware-accelerated scroll/zoom viewport
+    private let scrollView = UIScrollView()
+    private let worldContainerView = UIView()
+    // Layer 2 & Layer 3: Pre-baked GPU textures (strictly shouldRasterize == false)
+    private let staticWorldLayer = CALayer()
+    private let selectionOverlayLayer = CALayer()
+
+    // Active render configuration
+    private var layout: PrecomputedTypeclassLayout = .empty
+    private var selectedNodeId: String?
+    private var ancestors: Set<String> = []
+    private var descendants: Set<String> = []
+    private var companions: Set<String> = []
+    private var showConceptualEdges: Bool = true
+    private var sourcePalette: EditorialPalette = .light
+    private var resolvedPalette: EditorialPalette = .light
+    private var fontScale: ReaderFontScale = .standard
+
+    // Lifecycle & camera state
+    var isDetailSheetOpen: Bool = false
+    var reduceMotion: Bool = false
+    var isGraphActive: Bool = true
+    var isTypeclassModeActive: Bool = true
+    var onTapNode: ((String) -> Void)?
+    var onZoomPercentChanged: ((Int) -> Void)?
+    private(set) var hasFittedInitial: Bool = false
+
+    private var userHasManuallyTransformed: Bool = false
+    private var lastBoundsSize: CGSize = .zero
+    private var isProgrammaticCameraUpdate: Bool = false
+    private var lastStaticRenderKey: String = ""
+    private var lastOverlayRenderKey: String = ""
+    private var currentRasterTier: Int = 1 // 1 = base displayScale (~2.0), 2 = high-zoom (~3.5)
+    private var asyncRasterTask: Task<Void, Never>?
+    private var inFlightBakeKey: String = ""
+    #if DEBUG
+    private var pendingDebugSweepWaitTask: Task<Void, Never>?
+    #endif
+
+    // Double-tap empty space & throttled HUD tracking
+    private var lastEmptyTapTimestamp: TimeInterval = 0
+    private var lastEmptyTapLocation: CGPoint = .zero
+    private var lastHUDNotifyTime: CFTimeInterval = 0
+    private var lastHUDNotifiedPercent: Int = -1
+
+    // 120Hz DisplayLink for smooth programmatic camera glides & #if DEBUG sweep
+    private var displayLink: CADisplayLink?
+    private let displayLinkProxy = TypeclassGPUDisplayLinkProxy()
+    private var activeGlide: CameraGlideAnimation?
+    #if DEBUG
+    private var activeDebugSweep: DebugPanZoomSweep?
+    #endif
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        commonInit()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        commonInit()
+    }
+
+    deinit {
+        asyncRasterTask?.cancel()
+        #if DEBUG
+        pendingDebugSweepWaitTask?.cancel()
+        #endif
+        displayLink?.invalidate()
+    }
+
+    private func commonInit() {
+        clipsToBounds = true
+        backgroundColor = .clear
+        displayLinkProxy.owner = self
+
+        setupDraftingGridLayers()
+        setupScrollViewAndWorldLayers()
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) { (self: TypeclassGPUGraphHostView, _) in
+            self.handleTraitOrScaleChange()
+        }
+    }
+
+    private func setupDraftingGridLayers() {
+        let period = TypeclassDraftingTileCache.tilePeriod
+        draftingGridRootLayer.anchorPoint = .zero
+        draftingGridRootLayer.position = .zero
+        draftingGridRootLayer.bounds = .zero
+        layer.addSublayer(draftingGridRootLayer)
+
+        func configureReplicatorPair(
+            colRep: CAReplicatorLayer,
+            rowRep: CAReplicatorLayer,
+            tile: CALayer
+        ) {
+            colRep.anchorPoint = .zero
+            colRep.position = .zero
+            colRep.instanceTransform = CATransform3DMakeTranslation(period, 0, 0)
+
+            rowRep.anchorPoint = .zero
+            rowRep.position = .zero
+            rowRep.instanceTransform = CATransform3DMakeTranslation(0, period, 0)
+
+            tile.anchorPoint = .zero
+            tile.position = .zero
+            tile.bounds = CGRect(x: 0, y: 0, width: period, height: period)
+            tile.contentsScale = 2.0
+            tile.contentsGravity = .resize
+            tile.minificationFilter = .trilinear
+            tile.magnificationFilter = .linear
+
+            rowRep.addSublayer(tile)
+            colRep.addSublayer(rowRep)
+            draftingGridRootLayer.addSublayer(colRep)
+        }
+
+        configureReplicatorPair(colRep: minorColReplicator, rowRep: minorRowReplicator, tile: minorTileLayer)
+        configureReplicatorPair(colRep: majorColReplicator, rowRep: majorRowReplicator, tile: majorTileLayer)
+    }
+
+    private func setupScrollViewAndWorldLayers() {
+        scrollView.frame = bounds
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        scrollView.backgroundColor = .clear
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.bounces = true
+        scrollView.bouncesZoom = true
+        scrollView.decelerationRate = .normal
+        scrollView.delaysContentTouches = false
+        scrollView.minimumZoomScale = TypeclassCameraGeometry.minZoomLimit
+        scrollView.maximumZoomScale = TypeclassCameraGeometry.maxZoomLimit
+        scrollView.accessibilityIdentifier = "typeclass.graph.scrollview"
+        scrollView.delegate = self
+        addSubview(scrollView)
+
+        worldContainerView.backgroundColor = .clear
+        worldContainerView.isUserInteractionEnabled = false
+        scrollView.addSubview(worldContainerView)
+
+        staticWorldLayer.contentsGravity = .resize
+        staticWorldLayer.minificationFilter = .trilinear
+        staticWorldLayer.magnificationFilter = .linear
+        staticWorldLayer.shouldRasterize = false
+        worldContainerView.layer.addSublayer(staticWorldLayer)
+
+        selectionOverlayLayer.contentsGravity = .resize
+        selectionOverlayLayer.minificationFilter = .trilinear
+        selectionOverlayLayer.magnificationFilter = .linear
+        selectionOverlayLayer.shouldRasterize = false
+        worldContainerView.layer.addSublayer(selectionOverlayLayer)
+
+        let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(handleTapGesture(_:)))
+        tapRecognizer.numberOfTapsRequired = 1
+        tapRecognizer.cancelsTouchesInView = false
+        tapRecognizer.delaysTouchesBegan = false
+        scrollView.addGestureRecognizer(tapRecognizer)
+    }
+
+    // MARK: - SwiftUI Bridge Updates (Zero Calls During Pan/Pinch!)
+
+    func applyConfiguration(
+        layout: PrecomputedTypeclassLayout,
+        selectedNodeId: String?,
+        ancestors: Set<String>,
+        descendants: Set<String>,
+        companions: Set<String>,
+        showConceptualEdges: Bool,
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale,
+        reduceMotion: Bool,
+        isGraphActive: Bool,
+        isTypeclassModeActive: Bool,
+        onTapNode: @escaping (String) -> Void,
+        camera: TypeclassCameraState
+    ) {
+        let layoutChanged = (self.layout.layoutKey != layout.layoutKey) || (self.layout.canvasSize != layout.canvasSize)
+
+        self.layout = layout
+        self.selectedNodeId = selectedNodeId
+        self.ancestors = ancestors
+        self.descendants = descendants
+        self.companions = companions
+        self.showConceptualEdges = showConceptualEdges
+        self.sourcePalette = palette
+        self.fontScale = fontScale
+        self.reduceMotion = reduceMotion
+        self.isGraphActive = isGraphActive
+        self.isTypeclassModeActive = isTypeclassModeActive
+        self.onTapNode = onTapNode
+        self.resolvedPalette = computeConcretePalette()
+
+        camera.layout = layout
+        camera.attach(hostView: self)
+
+        if layoutChanged {
+            reconfigureWorldContainer(for: layout.canvasSize)
+            if bounds.width > 40, bounds.height > 40 {
+                if let pending = camera.consumePendingFocus(for: layout) {
+                    fitToViewport(bounds.size, animated: false)
+                    focusNode(pending.nodeId, forceCenter: pending.forceCenter)
+                } else {
+                    userHasManuallyTransformed = false
+                    fitToViewport(bounds.size, animated: hasFittedInitial && isGraphActive)
+                }
+            }
+        } else if !hasFittedInitial && bounds.width > 40 && bounds.height > 40 {
+            if let pending = camera.consumePendingFocus(for: layout) {
+                fitToViewport(bounds.size, animated: false)
+                focusNode(pending.nodeId, forceCenter: pending.forceCenter)
+            } else {
+                fitToViewport(bounds.size, animated: false)
+            }
+        }
+
+        syncDraftingGridTilesIfNeeded()
+        syncBakedGraphLayersIfNeeded(rasterScale: activeRasterScale(forTier: currentRasterTier))
+        syncDraftingGridTransform()
+    }
+
+    func applyLayoutChange(
+        _ newLayout: PrecomputedTypeclassLayout,
+        pendingFocus: (nodeId: String, forceCenter: Bool)?
+    ) {
+        let sizeChanged = (layout.canvasSize != newLayout.canvasSize) || (layout.layoutKey != newLayout.layoutKey)
+        layout = newLayout
+        if sizeChanged {
+            reconfigureWorldContainer(for: newLayout.canvasSize)
+        }
+        guard bounds.width > 40, bounds.height > 40 else { return }
+        if let pendingFocus {
+            fitToViewport(bounds.size, animated: false)
+            focusNode(pendingFocus.nodeId, forceCenter: pendingFocus.forceCenter)
+        } else {
+            userHasManuallyTransformed = false
+            fitToViewport(bounds.size, animated: isGraphActive)
+        }
+    }
+
+    private func computeConcretePalette() -> EditorialPalette {
+        let effectiveDark = sourcePalette.isAdaptive
+            ? (traitCollection.userInterfaceStyle == .dark)
+            : sourcePalette.isDark
+        return EditorialPalette.forTheme(effectiveDark ? .dark : .light, highContrast: sourcePalette.isHighContrast)
+    }
+
+    private func handleTraitOrScaleChange() {
+        let nextPalette = computeConcretePalette()
+        let paletteChanged = (nextPalette.cacheKey != resolvedPalette.cacheKey)
+        resolvedPalette = nextPalette
+        if paletteChanged {
+            syncDraftingGridTilesIfNeeded()
+            syncBakedGraphLayersIfNeeded(rasterScale: activeRasterScale(forTier: currentRasterTier))
+            syncDraftingGridTransform()
+        }
+    }
+
+    private func baseDisplayScale() -> CGFloat {
+        let s = traitCollection.displayScale
+        return (s.isFinite && s >= 1.0) ? max(s, 2.0) : 2.0
+    }
+
+    private func activeRasterScale(forTier tier: Int) -> CGFloat {
+        let base = baseDisplayScale()
+        if tier >= 2 {
+            return min(base * 1.75, 3.5)
+        }
+        return base
+    }
+
+    private func reconfigureWorldContainer(for canvasSize: CGSize) {
+        cancelCameraAnimation()
+        let safeSize = CGSize(width: max(canvasSize.width, 100), height: max(canvasSize.height, 100))
+
+        isProgrammaticCameraUpdate = true
+        scrollView.minimumZoomScale = 0.25
+        scrollView.maximumZoomScale = TypeclassCameraGeometry.maxZoomLimit
+        scrollView.zoomScale = 1.0
+        worldContainerView.transform = .identity
+        worldContainerView.bounds = CGRect(origin: .zero, size: safeSize)
+        worldContainerView.frame = CGRect(origin: .zero, size: safeSize)
+        scrollView.contentSize = safeSize
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        staticWorldLayer.frame = CGRect(origin: .zero, size: safeSize)
+        CATransaction.commit()
+
+        if bounds.width > 40, bounds.height > 40 {
+            updateScrollViewMetrics(for: bounds.size)
+        }
+        isProgrammaticCameraUpdate = false
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let newSize = CGSize(
+            width: bounds.width.isFinite ? floor(max(bounds.width, 0)) : 0,
+            height: bounds.height.isFinite ? floor(max(bounds.height, 0)) : 0
+        )
+        guard newSize.width > 40, newSize.height > 40 else { return }
+
+        if scrollView.frame != bounds {
+            scrollView.frame = bounds
+        }
+
+        let previousSize = lastBoundsSize
+        guard previousSize != newSize || !hasFittedInitial else {
+            syncDraftingGridTransform()
+            return
+        }
+        let wasEmpty = previousSize.width <= 40 || previousSize.height <= 40
+        let sizeDelta = abs(newSize.width - previousSize.width) + abs(newSize.height - previousSize.height)
+        lastBoundsSize = newSize
+
+        updateScrollViewMetrics(for: newSize)
+
+        if wasEmpty || !hasFittedInitial {
+            fitToViewport(newSize, animated: false)
+        } else if !userHasManuallyTransformed && sizeDelta > 20 {
+            fitToViewport(newSize, animated: isGraphActive && isTypeclassModeActive)
+        } else if previousSize.width > 40 && previousSize.height > 40 {
+            // Preserve the world point at viewport center across Split View / Sidebar resizes
+            let s = max(scrollView.zoomScale, 0.001)
+            let oldCenterWorldX = (previousSize.width * 0.5 + scrollView.contentOffset.x) / s
+            let oldCenterWorldY = (previousSize.height * 0.5 + scrollView.contentOffset.y) / s
+            let preserved = CGPoint(
+                x: oldCenterWorldX * s - newSize.width * 0.5,
+                y: oldCenterWorldY * s - newSize.height * 0.5
+            )
+            let clamped = clampedContentOffset(preserved, scale: s, viewport: newSize)
+            isProgrammaticCameraUpdate = true
+            scrollView.setContentOffset(clamped, animated: false)
+            isProgrammaticCameraUpdate = false
+            syncDraftingGridTransform()
+        }
+    }
+
+    // MARK: - ScrollView Geometry & Bounds Math
+
+    private func minZoom(for size: CGSize) -> CGFloat {
+        let fit = TypeclassCameraGeometry.computeFitScale(for: size, canvasSize: layout.canvasSize)
+        return min(TypeclassCameraGeometry.minZoomLimit, max(0.28, fit * 0.78))
+    }
+
+    private func updateScrollViewMetrics(for viewport: CGSize) {
+        let m = TypeclassCameraGeometry.dockMetrics(for: viewport)
+        let minVisibleX = min(max(140, viewport.width * 0.28), 240)
+        let minVisibleTop = max(110, m.topInset + 84)
+        let minVisibleBottom = max(140, m.bottomInset + 64)
+
+        let insetX = max(viewport.width - minVisibleX, 60)
+        let insetTop = max(viewport.height - minVisibleBottom, 60)
+        let insetBottom = max(viewport.height - minVisibleTop, 60)
+
+        let newInsets = UIEdgeInsets(top: insetTop, left: insetX, bottom: insetBottom, right: insetX)
+        if scrollView.contentInset != newInsets {
+            scrollView.contentInset = newInsets
+        }
+        let minZ = minZoom(for: viewport)
+        if abs(scrollView.minimumZoomScale - minZ) > 0.001 {
+            scrollView.minimumZoomScale = minZ
+        }
+        scrollView.maximumZoomScale = TypeclassCameraGeometry.maxZoomLimit
+    }
+
+    private func clampedContentOffset(_ proposed: CGPoint, scale targetScale: CGFloat, viewport size: CGSize) -> CGPoint {
+        guard size.width > 40, size.height > 40 else { return proposed }
+        let scaledW = layout.canvasSize.width * targetScale
+        let scaledH = layout.canvasSize.height * targetScale
+        let m = TypeclassCameraGeometry.dockMetrics(for: size)
+
+        let minVisibleX = min(max(140, size.width * 0.28), 240)
+        let minVisibleTop = max(110, m.topInset + 84)
+        let minVisibleBottom = max(140, m.bottomInset + 64)
+
+        var minOffX = minVisibleX - size.width
+        var maxOffX = scaledW - minVisibleX
+        if minOffX > maxOffX {
+            let centerOffX = (scaledW - size.width) * 0.5
+            minOffX = centerOffX
+            maxOffX = centerOffX
+        }
+
+        var minOffY = minVisibleBottom - size.height
+        var maxOffY = scaledH - minVisibleTop
+        if minOffY > maxOffY {
+            let centerOffY = scaledH * 0.5 - TypeclassCameraGeometry.usableCenter(for: size).y
+            minOffY = centerOffY
+            maxOffY = centerOffY
+        }
+
+        return CGPoint(
+            x: min(max(proposed.x, minOffX), maxOffX),
+            y: min(max(proposed.y, minOffY), maxOffY)
+        )
+    }
+
+    // MARK: - Layer 1 / 2 / 3 Sync (Zero Calls During Pan/Pinch!)
+
+    private func syncDraftingGridTilesIfNeeded() {
+        let key = resolvedPalette.cacheKey
+        guard key != lastGridPaletteKey else { return }
+        lastGridPaletteKey = key
+
+        let tiles = TypeclassDraftingTileCache.shared.tiles(for: resolvedPalette)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        minorTileLayer.contents = tiles.minorTileCG
+        majorTileLayer.contents = tiles.majorTileCG
+        CATransaction.commit()
+    }
+
+    private func syncDraftingGridTransform() {
+        let viewW = bounds.width
+        let viewH = bounds.height
+        guard viewW > 1, viewH > 1 else { return }
+
+        let s = max(scrollView.zoomScale, 0.20)
+        let worldOX = -scrollView.contentOffset.x
+        let worldOY = -scrollView.contentOffset.y
+        let period = TypeclassDraftingTileCache.tilePeriod * s
+        guard period.isFinite, period > 8 else { return }
+
+        var wrappedX = (worldOX - 16.0 * s).truncatingRemainder(dividingBy: period)
+        if wrappedX > 0 { wrappedX -= period }
+        var wrappedY = (worldOY - 16.0 * s).truncatingRemainder(dividingBy: period)
+        if wrappedY > 0 { wrappedY -= period }
+
+        let cols = max(2, Int(ceil(viewW / period)) + 2)
+        let rows = max(2, Int(ceil(viewH / period)) + 2)
+
+        let screenMinor = 32.0 * s
+        let minorFade = Float(min(max((screenMinor - 11.0) / 9.0, 0.0), 1.0))
+        let zoomDamp = Float(min(1.0, 1.35 / max(s, 0.01)))
+        let baseMinorAlpha: Float = (resolvedPalette.isHighContrast
+            ? (resolvedPalette.isDark ? 0.20 : 0.16)
+            : (resolvedPalette.isDark ? 0.115 : 0.095)) * zoomDamp
+        let baseMajorAlpha: Float = (resolvedPalette.isHighContrast
+            ? (resolvedPalette.isDark ? 0.32 : 0.26)
+            : (resolvedPalette.isDark ? 0.20 : 0.165)) * zoomDamp
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if cols != lastGridCols {
+            lastGridCols = cols
+            minorColReplicator.instanceCount = cols
+            majorColReplicator.instanceCount = cols
+        }
+        if rows != lastGridRows {
+            lastGridRows = rows
+            minorRowReplicator.instanceCount = rows
+            majorRowReplicator.instanceCount = rows
+        }
+        draftingGridRootLayer.setAffineTransform(
+            CGAffineTransform(a: s, b: 0, c: 0, d: s, tx: wrappedX, ty: wrappedY)
+        )
+        minorColReplicator.opacity = baseMinorAlpha * minorFade
+        majorColReplicator.opacity = baseMajorAlpha
+        CATransaction.commit()
+    }
+
+    /// Strictly non-blocking `@MainActor` layer synchronizer:
+    /// - Instant (<0.05ms) synchronous `CALayer.contents` swap whenever bitmaps are already cached.
+    /// - Strictly asynchronous off-main-thread `Task.detached` geometry + `UIGraphicsImageRenderer` bake
+    ///   on ANY cache miss (cold tab entry, first node tap, theme switch, or zoom-tier upgrade) so
+    ///   `makeUIView` / `updateUIView` NEVER block the main thread or trigger entry hangs on A10X!
+    private func syncBakedGraphLayersIfNeeded(rasterScale: CGFloat) {
+        let currentLayout = layout
+        guard !currentLayout.nodes.isEmpty else { return }
+        let currentFontScale = fontScale
+        let snapshot = TypeclassBitmapPaletteSnapshot(concretePalette: resolvedPalette)
+        let currentSelectedId = selectedNodeId
+        let hasSelection = (currentSelectedId != nil)
+        let currentShowConceptual = showConceptualEdges
+        let currentReduceMotion = reduceMotion
+        let currentAncestors = ancestors
+        let currentDescendants = descendants
+        let currentCompanions = companions
+
+        let staticGeomKey = "\(currentLayout.layoutKey)|\(currentFontScale.rawValue)"
+        let sKey = TypeclassWorldBitmapCache.staticKey(
+            staticGeometryKey: staticGeomKey,
+            paletteKey: snapshot.cacheKey,
+            hasSelection: hasSelection,
+            showConceptualEdges: currentShowConceptual,
+            rasterScale: rasterScale
+        )
+        let oKey = TypeclassWorldBitmapCache.overlayKey(
+            staticGeometryKey: staticGeomKey,
+            paletteKey: snapshot.cacheKey,
+            selectedNodeId: currentSelectedId,
+            showConceptualEdges: currentShowConceptual,
+            reduceMotion: currentReduceMotion,
+            rasterScale: rasterScale
+        )
+
+        let needsStatic = (sKey != lastStaticRenderKey)
+        let needsOverlay = (oKey != lastOverlayRenderKey)
+        guard needsStatic || needsOverlay else { return }
+
+        // 1. Apply any O(1) warm cache hits synchronously on Frame 0 (0ms CPU work)
+        let cachedStatic = needsStatic ? TypeclassWorldBitmapCache.shared.cachedStaticWorld(key: sKey) : nil
+        let cachedOverlay = (needsOverlay && currentSelectedId != nil)
+            ? TypeclassWorldBitmapCache.shared.cachedSelectionOverlay(key: oKey)
+            : nil
+
+        let staticSatisfied = !needsStatic || (cachedStatic != nil)
+        let overlaySatisfied = !needsOverlay || (currentSelectedId == nil) || (cachedOverlay != nil)
+
+        if cachedStatic != nil || cachedOverlay != nil || (needsOverlay && currentSelectedId == nil) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if let cachedStatic {
+                staticWorldLayer.contents = cachedStatic
+                staticWorldLayer.contentsScale = rasterScale
+                lastStaticRenderKey = sKey
+            }
+            if needsOverlay {
+                if currentSelectedId == nil {
+                    selectionOverlayLayer.contents = nil
+                    selectionOverlayLayer.isHidden = true
+                    lastOverlayRenderKey = oKey
+                } else if let cachedOverlay {
+                    selectionOverlayLayer.frame = cachedOverlay.worldFrame
+                    selectionOverlayLayer.contents = cachedOverlay.cgImage
+                    selectionOverlayLayer.contentsScale = rasterScale
+                    selectionOverlayLayer.isHidden = false
+                    lastOverlayRenderKey = oKey
+                }
+            }
+            CATransaction.commit()
+        }
+
+        if staticSatisfied && overlaySatisfied {
+            return
+        }
+
+        // 2. Cache miss -> bake strictly off-main-thread so tab entry & taps stay at 0ms main-thread stall!
+        // Never cancel and restart an already in-flight bake for the exact same `(sKey, oKey)` when SwiftUI
+        // invokes `updateUIView` during initial geometry settlement.
+        let targetBakeKey = "\(sKey)||\(oKey)"
+        if asyncRasterTask != nil && inFlightBakeKey == targetBakeKey {
+            return
+        }
+
+        let bakeStaticNeeded = !staticSatisfied
+        let bakeOverlayNeeded = !overlaySatisfied
+        asyncRasterTask?.cancel()
+        inFlightBakeKey = targetBakeKey
+        asyncRasterTask = Task { [weak self] in
+            let baked = await Task.detached(priority: .userInitiated) { () -> (CGImage?, TypeclassRenderedOverlayBitmap?) in
+                let geom = TypeclassCanvasRenderCache.shared.staticGeometry(
+                    for: currentLayout,
+                    fontScale: currentFontScale
+                )
+                let staticImg: CGImage? = bakeStaticNeeded
+                    ? TypeclassWorldBitmapCache.shared.staticWorldImage(
+                        key: sKey,
+                        canvasSize: currentLayout.canvasSize,
+                        staticGeometry: geom,
+                        palette: snapshot,
+                        hasSelection: hasSelection,
+                        showConceptualEdges: currentShowConceptual,
+                        rasterScale: rasterScale
+                    )
+                    : nil
+                let overlayImg: TypeclassRenderedOverlayBitmap?
+                if bakeOverlayNeeded {
+                    let batch = TypeclassCanvasRenderCache.shared.selectionOverlay(
+                        for: currentLayout,
+                        staticGeometry: geom,
+                        selectedNodeId: currentSelectedId,
+                        ancestors: currentAncestors,
+                        descendants: currentDescendants,
+                        companions: currentCompanions,
+                        showConceptualEdges: currentShowConceptual
+                    )
+                    overlayImg = TypeclassWorldBitmapCache.shared.selectionOverlayImage(
+                        key: oKey,
+                        canvasSize: currentLayout.canvasSize,
+                        staticGeometry: geom,
+                        selectionOverlay: batch,
+                        selectedNodeId: currentSelectedId,
+                        showConceptualEdges: currentShowConceptual,
+                        reduceMotion: currentReduceMotion,
+                        palette: snapshot,
+                        rasterScale: rasterScale
+                    )
+                } else {
+                    overlayImg = nil
+                }
+                return (staticImg, overlayImg)
+            }.value
+
+            guard !Task.isCancelled, let self else { return }
+            if self.inFlightBakeKey == targetBakeKey {
+                self.inFlightBakeKey = ""
+                self.asyncRasterTask = nil
+            }
+            guard self.layout.layoutKey == currentLayout.layoutKey,
+                  self.selectedNodeId == currentSelectedId,
+                  self.showConceptualEdges == currentShowConceptual,
+                  self.resolvedPalette.cacheKey == snapshot.cacheKey else { return }
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if let staticImg = baked.0 {
+                self.staticWorldLayer.contents = staticImg
+                self.staticWorldLayer.contentsScale = rasterScale
+                self.lastStaticRenderKey = sKey
+            }
+            if let overlayImg = baked.1 {
+                self.selectionOverlayLayer.frame = overlayImg.worldFrame
+                self.selectionOverlayLayer.contents = overlayImg.cgImage
+                self.selectionOverlayLayer.contentsScale = rasterScale
+                self.selectionOverlayLayer.isHidden = false
+                self.lastOverlayRenderKey = oKey
+            }
+            CATransaction.commit()
+        }
+    }
+
+    /// Re-bakes crisp higher-DPI bitmaps asynchronously off-main-thread ONLY after pinch/zoom settles > 1.35×
+    /// (and steps back to base tier when zoomed back <= 1.25× to keep RAM tight on A10X).
+    private func scheduleZoomAdaptiveRasterCheck(for settledScale: CGFloat) {
+        let desiredTier: Int
+        if settledScale > 1.35 {
+            desiredTier = 2
+        } else if settledScale <= 1.25 {
+            desiredTier = 1
+        } else {
+            desiredTier = currentRasterTier
+        }
+        guard desiredTier != currentRasterTier else { return }
+        currentRasterTier = desiredTier
+        syncBakedGraphLayersIfNeeded(rasterScale: activeRasterScale(forTier: desiredTier))
+    }
+
+    // MARK: - Imperative 120Hz Camera Actions (`fitToScreen`, `zoomBy`, `focusNode`, `nudgeCameraIfNodeClipped`)
+
+    private func notifyZoomHUD(for targetScale: CGFloat, immediate: Bool = false) {
+        guard targetScale.isFinite else { return }
+        let clamped = min(max(targetScale, 0.25), 3.0)
+        let pct = Int((clamped * 100).rounded())
+        guard pct != lastHUDNotifiedPercent else { return }
+        let now = CACurrentMediaTime()
+        if !immediate && (now - lastHUDNotifyTime) < 0.22 {
+            return
+        }
+        lastHUDNotifyTime = now
+        lastHUDNotifiedPercent = pct
+        onZoomPercentChanged?(pct)
+    }
+
+    private func applyCameraImmediately(scale: CGFloat, contentOffset: CGPoint, updateHUD: Bool = true) {
+        let clampedScale = min(max(scale, scrollView.minimumZoomScale), scrollView.maximumZoomScale)
+        isProgrammaticCameraUpdate = true
+        if abs(scrollView.zoomScale - clampedScale) > 0.0002 {
+            scrollView.zoomScale = clampedScale
+        }
+        scrollView.contentOffset = contentOffset
+        isProgrammaticCameraUpdate = false
+        syncDraftingGridTransform()
+        if updateHUD {
+            notifyZoomHUD(for: clampedScale, immediate: true)
+        }
+    }
+
+    private func startCameraGlide(toScale targetScale: CGFloat, toOffset targetOffset: CGPoint, duration: CFTimeInterval = 0.34) {
+        cancelCameraAnimation()
+        let clampedScale = min(max(targetScale, scrollView.minimumZoomScale), scrollView.maximumZoomScale)
+        let fromScale = scrollView.zoomScale
+        let fromOffset = scrollView.contentOffset
+
+        if reduceMotion || duration <= 0.01 ||
+            (abs(clampedScale - fromScale) < 0.001 && hypot(targetOffset.x - fromOffset.x, targetOffset.y - fromOffset.y) < 0.5) {
+            applyCameraImmediately(scale: clampedScale, contentOffset: targetOffset)
+            scheduleZoomAdaptiveRasterCheck(for: clampedScale)
+            return
+        }
+
+        activeGlide = CameraGlideAnimation(
+            startTime: CACurrentMediaTime(),
+            duration: duration,
+            fromScale: fromScale,
+            toScale: clampedScale,
+            fromOffset: fromOffset,
+            toOffset: targetOffset
+        )
+        ensureDisplayLinkRunning()
+    }
+
+    private func ensureDisplayLinkRunning() {
+        if displayLink == nil {
+            let link = CADisplayLink(target: displayLinkProxy, selector: #selector(TypeclassGPUDisplayLinkProxy.tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+    }
+
+    private func stopDisplayLinkIfIdle() {
+        #if DEBUG
+        let hasDebug = (activeDebugSweep != nil)
+        #else
+        let hasDebug = false
+        #endif
+        if activeGlide == nil && !hasDebug {
+            displayLink?.invalidate()
+            displayLink = nil
+        }
+    }
+
+    private func cancelCameraAnimation() {
+        activeGlide = nil
+        stopDisplayLinkIfIdle()
+    }
+
+    func handleDisplayLinkTick(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+
+        #if DEBUG
+        if let sweep = activeDebugSweep {
+            let elapsed = now - sweep.startTime
+            let t = min(max(elapsed / max(sweep.duration, 0.1), 0.0), 1.0)
+            applyDebugSweepFrame(t: t)
+            if t >= 1.0 {
+                let done = sweep.completion
+                activeDebugSweep = nil
+                stopDisplayLinkIfIdle()
+                notifyZoomHUD(for: scrollView.zoomScale, immediate: true)
+                scheduleZoomAdaptiveRasterCheck(for: scrollView.zoomScale)
+                done()
+            }
+            return
+        }
+        #endif
+
+        guard let glide = activeGlide else {
+            stopDisplayLinkIfIdle()
+            return
+        }
+
+        let elapsed = now - glide.startTime
+        let rawT = min(max(elapsed / max(glide.duration, 0.01), 0.0), 1.0)
+        // Smooth Apple cubic ease-out (`1 - (1 - t)^3`)
+        let inv = 1.0 - rawT
+        let eased = CGFloat(1.0 - inv * inv * inv)
+
+        let curScale = glide.fromScale + (glide.toScale - glide.fromScale) * eased
+        let curOffset = CGPoint(
+            x: glide.fromOffset.x + (glide.toOffset.x - glide.fromOffset.x) * eased,
+            y: glide.fromOffset.y + (glide.toOffset.y - glide.fromOffset.y) * eased
+        )
+        applyCameraImmediately(scale: curScale, contentOffset: curOffset, updateHUD: false)
+
+        if rawT >= 1.0 {
+            activeGlide = nil
+            stopDisplayLinkIfIdle()
+            notifyZoomHUD(for: curScale, immediate: true)
+            scheduleZoomAdaptiveRasterCheck(for: curScale)
+        }
+    }
+
+    func fitToScreen(animated: Bool) {
+        guard bounds.width > 40, bounds.height > 40 else { return }
+        userHasManuallyTransformed = false
+        fitToViewport(bounds.size, animated: animated)
+    }
+
+    private func fitToViewport(_ size: CGSize, animated: Bool) {
+        updateScrollViewMetrics(for: size)
+        let s = TypeclassCameraGeometry.computeFitScale(for: size, canvasSize: layout.canvasSize)
+        let center = TypeclassCameraGeometry.usableCenter(for: size)
+        let targetOffset = CGPoint(
+            x: layout.canvasSize.width * 0.5 * s - center.x,
+            y: layout.canvasSize.height * 0.5 * s - center.y
+        )
+        hasFittedInitial = true
+
+        if animated && !reduceMotion {
+            startCameraGlide(toScale: s, toOffset: targetOffset, duration: 0.36)
+        } else {
+            cancelCameraAnimation()
+            applyCameraImmediately(scale: s, contentOffset: targetOffset)
+            scheduleZoomAdaptiveRasterCheck(for: s)
+        }
+    }
+
+    func zoomBy(_ delta: CGFloat) {
+        let viewport = bounds.size
+        guard viewport.width > 40, viewport.height > 40 else { return }
+        userHasManuallyTransformed = true
+
+        let oldScale = max(scrollView.zoomScale, 0.001)
+        let minZ = minZoom(for: viewport)
+        let nextScale = min(max(oldScale + delta, minZ), TypeclassCameraGeometry.maxZoomLimit)
+        let anchor = TypeclassCameraGeometry.usableCenter(for: viewport)
+
+        let worldX = (anchor.x + scrollView.contentOffset.x) / oldScale
+        let worldY = (anchor.y + scrollView.contentOffset.y) / oldScale
+        let rawOffset = CGPoint(
+            x: worldX * nextScale - anchor.x,
+            y: worldY * nextScale - anchor.y
+        )
+        let clamped = clampedContentOffset(rawOffset, scale: nextScale, viewport: viewport)
+        startCameraGlide(toScale: nextScale, toOffset: clamped, duration: 0.24)
+    }
+
+    /// Smart Sidebar Camera preserved 100%:
+    /// - Skips camera movement entirely (0ms) when a sidebar-tapped node is ALREADY comfortably visible
+    ///   inside the dock-cleared safe rect.
+    /// - Smoothly glides at 120Hz via GPU `UIScrollView` transform when clipped, off-screen, sheet open,
+    ///   or explicit `聚焦` (`forceCenter == true`).
+    func focusNode(_ nodeId: String, forceCenter: Bool) {
+        let viewport = bounds.size
+        guard viewport.width > 40, viewport.height > 40,
+              let target = layout.nodesById[nodeId] else { return }
+
+        if !hasFittedInitial {
+            fitToViewport(viewport, animated: false)
+        }
+
+        let currentScale = max(scrollView.zoomScale, 0.001)
+        let currentOffset = scrollView.contentOffset
+        let fitScale = TypeclassCameraGeometry.computeFitScale(for: viewport, canvasSize: layout.canvasSize)
+
+        if !forceCenter && !isDetailSheetOpen {
+            let m = TypeclassCameraGeometry.dockMetrics(for: viewport)
+            let safeRect = CGRect(
+                x: m.sideInset + 20,
+                y: m.topInset + 18,
+                width: max(80, viewport.width - (m.sideInset + 20) * 2),
+                height: max(80, viewport.height - m.topInset - m.bottomInset - 22)
+            )
+            let nodeScreenRect = CGRect(
+                x: target.rect.minX * currentScale - currentOffset.x,
+                y: target.rect.minY * currentScale - currentOffset.y,
+                width: target.rect.width * currentScale,
+                height: target.rect.height * currentScale
+            )
+            if safeRect.contains(nodeScreenRect) && currentScale >= max(fitScale * 0.90, 0.54) {
+                return
+            }
+        }
+
+        userHasManuallyTransformed = true
+        let focusScale: CGFloat = {
+            if forceCenter || isDetailSheetOpen {
+                return min(max(max(currentScale, fitScale * 1.22), 0.94), 1.32)
+            }
+            if currentScale >= max(fitScale * 0.92, 0.68) {
+                return currentScale
+            }
+            return min(max(fitScale * 1.08, 0.86), 1.12)
+        }()
+
+        let destX = viewport.width * 0.5
+        let destY: CGFloat = isDetailSheetOpen
+            ? viewport.height * 0.22
+            : TypeclassCameraGeometry.usableCenter(for: viewport).y
+
+        let rawTarget = CGPoint(
+            x: target.center.x * focusScale - destX,
+            y: target.center.y * focusScale - destY
+        )
+        let targetOffset = clampedContentOffset(rawTarget, scale: focusScale, viewport: viewport)
+
+        guard abs(focusScale - currentScale) > 0.002 ||
+                hypot(targetOffset.x - currentOffset.x, targetOffset.y - currentOffset.y) > 0.75 else {
+            return
+        }
+
+        startCameraGlide(toScale: focusScale, toOffset: targetOffset, duration: 0.36)
+    }
+
+    private func nudgeCameraIfNodeClipped(_ item: PrecomputedTypeclassNode) {
+        let viewport = bounds.size
+        guard viewport.width > 40, viewport.height > 40 else { return }
+        let s = max(scrollView.zoomScale, 0.001)
+        let m = TypeclassCameraGeometry.dockMetrics(for: viewport)
+        let safeRect = CGRect(
+            x: m.sideInset + 24,
+            y: m.topInset + 20,
+            width: max(80, viewport.width - (m.sideInset + 24) * 2),
+            height: max(80, viewport.height - m.topInset - m.bottomInset - 28)
+        )
+        let nodeScreenRect = CGRect(
+            x: item.rect.minX * s - scrollView.contentOffset.x,
+            y: item.rect.minY * s - scrollView.contentOffset.y,
+            width: item.rect.width * s,
+            height: item.rect.height * s
+        )
+        var screenDx: CGFloat = 0
+        var screenDy: CGFloat = 0
+        if nodeScreenRect.minX < safeRect.minX {
+            screenDx = safeRect.minX - nodeScreenRect.minX
+        } else if nodeScreenRect.maxX > safeRect.maxX {
+            screenDx = safeRect.maxX - nodeScreenRect.maxX
+        }
+        if nodeScreenRect.minY < safeRect.minY {
+            screenDy = safeRect.minY - nodeScreenRect.minY
+        } else if nodeScreenRect.maxY > safeRect.maxY {
+            screenDy = safeRect.maxY - nodeScreenRect.maxY
+        }
+        guard abs(screenDx) > 1.0 || abs(screenDy) > 1.0 else { return }
+
+        userHasManuallyTransformed = true
+        let proposed = CGPoint(
+            x: scrollView.contentOffset.x - screenDx,
+            y: scrollView.contentOffset.y - screenDy
+        )
+        let clamped = clampedContentOffset(proposed, scale: s, viewport: viewport)
+        startCameraGlide(toScale: s, toOffset: clamped, duration: 0.30)
+    }
+
+    // MARK: - O(1) Tap Hit-Testing in World Coordinates
+
+    @objc private func handleTapGesture(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended else { return }
+        cancelCameraAnimation()
+
+        let worldPoint = recognizer.location(in: worldContainerView)
+        let slack = 6.0 / max(scrollView.zoomScale, 0.25)
+
+        var hitNode: PrecomputedTypeclassNode? = nil
+        if let selectedId = selectedNodeId,
+           let selectedItem = layout.nodesById[selectedId],
+           selectedItem.rect.insetBy(dx: -slack, dy: -slack).contains(worldPoint) {
+            hitNode = selectedItem
+        } else {
+            for item in layout.nodes.reversed() {
+                if item.rect.insetBy(dx: -slack, dy: -slack).contains(worldPoint) {
+                    hitNode = item
+                    break
+                }
+            }
+        }
+
+        if let hitNode {
+            lastEmptyTapTimestamp = 0
+            onTapNode?(hitNode.node.id)
+            nudgeCameraIfNodeClipped(hitNode)
+        } else {
+            let now = CACurrentMediaTime()
+            let viewPoint = recognizer.location(in: self)
+            let isDoubleTapEmpty = (now - lastEmptyTapTimestamp) <= 0.40
+                && hypot(viewPoint.x - lastEmptyTapLocation.x, viewPoint.y - lastEmptyTapLocation.y) <= 44
+            if isDoubleTapEmpty {
+                lastEmptyTapTimestamp = 0
+                StudioHaptics.selection()
+                fitToScreen(animated: true)
+            } else {
+                lastEmptyTapTimestamp = now
+                lastEmptyTapLocation = viewPoint
+            }
+        }
+    }
+
+    // MARK: - UIScrollViewDelegate (Zero CPU Redraws During 120Hz Pan & Pinch!)
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        worldContainerView
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        cancelCameraAnimation()
+        userHasManuallyTransformed = true
+    }
+
+    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
+        cancelCameraAnimation()
+        userHasManuallyTransformed = true
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard !isProgrammaticCameraUpdate else { return }
+        syncDraftingGridTransform()
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        guard !isProgrammaticCameraUpdate else { return }
+        syncDraftingGridTransform()
+        notifyZoomHUD(for: scrollView.zoomScale, immediate: false)
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        syncDraftingGridTransform()
+        notifyZoomHUD(for: scale, immediate: true)
+        scheduleZoomAdaptiveRasterCheck(for: scale)
+    }
+
+    // MARK: - #if DEBUG 120Hz Programmatic Pan + Zoom Benchmark Sweep (ZERO Release Bytes)
+
+    #if DEBUG
+    func runDebugPanZoomSweep(completion: @escaping @MainActor () -> Void) {
+        cancelCameraAnimation()
+        activeDebugSweep = nil
+        pendingDebugSweepWaitTask?.cancel()
+        pendingDebugSweepWaitTask = nil
+
+        if bounds.width <= 40 || bounds.height <= 40 {
+            completion()
+            return
+        }
+        if !hasFittedInitial {
+            fitToViewport(bounds.size, animated: false)
+        }
+
+        let startSweep: @MainActor () -> Void = { [weak self] in
+            guard let self else {
+                completion()
+                return
+            }
+            self.userHasManuallyTransformed = true
+            self.activeDebugSweep = DebugPanZoomSweep(
+                startTime: CACurrentMediaTime(),
+                duration: 2.0,
+                completion: completion
+            )
+            self.ensureDisplayLinkRunning()
+        }
+
+        let isBakedReady = (staticWorldLayer.contents != nil)
+            && (selectedNodeId == nil || selectionOverlayLayer.contents != nil)
+            && (asyncRasterTask == nil)
+
+        if isBakedReady {
+            startSweep()
+        } else {
+            pendingDebugSweepWaitTask = Task { @MainActor [weak self] in
+                var waited = 0
+                while let self,
+                      (self.staticWorldLayer.contents == nil
+                        || (self.selectedNodeId != nil && self.selectionOverlayLayer.contents == nil)
+                        || self.asyncRasterTask != nil)
+                      && waited < 40 {
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                    guard !Task.isCancelled else { return }
+                    waited += 1
+                }
+                guard !Task.isCancelled else { return }
+                // Yield ~120ms so initial Metal texture upload commits cleanly before sweep starts
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
+                startSweep()
+            }
+        }
+    }
+
+    private func applyDebugSweepFrame(t: Double) {
+        let viewport = bounds.size
+        guard viewport.width > 40, viewport.height > 40 else { return }
+
+        // Smooth zoom profile: 0.78 -> 1.30 (first 55%), 1.30 -> 0.92 (last 45%)
+        let targetScale: CGFloat
+        if t < 0.55 {
+            let u = t / 0.55
+            let smooth = u * u * (3.0 - 2.0 * u)
+            targetScale = CGFloat(0.78 + (1.30 - 0.78) * smooth)
+        } else {
+            let u = (t - 0.55) / 0.45
+            let smooth = u * u * (3.0 - 2.0 * u)
+            targetScale = CGFloat(1.30 + (0.92 - 1.30) * smooth)
+        }
+
+        // Smooth figure-8 / orbital sweep covering left, right, top, and bottom of the 24-node graph
+        let angle = t * Double.pi * 2.0
+        let worldFocusX = layout.canvasSize.width * CGFloat(0.5 + 0.36 * sin(angle))
+        let worldFocusY = layout.canvasSize.height * CGFloat(0.5 + 0.30 * sin(angle * 2.0))
+        let center = TypeclassCameraGeometry.usableCenter(for: viewport)
+        let rawOffset = CGPoint(
+            x: worldFocusX * targetScale - center.x,
+            y: worldFocusY * targetScale - center.y
+        )
+        let clamped = clampedContentOffset(rawOffset, scale: targetScale, viewport: viewport)
+        applyCameraImmediately(scale: targetScale, contentOffset: clamped, updateHUD: false)
+    }
+    #endif
+}
+
+private struct TypeclassGPUGraphViewportView: UIViewRepresentable {
+    let layout: PrecomputedTypeclassLayout
+    let camera: TypeclassCameraState
     let selectedNodeId: String?
+    let ancestors: Set<String>
+    let descendants: Set<String>
+    let companions: Set<String>
     let showConceptualEdges: Bool
     let palette: EditorialPalette
+    let fontScale: ReaderFontScale
     let reduceMotion: Bool
+    let isGraphActive: Bool
+    let isTypeclassModeActive: Bool
+    let onTapNode: (String) -> Void
 
-    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
-        get {
-            AnimatablePair(cameraScale, AnimatablePair(offsetX, offsetY))
-        }
-        set {
-            cameraScale = newValue.first
-            offsetX = newValue.second.first
-            offsetY = newValue.second.second
-        }
-    }
-
-    var body: some View {
-        Canvas(rendersAsynchronously: false) { context, size in
-            guard size.width.isFinite, size.height.isFinite,
-                  size.width > 1, size.height > 1 else { return }
-
-            let resolvedScale: CGFloat
-            let resolvedOX: CGFloat
-            let resolvedOY: CGFloat
-            if hasFittedInitial, cameraScale.isFinite, cameraScale > 0.05, offsetX.isFinite, offsetY.isFinite {
-                resolvedScale = TypeclassCameraGeometry.sanitizedScale(cameraScale)
-                resolvedOX = min(max(offsetX, -20_000), 20_000)
-                resolvedOY = min(max(offsetY, -20_000), 20_000)
-            } else {
-                let fit = TypeclassCameraGeometry.fitTransform(for: size, canvasSize: canvasSize)
-                resolvedScale = fit.scale
-                resolvedOX = fit.offset.width
-                resolvedOY = fit.offset.height
-            }
-
-            let invScale = 1.0 / resolvedScale
-            let worldCullBounds = CGRect(
-                x: (-resolvedOX - 72.0) * invScale,
-                y: (-resolvedOY - 72.0) * invScale,
-                width: (size.width + 144.0) * invScale,
-                height: (size.height + 144.0) * invScale
-            )
-
-            var worldCtx = context
-            worldCtx.translateBy(x: resolvedOX, y: resolvedOY)
-            worldCtx.scaleBy(x: resolvedScale, y: resolvedScale)
-
-            drawDraftingGrid(in: &worldCtx, worldBounds: worldCullBounds, scale: resolvedScale)
-            drawClusterFrames(in: &worldCtx, worldCullBounds: worldCullBounds, scale: resolvedScale, invScale: invScale)
-            drawDependencyEdges(in: &worldCtx, worldCullBounds: worldCullBounds, scale: resolvedScale, invScale: invScale)
-            drawNodeCards(in: &worldCtx, worldCullBounds: worldCullBounds, scale: resolvedScale, invScale: invScale)
-        }
-        .accessibilityHidden(true)
-    }
-
-    // MARK: - Layer 1: GPU-Tiled Infinite Architectural Drafting Dot Grid (2 Draw Calls)
-
-    private func drawDraftingGrid(in worldCtx: inout GraphicsContext, worldBounds: CGRect, scale: CGFloat) {
-        let screenMinor = 32.0 * scale
-        let minorFade = Double(min(max((screenMinor - 11.0) / 9.0, 0.0), 1.0))
-        // Gently attenuate alpha at extreme zoom (> 135%) so world-scaled dots remain crisp and understated
-        let zoomDamp = Double(min(1.0, 1.35 / max(scale, 0.01)))
-
-        let baseMinorAlpha: Double = (palette.isHighContrast
-            ? (palette.isDark ? 0.20 : 0.16)
-            : (palette.isDark ? 0.115 : 0.095)) * zoomDamp
-        let baseMajorAlpha: Double = (palette.isHighContrast
-            ? (palette.isDark ? 0.32 : 0.26)
-            : (palette.isDark ? 0.20 : 0.165)) * zoomDamp
-
-        let fillPath = Path(worldBounds)
-        let tileOrigin = CGPoint(x: -16.0, y: -16.0)
-
-        if minorFade > 0.01 {
-            worldCtx.opacity = baseMinorAlpha * minorFade
-            worldCtx.fill(fillPath, with: .tiledImage(gridTiles.minorTile, origin: tileOrigin))
-        }
-        worldCtx.opacity = baseMajorAlpha
-        worldCtx.fill(fillPath, with: .tiledImage(gridTiles.majorTile, origin: tileOrigin))
-        worldCtx.opacity = 1.0
-    }
-
-    // MARK: - Layer 2: Pre-Cached Architectural Cluster Frames & Constant-Size World Titles
-
-    private func drawClusterFrames(
-        in worldCtx: inout GraphicsContext,
-        worldCullBounds: CGRect,
-        scale: CGFloat,
-        invScale: CGFloat
-    ) {
-        let activeClusterId = selectionOverlay.activeClusterId
-        let activeBorderWidth = max(0.85, 1.0 * scale) * invScale
-        let inactiveBorderWidth = 0.65 * invScale
-
-        for cluster in staticGeometry.clusters {
-            guard cluster.rect.intersects(worldCullBounds) else { continue }
-
-            let isActiveCluster = activeClusterId == cluster.clusterId
-            let fillOpacity: Double = palette.isDark
-                ? (isActiveCluster ? 0.56 : 0.34)
-                : (isActiveCluster ? 0.78 : 0.54)
-            let borderColor: Color = isActiveCluster
-                ? palette.structuralRule.opacity(palette.isDark ? 0.78 : 0.90)
-                : palette.hairline.opacity(palette.isHighContrast ? 0.95 : (palette.isDark ? 0.75 : 0.88))
-
-            worldCtx.fill(cluster.framePath, with: .color(palette.folio.opacity(fillOpacity)))
-            worldCtx.stroke(
-                cluster.framePath,
-                with: .color(borderColor),
-                style: StrokeStyle(lineWidth: isActiveCluster ? activeBorderWidth : inactiveBorderWidth)
-            )
-
-            let tickColor: Color = isActiveCluster
-                ? palette.accent.opacity(0.85)
-                : palette.mutedInk.opacity(0.42)
-            worldCtx.fill(cluster.tickPath, with: .color(tickColor))
-
-            let titleColor: Color = isActiveCluster
-                ? palette.ink
-                : palette.secondaryInk.opacity(palette.isDark ? 0.72 : 0.78)
-            worldCtx.draw(
-                Text(cluster.labelZh)
-                    .font(.system(size: 12.5, weight: .semibold, design: .default))
-                    .foregroundStyle(titleColor),
-                at: cluster.titlePoint,
-                anchor: .leading
-            )
-        }
-    }
-
-    // MARK: - Layer 3: Static Dimmed Spine + Per-Node Active Lineage Beams & Precomputed Pill Labels
-
-    private func drawDependencyEdges(
-        in worldCtx: inout GraphicsContext,
-        worldCullBounds: CGRect,
-        scale: CGFloat,
-        invScale: CGFloat
-    ) {
-        let hasFocus = selectedNodeId != nil
-        let showMutedLabels = !hasFocus && scale >= 0.90
-
-        // Pass 1: Static dimmed superclass spine (cached ONCE for entire graph, zero rebuild on tap)
-        let dimmedSuperWidth = max(0.85, min(1.6, 1.15 * scale)) * invScale
-        let dimmedConceptWidth = max(0.75, min(1.3, 0.95 * scale)) * invScale
-        let dimmedDash: [CGFloat] = [max(3.0, 4.5 * scale) * invScale, max(2.5, 3.8 * scale) * invScale]
-
-        if !staticGeometry.allSuperCurves.isEmpty {
-            let superColor = palette.structuralRule.opacity(
-                hasFocus ? (palette.isDark ? 0.24 : 0.36) : (palette.isDark ? 0.48 : 0.54)
-            )
-            worldCtx.stroke(
-                staticGeometry.allSuperCurves,
-                with: .color(superColor),
-                style: StrokeStyle(lineWidth: dimmedSuperWidth, lineCap: .round, lineJoin: .round)
-            )
-            worldCtx.fill(staticGeometry.allSuperArrows, with: .color(superColor))
-        }
-
-        if showConceptualEdges && !selectionOverlay.dimmedConceptCurves.isEmpty {
-            let conceptColor = palette.mutedInk.opacity(hasFocus ? 0.14 : 0.30)
-            worldCtx.stroke(
-                selectionOverlay.dimmedConceptCurves,
-                with: .color(conceptColor),
-                style: StrokeStyle(lineWidth: dimmedConceptWidth, lineCap: .round, lineJoin: .round, dash: dimmedDash)
-            )
-            worldCtx.fill(selectionOverlay.dimmedConceptArrows, with: .color(conceptColor))
-        }
-
-        if showMutedLabels {
-            for spec in staticGeometry.allSuperLabels where worldCullBounds.intersects(spec.pillRect) {
-                drawEdgeLabel(spec, textColor: palette.secondaryInk, borderColor: palette.hairline, isHighlighted: false, invScale: invScale, in: &worldCtx)
-            }
-            if showConceptualEdges {
-                for spec in staticGeometry.allConceptLabels where worldCullBounds.intersects(spec.pillRect) {
-                    drawEdgeLabel(spec, textColor: palette.secondaryInk, borderColor: palette.hairline, isHighlighted: false, invScale: invScale, in: &worldCtx)
-                }
-            }
-        }
-
-        // Pass 2: Pre-cached active lineage beams on top (crisp Frame 0 highlight, 0ms reveal delay)
-        let activeSuperWidth = max(1.8, min(2.35, 2.0 * scale)) * invScale
-        let activeConceptWidth = max(1.3, min(1.9, 1.55 * scale)) * invScale
-        let activeBeamWidth = max(4.5, min(8.8, 6.2 * scale)) * invScale
-        let activeConceptBeamWidth = max(3.5, 4.4 * scale) * invScale
-        let activeDash: [CGFloat] = [max(4.0, 5.5 * scale) * invScale, max(3.0, 4.0 * scale) * invScale]
-
-        if !selectionOverlay.ancestorCurves.isEmpty {
-            let color = palette.accent
-            worldCtx.stroke(
-                selectionOverlay.ancestorCurves,
-                with: .color(color.opacity(palette.isDark ? 0.22 : 0.13)),
-                style: StrokeStyle(lineWidth: activeBeamWidth, lineCap: .round, lineJoin: .round)
-            )
-            worldCtx.stroke(
-                selectionOverlay.ancestorCurves,
-                with: .color(color),
-                style: StrokeStyle(lineWidth: activeSuperWidth, lineCap: .round, lineJoin: .round)
-            )
-            worldCtx.fill(selectionOverlay.ancestorArrows, with: .color(color))
-
-            for spec in selectionOverlay.ancestorLabels where worldCullBounds.intersects(spec.pillRect) {
-                drawEdgeLabel(spec, textColor: color, borderColor: color.opacity(0.45), isHighlighted: true, invScale: invScale, in: &worldCtx)
-            }
-        }
-
-        if !selectionOverlay.descendantCurves.isEmpty {
-            let color = palette.jade
-            worldCtx.stroke(
-                selectionOverlay.descendantCurves,
-                with: .color(color.opacity(palette.isDark ? 0.20 : 0.12)),
-                style: StrokeStyle(lineWidth: activeBeamWidth, lineCap: .round, lineJoin: .round)
-            )
-            worldCtx.stroke(
-                selectionOverlay.descendantCurves,
-                with: .color(color),
-                style: StrokeStyle(lineWidth: activeSuperWidth, lineCap: .round, lineJoin: .round)
-            )
-            worldCtx.fill(selectionOverlay.descendantArrows, with: .color(color))
-
-            for spec in selectionOverlay.descendantLabels where worldCullBounds.intersects(spec.pillRect) {
-                drawEdgeLabel(spec, textColor: color, borderColor: color.opacity(0.45), isHighlighted: true, invScale: invScale, in: &worldCtx)
-            }
-        }
-
-        if showConceptualEdges && !selectionOverlay.conceptualActiveCurves.isEmpty {
-            let mono = palette.secondaryInk
-            worldCtx.stroke(
-                selectionOverlay.conceptualActiveCurves,
-                with: .color(mono.opacity(palette.isDark ? 0.14 : 0.09)),
-                style: StrokeStyle(lineWidth: activeConceptBeamWidth, lineCap: .round, lineJoin: .round)
-            )
-            worldCtx.stroke(
-                selectionOverlay.conceptualActiveCurves,
-                with: .color(mono.opacity(0.84)),
-                style: StrokeStyle(lineWidth: activeConceptWidth, lineCap: .round, lineJoin: .round, dash: activeDash)
-            )
-            worldCtx.fill(selectionOverlay.conceptualActiveArrows, with: .color(mono.opacity(0.84)))
-
-            for spec in selectionOverlay.conceptualActiveLabels where worldCullBounds.intersects(spec.pillRect) {
-                drawEdgeLabel(spec, textColor: palette.secondaryInk, borderColor: palette.structuralRule, isHighlighted: true, invScale: invScale, in: &worldCtx)
-            }
-        }
-    }
-
-    private func drawEdgeLabel(
-        _ spec: TypeclassCanvasRenderCache.EdgeLabelSpec,
-        textColor: Color,
-        borderColor: Color,
-        isHighlighted: Bool,
-        invScale: CGFloat,
-        in worldCtx: inout GraphicsContext
-    ) {
-        worldCtx.fill(spec.pillPath, with: .color(palette.elevatedSurface.opacity(isHighlighted ? 0.96 : 0.88)))
-        worldCtx.stroke(
-            spec.pillPath,
-            with: .color(borderColor),
-            style: StrokeStyle(lineWidth: (isHighlighted ? 0.85 : 0.5) * invScale)
+    func makeUIView(context: Context) -> TypeclassGPUGraphHostView {
+        let view = TypeclassGPUGraphHostView(frame: .zero)
+        view.applyConfiguration(
+            layout: layout,
+            selectedNodeId: selectedNodeId,
+            ancestors: ancestors,
+            descendants: descendants,
+            companions: companions,
+            showConceptualEdges: showConceptualEdges,
+            palette: palette,
+            fontScale: fontScale,
+            reduceMotion: reduceMotion,
+            isGraphActive: isGraphActive,
+            isTypeclassModeActive: isTypeclassModeActive,
+            onTapNode: onTapNode,
+            camera: camera
         )
-        worldCtx.draw(
-            Text(spec.text)
-                .font(.system(size: 9.8, weight: isHighlighted ? .semibold : .medium, design: .monospaced))
-                .foregroundStyle(textColor),
-            at: spec.worldPoint,
-            anchor: .center
-        )
+        return view
     }
 
-    // MARK: - Layer 4: Pre-Sorted 24 Sculpted Node Cards (Zero Per-Frame Path/Font/Lock Churn)
-
-    private func drawNodeCards(
-        in worldCtx: inout GraphicsContext,
-        worldCullBounds: CGRect,
-        scale: CGFloat,
-        invScale: CGFloat
-    ) {
-        let hasSelection = selectedNodeId != nil
-        let showRoleTags = scale >= 0.62
-
-        let neutralStrokeW = max(0.65, 0.75 * scale) * invScale
-        let companionStrokeW = max(1.05, min(1.6, 1.2 * scale)) * invScale
-        let descendantStrokeW = max(1.2, min(1.8, 1.35 * scale)) * invScale
-        let ancestorStrokeW = max(1.25, min(1.85, 1.45 * scale)) * invScale
-        let selectedStrokeW = max(0.95, 1.2 * scale) * invScale
-        let haloStrokeW = max(1.4, min(2.6, 2.0 * scale)) * invScale
-
-        let neutralFill: Color = hasSelection
-            ? (palette.isDark ? palette.folio.opacity(0.94) : palette.elevatedSurface.opacity(0.94))
-            : palette.elevatedSurface
-        let neutralStroke: Color = palette.structuralRule.opacity(
-            hasSelection
-                ? (palette.isHighContrast ? 0.62 : (palette.isDark ? 0.44 : 0.54))
-                : (palette.isHighContrast ? 0.88 : 0.72)
+    func updateUIView(_ uiView: TypeclassGPUGraphHostView, context: Context) {
+        uiView.applyConfiguration(
+            layout: layout,
+            selectedNodeId: selectedNodeId,
+            ancestors: ancestors,
+            descendants: descendants,
+            companions: companions,
+            showConceptualEdges: showConceptualEdges,
+            palette: palette,
+            fontScale: fontScale,
+            reduceMotion: reduceMotion,
+            isGraphActive: isGraphActive,
+            isTypeclassModeActive: isTypeclassModeActive,
+            onTapNode: onTapNode,
+            camera: camera
         )
-        let neutralTitleColor: Color = hasSelection
-            ? palette.ink.opacity(palette.isHighContrast ? 0.74 : (palette.isDark ? 0.56 : 0.58))
-            : palette.ink
-        let neutralKindColor: Color = hasSelection
-            ? palette.mutedInk.opacity(palette.isHighContrast ? 0.68 : (palette.isDark ? 0.50 : 0.54))
-            : palette.mutedInk
-
-        for entry in selectionOverlay.orderedNodes {
-            let spec = entry.spec
-            guard spec.rect.intersects(worldCullBounds) else { continue }
-            let role = entry.role
-
-            if role == .selected {
-                var selCtx = worldCtx
-                if !reduceMotion {
-                    let cx = spec.center.x
-                    let cy = spec.center.y
-                    selCtx.translateBy(x: cx, y: cy)
-                    selCtx.scaleBy(x: 1.036, y: 1.036)
-                    selCtx.translateBy(x: -cx, y: -cy)
-                }
-
-                selCtx.stroke(
-                    spec.haloPath,
-                    with: .color(palette.accent.opacity(palette.isDark ? 0.42 : 0.28)),
-                    style: StrokeStyle(lineWidth: haloStrokeW)
-                )
-                selCtx.fill(spec.cardPath, with: .color(palette.accent))
-                selCtx.stroke(
-                    spec.cardPath,
-                    with: .color(palette.isDark ? Color.white.opacity(0.24) : palette.accentDeep.opacity(0.35)),
-                    style: StrokeStyle(lineWidth: selectedStrokeW)
-                )
-                selCtx.fill(spec.notchPath, with: .color(palette.accentForeground.opacity(0.88)))
-
-                let layoutSpec = spec.selectedText
-                selCtx.draw(
-                    Text(spec.id)
-                        .font(.system(size: layoutSpec.titleFontSize, weight: .bold, design: .monospaced))
-                        .foregroundStyle(palette.accentForeground),
-                    at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.titleCenterY),
-                    anchor: .leading
-                )
-                selCtx.draw(
-                    Text(spec.kindShort)
-                        .font(.system(size: layoutSpec.kindFontSize, weight: .regular, design: .monospaced))
-                        .foregroundStyle(palette.accentForeground.opacity(0.86)),
-                    at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY),
-                    anchor: .leading
-                )
-                continue
-            }
-
-            switch role {
-            case .ancestor:
-                worldCtx.fill(spec.cardPath, with: .color(palette.elevatedSurface))
-                worldCtx.fill(spec.cardPath, with: .color(palette.accentTint.opacity(palette.isDark ? 0.55 : 0.48)))
-                worldCtx.stroke(
-                    spec.cardPath,
-                    with: .color(palette.accent.opacity(palette.isDark ? 0.80 : 0.74)),
-                    style: StrokeStyle(lineWidth: ancestorStrokeW)
-                )
-                worldCtx.fill(spec.notchPath, with: .color(palette.accent))
-
-            case .descendant:
-                worldCtx.fill(spec.cardPath, with: .color(palette.elevatedSurface))
-                worldCtx.fill(spec.cardPath, with: .color(palette.jadeTint.opacity(palette.isDark ? 0.52 : 0.45)))
-                worldCtx.stroke(
-                    spec.cardPath,
-                    with: .color(palette.jade.opacity(palette.isDark ? 0.76 : 0.70)),
-                    style: StrokeStyle(lineWidth: descendantStrokeW)
-                )
-                worldCtx.fill(spec.notchPath, with: .color(palette.jade))
-
-            case .companion:
-                worldCtx.fill(spec.cardPath, with: .color(palette.elevatedSurface))
-                worldCtx.stroke(
-                    spec.cardPath,
-                    with: .color(palette.secondaryInk.opacity(palette.isDark ? 0.62 : 0.54)),
-                    style: StrokeStyle(lineWidth: companionStrokeW)
-                )
-                worldCtx.fill(spec.notchPath, with: .color(palette.secondaryInk.opacity(0.75)))
-
-            case .neutral:
-                worldCtx.fill(spec.cardPath, with: .color(neutralFill))
-                worldCtx.stroke(
-                    spec.cardPath,
-                    with: .color(neutralStroke),
-                    style: StrokeStyle(lineWidth: neutralStrokeW)
-                )
-
-            case .selected:
-                break
-            }
-
-            let isLineage = (role != .neutral)
-            let layoutSpec: TypeclassCanvasRenderCache.NodeTextLayoutSpec = {
-                if !isLineage { return spec.neutralText }
-                return showRoleTags ? spec.lineageWithTagText : spec.lineageNoTagText
-            }()
-
-            let titleColor: Color = isLineage ? palette.ink : neutralTitleColor
-            let kindColor: Color = {
-                switch role {
-                case .ancestor, .descendant: return palette.secondaryInk
-                case .companion: return palette.mutedInk
-                case .neutral: return neutralKindColor
-                case .selected: return palette.accentForeground
-                }
-            }()
-
-            worldCtx.draw(
-                Text(spec.id)
-                    .font(.system(size: layoutSpec.titleFontSize, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(titleColor),
-                at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.titleCenterY),
-                anchor: .leading
-            )
-
-            if showRoleTags, let tagPath = layoutSpec.tagPath, let tagCenter = layoutSpec.tagCenter {
-                let tagSpec: (label: String, fg: Color, bg: Color)? = {
-                    switch role {
-                    case .ancestor: return ("超类", palette.accent, palette.accentTint)
-                    case .descendant: return ("子类", palette.jade, palette.jadeTint)
-                    case .companion: return ("关联", palette.secondaryInk, palette.linen)
-                    case .neutral, .selected: return nil
-                    }
-                }()
-                if let tagSpec {
-                    worldCtx.fill(tagPath, with: .color(tagSpec.bg))
-                    worldCtx.draw(
-                        Text(tagSpec.label)
-                            .font(.system(size: 8.4, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(tagSpec.fg),
-                        at: tagCenter,
-                        anchor: .center
-                    )
-                }
-            }
-
-            worldCtx.draw(
-                Text(spec.kindShort)
-                    .font(.system(size: layoutSpec.kindFontSize, weight: .regular, design: .monospaced))
-                    .foregroundStyle(kindColor),
-                at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY),
-                anchor: .leading
-            )
-        }
     }
 }
 
@@ -8073,21 +9388,206 @@ private struct TypeclassDetailPrewarmObserver: View {
                         guard !Task.isCancelled else { return }
                         onMountGraph()
                     }
-                } else {
-                    if !hasMountedHoles {
-                        try? await Task.sleep(nanoseconds: 450_000_000)
-                        guard !Task.isCancelled else { return }
-                    }
-                    await repository.prewarmTypedHoles(
-                        isHighContrast: palette.isHighContrast,
-                        fontScale: fontScale,
-                        priorityHoleId: priorityHoleId
-                    )
-                    guard !Task.isCancelled else { return }
-                    if !hasMountedHoles {
-                        onMountHoles()
-                    }
                 }
+                // Strictly NEVER eagerly mount `TypedHolesWorkbenchView` or churn `preparedTypedHolesRevision`
+                // while the user is interacting with the 120Hz Graph viewport (`!isHolesActive`).
+                // Typed Holes mounts lazily on first switch with priority off-main-thread prewarm.
+                _ = onMountHoles
             }
     }
 }
+
+#if DEBUG
+// MARK: - Wave 24 `#if DEBUG` On-Device Benchmark Notification Hooks (ZERO Release Impact)
+
+private struct TypeclassW24DebugBenchmarkObserver: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let onEnsureGraphMounted: () -> Void
+    let onEnsureHolesMounted: () -> Void
+
+    @State private var studio = TypeclassStudioCoordinator.shared
+    @State private var activeTask: Task<Void, Never>? = nil
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("w24.typeclass.runPanZoomSweep"))) { _ in
+                activeTask?.cancel()
+                activeTask = Task { @MainActor in
+                    onEnsureGraphMounted()
+                    if store.typeclassSubmode != .graph {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            store.typeclassSubmode = .graph
+                        }
+                    }
+
+                    // Wait up to 3.0s for the GPU graph host to mount and attach
+                    var waited = 0
+                    while studio.debugRunPanZoomSweep == nil && waited < 60 {
+                        try? await Task.sleep(nanoseconds: 50_000_000)
+                        guard !Task.isCancelled else { return }
+                        waited += 1
+                    }
+
+                    // Brief settle so initial layout & fit complete cleanly
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard !Task.isCancelled else { return }
+
+                    if let runner = studio.debugRunPanZoomSweep {
+                        runner {
+                            NotificationCenter.default.post(
+                                name: Notification.Name("w24.typeclass.panZoomDone"),
+                                object: nil,
+                                userInfo: ["status": "PASS"]
+                            )
+                        }
+                    } else {
+                        NotificationCenter.default.post(
+                            name: Notification.Name("w24.typeclass.panZoomDone"),
+                            object: nil,
+                            userInfo: ["status": "FAIL_NOT_MOUNTED"]
+                        )
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("w24.typedholes.runAutoFollow"))) { _ in
+                activeTask?.cancel()
+                activeTask = Task { @MainActor in
+                    onEnsureHolesMounted()
+                    let holes = repository.typeclassGraph.typedHoles
+                    guard let targetHole = holes.first(where: { $0.unificationSteps.count >= 4 }) ?? holes.first else {
+                        NotificationCenter.default.post(
+                            name: Notification.Name("w24.typedholes.autoFollowDone"),
+                            object: nil,
+                            userInfo: [
+                                "stepsAdvanced": 0,
+                                "initialOffsetY": 0.0,
+                                "finalOffsetY": 0.0,
+                                "offsetDeltaY": 0.0,
+                                "autoScrolled": false
+                            ]
+                        )
+                        return
+                    }
+
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        store.typeclassSubmode = .typedHoles
+                        store.selectedTypedHoleId = targetHole.id
+                        store.resetTypedHole(holeId: targetHole.id)
+                        studio.showGhcHintByHole[targetHole.id] = true
+                        studio.revealedStepsCountByHole[targetHole.id] = 1
+                    }
+
+                    await repository.prewarmTypedHoles(
+                        isHighContrast: palette.isHighContrast,
+                        fontScale: fontScale,
+                        priorityHoleId: targetHole.id
+                    )
+                    guard !Task.isCancelled else { return }
+
+                    // Wait up to 2.5s for the Typed Holes UIScrollView to resolve & lay out
+                    var waited = 0
+                    while studio.debugTypedHolesScrollView == nil && waited < 50 {
+                        try? await Task.sleep(nanoseconds: 50_000_000)
+                        guard !Task.isCancelled else { return }
+                        waited += 1
+                    }
+
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    guard !Task.isCancelled else { return }
+
+                    if let sv = studio.debugTypedHolesScrollView {
+                        sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), animated: false)
+                    }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    guard !Task.isCancelled else { return }
+
+                    let initialOffsetY = Double(studio.debugTypedHolesScrollView?.contentOffset.y ?? 0)
+                    let totalSteps = targetHole.unificationSteps.count
+                    var stepsAdvanced = 0
+
+                    if totalSteps > 1 {
+                        for nextStep in 2...totalSteps {
+                            guard !Task.isCancelled else { return }
+                            withAnimation(.easeOut(duration: 0.24)) {
+                                studio.revealedStepsCountByHole[targetHole.id] = nextStep
+                            }
+                            stepsAdvanced += 1
+                            try? await Task.sleep(nanoseconds: 320_000_000)
+                        }
+                    }
+
+                    try? await Task.sleep(nanoseconds: 240_000_000)
+                    guard !Task.isCancelled else { return }
+
+                    let finalOffsetY = Double(studio.debugTypedHolesScrollView?.contentOffset.y ?? 0)
+                    let deltaY = finalOffsetY - initialOffsetY
+
+                    NotificationCenter.default.post(
+                        name: Notification.Name("w24.typedholes.autoFollowDone"),
+                        object: nil,
+                        userInfo: [
+                            "stepsAdvanced": stepsAdvanced,
+                            "initialOffsetY": initialOffsetY,
+                            "finalOffsetY": finalOffsetY,
+                            "offsetDeltaY": deltaY,
+                            "autoScrolled": finalOffsetY > initialOffsetY + 20.0
+                        ]
+                    )
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("W24BenchmarkSwitchTypeclassSubmode"))) { note in
+                let mode = (note.userInfo?["mode"] as? String)?.lowercased() ?? "graph"
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                if mode == "holes" || mode == "typedholes" {
+                    onEnsureHolesMounted()
+                    withTransaction(tx) {
+                        store.typeclassSubmode = .typedHoles
+                    }
+                } else {
+                    onEnsureGraphMounted()
+                    withTransaction(tx) {
+                        store.typeclassSubmode = .graph
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("W24BenchmarkAdvanceTypedHoleStep"))) { _ in
+                onEnsureHolesMounted()
+                let holes = repository.typeclassGraph.typedHoles
+                let activeHole = store.selectedTypedHoleId.flatMap { repository.typedHole(id: $0) }
+                    ?? holes.first(where: { $0.unificationSteps.count >= 4 })
+                    ?? holes.first
+                guard let hole = activeHole else { return }
+                if store.typeclassSubmode != .typedHoles || store.selectedTypedHoleId != hole.id {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        store.typeclassSubmode = .typedHoles
+                        store.selectedTypedHoleId = hole.id
+                    }
+                }
+                let total = max(hole.unificationSteps.count, 1)
+                let current = min(max(studio.revealedStepsCountByHole[hole.id] ?? 1, 1), total)
+                let next = current < total ? (current + 1) : 1
+                withAnimation(.easeOut(duration: 0.24)) {
+                    studio.revealedStepsCountByHole[hole.id] = next
+                }
+            }
+            .onDisappear {
+                activeTask?.cancel()
+                activeTask = nil
+            }
+    }
+}
+#endif

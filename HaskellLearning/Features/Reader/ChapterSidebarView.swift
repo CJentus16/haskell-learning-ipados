@@ -698,7 +698,8 @@ private struct ChapterSidebarSectionRow: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     var body: some View {
-        let isSectionSelected = selectedSectionId == section.id
+        let activeSectionId = selectedSectionId ?? store.lastReadSectionId(for: chapterId)
+        let isSectionSelected = activeSectionId == section.id
 
         Button {
             StudioHaptics.selection()

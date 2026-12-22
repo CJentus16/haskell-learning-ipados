@@ -36,6 +36,7 @@ public struct ReductionStepperView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var fallbackPrepared: PreparedReductionScenario?
     @State private var selectedVariantIndex: Int = 0
@@ -367,10 +368,10 @@ public struct ReductionStepperView: View {
             guard lockedCanvasWidth == nil else { return 0 }
             let w = proxy.size.width
             guard w.isFinite, w > 0 else { return 0 }
-            return (w / 8.0).rounded() * 8.0
+            return floor(w)
         } action: { width in
             guard lockedCanvasWidth == nil else { return }
-            guard width > 0, abs(canvasWidth - width) >= 8 else { return }
+            guard width > 0, abs(canvasWidth - width) >= 1 else { return }
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -440,6 +441,12 @@ public struct ReductionStepperView: View {
                     stopAutoPlay()
                     cancelAutoAdvance()
                 }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                stopAutoPlay()
+                cancelAutoAdvance()
             }
         }
         .onDisappear {
@@ -3506,6 +3513,42 @@ private struct ReductGlyphView: View {
 
 // MARK: - Reduct Visual Expression Renderer (`图形块` ⇄ `混合`)
 
+private struct ReductVisualRenderContext {
+    let fadingLevel: ReductFadingLevel
+    let isFinalStep: Bool
+    let canTapRedex: Bool
+    let redexText: String
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let reduceMotion: Bool
+    let onTapRedex: (() -> Void)?
+
+    var isHybrid: Bool {
+        fadingLevel == .hybrid
+    }
+
+    var syntax: EditorialSyntaxPalette {
+        ReductionSyntaxColors.resolved(isDark: palette.isDark)
+    }
+
+    var codeSize: CGFloat {
+        switch fontScale {
+        case .compact: return isHybrid ? 16.5 : 15.5
+        case .standard: return isHybrid ? 18.0 : 17.0
+        case .large: return isHybrid ? 20.5 : 19.5
+        }
+    }
+
+    var microTagSize: CGFloat {
+        fontScale.scaledCodePoints(10.5)
+    }
+
+    var glyphSize: CGFloat {
+        let base: CGFloat = isHybrid ? 6.0 : 7.5
+        return (base * fontScale.scaleMultiplier * 2.0).rounded() / 2.0
+    }
+}
+
 private struct ReductVisualExpressionView: View, Equatable {
     let rootNode: ReductVisualNode
     let fadingLevel: ReductFadingLevel
@@ -3528,98 +3571,95 @@ private struct ReductVisualExpressionView: View, Equatable {
             && lhs.reduceMotion == rhs.reduceMotion
     }
 
-    private var isHybrid: Bool {
-        fadingLevel == .hybrid
-    }
-
-    private var syntax: EditorialSyntaxPalette {
-        ReductionSyntaxColors.resolved(isDark: palette.isDark)
-    }
-
-    private var codeSize: CGFloat {
-        switch fontScale {
-        case .compact: return isHybrid ? 16.5 : 15.5
-        case .standard: return isHybrid ? 18.0 : 17.0
-        case .large: return isHybrid ? 20.5 : 19.5
-        }
-    }
-
-    private var microTagSize: CGFloat {
-        fontScale.scaledCodePoints(10.5)
-    }
-
-    private var glyphSize: CGFloat {
-        let base: CGFloat = isHybrid ? 6.0 : 7.5
-        return (base * fontScale.scaleMultiplier * 2.0).rounded() / 2.0
-    }
-
     var body: some View {
-        renderNode(rootNode, depth: 0)
-            .fixedSize(horizontal: true, vertical: false)
+        ReductVisualNodeView(
+            node: rootNode,
+            depth: 0,
+            context: ReductVisualRenderContext(
+                fadingLevel: fadingLevel,
+                isFinalStep: isFinalStep,
+                canTapRedex: canTapRedex,
+                redexText: redexText,
+                palette: palette,
+                fontScale: fontScale,
+                reduceMotion: reduceMotion,
+                onTapRedex: onTapRedex
+            )
+        )
+        .fixedSize(horizontal: true, vertical: false)
     }
+}
 
-    // MARK: - Recursive Structural Renderer
+/// Concrete recursive `View` struct preserving full SwiftUI structural identity diffing
+/// across equational reduction steps (zero `AnyView` type erasure).
+private struct ReductVisualNodeView: View {
+    let node: ReductVisualNode
+    let depth: Int
+    let context: ReductVisualRenderContext
 
-    private func renderNode(_ node: ReductVisualNode, depth: Int) -> AnyView {
+    private var isHybrid: Bool { context.isHybrid }
+    private var syntax: EditorialSyntaxPalette { context.syntax }
+    private var palette: EditorialPalette { context.palette }
+    private var fontScale: ReaderFontScale { context.fontScale }
+    private var codeSize: CGFloat { context.codeSize }
+    private var microTagSize: CGFloat { context.microTagSize }
+    private var glyphSize: CGFloat { context.glyphSize }
+
+    @ViewBuilder
+    var body: some View {
         switch node {
         case let .letScope(_, binderDisplay, boundParams, rhs, body, bindingHeaderIsRedex, isThunkSuspended):
-            return AnyView(
-                renderLetScope(
-                    binderDisplay: binderDisplay,
-                    boundParams: boundParams,
-                    rhs: rhs,
-                    body: body,
-                    bindingHeaderIsRedex: bindingHeaderIsRedex,
-                    isThunkSuspended: isThunkSuspended,
-                    depth: depth
-                )
+            letScopeView(
+                binderDisplay: binderDisplay,
+                boundParams: boundParams,
+                rhs: rhs,
+                body: body,
+                bindingHeaderIsRedex: bindingHeaderIsRedex,
+                isThunkSuspended: isThunkSuspended
             )
 
         case let .lambdaScope(_, params, body):
-            return AnyView(renderLambdaScope(params: params, body: body, depth: depth))
+            lambdaScopeView(params: params, body: body)
 
         case let .thunkCapsule(_, inner):
-            return AnyView(renderThunkCapsule(inner: inner, depth: depth))
+            thunkCapsuleView(inner: inner)
 
         case let .doBlock(_, statements):
-            return AnyView(renderDoBlock(statements: statements, depth: depth))
+            doBlockView(statements: statements)
 
         case let .listLiteral(_, elements, isRange, isComprehension):
-            return AnyView(renderListLiteral(elements: elements, isRange: isRange, isComprehension: isComprehension, depth: depth))
+            listLiteralView(elements: elements, isRange: isRange, isComprehension: isComprehension)
 
         case let .consChain(_, items):
-            return AnyView(renderConsChain(items: items, depth: depth))
+            consChainView(items: items)
 
         case let .group(_, children, isTuple, isOperatorSection):
-            return AnyView(renderGroup(children: children, isTuple: isTuple, isOperatorSection: isOperatorSection, depth: depth))
+            groupView(children: children, isTuple: isTuple, isOperatorSection: isOperatorSection)
 
         case let .redex(_, inner, _):
-            return AnyView(renderRedexCapsule(inner: inner, depth: depth))
+            redexCapsuleView(inner: inner)
 
         case let .sequence(_, items):
-            return AnyView(
-                HStack(alignment: .center, spacing: isHybrid ? 6 : 7) {
-                    ForEach(items) { item in
-                        renderNode(item, depth: depth)
-                    }
+            HStack(alignment: .center, spacing: isHybrid ? 6 : 7) {
+                ForEach(items) { item in
+                    ReductVisualNodeView(node: item, depth: depth, context: context)
                 }
-            )
+            }
 
         case let .token(_, text, kind, boundGlyph):
-            return AnyView(renderToken(text: text, kind: kind, boundGlyph: boundGlyph))
+            tokenView(text: text, kind: kind, boundGlyph: boundGlyph)
         }
     }
 
     // MARK: - 1. Alligator-Eggs `let ... in ...` Open Architectural Scope Rail
 
-    private func renderLetScope(
+    private func letScopeView(
         binderDisplay: String,
         boundParams: [ReductBoundParam],
         rhs: ReductVisualNode,
         body: ReductVisualNode,
         bindingHeaderIsRedex: Bool,
-        isThunkSuspended: Bool,
-        depth: Int
+        isThunkSuspended: Bool
     ) -> some View {
         let headerRow = HStack(alignment: .center, spacing: isHybrid ? 7 : 8) {
             // `let` keyword cap
@@ -3652,9 +3692,9 @@ private struct ReductVisualExpressionView: View, Equatable {
                 .foregroundStyle(syntax.operator)
 
             if isThunkSuspended && !isHybrid {
-                renderThunkCapsule(inner: rhs, depth: depth + 1)
+                thunkCapsuleView(inner: rhs, childDepth: depth + 1)
             } else {
-                renderNode(rhs, depth: depth + 1)
+                ReductVisualNodeView(node: rhs, depth: depth + 1, context: context)
             }
         }
 
@@ -3674,7 +3714,7 @@ private struct ReductVisualExpressionView: View, Equatable {
                     .font(.system(size: isHybrid ? codeSize : fontScale.scaledCodePoints(13), weight: .semibold, design: .monospaced))
                     .foregroundStyle(isHybrid ? syntax.keyword : palette.mutedInk)
 
-                renderNode(body, depth: depth + 1)
+                ReductVisualNodeView(node: body, depth: depth + 1, context: context)
             }
             .padding(.leading, isHybrid ? 2 : 4)
         }
@@ -3691,10 +3731,9 @@ private struct ReductVisualExpressionView: View, Equatable {
 
     // MARK: - 2. Alligator-Eggs `λx → body` Open Guardian Scope
 
-    private func renderLambdaScope(
+    private func lambdaScopeView(
         params: [ReductBoundParam],
-        body: ReductVisualNode,
-        depth: Int
+        body: ReductVisualNode
     ) -> some View {
         HStack(alignment: .center, spacing: isHybrid ? 7 : 9) {
             // Architectural Lambda Guardian Cap (`λ ◆x →`)
@@ -3720,7 +3759,7 @@ private struct ReductVisualExpressionView: View, Equatable {
                 }
             }
 
-            renderNode(body, depth: depth + 1)
+            ReductVisualNodeView(node: body, depth: depth + 1, context: context)
         }
         .padding(.leading, isHybrid ? 6 : 10)
         .padding(.vertical, isHybrid ? 2 : 3)
@@ -3735,8 +3774,9 @@ private struct ReductVisualExpressionView: View, Equatable {
 
     // MARK: - 3. Dashed `THUNK` Suspension Capsule
 
-    private func renderThunkCapsule(inner: ReductVisualNode, depth: Int) -> some View {
-        HStack(alignment: .center, spacing: 7) {
+    private func thunkCapsuleView(inner: ReductVisualNode, childDepth: Int? = nil) -> some View {
+        let nextDepth = childDepth ?? (depth + 1)
+        return HStack(alignment: .center, spacing: 7) {
             HStack(spacing: 4) {
                 Image(systemName: "hourglass")
                     .font(.system(size: max(9, microTagSize - 1), weight: .semibold))
@@ -3755,7 +3795,7 @@ private struct ReductVisualExpressionView: View, Equatable {
             )
             .fixedSize()
 
-            renderNode(inner, depth: depth + 1)
+            ReductVisualNodeView(node: inner, depth: nextDepth, context: context)
                 .fixedSize(horizontal: true, vertical: false)
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -3776,7 +3816,7 @@ private struct ReductVisualExpressionView: View, Equatable {
 
     // MARK: - 4. Monadic `do { ... }` Open Block
 
-    private func renderDoBlock(statements: [ReductVisualNode], depth: Int) -> some View {
+    private func doBlockView(statements: [ReductVisualNode]) -> some View {
         HStack(alignment: .center, spacing: isHybrid ? 6 : 8) {
             Text("do")
                 .font(.system(size: isHybrid ? codeSize : fontScale.scaledCodePoints(13.5), weight: .semibold, design: .monospaced))
@@ -3790,7 +3830,7 @@ private struct ReductVisualExpressionView: View, Equatable {
 
             HStack(alignment: .center, spacing: 6) {
                 ForEach(Array(statements.enumerated()), id: \.element.id) { idx, stmt in
-                    renderNode(stmt, depth: depth + 1)
+                    ReductVisualNodeView(node: stmt, depth: depth + 1, context: context)
                     if idx < statements.count - 1 {
                         Text(";")
                             .font(.system(size: codeSize - 1, weight: .medium, design: .monospaced))
@@ -3820,11 +3860,10 @@ private struct ReductVisualExpressionView: View, Equatable {
 
     // MARK: - 5. Geometric List Tray (`[1, 2, 3]`, `[1..]`, `[]`)
 
-    private func renderListLiteral(
+    private func listLiteralView(
         elements: [ReductVisualNode],
         isRange: Bool,
-        isComprehension: Bool,
-        depth: Int
+        isComprehension: Bool
     ) -> some View {
         HStack(alignment: .center, spacing: isHybrid ? 4 : 5) {
             Text("[")
@@ -3837,11 +3876,11 @@ private struct ReductVisualExpressionView: View, Equatable {
                     .foregroundStyle(palette.codeMuted)
             } else if isRange || isComprehension {
                 ForEach(elements) { elem in
-                    renderNode(elem, depth: depth + 1)
+                    ReductVisualNodeView(node: elem, depth: depth + 1, context: context)
                 }
             } else {
                 ForEach(Array(elements.enumerated()), id: \.element.id) { idx, elem in
-                    renderNode(elem, depth: depth + 1)
+                    ReductVisualNodeView(node: elem, depth: depth + 1, context: context)
                     if idx < elements.count - 1 {
                         Text(isHybrid ? "," : "·")
                             .font(.system(size: codeSize - 1, weight: .semibold, design: .monospaced))
@@ -3866,10 +3905,10 @@ private struct ReductVisualExpressionView: View, Equatable {
 
     // MARK: - 6. Structural Cons Chain (`1 : 2 : 3 : []`)
 
-    private func renderConsChain(items: [ReductVisualNode], depth: Int) -> some View {
+    private func consChainView(items: [ReductVisualNode]) -> some View {
         HStack(alignment: .center, spacing: isHybrid ? 5 : 6) {
             ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
-                renderNode(item, depth: depth + 1)
+                ReductVisualNodeView(node: item, depth: depth + 1, context: context)
                 if idx < items.count - 1 {
                     Text(":")
                         .font(.system(size: isHybrid ? codeSize : fontScale.scaledCodePoints(14), weight: .bold, design: .monospaced))
@@ -3882,30 +3921,26 @@ private struct ReductVisualExpressionView: View, Equatable {
 
     // MARK: - 7. Open Parenthesized Group / Tuple / Operator Section (Zero Concentric Borders)
 
-    private func renderGroup(
+    @ViewBuilder
+    private func groupView(
         children: [ReductVisualNode],
         isTuple: Bool,
-        isOperatorSection: Bool,
-        depth: Int
+        isOperatorSection: Bool
     ) -> some View {
         if isOperatorSection, let first = children.first {
-            return AnyView(
-                renderNode(first, depth: depth)
-                    .padding(.horizontal, isHybrid ? 2 : 6)
-                    .padding(.vertical, isHybrid ? 0 : 2.5)
-                    .background {
-                        if !isHybrid {
-                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                .fill(palette.linen.opacity(palette.isDark ? 0.55 : 0.72))
-                        }
+            ReductVisualNodeView(node: first, depth: depth, context: context)
+                .padding(.horizontal, isHybrid ? 2 : 6)
+                .padding(.vertical, isHybrid ? 0 : 2.5)
+                .background {
+                    if !isHybrid {
+                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                            .fill(palette.linen.opacity(palette.isDark ? 0.55 : 0.72))
                     }
-            )
-        }
+                }
+        } else {
+            let useSoftWell = !isHybrid && depth < 2
+            let showParens = isHybrid || isTuple || !useSoftWell
 
-        let useSoftWell = !isHybrid && depth < 2
-        let showParens = isHybrid || isTuple || !useSoftWell
-
-        return AnyView(
             HStack(alignment: .center, spacing: isHybrid ? 4 : 5) {
                 if showParens {
                     Text("(")
@@ -3914,7 +3949,7 @@ private struct ReductVisualExpressionView: View, Equatable {
                 }
 
                 ForEach(Array(children.enumerated()), id: \.element.id) { idx, child in
-                    renderNode(child, depth: depth + 1)
+                    ReductVisualNodeView(node: child, depth: depth + 1, context: context)
                     if isTuple && idx < children.count - 1 {
                         Text(",")
                             .font(.system(size: codeSize - 1, weight: .medium, design: .monospaced))
@@ -3936,19 +3971,21 @@ private struct ReductVisualExpressionView: View, Equatable {
                         .fill(palette.linen.opacity(palette.isDark ? 0.45 : 0.62))
                 }
             }
-        )
+        }
     }
 
     // MARK: - 8. Directly-Tappable Elevated Active Redex Capsule
 
-    private func renderRedexCapsule(inner: ReductVisualNode, depth: Int) -> some View {
+    private func redexCapsuleView(inner: ReductVisualNode) -> some View {
         wrapAsTappableRedexCapsule {
-            renderNode(inner, depth: depth + 1)
+            ReductVisualNodeView(node: inner, depth: depth + 1, context: context)
         }
     }
 
     @ViewBuilder
     private func wrapAsTappableRedexCapsule<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let isFinalStep = context.isFinalStep
+        let canTapRedex = context.canTapRedex
         let accentColor = isFinalStep ? palette.jade : palette.vermilion
         let fillColor = isFinalStep
             ? palette.jadeTint
@@ -4010,14 +4047,14 @@ private struct ReductVisualExpressionView: View, Equatable {
                 )
         )
 
-        if canTapRedex, let onTapRedex {
+        if canTapRedex, let onTapRedex = context.onTapRedex {
             Button(action: onTapRedex) {
                 capsuleBody
             }
             .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.968, pressedOpacity: 0.90))
             .hoverEffect(.highlight)
             .id("activeRedexAnchor")
-            .accessibilityLabel("当前可归约红框：\(redexText)，轻点执行下一步归约")
+            .accessibilityLabel("当前可归约红框：\(context.redexText)，轻点执行下一步归约")
         } else {
             capsuleBody
                 .id("activeRedexAnchor")
@@ -4046,7 +4083,7 @@ private struct ReductVisualExpressionView: View, Equatable {
     }
 
     @ViewBuilder
-    private func renderToken(text: String, kind: ReductTokenKind, boundGlyph: ReductVarGlyph?) -> some View {
+    private func tokenView(text: String, kind: ReductTokenKind, boundGlyph: ReductVarGlyph?) -> some View {
         if let glyph = boundGlyph {
             boundVariableChip(name: text, glyph: glyph, isDefinition: false)
         } else {

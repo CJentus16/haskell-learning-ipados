@@ -1794,11 +1794,11 @@ private enum EnsoFlowValue: Equatable {
     func formatted(mode: EnsoPipelineMode) -> String {
         switch (mode, self) {
         case (.maybe, .valid(let v)):
-            return "Just \(v)"
+            return "Just \(v < 0 ? "(\(v))" : "\(v)")"
         case (.maybe, .failed):
             return "Nothing"
         case (.either, .valid(let v)):
-            return "Right \(v)"
+            return "Right \(v < 0 ? "(\(v))" : "\(v)")"
         case (.either, .failed(let err)):
             return "Left \"\(err)\""
         }
@@ -1862,13 +1862,23 @@ public struct EnsoDataflowLabView: View {
         }
     }
 
+    /// True floor division (rounds toward -∞), matching Haskell's `Prelude.div`.
+    private static func floorDiv(_ x: Int, _ y: Int) -> Int {
+        let q = x / y
+        let r = x % y
+        if r != 0 && ((r < 0) != (y < 0)) {
+            return q - 1
+        }
+        return q
+    }
+
     private var node3Value: EnsoFlowValue {
         switch node2Value {
         case .valid(let x):
             if divisor == 0 {
                 return .failed("DivByZero")
             }
-            return .valid(x / divisor)
+            return .valid(Self.floorDiv(x, divisor))
         case .failed(let err):
             return .failed(err)
         }
@@ -2414,7 +2424,11 @@ public struct EnsoDataflowLabView: View {
                     .foregroundStyle(palette.mutedInk)
             }
 
-            let highlightedMonadic = HaskellSyntaxHighlighter.highlight(monadicExpression)
+            let highlightedMonadic = HaskellSyntaxHighlighter.highlight(
+                monadicExpression,
+                onDarkWell: true,
+                bypassCache: true
+            )
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
@@ -2861,90 +2875,157 @@ private enum StrudelTransform: String, CaseIterable, Identifiable, Hashable, Sen
 }
 
 /// Safe, zero-dependency pure-Swift procedural percussion synthesizer (`AVAudioEngine`).
-/// Strictly STOPPED by default, initialized lazily only when the user explicitly taps Play,
-/// and torn down immediately on Pause / disappear / background / workspace switch.
+/// Strictly STOPPED by default, initialized lazily off-main-actor on a dedicated serial audio queue
+/// only when the user explicitly taps Play, and torn down immediately on Pause / disappear / background / workspace switch.
 @MainActor
 private final class StudioRhythmAudioEngine {
-    private var engine: AVAudioEngine?
-    private var playerNodes: [RhythmVoice: AVAudioPlayerNode] = [:]
-    private var buffers: [RhythmVoice: AVAudioPCMBuffer] = [:]
-    private var isEngineRunning: Bool = false
+    /// Accessed exclusively on `audioQueue`.
+    private final class AudioCore: @unchecked Sendable {
+        var engine: AVAudioEngine?
+        var playerNodes: [RhythmVoice: AVAudioPlayerNode] = [:]
+        var buffers: [RhythmVoice: AVAudioPCMBuffer] = [:]
+        var isRunning: Bool = false
+    }
+
+    private let audioQueue = DispatchQueue(label: "com.haskelllearning.audio.rhythm", qos: .userInitiated)
+    private let core = AudioCore()
+    private let generationLock = OSAllocatedUnfairLock(initialState: UInt64(0))
+    private var isDesiredActive: Bool = false
+
+    deinit {
+        generationLock.withLock { $0 &+= 1 }
+        let coreRef = core
+        audioQueue.async {
+            for node in coreRef.playerNodes.values {
+                node.stop()
+            }
+            coreRef.engine?.stop()
+            coreRef.engine?.reset()
+            coreRef.engine = nil
+            coreRef.playerNodes.removeAll()
+            coreRef.buffers.removeAll()
+            coreRef.isRunning = false
+        }
+    }
 
     func prepareAndStartIfPossible() {
-        guard !isEngineRunning else { return }
-
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.ambient, options: [.mixWithOthers])
-            try session.setActive(true, options: [])
-        } catch {
-            // Gracefully degrade on Simulator or restricted audio routes without stalling UI
+        guard !isDesiredActive else { return }
+        isDesiredActive = true
+        let startGen = generationLock.withLock { gen -> UInt64 in
+            gen &+= 1
+            return gen
         }
 
-        let newEngine = AVAudioEngine()
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1) else {
-            return
-        }
+        let coreRef = core
+        let genLock = generationLock
+        audioQueue.async {
+            guard genLock.withLock({ $0 }) == startGen else { return }
+            guard !coreRef.isRunning else { return }
 
-        var nodes: [RhythmVoice: AVAudioPlayerNode] = [:]
-        var synthesized: [RhythmVoice: AVAudioPCMBuffer] = [:]
-
-        for voice in RhythmVoice.allCases {
-            let node = AVAudioPlayerNode()
-            newEngine.attach(node)
-            newEngine.connect(node, to: newEngine.mainMixerNode, format: format)
-            nodes[voice] = node
-            if let buffer = Self.synthesizeBuffer(for: voice, format: format) {
-                synthesized[voice] = buffer
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.ambient, options: [.mixWithOthers])
+                try session.setActive(true, options: [])
+            } catch {
+                // Gracefully degrade on Simulator or restricted audio routes without stalling UI
             }
-        }
 
-        newEngine.mainMixerNode.outputVolume = 0.55
+            guard genLock.withLock({ $0 }) == startGen else { return }
 
-        do {
-            newEngine.prepare()
-            try newEngine.start()
-            for node in nodes.values {
-                node.play()
+            let newEngine = AVAudioEngine()
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1) else {
+                return
             }
-            self.engine = newEngine
-            self.playerNodes = nodes
-            self.buffers = synthesized
-            self.isEngineRunning = true
-        } catch {
-            // Simulator without audio device: release cleanly and allow visual-only playback
-            newEngine.stop()
-            self.engine = nil
-            self.playerNodes = [:]
-            self.buffers = [:]
-            self.isEngineRunning = false
+
+            var nodes: [RhythmVoice: AVAudioPlayerNode] = [:]
+            var synthesized: [RhythmVoice: AVAudioPCMBuffer] = [:]
+
+            for voice in RhythmVoice.allCases {
+                guard genLock.withLock({ $0 }) == startGen else {
+                    newEngine.stop()
+                    newEngine.reset()
+                    return
+                }
+                let node = AVAudioPlayerNode()
+                newEngine.attach(node)
+                newEngine.connect(node, to: newEngine.mainMixerNode, format: format)
+                nodes[voice] = node
+                if let buffer = Self.synthesizeBuffer(for: voice, format: format) {
+                    synthesized[voice] = buffer
+                }
+            }
+
+            newEngine.mainMixerNode.outputVolume = 0.55
+
+            do {
+                guard genLock.withLock({ $0 }) == startGen else {
+                    newEngine.stop()
+                    newEngine.reset()
+                    return
+                }
+                newEngine.prepare()
+                try newEngine.start()
+                // Guard against a stop/background race that arrived while AVAudioEngine.start() ran
+                guard genLock.withLock({ $0 }) == startGen else {
+                    newEngine.stop()
+                    newEngine.reset()
+                    return
+                }
+                for node in nodes.values {
+                    node.play()
+                }
+                coreRef.engine = newEngine
+                coreRef.playerNodes = nodes
+                coreRef.buffers = synthesized
+                coreRef.isRunning = true
+            } catch {
+                // Simulator without audio device: release cleanly and allow visual-only playback
+                newEngine.stop()
+                newEngine.reset()
+                coreRef.engine = nil
+                coreRef.playerNodes.removeAll()
+                coreRef.buffers.removeAll()
+                coreRef.isRunning = false
+            }
         }
     }
 
     func trigger(_ voices: Set<RhythmVoice>) {
-        guard isEngineRunning, !voices.isEmpty else { return }
-        for voice in voices {
-            guard let node = playerNodes[voice], let buffer = buffers[voice] else { continue }
-            if !node.isPlaying {
-                node.play()
+        guard isDesiredActive, !voices.isEmpty else { return }
+        let expectedGen = generationLock.withLock { $0 }
+        let coreRef = core
+        let genLock = generationLock
+
+        audioQueue.async {
+            guard genLock.withLock({ $0 }) == expectedGen, coreRef.isRunning else { return }
+            for voice in voices {
+                guard let node = coreRef.playerNodes[voice], let buffer = coreRef.buffers[voice] else { continue }
+                if !node.isPlaying {
+                    node.play()
+                }
+                node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
             }
-            node.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
         }
     }
 
     func stopAndRelease() {
-        for node in playerNodes.values {
-            node.stop()
+        isDesiredActive = false
+        generationLock.withLock { $0 &+= 1 }
+        let coreRef = core
+        audioQueue.async {
+            for node in coreRef.playerNodes.values {
+                node.stop()
+            }
+            coreRef.engine?.stop()
+            coreRef.engine?.reset()
+            coreRef.engine = nil
+            coreRef.playerNodes.removeAll()
+            coreRef.buffers.removeAll()
+            coreRef.isRunning = false
         }
-        engine?.stop()
-        engine?.reset()
-        engine = nil
-        playerNodes.removeAll()
-        buffers.removeAll()
-        isEngineRunning = false
     }
 
-    private static func synthesizeBuffer(for voice: RhythmVoice, format: AVAudioFormat) -> AVAudioPCMBuffer? {
+    private nonisolated static func synthesizeBuffer(for voice: RhythmVoice, format: AVAudioFormat) -> AVAudioPCMBuffer? {
         let sampleRate = format.sampleRate
         let duration: Double = {
             switch voice {
@@ -3492,7 +3573,7 @@ public struct StrudelRhythmLabView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(HaskellSyntaxHighlighter.highlight(tidalExpression))
+                Text(HaskellSyntaxHighlighter.highlight(tidalExpression, onDarkWell: true, bypassCache: true))
                     .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -4328,7 +4409,7 @@ private enum StudioSongStarter: String, CaseIterable, Identifiable, Hashable, Se
 
 /// Pure 16-step polyphonic track pattern.
 /// Melodic tracks store active pitch degrees (`0..<8`); drums store `StudioDrumVoice.rawValue` (`0..<5`).
-private struct StudioTrackPattern: Equatable, Sendable {
+private struct StudioTrackPattern: Equatable, Sendable, Codable {
     var steps: [Set<Int>]
 
     init(steps: [Set<Int>] = Array(repeating: [], count: 16)) {
@@ -4341,6 +4422,21 @@ private struct StudioTrackPattern: Equatable, Sendable {
             }
             self.steps = normalized
         }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let decoded = try container.decode([[Int]].self)
+        var normalized = Array(repeating: Set<Int>(), count: 16)
+        for idx in 0..<min(16, decoded.count) {
+            normalized[idx] = Set(decoded[idx])
+        }
+        self.steps = normalized
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(steps.map { $0.sorted() })
     }
 
     static let empty = StudioTrackPattern()
@@ -4399,7 +4495,7 @@ private struct StudioTrackPattern: Equatable, Sendable {
 }
 
 /// Complete 5-instrument bar (16 steps per instrument).
-private struct StudioSongBar: Equatable, Sendable {
+private struct StudioSongBar: Equatable, Sendable, Codable {
     var lead: StudioTrackPattern = .empty
     var piano: StudioTrackPattern = .empty
     var bass: StudioTrackPattern = .empty
@@ -4668,14 +4764,81 @@ private struct StudioSynthTriggerEvent: Sendable {
     let delaySamples: Int          // Sample-accurate micro-roll for arp chords
 }
 
+/// Lightweight JSON-serializable user composition draft for `StrudelSongStudioView`.
+private struct StrudelSongStudioDraft: Codable, Equatable {
+    var version: Int = 1
+    var bpm: Int
+    var bars: [StudioSongBar]
+    var mutedInstruments: [Int]
+    var soloedInstruments: [Int]
+    var selectedInstrument: Int
+    var selectedScale: String
+    var activeStarter: String
+    var activeTransforms: [String]
+    var editingBarIndex: Int
+    var loopSingleBar: Bool
+    var isUserEdited: Bool
+}
+
 /// Thread-safe, zero-allocation steady-state DSP voice mixer invoked on the CoreAudio render thread.
 private final class StudioSongDSPState: @unchecked Sendable {
+    private static let maxPendingEvents = 128
+
     private struct PendingQueue {
         var events: [StudioSynthTriggerEvent] = []
         var clearRequested: Bool = false
 
         init() {
-            events.reserveCapacity(128)
+            events.reserveCapacity(StudioSongDSPState.maxPendingEvents)
+        }
+    }
+
+    /// Precomputed per-sample multiplicative exponential decay factors (computed ONCE at init).
+    private struct DecayFactors {
+        let leadHarm: Float
+        let leadMain: Float
+        let pianoSecond: Float
+        let pianoTine: Float
+        let pianoMain: Float
+        let bassBody: Float
+        let bassPluck: Float
+        let bassMain: Float
+        let padSustain: Float
+        let kickSweep: Float
+        let kickBody: Float
+        let kickClick: Float
+        let snareShell: Float
+        let snareWire: Float
+        let hatMain: Float
+        let rimSecond: Float
+        let rimMain: Float
+        let clapBurst1: Float
+        let clapBurst2: Float
+        let clapBurst3: Float
+        let clapTail: Float
+
+        init(dt: Double) {
+            self.leadHarm = Float(exp(-6.8 * dt))
+            self.leadMain = Float(exp(-5.0 * dt))
+            self.pianoSecond = Float(exp(-3.8 * dt))
+            self.pianoTine = Float(exp(-24.0 * dt))
+            self.pianoMain = Float(exp(-2.45 * dt))
+            self.bassBody = Float(exp(-6.2 * dt))
+            self.bassPluck = Float(exp(-18.0 * dt))
+            self.bassMain = Float(exp(-3.6 * dt))
+            self.padSustain = Float(exp(-1.35 * dt))
+            self.kickSweep = Float(exp(-39.0 * dt))
+            self.kickBody = Float(exp(-17.5 * dt))
+            self.kickClick = Float(exp(-260.0 * dt))
+            self.snareShell = Float(exp(-34.0 * dt))
+            self.snareWire = Float(exp(-23.0 * dt))
+            self.hatMain = Float(exp(-72.0 * dt))
+            self.rimSecond = Float(exp(-48.0 * dt))
+            self.rimMain = Float(exp(-38.0 * dt))
+            self.clapBurst1 = Float(exp(-220.0 * dt))
+            self.clapBurst2 = Float(exp(-210.0 * dt))
+            self.clapBurst3 = Float(exp(-190.0 * dt))
+            self.clapTail = Float(exp(-17.5 * dt))
         }
     }
 
@@ -4689,16 +4852,28 @@ private final class StudioSongDSPState: @unchecked Sendable {
         var gainR: Float = 0.7
         var phase1: Double = 0.0
         var phase2: Double = 0.0
+        var phaseInc1: Double = 0.0
+        var phaseInc2: Double = 0.0
         var elapsedSeconds: Double = 0.0
         var durationSeconds: Double = 0.35
         var delayRemaining: Int = 0
         var prevNoise: Float = 0.0
         var fastFadeOut: Bool = false
         var fastFadeGain: Float = 1.0
+        // Precomputed multiplicative envelope states & per-sample decay multipliers (zero exp() in render loop)
+        var env1: Float = 1.0
+        var env2: Float = 1.0
+        var env3: Float = 1.0
+        var env4: Float = 1.0
+        var decayMul1: Float = 1.0
+        var decayMul2: Float = 1.0
+        var decayMul3: Float = 1.0
+        var decayMul4: Float = 1.0
     }
 
     private let sampleRate: Double
     private let invSampleRate: Double
+    private let decayFactors: DecayFactors
     private let queueLock = OSAllocatedUnfairLock(initialState: PendingQueue())
 
     // Audio-thread exclusive fixed buffers (zero allocation during render)
@@ -4710,15 +4885,16 @@ private final class StudioSongDSPState: @unchecked Sendable {
         let safeRate = sampleRate > 8_000 ? sampleRate : 44_100
         self.sampleRate = safeRate
         self.invSampleRate = 1.0 / safeRate
+        self.decayFactors = DecayFactors(dt: 1.0 / safeRate)
         self.voices = Array(repeating: VoiceSlot(), count: 40)
         self.scratchEvents = []
-        self.scratchEvents.reserveCapacity(128)
+        self.scratchEvents.reserveCapacity(Self.maxPendingEvents)
     }
 
     func enqueue(_ events: [StudioSynthTriggerEvent]) {
         guard !events.isEmpty else { return }
         queueLock.withLock { queue in
-            let remaining = max(0, 128 - queue.events.count)
+            let remaining = max(0, Self.maxPendingEvents - queue.events.count)
             if remaining > 0 {
                 queue.events.append(contentsOf: events.prefix(remaining))
             }
@@ -4791,45 +4967,116 @@ private final class StudioSongDSPState: @unchecked Sendable {
         let clampedPan = min(max(event.pan, -1.0), 1.0)
         let angle = (Double(clampedPan) + 1.0) * (Double.pi * 0.25)
 
+        let clampedFreq = max(28.0, min(event.frequency, 8_000.0))
+        let twoPiDt = 2.0 * Double.pi * invSampleRate
+        let df = decayFactors
+
+        var phaseInc1 = 0.0
+        var phaseInc2 = 0.0
+        var decayMul1: Float = 1.0
+        var decayMul2: Float = 1.0
+        var decayMul3: Float = 1.0
+        var decayMul4: Float = 1.0
+
+        switch event.instrument {
+        case .lead:
+            phaseInc1 = twoPiDt * clampedFreq
+            phaseInc2 = twoPiDt * (clampedFreq * 1.0022)
+            decayMul1 = df.leadHarm
+            decayMul2 = df.leadMain
+        case .piano:
+            phaseInc1 = twoPiDt * clampedFreq
+            phaseInc2 = twoPiDt * 4.4
+            decayMul1 = df.pianoSecond
+            decayMul2 = df.pianoTine
+            decayMul3 = df.pianoMain
+        case .bass:
+            phaseInc1 = twoPiDt * clampedFreq
+            decayMul1 = df.bassBody
+            decayMul2 = df.bassPluck
+            decayMul3 = df.bassMain
+        case .pad:
+            phaseInc1 = twoPiDt * (clampedFreq * 0.9968)
+            phaseInc2 = twoPiDt * (clampedFreq * 1.0032)
+            decayMul1 = df.padSustain
+        case .drums:
+            switch event.drumVoice {
+            case .kick:
+                decayMul1 = df.kickSweep
+                decayMul2 = df.kickBody
+                decayMul3 = df.kickClick
+            case .snare:
+                phaseInc1 = twoPiDt * 190.0
+                decayMul1 = df.snareShell
+                decayMul2 = df.snareWire
+            case .hat:
+                phaseInc1 = twoPiDt * 6480.0
+                phaseInc2 = twoPiDt * 9120.0
+                decayMul1 = df.hatMain
+            case .rim:
+                phaseInc1 = twoPiDt * 680.0
+                decayMul1 = df.rimSecond
+                decayMul2 = df.rimMain
+            case .clap:
+                decayMul1 = df.clapBurst1
+                decayMul2 = df.clapBurst2
+                decayMul3 = df.clapBurst3
+                decayMul4 = df.clapTail
+            }
+        }
+
         voices[slotIndex] = VoiceSlot(
             active: true,
             instrument: event.instrument,
             drumVoice: event.drumVoice,
-            frequency: max(28.0, min(event.frequency, 8_000.0)),
+            frequency: clampedFreq,
             velocity: min(max(event.velocity, 0.05), 1.0),
             gainL: Float(cos(angle)),
             gainR: Float(sin(angle)),
             phase1: 0.0,
             phase2: 0.0,
+            phaseInc1: phaseInc1,
+            phaseInc2: phaseInc2,
             elapsedSeconds: 0.0,
             durationSeconds: baseDuration,
             delayRemaining: max(0, event.delaySamples),
             prevNoise: 0.0,
             fastFadeOut: false,
-            fastFadeGain: 1.0
+            fastFadeGain: 1.0,
+            env1: 1.0,
+            env2: 1.0,
+            env3: 1.0,
+            env4: 1.0,
+            decayMul1: decayMul1,
+            decayMul2: decayMul2,
+            decayMul3: decayMul3,
+            decayMul4: decayMul4
         )
     }
 
     func render(frameCount: Int, audioBufferList: UnsafeMutablePointer<AudioBufferList>) {
-        // 1. Drain pending trigger queue (sub-microsecond lock)
+        // 1. Non-blocking drain of pending trigger queue (zero priority inversion & zero heap allocation on CoreAudio RT thread)
         scratchEvents.removeAll(keepingCapacity: true)
-        let shouldClear: Bool = queueLock.withLock { queue in
+        let drainedClear: Bool? = queueLock.withLockIfAvailable { queue -> Bool in
             let cleared = queue.clearRequested
             queue.clearRequested = false
             if !queue.events.isEmpty {
-                self.scratchEvents.append(contentsOf: queue.events)
+                let copyCount = min(queue.events.count, Self.maxPendingEvents)
+                for idx in 0..<copyCount {
+                    self.scratchEvents.append(queue.events[idx])
+                }
                 queue.events.removeAll(keepingCapacity: true)
             }
             return cleared
         }
 
-        if shouldClear {
+        if drainedClear == true {
             for idx in 0..<voices.count {
                 voices[idx].active = false
             }
         }
-        for event in scratchEvents {
-            spawnVoice(from: event)
+        for idx in 0..<scratchEvents.count {
+            spawnVoice(from: scratchEvents[idx])
         }
 
         let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
@@ -4839,253 +5086,392 @@ private final class StudioSongDSPState: @unchecked Sendable {
         let rightPtr = abl.count > 1 ? abl[1].mData?.assumingMemoryBound(to: Float.self) : nil
         guard let outLBuf = leftPtr else { return }
 
-        let twoPi = 2.0 * Double.pi
+        let twoPiDt = 2.0 * Double.pi * invSampleRate
         let dt = invSampleRate
         let fastFadeStep = Float(dt / 0.012) // 12ms click-free bass damping
 
-        for frame in 0..<frameCount {
-            var mixL: Float = 0.0
-            var mixR: Float = 0.0
+        voices.withUnsafeMutableBufferPointer { voiceBuf in
+            let voiceCount = voiceBuf.count
 
-            for idx in 0..<voices.count {
-                guard voices[idx].active else { continue }
+            for frame in 0..<frameCount {
+                var mixL: Float = 0.0
+                var mixR: Float = 0.0
 
-                if voices[idx].delayRemaining > 0 {
-                    voices[idx].delayRemaining -= 1
-                    continue
-                }
+                for idx in 0..<voiceCount {
+                    guard voiceBuf[idx].active else { continue }
 
-                let t = voices[idx].elapsedSeconds
-                let dur = voices[idx].durationSeconds
-                if t >= dur {
-                    voices[idx].active = false
-                    continue
-                }
-
-                let inst = voices[idx].instrument
-                var sampleL: Float = 0.0
-                var sampleR: Float = 0.0
-
-                switch inst {
-                case .lead:
-                    // Warm harmonic pluck/lead with slight detuned unison (+3.8 cents)
-                    let f = voices[idx].frequency
-                    voices[idx].phase1 += twoPi * f * dt
-                    voices[idx].phase2 += twoPi * (f * 1.0022) * dt
-                    let p1 = voices[idx].phase1
-                    let p2 = voices[idx].phase2
-                    let harmEnv = Float(exp(-t * 6.8))
-                    let w1 = Float(sin(p1))
-                        + 0.34 * Float(sin(2.0 * p1)) * harmEnv
-                        + 0.16 * Float(sin(3.0 * p1)) * harmEnv
-                        + 0.06 * Float(sin(4.0 * p1)) * harmEnv
-                    let w2 = Float(sin(p2)) + 0.22 * Float(sin(2.0 * p2)) * harmEnv
-                    let attack = Float(min(1.0, t / 0.006))
-                    let decay = Float(exp(-t * 5.0))
-                    let tail = Float(min(1.0, (dur - t) / 0.035))
-                    let mono = (w1 * 0.65 + w2 * 0.35) * attack * decay * tail * voices[idx].velocity * 0.27
-                    sampleL = mono * voices[idx].gainL
-                    sampleR = mono * voices[idx].gainR
-
-                case .piano:
-                    // Lush Rhodes-style electric piano: warm fundamental + bell tine strike + gentle tremolo
-                    let f = voices[idx].frequency
-                    voices[idx].phase1 += twoPi * f * dt
-                    let p = voices[idx].phase1
-                    let fundamental = Float(sin(p)) * 0.80
-                    let second = Float(sin(2.0 * p)) * Float(exp(-t * 3.8)) * 0.22
-                    let tine = (Float(sin(4.0 * p)) * 0.14 + Float(sin(7.0 * p)) * 0.06) * Float(exp(-t * 24.0))
-                    let tremolo = 1.0 + 0.045 * Float(sin(twoPi * 4.4 * t))
-                    let attack = Float(min(1.0, t / 0.004))
-                    let decay = Float(exp(-t * 2.45))
-                    let tail = Float(min(1.0, (dur - t) / 0.065))
-                    let mono = (fundamental + second + tine) * tremolo * attack * decay * tail * voices[idx].velocity * 0.23
-                    sampleL = mono * voices[idx].gainL
-                    sampleR = mono * voices[idx].gainR
-
-                case .bass:
-                    // Tight sub-bass fundamental + warm analog low-pass triangle body
-                    let f = voices[idx].frequency
-                    voices[idx].phase1 += twoPi * f * dt
-                    let p = voices[idx].phase1
-                    let sub = Float(sin(p)) * 0.72
-                    let body = Float(sin(2.0 * p)) * Float(exp(-t * 6.2)) * 0.28
-                    let pluck = Float(sin(3.0 * p)) * Float(exp(-t * 18.0)) * 0.11
-                    let attack = Float(min(1.0, t / 0.005))
-                    let decay = Float(exp(-t * 3.6))
-                    let tail = Float(min(1.0, (dur - t) / 0.030))
-                    let mono = (sub + body + pluck) * attack * decay * tail * voices[idx].velocity * 0.40
-                    sampleL = mono * voices[idx].gainL
-                    sampleR = mono * voices[idx].gainR
-
-                case .pad:
-                    // Silky slow-attack shimmering 5th/octave string swell with natural stereo width
-                    let f = voices[idx].frequency
-                    voices[idx].phase1 += twoPi * (f * 0.9968) * dt
-                    voices[idx].phase2 += twoPi * (f * 1.0032) * dt
-                    let p1 = voices[idx].phase1
-                    let p2 = voices[idx].phase2
-                    let rawAtk = Float(min(1.0, t / 0.22))
-                    let attack = rawAtk * rawAtk
-                    let sustainDecay = Float(exp(-max(0.0, t - 0.24) * 1.35))
-                    let tail = Float(min(1.0, (dur - t) / 0.22))
-                    let env = attack * sustainDecay * tail * voices[idx].velocity * 0.165
-                    let shimmer1 = Float(sin(p1)) + 0.12 * Float(sin(1.5 * p1)) + 0.14 * Float(sin(2.0 * p1))
-                    let shimmer2 = Float(sin(p2)) + 0.12 * Float(sin(1.5 * p2)) + 0.14 * Float(sin(2.0 * p2))
-                    sampleL = (shimmer1 * 0.74 + shimmer2 * 0.26) * env
-                    sampleR = (shimmer1 * 0.26 + shimmer2 * 0.74) * env
-
-                case .drums:
-                    let n = nextNoise()
-                    let prevN = voices[idx].prevNoise
-                    voices[idx].prevNoise = n
-                    let attack = Float(min(1.0, t / 0.0018))
-                    let tail = Float(min(1.0, (dur - t) / 0.015))
-                    var mono: Float = 0.0
-
-                    switch voices[idx].drumVoice {
-                    case .kick:
-                        let sweepFreq = 48.0 + 112.0 * exp(-t * 39.0)
-                        voices[idx].phase1 += twoPi * sweepFreq * dt
-                        let body = Float(sin(voices[idx].phase1)) * Float(exp(-t * 17.5))
-                        let click = Float(exp(-t * 260.0)) * 0.14
-                        mono = (body + click) * attack * tail * voices[idx].velocity * 0.62
-
-                    case .snare:
-                        let shell = Float(sin(twoPi * 190.0 * t)) * Float(exp(-t * 34.0)) * 0.34
-                        let wireNoise = (n - prevN * 0.32) * Float(exp(-t * 23.0)) * 0.44
-                        mono = (shell + wireNoise) * attack * tail * voices[idx].velocity * 0.50
-
-                    case .hat:
-                        let hpNoise = (n - prevN * 0.84) * 0.28
-                        let metallic = Float(sin(twoPi * 6480.0 * t)) * 0.10 + Float(sin(twoPi * 9120.0 * t)) * 0.06
-                        mono = (hpNoise + metallic) * Float(exp(-t * 72.0)) * attack * tail * voices[idx].velocity * 0.38
-
-                    case .rim:
-                        let f1 = Float(sin(twoPi * 680.0 * t))
-                        let f2 = Float(sin(twoPi * 1360.0 * t)) * Float(exp(-t * 48.0)) * 0.30
-                        mono = (f1 + f2) * Float(exp(-t * 38.0)) * attack * tail * voices[idx].velocity * 0.40
-
-                    case .clap:
-                        // Layered triple micro-burst studio handclap + airy tail
-                        let burst1: Float = (t < 0.009) ? Float(exp(-t * 220.0)) : 0.0
-                        let burst2: Float = (t >= 0.011 && t < 0.020) ? Float(exp(-(t - 0.011) * 210.0)) * 0.90 : 0.0
-                        let burst3: Float = (t >= 0.022 && t < 0.032) ? Float(exp(-(t - 0.022) * 190.0)) * 0.95 : 0.0
-                        let reverbTail: Float = (t >= 0.022) ? Float(exp(-(t - 0.022) * 17.5)) * 0.62 : 0.0
-                        let bpNoise = (n - prevN * 0.45)
-                        let env = max(max(burst1, burst2), max(burst3, reverbTail))
-                        mono = bpNoise * env * tail * voices[idx].velocity * 0.48
-                    }
-                    sampleL = mono * voices[idx].gainL
-                    sampleR = mono * voices[idx].gainR
-                }
-
-                if voices[idx].fastFadeOut {
-                    voices[idx].fastFadeGain -= fastFadeStep
-                    if voices[idx].fastFadeGain <= 0.0 {
-                        voices[idx].active = false
+                    if voiceBuf[idx].delayRemaining > 0 {
+                        voiceBuf[idx].delayRemaining -= 1
                         continue
                     }
-                    sampleL *= voices[idx].fastFadeGain
-                    sampleR *= voices[idx].fastFadeGain
+
+                    let t = voiceBuf[idx].elapsedSeconds
+                    let dur = voiceBuf[idx].durationSeconds
+                    if t >= dur {
+                        voiceBuf[idx].active = false
+                        continue
+                    }
+
+                    let inst = voiceBuf[idx].instrument
+                    var sampleL: Float = 0.0
+                    var sampleR: Float = 0.0
+
+                    switch inst {
+                    case .lead:
+                        // Warm harmonic pluck/lead with slight detuned unison (+3.8 cents)
+                        voiceBuf[idx].phase1 += voiceBuf[idx].phaseInc1
+                        voiceBuf[idx].phase2 += voiceBuf[idx].phaseInc2
+                        let p1 = voiceBuf[idx].phase1
+                        let p2 = voiceBuf[idx].phase2
+                        let harmEnv = voiceBuf[idx].env1
+                        let decay = voiceBuf[idx].env2
+                        voiceBuf[idx].env1 = harmEnv * voiceBuf[idx].decayMul1
+                        voiceBuf[idx].env2 = decay * voiceBuf[idx].decayMul2
+                        let w1 = Float(sin(p1))
+                            + 0.34 * Float(sin(2.0 * p1)) * harmEnv
+                            + 0.16 * Float(sin(3.0 * p1)) * harmEnv
+                            + 0.06 * Float(sin(4.0 * p1)) * harmEnv
+                        let w2 = Float(sin(p2)) + 0.22 * Float(sin(2.0 * p2)) * harmEnv
+                        let attack = Float(min(1.0, t / 0.006))
+                        let tail = Float(min(1.0, (dur - t) / 0.035))
+                        let mono = (w1 * 0.65 + w2 * 0.35) * attack * decay * tail * voiceBuf[idx].velocity * 0.27
+                        sampleL = mono * voiceBuf[idx].gainL
+                        sampleR = mono * voiceBuf[idx].gainR
+
+                    case .piano:
+                        // Lush Rhodes-style electric piano: warm fundamental + bell tine strike + gentle tremolo
+                        voiceBuf[idx].phase1 += voiceBuf[idx].phaseInc1
+                        let p = voiceBuf[idx].phase1
+                        let tremPhase = voiceBuf[idx].phase2
+                        voiceBuf[idx].phase2 = tremPhase + voiceBuf[idx].phaseInc2
+                        let secondEnv = voiceBuf[idx].env1
+                        let tineEnv = voiceBuf[idx].env2
+                        let decay = voiceBuf[idx].env3
+                        voiceBuf[idx].env1 = secondEnv * voiceBuf[idx].decayMul1
+                        voiceBuf[idx].env2 = tineEnv * voiceBuf[idx].decayMul2
+                        voiceBuf[idx].env3 = decay * voiceBuf[idx].decayMul3
+                        let fundamental = Float(sin(p)) * 0.80
+                        let second = Float(sin(2.0 * p)) * secondEnv * 0.22
+                        let tine = (Float(sin(4.0 * p)) * 0.14 + Float(sin(7.0 * p)) * 0.06) * tineEnv
+                        let tremolo = 1.0 + 0.045 * Float(sin(tremPhase))
+                        let attack = Float(min(1.0, t / 0.004))
+                        let tail = Float(min(1.0, (dur - t) / 0.065))
+                        let mono = (fundamental + second + tine) * tremolo * attack * decay * tail * voiceBuf[idx].velocity * 0.23
+                        sampleL = mono * voiceBuf[idx].gainL
+                        sampleR = mono * voiceBuf[idx].gainR
+
+                    case .bass:
+                        // Tight sub-bass fundamental + warm analog low-pass triangle body
+                        voiceBuf[idx].phase1 += voiceBuf[idx].phaseInc1
+                        let p = voiceBuf[idx].phase1
+                        let bodyEnv = voiceBuf[idx].env1
+                        let pluckEnv = voiceBuf[idx].env2
+                        let decay = voiceBuf[idx].env3
+                        voiceBuf[idx].env1 = bodyEnv * voiceBuf[idx].decayMul1
+                        voiceBuf[idx].env2 = pluckEnv * voiceBuf[idx].decayMul2
+                        voiceBuf[idx].env3 = decay * voiceBuf[idx].decayMul3
+                        let sub = Float(sin(p)) * 0.72
+                        let body = Float(sin(2.0 * p)) * bodyEnv * 0.28
+                        let pluck = Float(sin(3.0 * p)) * pluckEnv * 0.11
+                        let attack = Float(min(1.0, t / 0.005))
+                        let tail = Float(min(1.0, (dur - t) / 0.030))
+                        let mono = (sub + body + pluck) * attack * decay * tail * voiceBuf[idx].velocity * 0.40
+                        sampleL = mono * voiceBuf[idx].gainL
+                        sampleR = mono * voiceBuf[idx].gainR
+
+                    case .pad:
+                        // Silky slow-attack shimmering 5th/octave string swell with natural stereo width
+                        voiceBuf[idx].phase1 += voiceBuf[idx].phaseInc1
+                        voiceBuf[idx].phase2 += voiceBuf[idx].phaseInc2
+                        let p1 = voiceBuf[idx].phase1
+                        let p2 = voiceBuf[idx].phase2
+                        let rawAtk = Float(min(1.0, t / 0.22))
+                        let attack = rawAtk * rawAtk
+                        let sustainDecay = voiceBuf[idx].env1
+                        if t >= 0.24 {
+                            voiceBuf[idx].env1 = sustainDecay * voiceBuf[idx].decayMul1
+                        }
+                        let tail = Float(min(1.0, (dur - t) / 0.22))
+                        let env = attack * sustainDecay * tail * voiceBuf[idx].velocity * 0.165
+                        let shimmer1 = Float(sin(p1)) + 0.12 * Float(sin(1.5 * p1)) + 0.14 * Float(sin(2.0 * p1))
+                        let shimmer2 = Float(sin(p2)) + 0.12 * Float(sin(1.5 * p2)) + 0.14 * Float(sin(2.0 * p2))
+                        sampleL = (shimmer1 * 0.74 + shimmer2 * 0.26) * env
+                        sampleR = (shimmer1 * 0.26 + shimmer2 * 0.74) * env
+
+                    case .drums:
+                        let n = nextNoise()
+                        let prevN = voiceBuf[idx].prevNoise
+                        voiceBuf[idx].prevNoise = n
+                        let attack = Float(min(1.0, t / 0.0018))
+                        let tail = Float(min(1.0, (dur - t) / 0.015))
+                        var mono: Float = 0.0
+
+                        switch voiceBuf[idx].drumVoice {
+                        case .kick:
+                            let sweepEnv = voiceBuf[idx].env1
+                            let bodyEnv = voiceBuf[idx].env2
+                            let clickEnv = voiceBuf[idx].env3
+                            voiceBuf[idx].env1 = sweepEnv * voiceBuf[idx].decayMul1
+                            voiceBuf[idx].env2 = bodyEnv * voiceBuf[idx].decayMul2
+                            voiceBuf[idx].env3 = clickEnv * voiceBuf[idx].decayMul3
+                            let sweepFreq = 48.0 + 112.0 * Double(sweepEnv)
+                            voiceBuf[idx].phase1 += twoPiDt * sweepFreq
+                            let body = Float(sin(voiceBuf[idx].phase1)) * bodyEnv
+                            let click = clickEnv * 0.14
+                            mono = (body + click) * attack * tail * voiceBuf[idx].velocity * 0.62
+
+                        case .snare:
+                            let p1 = voiceBuf[idx].phase1
+                            voiceBuf[idx].phase1 = p1 + voiceBuf[idx].phaseInc1
+                            let shellEnv = voiceBuf[idx].env1
+                            let wireEnv = voiceBuf[idx].env2
+                            voiceBuf[idx].env1 = shellEnv * voiceBuf[idx].decayMul1
+                            voiceBuf[idx].env2 = wireEnv * voiceBuf[idx].decayMul2
+                            let shell = Float(sin(p1)) * shellEnv * 0.34
+                            let wireNoise = (n - prevN * 0.32) * wireEnv * 0.44
+                            mono = (shell + wireNoise) * attack * tail * voiceBuf[idx].velocity * 0.50
+
+                        case .hat:
+                            let p1 = voiceBuf[idx].phase1
+                            let p2 = voiceBuf[idx].phase2
+                            voiceBuf[idx].phase1 = p1 + voiceBuf[idx].phaseInc1
+                            voiceBuf[idx].phase2 = p2 + voiceBuf[idx].phaseInc2
+                            let hatEnv = voiceBuf[idx].env1
+                            voiceBuf[idx].env1 = hatEnv * voiceBuf[idx].decayMul1
+                            let hpNoise = (n - prevN * 0.84) * 0.28
+                            let metallic = Float(sin(p1)) * 0.10 + Float(sin(p2)) * 0.06
+                            mono = (hpNoise + metallic) * hatEnv * attack * tail * voiceBuf[idx].velocity * 0.38
+
+                        case .rim:
+                            let p1 = voiceBuf[idx].phase1
+                            voiceBuf[idx].phase1 = p1 + voiceBuf[idx].phaseInc1
+                            let f2Env = voiceBuf[idx].env1
+                            let mainEnv = voiceBuf[idx].env2
+                            voiceBuf[idx].env1 = f2Env * voiceBuf[idx].decayMul1
+                            voiceBuf[idx].env2 = mainEnv * voiceBuf[idx].decayMul2
+                            let f1 = Float(sin(p1))
+                            let f2 = Float(sin(2.0 * p1)) * f2Env * 0.30
+                            mono = (f1 + f2) * mainEnv * attack * tail * voiceBuf[idx].velocity * 0.40
+
+                        case .clap:
+                            // Layered triple micro-burst studio handclap + airy tail
+                            let burst1: Float
+                            if t < 0.009 {
+                                burst1 = voiceBuf[idx].env1
+                                voiceBuf[idx].env1 = burst1 * voiceBuf[idx].decayMul1
+                            } else {
+                                burst1 = 0.0
+                            }
+                            let burst2: Float
+                            if t >= 0.011 && t < 0.020 {
+                                let e2 = voiceBuf[idx].env2
+                                voiceBuf[idx].env2 = e2 * voiceBuf[idx].decayMul2
+                                burst2 = e2 * 0.90
+                            } else {
+                                burst2 = 0.0
+                            }
+                            let burst3: Float
+                            if t >= 0.022 && t < 0.032 {
+                                let e3 = voiceBuf[idx].env3
+                                voiceBuf[idx].env3 = e3 * voiceBuf[idx].decayMul3
+                                burst3 = e3 * 0.95
+                            } else {
+                                burst3 = 0.0
+                            }
+                            let reverbTail: Float
+                            if t >= 0.022 {
+                                let e4 = voiceBuf[idx].env4
+                                voiceBuf[idx].env4 = e4 * voiceBuf[idx].decayMul4
+                                reverbTail = e4 * 0.62
+                            } else {
+                                reverbTail = 0.0
+                            }
+                            let bpNoise = (n - prevN * 0.45)
+                            let env = max(max(burst1, burst2), max(burst3, reverbTail))
+                            mono = bpNoise * env * tail * voiceBuf[idx].velocity * 0.48
+                        }
+                        sampleL = mono * voiceBuf[idx].gainL
+                        sampleR = mono * voiceBuf[idx].gainR
+                    }
+
+                    if voiceBuf[idx].fastFadeOut {
+                        voiceBuf[idx].fastFadeGain -= fastFadeStep
+                        if voiceBuf[idx].fastFadeGain <= 0.0 {
+                            voiceBuf[idx].active = false
+                            continue
+                        }
+                        sampleL *= voiceBuf[idx].fastFadeGain
+                        sampleR *= voiceBuf[idx].fastFadeGain
+                    }
+
+                    mixL += sampleL
+                    mixR += sampleR
+                    voiceBuf[idx].elapsedSeconds = t + dt
                 }
 
-                mixL += sampleL
-                mixR += sampleR
-                voices[idx].elapsedSeconds = t + dt
-            }
+                // Warm soft-clipping master bus limiter (mathematically guarantees zero digital clipping)
+                let outL = tanhf(mixL * 0.92) * 0.82
+                let outR = tanhf(mixR * 0.92) * 0.82
 
-            // Warm soft-clipping master bus limiter (mathematically guarantees zero digital clipping)
-            let outL = tanhf(mixL * 0.92) * 0.82
-            let outR = tanhf(mixR * 0.92) * 0.82
-
-            if let outRBuf = rightPtr {
-                outLBuf[frame] = outL
-                outRBuf[frame] = outR
-            } else {
-                outLBuf[frame] = (outL + outR) * 0.5
+                if let outRBuf = rightPtr {
+                    outLBuf[frame] = outL
+                    outRBuf[frame] = outR
+                } else {
+                    outLBuf[frame] = (outL + outR) * 0.5
+                }
             }
         }
     }
 }
 
 /// Safe, zero-external-file polyphonic 5-instrument synthesizer (`AVAudioEngine` + `AVAudioSourceNode`).
-/// Strictly STOPPED by default (0% idle CPU), starts lazily only on user Play or note audition,
-/// auto-releases after audition silence, and tears down cleanly on disappear / background / workspace switch.
+/// Strictly STOPPED by default (0% idle CPU), starts lazily off-main-actor on a dedicated serial audio queue
+/// only on user Play or note audition, auto-releases after audition silence, and tears down cleanly on
+/// disappear / background / workspace switch.
 @MainActor
 private final class StudioSongSynthEngine {
-    private var engine: AVAudioEngine?
-    private var sourceNode: AVAudioSourceNode?
-    private var dspState: StudioSongDSPState?
-    private var isEngineRunning: Bool = false
-    private var activeSampleRate: Double = 44_100
+    /// Accessed exclusively on `audioQueue`.
+    private final class SynthCore: @unchecked Sendable {
+        var engine: AVAudioEngine?
+        var sourceNode: AVAudioSourceNode?
+        var dspState: StudioSongDSPState?
+        var isRunning: Bool = false
+    }
+
+    private let audioQueue = DispatchQueue(label: "com.haskelllearning.audio.songsynth", qos: .userInitiated)
+    private let core = SynthCore()
+    private let generationLock = OSAllocatedUnfairLock(initialState: UInt64(0))
+    private let activeDSPLock = OSAllocatedUnfairLock<StudioSongDSPState?>(initialState: nil)
+    private let sampleRateLock = OSAllocatedUnfairLock<Double>(initialState: 44_100)
+    private var isDesiredActive: Bool = false
     private var auditionAutoStopTask: Task<Void, Never>?
 
+    deinit {
+        generationLock.withLock { $0 &+= 1 }
+        let oldDSP = activeDSPLock.withLock { dsp -> StudioSongDSPState? in
+            let prev = dsp
+            dsp = nil
+            return prev
+        }
+        oldDSP?.requestClearAll()
+        let coreRef = core
+        audioQueue.async {
+            coreRef.dspState?.requestClearAll()
+            coreRef.engine?.stop()
+            coreRef.engine?.reset()
+            coreRef.engine = nil
+            coreRef.sourceNode = nil
+            coreRef.dspState = nil
+            coreRef.isRunning = false
+        }
+    }
+
     var sampleRate: Double {
-        activeSampleRate
+        sampleRateLock.withLock { $0 }
     }
 
     func prepareAndStartIfPossible() {
         auditionAutoStopTask?.cancel()
         auditionAutoStopTask = nil
-        guard !isEngineRunning else { return }
-
-        do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.ambient, options: [.mixWithOthers])
-            try session.setActive(true, options: [])
-        } catch {
-            // Gracefully degrade on Simulator or restricted routes without stalling UI
+        guard !isDesiredActive else { return }
+        isDesiredActive = true
+        let startGen = generationLock.withLock { gen -> UInt64 in
+            gen &+= 1
+            return gen
         }
 
-        let newEngine = AVAudioEngine()
-        let hwRate = newEngine.outputNode.outputFormat(forBus: 0).sampleRate
-        let resolvedRate = hwRate > 8_000 ? hwRate : 44_100
-        guard let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: resolvedRate, channels: 2) else {
-            return
-        }
+        let coreRef = core
+        let genLock = generationLock
+        let dspLock = activeDSPLock
+        let rateLock = sampleRateLock
 
-        let newDSP = StudioSongDSPState(sampleRate: resolvedRate)
-        let newSource = AVAudioSourceNode(format: stereoFormat) { _, _, frameCount, audioBufferList -> OSStatus in
-            newDSP.render(frameCount: Int(frameCount), audioBufferList: audioBufferList)
-            return noErr
-        }
+        audioQueue.async {
+            guard genLock.withLock({ $0 }) == startGen else { return }
+            guard !coreRef.isRunning else { return }
 
-        newEngine.attach(newSource)
-        newEngine.connect(newSource, to: newEngine.mainMixerNode, format: stereoFormat)
-        newEngine.mainMixerNode.outputVolume = 0.78
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.ambient, options: [.mixWithOthers])
+                try session.setActive(true, options: [])
+            } catch {
+                // Gracefully degrade on Simulator or restricted routes without stalling UI
+            }
 
-        do {
-            newEngine.prepare()
-            try newEngine.start()
-            self.engine = newEngine
-            self.sourceNode = newSource
-            self.dspState = newDSP
-            self.activeSampleRate = resolvedRate
-            self.isEngineRunning = true
-        } catch {
-            newEngine.stop()
-            newEngine.reset()
-            self.engine = nil
-            self.sourceNode = nil
-            self.dspState = nil
-            self.isEngineRunning = false
+            guard genLock.withLock({ $0 }) == startGen else { return }
+
+            let newEngine = AVAudioEngine()
+            let hwRate = newEngine.outputNode.outputFormat(forBus: 0).sampleRate
+            let resolvedRate = hwRate > 8_000 ? hwRate : 44_100
+            guard let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: resolvedRate, channels: 2) else {
+                return
+            }
+
+            let newDSP = StudioSongDSPState(sampleRate: resolvedRate)
+            let newSource = AVAudioSourceNode(format: stereoFormat) { _, _, frameCount, audioBufferList -> OSStatus in
+                newDSP.render(frameCount: Int(frameCount), audioBufferList: audioBufferList)
+                return noErr
+            }
+
+            newEngine.attach(newSource)
+            newEngine.connect(newSource, to: newEngine.mainMixerNode, format: stereoFormat)
+            newEngine.mainMixerNode.outputVolume = 0.78
+
+            do {
+                guard genLock.withLock({ $0 }) == startGen else {
+                    newEngine.stop()
+                    newEngine.reset()
+                    return
+                }
+                newEngine.prepare()
+                try newEngine.start()
+                // Guard against a stop/background race that arrived while AVAudioEngine.start() ran
+                guard genLock.withLock({ $0 }) == startGen else {
+                    newDSP.requestClearAll()
+                    newEngine.stop()
+                    newEngine.reset()
+                    return
+                }
+                coreRef.engine = newEngine
+                coreRef.sourceNode = newSource
+                coreRef.dspState = newDSP
+                coreRef.isRunning = true
+                rateLock.withLock { $0 = resolvedRate }
+                dspLock.withLock { $0 = newDSP }
+            } catch {
+                newEngine.stop()
+                newEngine.reset()
+                coreRef.engine = nil
+                coreRef.sourceNode = nil
+                coreRef.dspState = nil
+                coreRef.isRunning = false
+                dspLock.withLock { $0 = nil }
+            }
         }
     }
 
     func trigger(_ events: [StudioSynthTriggerEvent]) {
-        guard isEngineRunning, !events.isEmpty else { return }
-        dspState?.enqueue(events)
+        guard isDesiredActive, !events.isEmpty else { return }
+        if let dsp = activeDSPLock.withLock({ $0 }) {
+            dsp.enqueue(events)
+            return
+        }
+        // Cold-start path: serialize immediately behind in-flight audioQueue engine start so beat 0 plays cleanly
+        let expectedGen = generationLock.withLock { $0 }
+        let coreRef = core
+        let genLock = generationLock
+        audioQueue.async {
+            guard genLock.withLock({ $0 }) == expectedGen, coreRef.isRunning else { return }
+            coreRef.dspState?.enqueue(events)
+        }
     }
 
     /// Plays a gentle instant preview note when the user paints on the sequencer while paused,
     /// then automatically tears down `AVAudioEngine` after 1.8s of silence to preserve 0% idle CPU.
     func audition(_ event: StudioSynthTriggerEvent, keepAliveForPlayback: Bool) {
-        if !isEngineRunning {
+        if !isDesiredActive {
             prepareAndStartIfPossible()
         }
-        guard isEngineRunning else { return }
-        dspState?.enqueue([event])
+        trigger([event])
 
         if !keepAliveForPlayback {
             auditionAutoStopTask?.cancel()
@@ -5100,13 +5486,25 @@ private final class StudioSongSynthEngine {
     func stopAndRelease() {
         auditionAutoStopTask?.cancel()
         auditionAutoStopTask = nil
-        dspState?.requestClearAll()
-        engine?.stop()
-        engine?.reset()
-        engine = nil
-        sourceNode = nil
-        dspState = nil
-        isEngineRunning = false
+        isDesiredActive = false
+        generationLock.withLock { $0 &+= 1 }
+        let oldDSP = activeDSPLock.withLock { dsp -> StudioSongDSPState? in
+            let prev = dsp
+            dsp = nil
+            return prev
+        }
+        oldDSP?.requestClearAll()
+
+        let coreRef = core
+        audioQueue.async {
+            coreRef.dspState?.requestClearAll()
+            coreRef.engine?.stop()
+            coreRef.engine?.reset()
+            coreRef.engine = nil
+            coreRef.sourceNode = nil
+            coreRef.dspState = nil
+            coreRef.isRunning = false
+        }
     }
 }
 
@@ -5388,6 +5786,13 @@ public struct StrudelSongStudioView: View {
     /// Strictly isolated 120fps clock: NEVER read in parent `body`!
     @State private var playbackClock = SongPlaybackClock()
 
+    // Draft persistence & debounced cache-safe syntax highlighting state
+    @State private var didRestoreDraft: Bool = false
+    @State private var lastPersistedDraftJSON: String? = nil
+    @State private var draftSaveTask: Task<Void, Never>? = nil
+    @State private var highlightedStrudelCode: AttributedString = AttributedString("")
+    @State private var highlightDebounceTask: Task<Void, Never>? = nil
+
     private static let bpmPresets: [Int] = [88, 104, 118, 132]
 
     public init() {}
@@ -5466,28 +5871,84 @@ public struct StrudelSongStudioView: View {
             }
         }
         .onAppear {
+            restoreDraftIfNeeded()
             syncClockSnapshot()
+            if highlightedStrudelCode.characters.isEmpty {
+                refreshHighlightedCodeImmediately()
+            }
         }
-        .onChange(of: bars) { _, _ in syncClockSnapshot() }
-        .onChange(of: selectedScale) { _, _ in syncClockSnapshot() }
-        .onChange(of: bpm) { _, _ in syncClockSnapshot() }
-        .onChange(of: loopSingleBar) { _, _ in syncClockSnapshot() }
-        .onChange(of: editingBarIndex) { _, _ in syncClockSnapshot() }
-        .onChange(of: mutedInstruments) { _, _ in syncClockSnapshot() }
-        .onChange(of: soloedInstruments) { _, _ in syncClockSnapshot() }
-        .onChange(of: activeTransforms) { _, _ in syncClockSnapshot() }
+        .onChange(of: bars) { _, _ in
+            syncClockSnapshot()
+            scheduleCodeHighlightUpdate()
+            scheduleDraftSave()
+        }
+        .onChange(of: selectedScale) { _, _ in
+            syncClockSnapshot()
+            scheduleCodeHighlightUpdate()
+            scheduleDraftSave()
+        }
+        .onChange(of: bpm) { _, _ in
+            syncClockSnapshot()
+            scheduleCodeHighlightUpdate()
+            scheduleDraftSave()
+        }
+        .onChange(of: loopSingleBar) { _, _ in
+            syncClockSnapshot()
+            scheduleDraftSave()
+        }
+        .onChange(of: editingBarIndex) { _, _ in
+            syncClockSnapshot()
+            scheduleDraftSave()
+        }
+        .onChange(of: selectedInstrument) { _, _ in
+            scheduleDraftSave()
+        }
+        .onChange(of: mutedInstruments) { _, _ in
+            syncClockSnapshot()
+            scheduleCodeHighlightUpdate()
+            scheduleDraftSave()
+        }
+        .onChange(of: soloedInstruments) { _, _ in
+            syncClockSnapshot()
+            scheduleCodeHighlightUpdate()
+            scheduleDraftSave()
+        }
+        .onChange(of: activeTransforms) { _, _ in
+            syncClockSnapshot()
+            scheduleCodeHighlightUpdate()
+            scheduleDraftSave()
+        }
+        .onChange(of: activeStarter) { _, _ in
+            scheduleCodeHighlightUpdate()
+            scheduleDraftSave()
+        }
         .onDisappear {
             playbackClock.stop()
+            highlightDebounceTask?.cancel()
+            highlightDebounceTask = nil
+            flushPendingDraftSave()
         }
-        .background(ReductionActiveModeAudioGuard { playbackClock.stop() })
+        .background(ReductionActiveModeAudioGuard {
+            playbackClock.stop()
+            flushPendingDraftSave()
+        })
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { playbackClock.stop() }
+            if phase != .active {
+                playbackClock.stop()
+                flushPendingDraftSave()
+            }
         }
         .onChange(of: store.reductionSubmode) { _, mode in
-            if mode != .playgrounds { playbackClock.stop() }
+            if mode != .playgrounds {
+                playbackClock.stop()
+                flushPendingDraftSave()
+            }
         }
         .onChange(of: store.selectedPlayground) { _, kind in
-            if kind != .songStudio { playbackClock.stop() }
+            if kind != .songStudio {
+                playbackClock.stop()
+                flushPendingDraftSave()
+            }
         }
     }
 
@@ -6120,9 +6581,7 @@ public struct StrudelSongStudioView: View {
     }
 
     private var strudelCodeWellSection: some View {
-        let code = generatedStrudelHaskellCode
-
-        return VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("实时 Haskell / Strudel 多轨表达")
                     .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
@@ -6137,7 +6596,7 @@ public struct StrudelSongStudioView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(HaskellSyntaxHighlighter.highlight(code))
+                Text(highlightedStrudelCode)
                     .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -6353,6 +6812,13 @@ public struct StrudelSongStudioView: View {
 
     private func loadStarter(_ starter: StudioSongStarter) {
         StudioHaptics.impact()
+        if starter == .preludeDMinor {
+            // Resetting to the default 《λ 晨光回响》 template immediately clears any saved custom draft
+            draftSaveTask?.cancel()
+            draftSaveTask = nil
+            lastPersistedDraftJSON = nil
+            store.saveStrudelStudioDraft(nil)
+        }
         EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
             activeStarter = starter
             isUserEdited = false
@@ -6366,6 +6832,7 @@ public struct StrudelSongStudioView: View {
                 bpm = 104
                 editingBarIndex = 2
                 selectedInstrument = .lead
+                loopSingleBar = false
             case .minimalGroove:
                 bars = StudioSongTemplates.minimalGroove
                 selectedScale = .dDorian
@@ -6381,6 +6848,164 @@ public struct StrudelSongStudioView: View {
             }
         }
         store.showHud(icon: "music.note.list", message: "已加载 \(starter.songTitle)", tone: .accent)
+    }
+
+    // MARK: Debounced Cache-Safe Syntax Highlighting & Local Draft Persistence
+
+    private var isPristineDefaultTemplate: Bool {
+        !isUserEdited
+            && activeStarter == .preludeDMinor
+            && bars == StudioSongTemplates.preludeDMinor
+            && selectedScale == .dMinorPentatonic
+            && bpm == 104
+            && mutedInstruments.isEmpty
+            && soloedInstruments.isEmpty
+            && activeTransforms.isEmpty
+            && selectedInstrument == .lead
+            && !loopSingleBar
+    }
+
+    private func refreshHighlightedCodeImmediately() {
+        highlightDebounceTask?.cancel()
+        highlightDebounceTask = nil
+        let code = generatedStrudelHaskellCode
+        highlightedStrudelCode = HaskellSyntaxHighlighter.highlight(
+            code,
+            onDarkWell: true,
+            bypassCache: true
+        )
+    }
+
+    private func scheduleCodeHighlightUpdate() {
+        highlightDebounceTask?.cancel()
+        let code = generatedStrudelHaskellCode
+        highlightDebounceTask = Task {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled else { return }
+            let rendered = await Task.detached(priority: .userInitiated) {
+                HaskellSyntaxHighlighter.highlight(
+                    code,
+                    onDarkWell: true,
+                    bypassCache: true
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            highlightedStrudelCode = rendered
+        }
+    }
+
+    private func encodeCurrentDraftJSON() -> String? {
+        let draft = StrudelSongStudioDraft(
+            bpm: bpm,
+            bars: bars,
+            mutedInstruments: mutedInstruments.map(\.rawValue).sorted(),
+            soloedInstruments: soloedInstruments.map(\.rawValue).sorted(),
+            selectedInstrument: selectedInstrument.rawValue,
+            selectedScale: selectedScale.rawValue,
+            activeStarter: activeStarter.rawValue,
+            activeTransforms: activeTransforms.map(\.rawValue),
+            editingBarIndex: editingBarIndex,
+            loopSingleBar: loopSingleBar,
+            isUserEdited: isUserEdited
+        )
+        guard let data = try? JSONEncoder().encode(draft) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func restoreDraftIfNeeded() {
+        guard !didRestoreDraft else { return }
+        didRestoreDraft = true
+        guard let json = store.strudelStudioDraftJSON,
+              !json.isEmpty,
+              let data = json.data(using: .utf8),
+              let draft = try? JSONDecoder().decode(StrudelSongStudioDraft.self, from: data),
+              !draft.bars.isEmpty else {
+            return
+        }
+
+        // Defensively normalize bars to 4 sanitized bars so corrupt or partial JSON can never crash
+        let normalizedBars: [StudioSongBar] = (0..<4).map { idx in
+            guard draft.bars.indices.contains(idx) else { return .empty }
+            return Self.sanitizedBar(draft.bars[idx])
+        }
+        let clampedBpm = min(max(draft.bpm, 60), 200)
+        let restoredMuted = Set(draft.mutedInstruments.compactMap(StudioInstrument.init(rawValue:)))
+        let restoredSoloed = Set(draft.soloedInstruments.compactMap(StudioInstrument.init(rawValue:)))
+        let restoredInstrument = StudioInstrument(rawValue: draft.selectedInstrument) ?? .lead
+        let restoredScale = StudioMusicalScale(rawValue: draft.selectedScale) ?? .dMinorPentatonic
+        let restoredStarter = StudioSongStarter(rawValue: draft.activeStarter) ?? .preludeDMinor
+        let restoredTransforms = draft.activeTransforms.compactMap(StudioSongTransform.init(rawValue:))
+        let clampedBarIndex = min(max(draft.editingBarIndex, 0), 3)
+
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            bars = normalizedBars
+            bpm = clampedBpm
+            mutedInstruments = restoredMuted
+            soloedInstruments = restoredSoloed
+            selectedInstrument = restoredInstrument
+            selectedScale = restoredScale
+            activeStarter = restoredStarter
+            activeTransforms = restoredTransforms
+            editingBarIndex = clampedBarIndex
+            loopSingleBar = draft.loopSingleBar
+            isUserEdited = draft.isUserEdited
+        }
+        lastPersistedDraftJSON = encodeCurrentDraftJSON()
+        refreshHighlightedCodeImmediately()
+    }
+
+    private static func sanitizedBar(_ bar: StudioSongBar) -> StudioSongBar {
+        func clampPattern(_ pattern: StudioTrackPattern, maxExclusive: Int) -> StudioTrackPattern {
+            let clamped = pattern.steps.map { stepSet in
+                stepSet.filter { $0 >= 0 && $0 < maxExclusive }
+            }
+            return StudioTrackPattern(steps: clamped)
+        }
+        return StudioSongBar(
+            lead: clampPattern(bar.lead, maxExclusive: 8),
+            piano: clampPattern(bar.piano, maxExclusive: 8),
+            bass: clampPattern(bar.bass, maxExclusive: 8),
+            pad: clampPattern(bar.pad, maxExclusive: 8),
+            drums: clampPattern(bar.drums, maxExclusive: StudioDrumVoice.allCases.count)
+        )
+    }
+
+    private func scheduleDraftSave() {
+        guard didRestoreDraft else { return }
+        if isPristineDefaultTemplate && store.strudelStudioDraftJSON == nil {
+            draftSaveTask?.cancel()
+            draftSaveTask = nil
+            return
+        }
+        draftSaveTask?.cancel()
+        draftSaveTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            draftSaveTask = nil
+            persistDraftNow()
+        }
+    }
+
+    private func flushPendingDraftSave() {
+        guard draftSaveTask != nil else { return }
+        draftSaveTask?.cancel()
+        draftSaveTask = nil
+        persistDraftNow()
+    }
+
+    private func persistDraftNow() {
+        if isPristineDefaultTemplate {
+            if store.strudelStudioDraftJSON != nil {
+                lastPersistedDraftJSON = nil
+                store.saveStrudelStudioDraft(nil)
+            }
+            return
+        }
+        guard let json = encodeCurrentDraftJSON(), json != lastPersistedDraftJSON else { return }
+        lastPersistedDraftJSON = json
+        store.saveStrudelStudioDraft(json)
     }
 }
 

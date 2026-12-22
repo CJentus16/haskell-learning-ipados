@@ -212,21 +212,45 @@ public struct PatternsSidebarView: View {
         }
     }
 
+    /// Ranks a matched pattern for search auto-sync (lower is stronger):
+    /// 0 = exact id/num/title/enTitle, 1 = prefix match, 2 = title/enTitle/id contains, 3 = body-only match.
+    private static func searchMatchRank(for pattern: FPPatternItem, query: String) -> Int {
+        let id = pattern.id.lowercased()
+        let num = pattern.num.lowercased()
+        let title = pattern.title.lowercased()
+        let enTitle = pattern.enTitle.lowercased()
+
+        if id == query || num == query || title == query || enTitle == query {
+            return 0
+        }
+        if title.hasPrefix(query) || enTitle.hasPrefix(query) || id.hasPrefix(query) || num.hasPrefix(query) {
+            return 1
+        }
+        if title.contains(query) || enTitle.contains(query) || id.contains(query) {
+            return 2
+        }
+        return 3
+    }
+
     /// Rebuilds grouped sections from pre-lowercased `indexedEntries` inside a non-animated
-    /// transaction. NEVER auto-mutates `store.selectedPatternId` while typing so detail view
-    /// syntax highlighting never rebuilds on every keystroke.
+    /// transaction, and keeps `store.selectedPatternId` synchronized to the strongest match
+    /// whenever search or category filtering excludes (or strictly outranks) the active pattern.
     private func rebuildGroups() {
         let taskKey = filterTaskKey
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         // O(1) fast path for default unfiltered mount/reset: reuse pre-bucketed groups directly
         if selectedCategory == "ALL" && query.isEmpty {
+            let fallbackId = unfilteredGroups.first?.entries.first?.id
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
                 groupedSections = unfilteredGroups
                 filteredCount = indexedEntries.count
                 lastAppliedFilterKey = taskKey
+                if store.selectedPatternId == nil, let fallbackId {
+                    store.selectedPatternId = fallbackId
+                }
             }
             return
         }
@@ -238,7 +262,7 @@ public struct PatternsSidebarView: View {
             for entry in indexedEntries {
                 let item = entry.pattern
                 let takeaways = item.keyTakeaways.joined(separator: " ")
-                map[item.id] = "\(item.num) \(item.title) \(item.enTitle) \(item.category) \(item.summary) \(takeaways)".lowercased()
+                map[item.id] = "\(item.id) \(item.num) \(item.title) \(item.enTitle) \(item.category) \(item.summary) \(takeaways)".lowercased()
             }
             searchHaystacksById = map
         }
@@ -246,6 +270,11 @@ public struct PatternsSidebarView: View {
         var order: [String] = []
         var buckets: [String: [IndexedPatternEntry]] = [:]
         var nextCount = 0
+        let currentSelectedId = store.selectedPatternId
+        var currentSelectionVisible = false
+        var currentSelectionRank: Int? = nil
+        var bestRankedId: String? = nil
+        var bestRank = Int.max
 
         for entry in indexedEntries {
             if selectedCategory != "ALL" && entry.pattern.category != selectedCategory {
@@ -256,6 +285,14 @@ public struct PatternsSidebarView: View {
                 if !haystack.contains(query) {
                     continue
                 }
+                let rank = Self.searchMatchRank(for: entry.pattern, query: query)
+                if rank < bestRank {
+                    bestRank = rank
+                    bestRankedId = entry.id
+                }
+                if entry.id == currentSelectedId {
+                    currentSelectionRank = rank
+                }
             }
             let category = entry.pattern.category
             if buckets[category] == nil {
@@ -263,12 +300,28 @@ public struct PatternsSidebarView: View {
                 buckets[category] = []
             }
             buckets[category, default: []].append(entry)
+            if entry.id == currentSelectedId {
+                currentSelectionVisible = true
+            }
             nextCount += 1
         }
 
         let nextGroups = order.map { cat in
             PatternCategoryGroup(category: cat, entries: buckets[cat] ?? [])
         }
+        let targetId: String? = {
+            if !query.isEmpty {
+                guard let bestRankedId else { return nil }
+                if !currentSelectionVisible {
+                    return bestRankedId
+                }
+                if let currentRank = currentSelectionRank, bestRank < currentRank && bestRank <= 2 {
+                    return bestRankedId
+                }
+                return nil
+            }
+            return currentSelectionVisible ? nil : nextGroups.first?.entries.first?.id
+        }()
 
         var tx = Transaction()
         tx.disablesAnimations = true
@@ -276,6 +329,9 @@ public struct PatternsSidebarView: View {
             groupedSections = nextGroups
             filteredCount = nextCount
             lastAppliedFilterKey = taskKey
+            if let targetId, store.selectedPatternId != targetId {
+                store.selectedPatternId = targetId
+            }
         }
     }
 }
@@ -337,8 +393,20 @@ private struct PatternCategoryFilterStrip: View {
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
+            .padding(.trailing, 18)
             .padding(.vertical, 1)
         }
+        .mask(
+            HStack(spacing: 0) {
+                Color.black
+                LinearGradient(
+                    colors: [.black, .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 22)
+            }
+        )
     }
 }
 

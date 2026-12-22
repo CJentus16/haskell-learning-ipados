@@ -334,6 +334,7 @@ private struct PreparedCodePlate: Equatable, Sendable {
     let expectedOutput: String?
     let outputVisualColumns: Int
     let description: AttributedString?
+    let typeQuery: String?
 }
 
 private struct PreparedReductionHandoff: Equatable, Sendable {
@@ -364,10 +365,18 @@ private struct PreparedCrossLinkItem: Identifiable, Equatable, Sendable {
     let target: String
 }
 
+private struct PreparedPlaygroundCrossLink: Identifiable, Equatable, Sendable {
+    let id: String
+    let kind: InteractivePlaygroundKind
+    let label: String
+    let iconName: String
+}
+
 private struct PreparedCrossLinks: Equatable, Sendable {
     let reductions: [PreparedCrossLinkItem]
     let typeclasses: [PreparedCrossLinkItem]
-    let hackageNames: [String]
+    let playgrounds: [PreparedPlaygroundCrossLink]
+    let hackageRefs: [PreparedCrossLinkItem]
 }
 
 private struct PreparedGhcExtension: Equatable, Sendable {
@@ -639,7 +648,8 @@ private enum PreparedChapterBuilder {
             code: String,
             displayCode: String? = nil,
             expectedOutput: String? = nil,
-            description: String? = nil
+            description: String? = nil,
+            typeQuery: String? = nil
         ) -> PreparedCodePlate {
             let visible: String
             if let displayCode, !displayCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -657,6 +667,8 @@ private enum PreparedChapterBuilder {
             }()
             let trimmedOutput = expectedOutput?.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedOutput = (trimmedOutput?.isEmpty == false) ? expectedOutput : nil
+            let trimmedTypeQuery = typeQuery?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTypeQuery = (trimmedTypeQuery?.isEmpty == false) ? trimmedTypeQuery : nil
             var count = 1
             for scalar in visible.unicodeScalars where scalar == "\n" {
                 count += 1
@@ -672,7 +684,8 @@ private enum PreparedChapterBuilder {
                 lineNumberText: lineNumbers,
                 expectedOutput: resolvedOutput,
                 outputVisualColumns: resolvedOutput.map(maxVisualColumns) ?? 0,
-                description: renderedDesc
+                description: renderedDesc,
+                typeQuery: resolvedTypeQuery
             )
         }
 
@@ -1014,7 +1027,8 @@ private enum PreparedChapterBuilder {
                                 code: code.code,
                                 displayCode: code.displayCode,
                                 expectedOutput: code.expectedOutput,
-                                description: code.description
+                                description: code.description,
+                                typeQuery: code.typeQuery
                             )
                         )
                     )
@@ -1033,7 +1047,8 @@ private enum PreparedChapterBuilder {
                                     code: extra.code,
                                     displayCode: extra.displayCode,
                                     expectedOutput: extra.expectedOutput,
-                                    description: extra.description
+                                    description: extra.description,
+                                    typeQuery: extra.typeQuery
                                 )
                             )
                         )
@@ -1092,10 +1107,12 @@ private enum PreparedChapterBuilder {
 
         // 3. Chapter Knowledge Appendix
         let knowledge = snapshot.knowledge
+        let playgroundLinks = Self.resolveRelatedLabPlaygrounds(for: chapter)
         let hasExtensions = !(knowledge?.ghcExtensions.isEmpty ?? true)
         let hasInsights = !(knowledge?.deepInsights.isEmpty ?? true)
         let hasLinks = !(knowledge?.relatedReductionIds.isEmpty ?? true)
             || !(knowledge?.relatedTypeclassIds.isEmpty ?? true)
+            || !playgroundLinks.isEmpty
             || !snapshot.hackageItems.isEmpty
         let hasAppendix = hasExtensions || hasInsights || hasLinks
 
@@ -1114,16 +1131,23 @@ private enum PreparedChapterBuilder {
                 )
             )
 
-            if hasLinks, let knowledge {
-                let reductionLinks = knowledge.relatedReductionIds.map { rid in
+            if hasLinks {
+                let reductionLinks = (knowledge?.relatedReductionIds ?? []).map { rid in
                     PreparedCrossLinkItem(
                         id: "red-\(rid)",
                         label: snapshot.reductionsById[rid]?.shortTitle ?? rid,
                         target: rid
                     )
                 }
-                let typeclassLinks = knowledge.relatedTypeclassIds.map { tid in
+                let typeclassLinks = (knowledge?.relatedTypeclassIds ?? []).map { tid in
                     PreparedCrossLinkItem(id: "tc-\(tid)", label: tid, target: tid)
+                }
+                let hackageLinks = snapshot.hackageItems.map { sig in
+                    PreparedCrossLinkItem(
+                        id: "hack-\(sig.id)",
+                        label: sig.name,
+                        target: sig.id
+                    )
                 }
                 blocks.append(
                     PreparedReaderBlock(
@@ -1133,7 +1157,8 @@ private enum PreparedChapterBuilder {
                             PreparedCrossLinks(
                                 reductions: reductionLinks,
                                 typeclasses: typeclassLinks,
-                                hackageNames: snapshot.hackageItems.map(\.name)
+                                playgrounds: playgroundLinks,
+                                hackageRefs: hackageLinks
                             )
                         )
                     )
@@ -1441,6 +1466,52 @@ private enum PreparedChapterBuilder {
             blocks: blocks
         )
     }
+
+    /// Maps `Chapter.relatedLab` ("fold" / "monad" / "micro") to the pedagogically matching Interactive Playground.
+    private static func resolveRelatedLabPlaygrounds(for chapter: Chapter) -> [PreparedPlaygroundCrossLink] {
+        guard let rawLab = chapter.relatedLab?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !rawLab.isEmpty else {
+            return []
+        }
+
+        switch rawLab {
+        case "fold":
+            let primary = InteractivePlaygroundKind.cubeComposer
+            return [
+                PreparedPlaygroundCrossLink(
+                    id: "lab-\(rawLab)-\(primary.rawValue)",
+                    kind: primary,
+                    label: "\(primary.title) · 高阶流水线",
+                    iconName: primary.iconName
+                )
+            ]
+        case "monad":
+            let primary = InteractivePlaygroundKind.ensoDataflow
+            return [
+                PreparedPlaygroundCrossLink(
+                    id: "lab-\(rawLab)-\(primary.rawValue)",
+                    kind: primary,
+                    label: "\(primary.title) · Maybe / Either 数据流",
+                    iconName: primary.iconName
+                )
+            ]
+        case "micro":
+            // Ch.14 Zippers chains pure local edits with Maybe safe navigation — Enso Dataflow models the Maybe pipeline directly.
+            let primary = InteractivePlaygroundKind.ensoDataflow
+            return [
+                PreparedPlaygroundCrossLink(
+                    id: "lab-\(rawLab)-\(primary.rawValue)",
+                    kind: primary,
+                    label: "\(primary.title) · Maybe 安全导航流",
+                    iconName: primary.iconName
+                )
+            ]
+        default:
+            return []
+        }
+    }
 }
 
 // MARK: - Chapter Reader View (120fps Swiss-Japanese Mathematical Monograph)
@@ -1555,7 +1626,7 @@ public struct ChapterReaderView: View {
                     sectionHighlightState: sectionHighlightState,
                     scrollTargetSectionId: $scrollTargetSectionId,
                     onOpenScratchpad: { openScratchpad(for: effectiveChapterId) },
-                    onNavigateChapter: navigateToChapter,
+                    onNavigateChapter: { navigateToChapter($0) },
                     onScrollToAnchor: { anchorId in
                         triggerScrollToAnchor(anchorId)
                     }
@@ -1612,6 +1683,9 @@ public struct ChapterReaderView: View {
                                 scrollState.jumpToSection(index: sectionIdx, totalSections: prepared.sectionsMeta.count)
                             }
                             triggerScrollToAnchor(anchorId)
+                        },
+                        onJumpToChapterAnchor: { targetChapterId, anchorId in
+                            navigateToChapter(targetChapterId, anchorId: anchorId)
                         }
                     )
                 }
@@ -1871,6 +1945,7 @@ public struct ChapterReaderView: View {
         if isDoodleMode {
             exitDoodleMode()
         } else {
+            dismissStudioKeyboard()
             doodleStore.load(chapterId: effectiveChapterId)
             doodleStore.isInkHidden = false
             isDoodleMode = true
@@ -1894,6 +1969,7 @@ public struct ChapterReaderView: View {
     }
 
     private func openScratchpad(for chapterId: Int) {
+        dismissStudioKeyboard()
         if chapterIdOverride != nil {
             showLocalScratchpad = true
         } else {
@@ -1902,16 +1978,19 @@ public struct ChapterReaderView: View {
         }
     }
 
-    private func navigateToChapter(_ targetId: Int) {
+    private func navigateToChapter(_ targetId: Int, anchorId: String? = nil) {
         let maxChapterId = max(repository.chapters.last?.id ?? 20, 1)
         let clamped = min(max(targetId, 1), maxChapterId)
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
-            scrollTargetSectionId = nil
             if chapterIdOverride != nil {
                 standaloneChapterId = clamped
+                scrollTargetSectionId = anchorId
+            } else if let anchorId, !anchorId.isEmpty {
+                store.jumpToSection(chapterId: clamped, sectionId: anchorId)
             } else {
+                scrollTargetSectionId = nil
                 store.jumpToChapter(clamped)
             }
         }
@@ -2049,6 +2128,7 @@ private struct ReaderScrollCanvasView: View {
     let onScrollToAnchor: (String) -> Void
 
     @Environment(AppStateStore.self) private var store
+    @State private var hasCompletedInitialPositionRestore: Bool = false
 
     private var proseHorizontalPadding: CGFloat {
         if isFocusReadingMode && isRegularWidth {
@@ -2080,7 +2160,10 @@ private struct ReaderScrollCanvasView: View {
                             sectionHighlightState: sectionHighlightState,
                             onOpenScratchpad: onOpenScratchpad,
                             onNavigateChapter: onNavigateChapter,
-                            onScrollToAnchor: onScrollToAnchor
+                            onScrollToAnchor: onScrollToAnchor,
+                            onLookupTypeQuery: { query in
+                                store.jumpToHackage(query: query)
+                            }
                         )
                         .frame(
                             maxWidth: block.isBreakout ? breakoutMaxWidth : proseMaxWidth,
@@ -2093,7 +2176,7 @@ private struct ReaderScrollCanvasView: View {
                     }
                 }
                 .padding(.top, isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18))
-                .padding(.bottom, 120)
+                .padding(.bottom, 136)
                 .frame(maxWidth: .infinity)
                 .modifier(
                     LegacyInkOffsetTracker(
@@ -2110,6 +2193,7 @@ private struct ReaderScrollCanvasView: View {
                 }
             }
             .coordinateSpace(name: "readerScrollViewport")
+            .modifier(ReaderBottomSafeInsetModifier())
             .modifier(
                 ReaderScrollProgressModifier(
                     scrollState: scrollState,
@@ -2125,6 +2209,14 @@ private struct ReaderScrollCanvasView: View {
                 )
             )
             .modifier(ReaderSoftScrollEdgeModifier())
+            .background {
+                ReaderSectionPersistenceObserver(
+                    chapterId: prepared.chapterId,
+                    sectionsMeta: prepared.sectionsMeta,
+                    scrollState: scrollState,
+                    isEnabled: hasCompletedInitialPositionRestore
+                )
+            }
             .overlay {
                 ReaderInkOverlayHost(
                     isDoodleMode: isDoodleMode,
@@ -2138,10 +2230,20 @@ private struct ReaderScrollCanvasView: View {
                 scrollToTarget(targetId, using: proxy)
             }
             .task(id: prepared.chapterId) {
-                if let pendingTarget = scrollTargetSectionId, !pendingTarget.isEmpty {
+                if let pendingTarget = scrollTargetSectionId ?? store.pendingScrollSectionId, !pendingTarget.isEmpty {
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     guard !Task.isCancelled else { return }
                     scrollToTarget(pendingTarget, using: proxy)
+                    hasCompletedInitialPositionRestore = true
+                } else if let savedSectionId = store.lastReadSectionId(for: prepared.chapterId),
+                          let savedMeta = prepared.sectionsMeta.first(where: { $0.id == savedSectionId }),
+                          savedMeta.index > 0 {
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                    guard !Task.isCancelled else { return }
+                    scrollToTarget(savedSectionId, using: proxy, pulseHighlight: false)
+                    hasCompletedInitialPositionRestore = true
+                } else {
+                    hasCompletedInitialPositionRestore = true
                 }
                 await consumeDebugScrollToCheckpointIfNeeded(using: proxy)
             }
@@ -2165,9 +2267,10 @@ private struct ReaderScrollCanvasView: View {
 
     /// Executes an instantaneous 1-frame non-animated jump across the `LazyVStack` (zero multi-frame
     /// block materialization stutter) followed by a subtle one-shot Indigo accent pulse on the landed header.
-    private func scrollToTarget(_ targetId: String, using proxy: ScrollViewProxy) {
+    private func scrollToTarget(_ targetId: String, using proxy: ScrollViewProxy, pulseHighlight: Bool = true) {
         if let meta = prepared.sectionsMeta.first(where: { $0.id == targetId }) {
             scrollState.jumpToSection(index: meta.index, totalSections: prepared.sectionsMeta.count)
+            store.recordLastReadSection(meta.id, for: prepared.chapterId)
         } else {
             scrollState.prepareForProgrammaticScroll()
         }
@@ -2176,7 +2279,54 @@ private struct ReaderScrollCanvasView: View {
         withTransaction(tx) {
             proxy.scrollTo(targetId, anchor: .top)
         }
-        sectionHighlightState.pulse(targetId)
+        if pulseHighlight {
+            sectionHighlightState.pulse(targetId)
+        }
+    }
+}
+
+/// Zero-layout isolated leaf observer for debounced `lastReadSectionIdByChapter` persistence.
+/// Observes ONLY `scrollState.activeSectionIndex` so `ChapterReaderView` & `ReaderScrollCanvasView` stay 0-diff during scroll!
+private struct ReaderSectionPersistenceObserver: View {
+    let chapterId: Int
+    let sectionsMeta: [PreparedSectionMeta]
+    let scrollState: ReaderScrollState
+    let isEnabled: Bool
+
+    @Environment(AppStateStore.self) private var store
+    @State private var debounceTask: Task<Void, Never>? = nil
+    @State private var pendingSectionId: String? = nil
+
+    var body: some View {
+        let currentIndex = scrollState.activeSectionIndex
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: currentIndex) { _, newIndex in
+                guard isEnabled,
+                      sectionsMeta.indices.contains(newIndex) else { return }
+                let sectionId = sectionsMeta[newIndex].id
+                pendingSectionId = sectionId
+                debounceTask?.cancel()
+                let targetChapterId = chapterId
+                debounceTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 550_000_000)
+                    guard !Task.isCancelled else { return }
+                    store.recordLastReadSection(sectionId, for: targetChapterId)
+                    if pendingSectionId == sectionId {
+                        pendingSectionId = nil
+                    }
+                }
+            }
+            .onDisappear {
+                debounceTask?.cancel()
+                debounceTask = nil
+                if isEnabled, let pendingSectionId {
+                    store.recordLastReadSection(pendingSectionId, for: chapterId)
+                }
+                pendingSectionId = nil
+            }
     }
 }
 
@@ -2276,6 +2426,7 @@ private struct ReaderFlatBlockRow: View {
     let onOpenScratchpad: () -> Void
     let onNavigateChapter: (Int) -> Void
     let onScrollToAnchor: (String) -> Void
+    let onLookupTypeQuery: (String) -> Void
 
     var body: some View {
         switch block.kind {
@@ -2355,7 +2506,8 @@ private struct ReaderFlatBlockRow: View {
                 plate: plate,
                 fontScale: fontScale,
                 isWideDetail: isWideDetail,
-                palette: palette
+                palette: palette,
+                onLookupTypeQuery: onLookupTypeQuery
             )
             .equatable()
 
@@ -2481,6 +2633,7 @@ private struct AppleBooksReadingFolioPill: View {
     let doodleStore: ReaderDoodleStore
     let fontScale: ReaderFontScale
     let onJumpToAnchor: (String, Int?) -> Void
+    let onJumpToChapterAnchor: (Int, String?) -> Void
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2501,7 +2654,8 @@ private struct AppleBooksReadingFolioPill: View {
                     doodleStore: doodleStore,
                     fontScale: fontScale,
                     isScrubberPresented: $isScrubberPresented,
-                    onJumpToAnchor: onJumpToAnchor
+                    onJumpToAnchor: onJumpToAnchor,
+                    onJumpToChapterAnchor: onJumpToChapterAnchor
                 )
                 .transition(
                     reduceMotion
@@ -2524,8 +2678,10 @@ private struct AppleBooksReadingFolioLivePill: View {
     let fontScale: ReaderFontScale
     @Binding var isScrubberPresented: Bool
     let onJumpToAnchor: (String, Int?) -> Void
+    let onJumpToChapterAnchor: (Int, String?) -> Void
 
     @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
@@ -2580,24 +2736,27 @@ private struct AppleBooksReadingFolioLivePill: View {
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 15)
-        .frame(height: 38)
+        .frame(height: 36)
 
         ZStack(alignment: .bottom) {
-            // Whisper-soft bottom edge gradient fade strictly while visible so no prose line is visually chopped behind the pill
+            // Calm paper-margin bottom veil extending seamlessly into the home-indicator safe area so
+            // prose lines fade cleanly before reaching the pill instead of showing clipped text underneath.
             LinearGradient(
-                colors: [
-                    palette.canvas.opacity(0),
-                    palette.canvas.opacity(0.92)
+                stops: [
+                    .init(color: palette.canvas.opacity(0), location: 0.0),
+                    .init(color: palette.canvas.opacity(0.68), location: 0.42),
+                    .init(color: palette.canvas.opacity(0.95), location: 0.76),
+                    .init(color: palette.canvas, location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
             .frame(maxWidth: .infinity)
-            .frame(height: 54)
+            .frame(height: 82)
             .overlay(alignment: .bottom) {
-                palette.canvas.opacity(0.92)
-                    .frame(height: 36)
-                    .offset(y: 36)
+                palette.canvas
+                    .frame(height: 44)
+                    .offset(y: 44)
                     .allowsHitTesting(false)
             }
             .allowsHitTesting(false)
@@ -2612,7 +2771,7 @@ private struct AppleBooksReadingFolioLivePill: View {
                         // Native Liquid Glass supplies its own optical elevation shadow — avoid double-composited `.shadow`
                         pillSurface
                             .background(
-                                palette.elevatedSurface.opacity(palette.isDark ? 0.56 : 0.68),
+                                palette.elevatedSurface.opacity(palette.isDark ? 0.56 : 0.72),
                                 in: Capsule()
                             )
                             .glassEffect(.regular.interactive(), in: Capsule())
@@ -2635,13 +2794,13 @@ private struct AppleBooksReadingFolioLivePill: View {
                             )
                     }
                 }
-                .frame(minHeight: EditorialMetrics.minTapTarget)
+                .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .bottom)
                 .contentShape(Capsule())
             }
             .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.965, pressedOpacity: 0.90))
             .hoverEffect(.highlight)
             .accessibilityLabel("阅读进度：第 \(currentSectionNumber) 节，共 \(totalSections) 节，剩余约 \(remainingMinutes) 分钟")
-            .accessibilityHint("轻点打开 Apple Books 章节进度条与快捷工具")
+            .accessibilityHint("轻点打开章节目录、书摘与笔记")
             .popover(isPresented: $isScrubberPresented, arrowEdge: .bottom) {
                 AppleBooksSectionScrubberPopover(
                     prepared: prepared,
@@ -2652,21 +2811,73 @@ private struct AppleBooksReadingFolioLivePill: View {
                     onJumpToAnchor: { anchorId, sectionIdx in
                         isScrubberPresented = false
                         onJumpToAnchor(anchorId, sectionIdx)
+                    },
+                    onJumpToChapterAnchor: { targetChapterId, anchorId in
+                        isScrubberPresented = false
+                        onJumpToChapterAnchor(targetChapterId, anchorId)
                     }
                 )
                 .environment(store)
+                .environment(repository)
                 .environment(\.editorialPalette, palette)
                 .environment(\.studioFontScale, fontScale)
                 .preferredColorScheme(store.readerAppearance.preferredColorScheme)
                 .presentationCompactAdaptation(.popover)
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 12)
+            .padding(.bottom, 10)
         }
     }
 }
 
-// MARK: - Apple Books Section Scrubber Popover
+// MARK: - Apple Books Section Scrubber & Saved Annotations Popover
+
+private enum ReaderFolioPopoverTab: String, CaseIterable, Identifiable {
+    case outline
+    case annotations
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .outline: return "目录"
+        case .annotations: return "书摘与笔记"
+        }
+    }
+}
+
+private enum ReaderAnnotationScope: String, CaseIterable, Identifiable {
+    case currentChapter
+    case allChapters
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .currentChapter: return "本章"
+        case .allChapters: return "全部章节"
+        }
+    }
+}
+
+private enum ReaderSavedAnnotationKind {
+    case epigraphHighlight
+    case keyPointHighlight(sectionTitle: String)
+    case chapterNote
+}
+
+private struct ReaderSavedAnnotationEntry: Identifiable {
+    let id: String
+    let chapterId: Int
+    let chapterNumber: String
+    let chapterTitle: String
+    let kind: ReaderSavedAnnotationKind
+    let previewText: String
+    let targetAnchorId: String?
+    let sectionIndex: Int?
+    let sortSectionOrder: Int
+    let sortSubOrder: Int
+}
 
 private struct AppleBooksSectionScrubberPopover: View {
     let prepared: PreparedChapterContent
@@ -2675,16 +2886,36 @@ private struct AppleBooksSectionScrubberPopover: View {
     let doodleStore: ReaderDoodleStore
     let fontScale: ReaderFontScale
     let onJumpToAnchor: (String, Int?) -> Void
+    let onJumpToChapterAnchor: (Int, String?) -> Void
 
     @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
+    @State private var activeTab: ReaderFolioPopoverTab = .outline
+    @State private var annotationScope: ReaderAnnotationScope = .currentChapter
+
     private var chapterHighlightsCount: Int {
         let prefix = "ch\(prepared.chapterId)::"
         return store.savedHighlightKeys.reduce(0) { $0 + ($1.hasPrefix(prefix) ? 1 : 0) }
+    }
+
+    private var chapterHasNote: Bool {
+        guard let note = store.chapterNotes[prepared.chapterId] else { return false }
+        return !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var totalNotesCount: Int {
+        store.chapterNotes.values.reduce(0) { partial, raw in
+            partial + (raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : 1)
+        }
+    }
+
+    private var totalAnnotationsCount: Int {
+        store.savedHighlightKeys.count + totalNotesCount
     }
 
     var body: some View {
@@ -2693,8 +2924,8 @@ private struct AppleBooksSectionScrubberPopover: View {
         let isBookmarked = store.isBookmarked(prepared.chapterId)
         let isFocused = store.isFocusReadingMode
 
-        VStack(alignment: .leading, spacing: 14) {
-            // 1. Header Folio Summary + Archival Highlights Count
+        VStack(alignment: .leading, spacing: 12) {
+            // 1. Header Folio Summary + Interactive Archival Highlights Pill
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("第 \(prepared.formattedNumber) 章 · 阅读定位")
@@ -2720,227 +2951,237 @@ private struct AppleBooksSectionScrubberPopover: View {
 
                 Spacer(minLength: 8)
 
-                HStack(spacing: 4) {
-                    Image(systemName: "highlighter")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.mutedInk)
-                        .accessibilityHidden(true)
+                Button {
+                    StudioHaptics.selection()
+                    EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                        if activeTab == .annotations {
+                            activeTab = .outline
+                        } else {
+                            if chapterHighlightsCount == 0 && !chapterHasNote && totalAnnotationsCount > 0 {
+                                annotationScope = .allChapters
+                            }
+                            activeTab = .annotations
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "highlighter")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.mutedInk)
+                            .accessibilityHidden(true)
 
-                    Text("\(chapterHighlightsCount) 处书摘")
-                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.secondaryInk)
-                        .contentTransition(.numericText())
-                        .animation(
-                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                            value: chapterHighlightsCount
-                        )
+                        Text("\(chapterHighlightsCount) 处书摘")
+                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.secondaryInk)
+                            .contentTransition(.numericText())
+                            .animation(
+                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                value: chapterHighlightsCount
+                            )
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(chapterHighlightsCount > 0 ? archival.wash : palette.linen)
+                    )
+                    .contentShape(Capsule())
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule()
-                        .fill(chapterHighlightsCount > 0 ? archival.wash : palette.linen)
-                )
-                .accessibilityElement(children: .combine)
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
                 .accessibilityLabel("本章已保存 \(chapterHighlightsCount) 处要点高亮")
+                .accessibilityHint("轻点查看书摘与笔记索引")
             }
 
-            // 2. Interactive Apple Books Section Dots Scrubber Track
-            HStack(spacing: 6) {
+            // 2. Clean Segmented Switch: 目录 | 书摘与笔记 (Zero Extra Top-Bar Buttons)
+            StudioSlidingSegmentedControl(
+                options: ReaderFolioPopoverTab.allCases,
+                selection: $activeTab,
+                style: .fullWidth,
+                accessibilityTitle: "阅读目录与书摘笔记切换",
+                title: \.title,
+                badge: { tab in
+                    tab == .annotations && totalAnnotationsCount > 0
+                        ? "\(totalAnnotationsCount)"
+                        : nil
+                }
+            )
+
+            if activeTab == .outline {
+                outlineTabContent(isFocused: isFocused, isBookmarked: isBookmarked)
+            } else {
+                annotationsTabContent(archival: archival)
+            }
+        }
+        .padding(16)
+        .frame(width: 344)
+        .background(palette.elevatedSurface)
+        .onAppear {
+            if chapterHighlightsCount == 0 && !chapterHasNote && totalAnnotationsCount > 0 {
+                annotationScope = .allChapters
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func outlineTabContent(isFocused: Bool, isBookmarked: Bool) -> some View {
+        // Interactive Apple Books Section Dots Scrubber Track
+        HStack(spacing: 6) {
+            ForEach(prepared.sectionsMeta) { section in
+                let isCurrent = section.index == activeSectionIndex
+                let isPassed = section.index < activeSectionIndex
+
+                Button {
+                    StudioHaptics.selection()
+                    onJumpToAnchor(section.id, section.index)
+                } label: {
+                    Capsule(style: .continuous)
+                        .fill(
+                            isCurrent
+                                ? palette.accent
+                                : (isPassed ? palette.accent.opacity(0.42) : palette.linen)
+                        )
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 6)
+                        .scaleEffect(x: 1.0, y: isCurrent ? 1.32 : 1.0, anchor: .center)
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
+                .hoverEffect(.highlight)
+                .accessibilityLabel("跳转第 \(section.index + 1) 节：\(section.rawHeading)")
+                .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            }
+        }
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+            value: activeSectionIndex
+        )
+        .padding(.horizontal, 2)
+
+        HairlineDivider()
+
+        // Compact Touch Section Jump List (+ Active Checkpoint Quick Jump)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 2) {
                 ForEach(prepared.sectionsMeta) { section in
                     let isCurrent = section.index == activeSectionIndex
-                    let isPassed = section.index < activeSectionIndex
 
                     Button {
                         StudioHaptics.selection()
                         onJumpToAnchor(section.id, section.index)
                     } label: {
-                        Capsule(style: .continuous)
-                            .fill(
-                                isCurrent
-                                    ? palette.accent
-                                    : (isPassed ? palette.accent.opacity(0.42) : palette.linen)
-                            )
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 6)
-                            .scaleEffect(x: 1.0, y: isCurrent ? 1.32 : 1.0, anchor: .center)
-                            .frame(minHeight: 28)
-                            .contentShape(Rectangle())
+                        HStack(spacing: 10) {
+                            Text(section.indexLabel)
+                                .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                                .foregroundStyle(isCurrent ? palette.accent : palette.mutedInk)
+                                .frame(minWidth: 20, alignment: .leading)
+
+                            Text(section.heading)
+                                .font(
+                                    EditorialFonts.scaled(
+                                        13.5,
+                                        weight: isCurrent ? .semibold : .regular,
+                                        scale: fontScale
+                                    )
+                                )
+                                .foregroundStyle(isCurrent ? palette.accent : palette.ink)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+
+                            Spacer(minLength: 6)
+
+                            if isCurrent {
+                                Image(systemName: "bookmark.fill")
+                                    .font(.caption2)
+                                    .foregroundStyle(palette.accent)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isCurrent ? palette.accentTint : Color.clear)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.94, pressedOpacity: 0.85))
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.86))
                     .hoverEffect(.highlight)
-                    .accessibilityLabel("跳转第 \(section.index + 1) 节：\(section.rawHeading)")
+                    .accessibilityLabel("第 \(section.index + 1) 节：\(section.rawHeading)")
                     .accessibilityAddTraits(isCurrent ? .isSelected : [])
                 }
-            }
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                value: activeSectionIndex
-            )
-            .padding(.horizontal, 2)
 
-            HairlineDivider()
+                if let checkpointAnchor = prepared.checkpointAnchorId {
+                    Button {
+                        StudioHaptics.selection()
+                        onJumpToAnchor(checkpointAnchor, min(1, max(0, prepared.sectionsMeta.count - 1)))
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "bolt.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(minWidth: 20, alignment: .leading)
 
-            // 3. Compact Touch Section Jump List (+ Active Checkpoint Quick Jump)
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(prepared.sectionsMeta) { section in
-                        let isCurrent = section.index == activeSectionIndex
+                            Text("节中主动检查点")
+                                .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.ink)
+                                .lineLimit(1)
 
-                        Button {
-                            StudioHaptics.selection()
-                            onJumpToAnchor(section.id, section.index)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Text(section.indexLabel)
-                                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                                    .foregroundStyle(isCurrent ? palette.accent : palette.mutedInk)
-                                    .frame(minWidth: 20, alignment: .leading)
+                            Spacer(minLength: 6)
 
-                                Text(section.heading)
-                                    .font(
-                                        EditorialFonts.scaled(
-                                            13.5,
-                                            weight: isCurrent ? .semibold : .regular,
-                                            scale: fontScale
-                                        )
-                                    )
-                                    .foregroundStyle(isCurrent ? palette.accent : palette.ink)
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.leading)
-
-                                Spacer(minLength: 6)
-
-                                if isCurrent {
-                                    Image(systemName: "bookmark.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.accent)
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(isCurrent ? palette.accentTint : Color.clear)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            Text("自测")
+                                .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(palette.linen, in: Capsule())
                         }
-                        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.86))
-                        .hoverEffect(.highlight)
-                        .accessibilityLabel("第 \(section.index + 1) 节：\(section.rawHeading)")
-                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-
-                    if let checkpointAnchor = prepared.checkpointAnchorId {
-                        Button {
-                            StudioHaptics.selection()
-                            onJumpToAnchor(checkpointAnchor, min(1, max(0, prepared.sectionsMeta.count - 1)))
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "bolt.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.accent)
-                                    .frame(minWidth: 20, alignment: .leading)
-
-                                Text("节中主动检查点")
-                                    .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                                    .foregroundStyle(palette.ink)
-                                    .lineLimit(1)
-
-                                Spacer(minLength: 6)
-
-                                Text("自测")
-                                    .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
-                                    .foregroundStyle(palette.secondaryInk)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(palette.linen, in: Capsule())
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.86))
-                        .hoverEffect(.highlight)
-                    }
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.86))
+                    .hoverEffect(.highlight)
                 }
             }
-            .frame(maxHeight: 236)
+        }
+        .frame(maxHeight: 236)
 
-            HairlineDivider()
+        HairlineDivider()
 
-            // 4. Quick Touch Controls (Focus Mode + Bookmark + Optional Doodle Visibility)
-            VStack(spacing: 8) {
-                HStack(spacing: 10) {
-                    if horizontalSizeClass == .regular {
-                        Button {
-                            StudioHaptics.impact()
-                            EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
-                                store.toggleFocusReadingMode()
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: isFocused ? "sidebar.left" : "book.pages")
-                                    .font(.caption.weight(.semibold))
-                                    .contentTransition(.symbolEffect(.replace))
-                                    .symbolEffect(.bounce, value: isFocused)
-                                    .symbolEffectsRemoved(reduceMotion)
-                                    .accessibilityHidden(true)
-                                Text(isFocused ? "退出专注" : "专注阅读")
-                                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(isFocused ? palette.accentForeground : palette.ink)
-                            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(isFocused ? palette.accent : palette.linen)
-                            )
-                            .animation(
-                                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                                value: isFocused
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                        .hoverEffect(.highlight)
-                    }
-
+        // Quick Touch Controls (Focus Mode + Bookmark + Optional Doodle Visibility)
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                if horizontalSizeClass == .regular {
                     Button {
-                        StudioHaptics.tap()
-                        var nowBookmarked = false
+                        StudioHaptics.impact()
                         EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
-                            nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
+                            store.toggleFocusReadingMode()
                         }
-                        store.showHud(
-                            icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
-                            message: nowBookmarked ? "已收藏第 \(prepared.formattedNumber) 章" : "已取消收藏第 \(prepared.formattedNumber) 章",
-                            tone: nowBookmarked ? .vermilion : .neutral
-                        )
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                            Image(systemName: isFocused ? "sidebar.left" : "book.pages")
                                 .font(.caption.weight(.semibold))
                                 .contentTransition(.symbolEffect(.replace))
-                                .symbolEffect(.bounce, value: isBookmarked)
+                                .symbolEffect(.bounce, value: isFocused)
                                 .symbolEffectsRemoved(reduceMotion)
                                 .accessibilityHidden(true)
-                            Text(isBookmarked ? "已收藏" : "收藏本章")
+                            Text(isFocused ? "退出专注" : "专注阅读")
                                 .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(isBookmarked ? palette.vermilion : palette.ink)
+                        .foregroundStyle(isFocused ? palette.accentForeground : palette.ink)
                         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isBookmarked ? palette.vermilionTint : palette.linen)
+                                .fill(isFocused ? palette.accent : palette.linen)
                         )
                         .animation(
                             EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                            value: isBookmarked
+                            value: isFocused
                         )
                         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
@@ -2948,36 +3189,359 @@ private struct AppleBooksSectionScrubberPopover: View {
                     .hoverEffect(.highlight)
                 }
 
-                if doodleStore.hasStrokes {
-                    Button {
-                        StudioHaptics.selection()
-                        doodleStore.isInkHidden.toggle()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: doodleStore.isInkHidden ? "eye" : "eye.slash")
-                                .font(.caption.weight(.semibold))
-                                .accessibilityHidden(true)
-                            Text(doodleStore.isInkHidden ? "显示本章涂鸦（\(doodleStore.strokeCount) 笔）" : "隐藏本章涂鸦（\(doodleStore.strokeCount) 笔）")
-                                .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale).monospacedDigit())
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(palette.secondaryInk)
-                        .frame(maxWidth: .infinity, minHeight: 38)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(palette.linen)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                Button {
+                    StudioHaptics.tap()
+                    var nowBookmarked = false
+                    EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                        nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
                     }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel(doodleStore.isInkHidden ? "显示本章手写涂鸦" : "暂时隐藏本章手写涂鸦")
+                    store.showHud(
+                        icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
+                        message: nowBookmarked ? "已收藏第 \(prepared.formattedNumber) 章" : "已取消收藏第 \(prepared.formattedNumber) 章",
+                        tone: nowBookmarked ? .vermilion : .neutral
+                    )
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                            .font(.caption.weight(.semibold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: isBookmarked)
+                            .symbolEffectsRemoved(reduceMotion)
+                            .accessibilityHidden(true)
+                        Text(isBookmarked ? "已收藏" : "收藏本章")
+                            .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(isBookmarked ? palette.vermilion : palette.ink)
+                    .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isBookmarked ? palette.vermilionTint : palette.linen)
+                    )
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                        value: isBookmarked
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                .hoverEffect(.highlight)
+            }
+
+            if doodleStore.hasStrokes {
+                Button {
+                    StudioHaptics.selection()
+                    doodleStore.isInkHidden.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: doodleStore.isInkHidden ? "eye" : "eye.slash")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(doodleStore.isInkHidden ? "显示本章涂鸦（\(doodleStore.strokeCount) 笔）" : "隐藏本章涂鸦（\(doodleStore.strokeCount) 笔）")
+                            .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale).monospacedDigit())
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(palette.secondaryInk)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(palette.linen)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityLabel(doodleStore.isInkHidden ? "显示本章手写涂鸦" : "暂时隐藏本章手写涂鸦")
             }
         }
-        .padding(16)
-        .frame(width: 326)
-        .background(palette.elevatedSurface)
+    }
+
+    @ViewBuilder
+    private func annotationsTabContent(archival: ArchivalHighlightStyle) -> some View {
+        let entries = resolveSavedAnnotations(scope: annotationScope)
+
+        HStack(spacing: 6) {
+            ForEach(ReaderAnnotationScope.allCases) { scope in
+                let isSelected = annotationScope == scope
+                Button {
+                    guard annotationScope != scope else { return }
+                    StudioHaptics.selection()
+                    annotationScope = scope
+                } label: {
+                    Text(scope.title)
+                        .font(EditorialFonts.scaled(11.5, weight: isSelected ? .semibold : .medium, scale: fontScale))
+                        .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(isSelected ? palette.accentTint : palette.linen)
+                        )
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+
+            Spacer(minLength: 4)
+
+            Text("\(entries.count) 条")
+                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
+                .foregroundStyle(palette.mutedInk)
+        }
+
+        HairlineDivider()
+
+        if entries.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "highlighter")
+                    .font(.title3)
+                    .foregroundStyle(palette.mutedInk.opacity(0.65))
+                    .accessibilityHidden(true)
+
+                Text(annotationScope == .currentChapter ? "本章暂无书摘或笔记" : "尚未保存书摘与章节笔记")
+                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+
+                Text("阅读时轻点题记或核心要点右侧的高亮按钮，或在文末记录批注，即可在此一键回跳。")
+                    .font(EditorialFonts.scaledFootnote(fontScale))
+                    .foregroundStyle(palette.mutedInk)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+
+                if annotationScope == .currentChapter && totalAnnotationsCount > 0 {
+                    Button("查看全部章节（\(totalAnnotationsCount) 条）") {
+                        StudioHaptics.selection()
+                        annotationScope = .allChapters
+                    }
+                    .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.accent)
+                    .padding(.top, 2)
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 26)
+        } else {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(entries) { entry in
+                        Button {
+                            StudioHaptics.selection()
+                            jump(to: entry)
+                        } label: {
+                            HStack(alignment: .top, spacing: 9) {
+                                annotationBadgeIcon(for: entry.kind, archival: archival)
+                                    .padding(.top, 2)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text("第 \(entry.chapterNumber) 章")
+                                            .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                                            .foregroundStyle(entry.chapterId == prepared.chapterId ? palette.accent : palette.mutedInk)
+
+                                        Text(annotationSubtitle(for: entry))
+                                            .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
+                                            .foregroundStyle(palette.mutedInk)
+                                            .lineLimit(1)
+
+                                        Spacer(minLength: 4)
+
+                                        Image(systemName: "arrow.up.right")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(palette.mutedInk.opacity(0.7))
+                                            .accessibilityHidden(true)
+                                    }
+
+                                    Text(entry.previewText)
+                                        .font(EditorialFonts.scaled(12.5, weight: .regular, scale: fontScale))
+                                        .foregroundStyle(palette.ink)
+                                        .lineLimit(2)
+                                        .lineSpacing(2.5)
+                                        .multilineTextAlignment(.leading)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 9)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(annotationRowFill(for: entry.kind, archival: archival))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(palette.hairline.opacity(0.75), lineWidth: 0.5)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        }
+                        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("跳转至第 \(entry.chapterId) 章，\(annotationSubtitle(for: entry))：\(entry.previewText)")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(maxHeight: 286)
+        }
+    }
+
+    @ViewBuilder
+    private func annotationBadgeIcon(
+        for kind: ReaderSavedAnnotationKind,
+        archival: ArchivalHighlightStyle
+    ) -> some View {
+        switch kind {
+        case .epigraphHighlight:
+            Image(systemName: "quote.opening")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(archival.icon)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+        case .keyPointHighlight:
+            Image(systemName: "highlighter")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(archival.icon)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+        case .chapterNote:
+            Image(systemName: "note.text")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(palette.accent)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func annotationRowFill(
+        for kind: ReaderSavedAnnotationKind,
+        archival: ArchivalHighlightStyle
+    ) -> Color {
+        switch kind {
+        case .epigraphHighlight, .keyPointHighlight:
+            return archival.wash
+        case .chapterNote:
+            return palette.folio
+        }
+    }
+
+    private func annotationSubtitle(for entry: ReaderSavedAnnotationEntry) -> String {
+        switch entry.kind {
+        case .epigraphHighlight:
+            return "章节题记"
+        case .keyPointHighlight(let sectionTitle):
+            return sectionTitle
+        case .chapterNote:
+            return "批注笔记 · \(entry.chapterTitle)"
+        }
+    }
+
+    private func jump(to entry: ReaderSavedAnnotationEntry) {
+        if entry.chapterId == prepared.chapterId {
+            let anchor = entry.targetAnchorId ?? "chapter-top-\(entry.chapterId)"
+            onJumpToAnchor(anchor, entry.sectionIndex)
+        } else {
+            onJumpToChapterAnchor(entry.chapterId, entry.targetAnchorId)
+        }
+    }
+
+    private func resolveSavedAnnotations(scope: ReaderAnnotationScope) -> [ReaderSavedAnnotationEntry] {
+        var entries: [ReaderSavedAnnotationEntry] = []
+
+        for key in store.savedHighlightKeys {
+            let parts = key.components(separatedBy: "::")
+            guard let first = parts.first,
+                  first.hasPrefix("ch"),
+                  let chapterId = Int(first.dropFirst(2)) else {
+                continue
+            }
+            if scope == .currentChapter && chapterId != prepared.chapterId {
+                continue
+            }
+            guard let chapter = repository.chapter(id: chapterId) else { continue }
+
+            if parts.count == 2 && parts[1] == "epigraph" {
+                let rawQuote = chapter.epigraph?.quote ?? chapter.subtitle
+                let cleanQuote = Self.cleanPlainPreview(rawQuote)
+                entries.append(
+                    ReaderSavedAnnotationEntry(
+                        id: "hl-\(key)",
+                        chapterId: chapter.id,
+                        chapterNumber: chapter.formattedNumber,
+                        chapterTitle: chapter.title,
+                        kind: .epigraphHighlight,
+                        previewText: cleanQuote.isEmpty ? chapter.title : cleanQuote,
+                        targetAnchorId: "chapter-top-\(chapter.id)",
+                        sectionIndex: 0,
+                        sortSectionOrder: -1,
+                        sortSubOrder: 0
+                    )
+                )
+            } else if parts.count == 4 && parts[2] == "kp", let kpIndex = Int(parts[3]) {
+                let sectionId = parts[1]
+                guard let secPos = chapter.sections.firstIndex(where: { $0.id == sectionId }) else { continue }
+                let section = chapter.sections[secPos]
+                guard let keyPoints = section.keyPoints, keyPoints.indices.contains(kpIndex) else { continue }
+                let cleanText = Self.cleanPlainPreview(keyPoints[kpIndex])
+                entries.append(
+                    ReaderSavedAnnotationEntry(
+                        id: "hl-\(key)",
+                        chapterId: chapter.id,
+                        chapterNumber: chapter.formattedNumber,
+                        chapterTitle: chapter.title,
+                        kind: .keyPointHighlight(sectionTitle: Self.cleanPlainPreview(section.heading)),
+                        previewText: cleanText,
+                        targetAnchorId: section.id,
+                        sectionIndex: secPos,
+                        sortSectionOrder: secPos,
+                        sortSubOrder: kpIndex
+                    )
+                )
+            }
+        }
+
+        for (chapterId, rawNote) in store.chapterNotes {
+            if scope == .currentChapter && chapterId != prepared.chapterId {
+                continue
+            }
+            let trimmed = rawNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let chapter = repository.chapter(id: chapterId) else { continue }
+            entries.append(
+                ReaderSavedAnnotationEntry(
+                    id: "note-\(chapterId)",
+                    chapterId: chapter.id,
+                    chapterNumber: chapter.formattedNumber,
+                    chapterTitle: chapter.title,
+                    kind: .chapterNote,
+                    previewText: trimmed.replacingOccurrences(of: "\n", with: " "),
+                    targetAnchorId: "chapter-\(chapter.id)-notes",
+                    sectionIndex: nil,
+                    sortSectionOrder: 10_000,
+                    sortSubOrder: 0
+                )
+            )
+        }
+
+        entries.sort { lhs, rhs in
+            if lhs.chapterId != rhs.chapterId {
+                return lhs.chapterId < rhs.chapterId
+            }
+            if lhs.sortSectionOrder != rhs.sortSectionOrder {
+                return lhs.sortSectionOrder < rhs.sortSectionOrder
+            }
+            return lhs.sortSubOrder < rhs.sortSubOrder
+        }
+
+        return entries
+    }
+
+    private static func cleanPlainPreview(_ raw: String) -> String {
+        raw
+            .replacingOccurrences(of: "**", with: "")
+            .replacingOccurrences(of: "`", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -3061,6 +3625,17 @@ private struct ReaderInkScrollTrackingModifier: ViewModifier {
                         viewportHeight: geom.viewportHeight
                     )
                 }
+        } else {
+            content
+        }
+    }
+}
+
+private struct ReaderBottomSafeInsetModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content
+                .safeAreaPadding(.bottom, 16)
         } else {
             content
         }
@@ -3910,10 +4485,19 @@ private struct MonographCodePlateLeaf: View, Equatable {
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
     let palette: EditorialPalette
+    var onLookupTypeQuery: ((String) -> Void)? = nil
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.plate == rhs.plate
+            && lhs.fontScale == rhs.fontScale
+            && lhs.isWideDetail == rhs.isWideDetail
+            && lhs.palette == rhs.palette
+    }
 
     var body: some View {
         let codeFont = EditorialFonts.readerCode(scale: fontScale)
         let shouldShowGutter = plate.lineNumberText != nil
+        let resolvedTypeQuery: String? = (onLookupTypeQuery != nil) ? plate.typeQuery : nil
 
         HStack(alignment: .top, spacing: 0) {
             // Calm monochrome architectural left rail matching CodePlateView
@@ -3923,14 +4507,39 @@ private struct MonographCodePlateLeaf: View, Equatable {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 0) {
-                if let title = plate.title {
+                if plate.title != nil || resolvedTypeQuery != nil {
                     HStack(spacing: 8) {
-                        Text(title)
-                            .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                            .lineLimit(1)
+                        if let title = plate.title {
+                            Text(title)
+                                .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineLimit(1)
+                        }
 
                         Spacer(minLength: 8)
+
+                        if let query = resolvedTypeQuery, let onLookupTypeQuery {
+                            Button {
+                                StudioHaptics.selection()
+                                onLookupTypeQuery(query)
+                            } label: {
+                                Text("λ 类型查询")
+                                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(palette.accentTint, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.5)
+                                    )
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .hoverEffect(.highlight)
+                            .accessibilityLabel("在 Hackage 中查询 \(query) 的类型签名")
+                            .accessibilityHint("轻点跳转至 Hackage 速查对应签名")
+                        }
 
                         Text("Haskell")
                             .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
@@ -4766,9 +5375,24 @@ private struct MonographCrossLinksView: View {
                 linkRow(label: "归约步进") {
                     ForEach(links.reductions) { item in
                         Button {
+                            StudioHaptics.selection()
                             store.jumpToReduction(item.target)
                         } label: {
                             Label(item.label, systemImage: "arrow.triangle.branch")
+                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
+                    }
+                }
+            }
+
+            if !links.playgrounds.isEmpty {
+                linkRow(label: "交互工坊") {
+                    ForEach(links.playgrounds) { item in
+                        Button {
+                            StudioHaptics.selection()
+                            store.jumpToPlayground(item.kind)
+                        } label: {
+                            Label(item.label, systemImage: item.iconName)
                         }
                         .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
                     }
@@ -4779,6 +5403,7 @@ private struct MonographCrossLinksView: View {
                 linkRow(label: "类型类图谱") {
                     ForEach(links.typeclasses) { item in
                         Button {
+                            StudioHaptics.selection()
                             store.jumpToTypeclass(item.target)
                         } label: {
                             Label(item.label, systemImage: "point.3.connected.trianglepath.dotted")
@@ -4788,16 +5413,18 @@ private struct MonographCrossLinksView: View {
                 }
             }
 
-            if !links.hackageNames.isEmpty {
+            if !links.hackageRefs.isEmpty {
                 linkRow(label: "Hackage 签名") {
-                    ForEach(links.hackageNames, id: \.self) { name in
+                    ForEach(links.hackageRefs) { item in
                         Button {
-                            store.jumpToHackage(query: name)
+                            StudioHaptics.selection()
+                            store.jumpToHackageCurated(id: item.target)
                         } label: {
-                            Text(name)
+                            Text(item.label)
                                 .font(EditorialFonts.scaledCodeCaption(fontScale))
                         }
                         .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                        .accessibilityLabel("在 Hackage 中查看 \(item.label) 签名")
                     }
                 }
             }
@@ -4954,13 +5581,18 @@ private struct MonographTakeawaysView: View {
     let takeaways: PreparedTakeaways
     let fontScale: ReaderFontScale
 
+    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var checkedIds: Set<String> = []
+    private func takeawayKey(for item: PreparedTakeawayItem) -> String {
+        "\(takeaways.chapterId):\(item.index)"
+    }
 
     var body: some View {
-        let checkedCount = takeaways.items.filter { checkedIds.contains($0.id) }.count
+        let checkedCount = takeaways.items.reduce(0) { partial, item in
+            partial + (store.isTakeawayChecked(takeawayKey(for: item)) ? 1 : 0)
+        }
 
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
@@ -4998,12 +5630,13 @@ private struct MonographTakeawaysView: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(takeaways.items) { item in
-                    let isChecked = checkedIds.contains(item.id)
+                    let key = takeawayKey(for: item)
+                    let isChecked = store.isTakeawayChecked(key)
 
                     Button {
                         StudioHaptics.tap()
                         EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
-                            toggle(item.id, currentlyChecked: isChecked)
+                            store.toggleTakeaway(key)
                         }
                     } label: {
                         HStack(alignment: .top, spacing: 14) {
@@ -5038,14 +5671,6 @@ private struct MonographTakeawaysView: View {
                     HairlineDivider()
                 }
             }
-        }
-    }
-
-    private func toggle(_ id: String, currentlyChecked: Bool) {
-        if currentlyChecked {
-            checkedIds.remove(id)
-        } else {
-            checkedIds.insert(id)
         }
     }
 }

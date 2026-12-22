@@ -682,10 +682,6 @@ private struct EditorialPaletteKey: EnvironmentKey {
     static let defaultValue: EditorialPalette = .light
 }
 
-private struct WorkspaceActiveKey: EnvironmentKey {
-    static let defaultValue: Bool = true
-}
-
 private struct StudioFontScaleKey: EnvironmentKey {
     static let defaultValue: ReaderFontScale = .standard
 }
@@ -694,12 +690,6 @@ public extension EnvironmentValues {
     var editorialPalette: EditorialPalette {
         get { self[EditorialPaletteKey.self] }
         set { self[EditorialPaletteKey.self] = newValue }
-    }
-
-    /// True when the enclosing root workspace mode is currently active and visible.
-    var isWorkspaceActive: Bool {
-        get { self[WorkspaceActiveKey.self] }
-        set { self[WorkspaceActiveKey.self] = newValue }
     }
 
     /// Global app-wide typography scale (`小 / 标准 / 大`) injected at root and observed by every module.
@@ -712,10 +702,6 @@ public extension EnvironmentValues {
 public extension View {
     func editorialPalette(_ palette: EditorialPalette) -> some View {
         environment(\.editorialPalette, palette)
-    }
-
-    func workspaceActive(_ active: Bool) -> some View {
-        environment(\.isWorkspaceActive, active)
     }
 
     func studioFontScale(_ scale: ReaderFontScale) -> some View {
@@ -819,7 +805,7 @@ public enum StudioWindowTransition {
         UIView.transition(
             with: keyWindow,
             duration: duration,
-            options: [.transitionCrossDissolve, .allowUserInteraction],
+            options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
             animations: {
                 commitAtomically()
             },

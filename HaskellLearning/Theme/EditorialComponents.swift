@@ -811,6 +811,7 @@ private struct OptionalAccessibilityLabelModifier: ViewModifier {
 public struct StudioAppearanceButton: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var isPresented: Bool = false
 
@@ -819,6 +820,9 @@ public struct StudioAppearanceButton: View {
     public var body: some View {
         Button {
             StudioHaptics.selection()
+            if !isPresented {
+                dismissStudioKeyboard()
+            }
             isPresented.toggle()
         } label: {
             Image(systemName: "gearshape")
@@ -835,6 +839,7 @@ public struct StudioAppearanceButton: View {
                 .environment(store)
                 .environment(\.editorialPalette, palette)
                 .environment(\.studioFontScale, store.readerFontScale)
+                .environment(\.horizontalSizeClass, horizontalSizeClass)
                 .preferredColorScheme(store.readerAppearance.preferredColorScheme)
                 .presentationCompactAdaptation(.popover)
         }
@@ -867,10 +872,10 @@ public struct StudioAppearancePopover: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var displayedAppearance: ReaderAppearance = .light
     @State private var displayedFontScale: ReaderFontScale = .standard
-    @Namespace private var fontScaleNamespace
 
     public init() {}
 
@@ -905,20 +910,11 @@ public struct StudioAppearancePopover: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(palette.mutedInk)
                     .lineLimit(1)
-                    .contentTransition(.opacity)
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                        value: displayedAppearance
-                    )
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                        value: displayedFontScale
-                    )
             }
 
             HairlineDivider()
 
-            // 1. 外观主题: 2 calm sculpted studio swatches (柔白 | 墨夜) with spring border & checkmark pop
+            // 1. 外观主题: 2 calm sculpted studio swatches (柔白 | 墨夜) committing atomically inside GPU window dissolve
             VStack(alignment: .leading, spacing: 8) {
                 Text("外观主题")
                     .font(.caption.weight(.semibold))
@@ -929,15 +925,11 @@ public struct StudioAppearancePopover: View {
                         surfaceSwatchButton(swatch)
                     }
                 }
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                    value: displayedAppearance
-                )
             }
 
             HairlineDivider()
 
-            // 2. 全局字号: Direct 3-option selector (A- | 标准 | A+) with gliding matchedGeometryEffect pill
+            // 2. 全局字号: Direct 3-option selector (A- | 标准 | A+) committing atomically inside GPU window dissolve
             VStack(alignment: .leading, spacing: 8) {
                 Text("全局字号")
                     .font(.caption.weight(.semibold))
@@ -968,10 +960,6 @@ public struct StudioAppearancePopover: View {
                         accessibilityHintText: "切换为舒适大字号"
                     )
                 }
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                    value: displayedFontScale
-                )
                 .padding(3)
                 .background(
                     Capsule(style: .continuous)
@@ -983,8 +971,8 @@ public struct StudioAppearancePopover: View {
                 )
             }
 
-            // 3. 专注阅读 (visible exclusively in 精读 Reader mode)
-            if store.activeMode == .reader {
+            // 3. 专注阅读 (visible exclusively in 精读 Reader mode on Regular width where a persistent sidebar exists)
+            if store.activeMode == .reader && horizontalSizeClass == .regular {
                 HairlineDivider()
 
                 Toggle(isOn: focusReadingBinding) {
@@ -1002,20 +990,17 @@ public struct StudioAppearancePopover: View {
         .frame(width: 268)
         .background(palette.elevatedSurface)
         .onAppear {
+            dismissStudioKeyboard()
             displayedAppearance = store.readerAppearance
             displayedFontScale = store.readerFontScale
         }
         .onChange(of: store.readerAppearance) { _, newValue in
             guard displayedAppearance != newValue else { return }
-            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
-                displayedAppearance = newValue
-            }
+            displayedAppearance = newValue
         }
         .onChange(of: store.readerFontScale) { _, newValue in
             guard displayedFontScale != newValue else { return }
-            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                displayedFontScale = newValue
-            }
+            displayedFontScale = newValue
         }
     }
 
@@ -1032,10 +1017,8 @@ public struct StudioAppearancePopover: View {
         return Button {
             guard store.readerFontScale != targetScale else { return }
             StudioHaptics.selection()
-            EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                displayedFontScale = targetScale
-            }
             StudioWindowTransition.crossDissolve(duration: 0.16, reduceMotion: reduceMotion) {
+                displayedFontScale = targetScale
                 store.readerFontScale = targetScale
             }
         } label: {
@@ -1061,7 +1044,6 @@ public struct StudioAppearancePopover: View {
                                 x: 0,
                                 y: 1
                             )
-                            .matchedGeometryEffect(id: "studioAppearanceFontScaleThumb", in: fontScaleNamespace)
                     }
                 }
                 .contentShape(Capsule(style: .continuous))
@@ -1080,10 +1062,8 @@ public struct StudioAppearancePopover: View {
         return Button {
             guard store.readerAppearance != appearance else { return }
             StudioHaptics.selection()
-            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
-                displayedAppearance = appearance
-            }
             StudioWindowTransition.crossDissolve(duration: 0.24, reduceMotion: reduceMotion) {
+                displayedAppearance = appearance
                 store.readerAppearance = appearance
             }
         } label: {
@@ -1122,11 +1102,6 @@ public struct StudioAppearancePopover: View {
                             .foregroundStyle(palette.accent)
                             .background(Circle().fill(spec.bg).padding(1))
                             .padding(6)
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .scale(scale: 0.6).combined(with: .opacity)
-                            )
                             .accessibilityHidden(true)
                     }
                 }
@@ -1227,6 +1202,7 @@ public struct StudioSidebarSearchField: View {
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isStudioSidebarVisible) private var isStudioSidebarVisible
     @Environment(AppStateStore.self) private var store: AppStateStore?
     @FocusState private var isFocused: Bool
 
@@ -1284,6 +1260,7 @@ public struct StudioSidebarSearchField: View {
 
     private var canShowEasterEgg: Bool {
         isActiveWorkspace
+            && isStudioSidebarVisible
             && text.isEmpty
             && !isFocused
             && !isHovered
@@ -1300,12 +1277,19 @@ public struct StudioSidebarSearchField: View {
         )
     }
 
+    private func cancelIdleTimerAndDismiss() {
+        interactionNonce &+= 1
+        if isEasterEggVisible {
+            isEasterEggVisible = false
+        }
+    }
+
     private func dismissEasterEggImmediately(resetTimer: Bool = true) {
         if resetTimer {
             interactionNonce &+= 1
         }
         guard isEasterEggVisible else { return }
-        if reduceMotion || !isActiveWorkspace {
+        if reduceMotion || !isActiveWorkspace || !isStudioSidebarVisible {
             isEasterEggVisible = false
         } else {
             withAnimation(.easeOut(duration: 0.18)) {
@@ -1421,6 +1405,9 @@ public struct StudioSidebarSearchField: View {
             if !allowed {
                 dismissEasterEggImmediately(resetTimer: false)
             }
+        }
+        .onDisappear {
+            cancelIdleTimerAndDismiss()
         }
         .task(id: idleTriggerKey) {
             guard idleTriggerKey.canShow else {
@@ -1602,7 +1589,21 @@ private struct StudioFrostedIceBackdrop: View {
                     ),
                     lineWidth: 1.0
                 )
+
+            // 6. Static 1px etched ice cracks & branching corner frost crystals (Figure 1 texture),
+            //    rasterized ONCE with the frosted border & blur into a single GPU texture via `.drawingGroup()`.
+            Canvas(opaque: false, rendersAsynchronously: false) { context, size in
+                PixelWinterDioramaRenderer.drawGlassFrostAndCracks(
+                    in: &context,
+                    size: size,
+                    isDark: isDark,
+                    isHighContrast: isHighContrast
+                )
+            }
+            .clipShape(shape)
         }
+        .clipShape(shape)
+        .drawingGroup()
         .allowsHitTesting(false)
     }
 }
@@ -1667,10 +1668,26 @@ private enum PixelWinterDioramaRenderer {
         let colorKey: UInt8
     }
 
+    private static let sRGBColorSpace: CGColorSpace =
+        CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+    private static let rgbaBitmapInfo = CGBitmapInfo(
+        rawValue: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    )
+
+    private final class SpriteImageCacheBox: @unchecked Sendable {
+        let lock = NSLock()
+        var lightImage: CGImage?
+        var darkImage: CGImage?
+        var lightReflection: CGImage?
+        var darkReflection: CGImage?
+    }
+
     private struct PixelSprite: Sendable {
         let width: Int
         let height: Int
         let spans: [PixelSpan]
+        private let cache = SpriteImageCacheBox()
 
         static func compile(_ rows: [String]) -> PixelSprite {
             let height = rows.count
@@ -1696,6 +1713,144 @@ private enum PixelWinterDioramaRenderer {
                 }
             }
             return PixelSprite(width: width, height: height, spans: spans)
+        }
+
+        /// Returns a lazily pre-baked, thread-safe nearest-neighbor `CGImage` for this sprite in the requested palette.
+        func cachedImage(forPalette isDark: Bool) -> CGImage? {
+            cache.lock.lock()
+            if let hit = isDark ? cache.darkImage : cache.lightImage {
+                cache.lock.unlock()
+                return hit
+            }
+            cache.lock.unlock()
+
+            guard let baked = bakeUprightImage(isDark: isDark) else { return nil }
+            cache.lock.lock()
+            if isDark {
+                if let existing = cache.darkImage {
+                    cache.lock.unlock()
+                    return existing
+                }
+                cache.darkImage = baked
+            } else {
+                if let existing = cache.lightImage {
+                    cache.lock.unlock()
+                    return existing
+                }
+                cache.lightImage = baked
+            }
+            cache.lock.unlock()
+            return baked
+        }
+
+        /// Returns a lazily pre-baked, vertically-flipped glossy ice reflection `CGImage` (bottom 9 rows with linear row falloff).
+        func cachedReflectionImage(forPalette isDark: Bool) -> CGImage? {
+            cache.lock.lock()
+            if let hit = isDark ? cache.darkReflection : cache.lightReflection {
+                cache.lock.unlock()
+                return hit
+            }
+            cache.lock.unlock()
+
+            guard let baked = bakeReflectionImage(isDark: isDark) else { return nil }
+            cache.lock.lock()
+            if isDark {
+                if let existing = cache.darkReflection {
+                    cache.lock.unlock()
+                    return existing
+                }
+                cache.darkReflection = baked
+            } else {
+                if let existing = cache.lightReflection {
+                    cache.lock.unlock()
+                    return existing
+                }
+                cache.lightReflection = baked
+            }
+            cache.lock.unlock()
+            return baked
+        }
+
+        private func bakeUprightImage(isDark: Bool) -> CGImage? {
+            guard width > 0, height > 0 else { return nil }
+            let bytesPerRow = width * 4
+            var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+
+            for span in spans {
+                guard span.y >= 0, span.y < height,
+                      let hex = PixelWinterDioramaRenderer.resolveColorHex(span.colorKey, isDark: isDark) else {
+                    continue
+                }
+                let r = UInt8((hex >> 16) & 0xFF)
+                let g = UInt8((hex >> 8) & 0xFF)
+                let b = UInt8(hex & 0xFF)
+                let rowOffset = span.y * bytesPerRow
+                let startX = max(0, span.x)
+                let endX = min(width, span.x + span.length)
+                guard startX < endX else { continue }
+                var idx = rowOffset + startX * 4
+                for _ in startX..<endX {
+                    pixels[idx] = r
+                    pixels[idx + 1] = g
+                    pixels[idx + 2] = b
+                    pixels[idx + 3] = 255
+                    idx += 4
+                }
+            }
+            return Self.makeCGImage(pixels: pixels, width: width, height: height, bytesPerRow: bytesPerRow)
+        }
+
+        private func bakeReflectionImage(isDark: Bool) -> CGImage? {
+            let reflectionRows = min(9, height)
+            guard width > 0, reflectionRows > 0 else { return nil }
+            let minSourceY = height - reflectionRows
+            let bytesPerRow = width * 4
+            var pixels = [UInt8](repeating: 0, count: bytesPerRow * reflectionRows)
+
+            for span in spans where span.y >= minSourceY && span.y < height {
+                guard let hex = PixelWinterDioramaRenderer.resolveColorHex(span.colorKey, isDark: isDark) else {
+                    continue
+                }
+                let distFromBottom = height - 1 - span.y
+                let rowFalloff = max(0.0, 1.0 - Double(distFromBottom) / Double(reflectionRows))
+                let alphaByte = UInt8(min(max((rowFalloff * 255.0).rounded(), 0.0), 255.0))
+                guard alphaByte > 0 else { continue }
+                let af = Double(alphaByte) / 255.0
+                let r = min(alphaByte, UInt8((Double((hex >> 16) & 0xFF) * af).rounded()))
+                let g = min(alphaByte, UInt8((Double((hex >> 8) & 0xFF) * af).rounded()))
+                let b = min(alphaByte, UInt8((Double(hex & 0xFF) * af).rounded()))
+                let rowOffset = distFromBottom * bytesPerRow
+                let startX = max(0, span.x)
+                let endX = min(width, span.x + span.length)
+                guard startX < endX else { continue }
+                var idx = rowOffset + startX * 4
+                for _ in startX..<endX {
+                    pixels[idx] = r
+                    pixels[idx + 1] = g
+                    pixels[idx + 2] = b
+                    pixels[idx + 3] = alphaByte
+                    idx += 4
+                }
+            }
+            return Self.makeCGImage(pixels: pixels, width: width, height: reflectionRows, bytesPerRow: bytesPerRow)
+        }
+
+        private static func makeCGImage(pixels: [UInt8], width: Int, height: Int, bytesPerRow: Int) -> CGImage? {
+            let data = Data(pixels) as CFData
+            guard let provider = CGDataProvider(data: data) else { return nil }
+            return CGImage(
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: bytesPerRow,
+                space: PixelWinterDioramaRenderer.sRGBColorSpace,
+                bitmapInfo: PixelWinterDioramaRenderer.rgbaBitmapInfo,
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: false,
+                intent: .defaultIntent
+            )
         }
     }
 
@@ -4372,127 +4527,131 @@ private enum PixelWinterDioramaRenderer {
 
     // MARK: 46-Tone Hue-Shifted Winter Palette with Selective Outlines (Sel-Out)
 
-    private static func resolveColor(_ key: UInt8, isDark: Bool) -> Color {
+    private static func resolveColorHex(_ key: UInt8, isDark: Bool) -> UInt32? {
         switch key {
         // Selective Hue-Shifted Outlines (zero harsh pure-black #000000!)
         case UInt8(ascii: "k"):
-            return isDark ? Color(hex: 0x141C34) : Color(hex: 0x1A2540)
+            return isDark ? 0x141C34 : 0x1A2540
         case UInt8(ascii: "v"):
-            return isDark ? Color(hex: 0x2C1220) : Color(hex: 0x381728)
+            return isDark ? 0x2C1220 : 0x381728
         case UInt8(ascii: "e"):
-            return isDark ? Color(hex: 0x102A30) : Color(hex: 0x14363D)
+            return isDark ? 0x102A30 : 0x14363D
         case UInt8(ascii: "z"):
-            return isDark ? Color(hex: 0x2A1D16) : Color(hex: 0x36251C)
+            return isDark ? 0x2A1D16 : 0x36251C
         case UInt8(ascii: "K"):
-            return isDark ? Color(hex: 0x162036) : Color(hex: 0x1D2942)
+            return isDark ? 0x162036 : 0x1D2942
 
         // 4-Tone Snow & Sunlit White Ramp
         case UInt8(ascii: "W"):
-            return Color(hex: 0xFFFFFF)
+            return 0xFFFFFF
         case UInt8(ascii: "I"):
-            return isDark ? Color(hex: 0xECF6FF) : Color(hex: 0xF2F9FF)
+            return isDark ? 0xECF6FF : 0xF2F9FF
         case UInt8(ascii: "w"):
-            return isDark ? Color(hex: 0xB8DCFA) : Color(hex: 0xA3CCEE)
+            return isDark ? 0xB8DCFA : 0xA3CCEE
         case UInt8(ascii: "x"):
-            return isDark ? Color(hex: 0x78A8D6) : Color(hex: 0x6E9CC7)
+            return isDark ? 0x78A8D6 : 0x6E9CC7
 
         // Warm Skin & Rosy Winter Cheek Ramp
         case UInt8(ascii: "S"):
-            return Color(hex: 0xFFE1C4)
+            return 0xFFE1C4
         case UInt8(ascii: "s"):
-            return Color(hex: 0xDFA17A)
+            return 0xDFA17A
         case UInt8(ascii: "p"):
-            return Color(hex: 0xF6949C)
+            return 0xF6949C
 
         // 4-Tone Indigo / Periwinkle Ramp
         case UInt8(ascii: "B"):
-            return Color(hex: 0x95A4FF)
+            return 0x95A4FF
         case UInt8(ascii: "b"):
-            return Color(hex: 0x5D6CF2)
+            return 0x5D6CF2
         case UInt8(ascii: "n"):
-            return Color(hex: 0x353FA6)
+            return 0x353FA6
         case UInt8(ascii: "N"):
-            return Color(hex: 0x212B66)
+            return 0x212B66
 
         // 4-Tone Crimson / Berry Red Ramp
         case UInt8(ascii: "R"):
-            return Color(hex: 0xFF6B7B)
+            return 0xFF6B7B
         case UInt8(ascii: "r"):
-            return Color(hex: 0xE63950)
+            return 0xE63950
         case UInt8(ascii: "m"):
-            return Color(hex: 0x9E1B36)
+            return 0x9E1B36
         case UInt8(ascii: "d"):
-            return isDark ? Color(hex: 0x3A2438) : Color(hex: 0x462D44)
+            return isDark ? 0x3A2438 : 0x462D44
 
         // 3-Tone Alpine Teal / Jade Ramp
         case UInt8(ascii: "T"):
-            return isDark ? Color(hex: 0x6FF2E6) : Color(hex: 0x4CD4C8)
+            return isDark ? 0x6FF2E6 : 0x4CD4C8
         case UInt8(ascii: "t"):
-            return isDark ? Color(hex: 0x22BFB4) : Color(hex: 0x159A92)
+            return isDark ? 0x22BFB4 : 0x159A92
         case UInt8(ascii: "j"):
-            return isDark ? Color(hex: 0x0F7A7D) : Color(hex: 0x0C6066)
+            return isDark ? 0x0F7A7D : 0x0C6066
 
         // 5-Tone Warm Ochre / Gold / Carrot Ramp
         case UInt8(ascii: "Y"):
-            return Color(hex: 0xFFF099)
+            return 0xFFF099
         case UInt8(ascii: "G"):
-            return Color(hex: 0xFFC845)
+            return 0xFFC845
         case UInt8(ascii: "g"):
-            return Color(hex: 0xD98B26)
+            return 0xD98B26
         case UInt8(ascii: "o"):
-            return Color(hex: 0xFF7828)
+            return 0xFF7828
         case UInt8(ascii: "O"):
-            return Color(hex: 0xCC4B14)
+            return 0xCC4B14
 
         // Cozy Cream Fur & Warm Wood / Leather Ramp
         case UInt8(ascii: "F"):
-            return Color(hex: 0xFFF5E6)
+            return 0xFFF5E6
         case UInt8(ascii: "f"):
-            return Color(hex: 0xD9C2A3)
+            return 0xD9C2A3
         case UInt8(ascii: "U"):
-            return Color(hex: 0xE8AE68)
+            return 0xE8AE68
         case UInt8(ascii: "u"):
-            return Color(hex: 0xB87338)
+            return 0xB87338
         case UInt8(ascii: "y"):
-            return Color(hex: 0x75421D)
+            return 0x75421D
 
         // Glacier Cyan / Silver-Cyan Trout / Lambda Crystal Ramp
         case UInt8(ascii: "C"):
-            return isDark ? Color(hex: 0x82F7FF) : Color(hex: 0x38D5F0)
+            return isDark ? 0x82F7FF : 0x38D5F0
         case UInt8(ascii: "c"):
-            return isDark ? Color(hex: 0x2AC5E8) : Color(hex: 0x0EA5C6)
+            return isDark ? 0x2AC5E8 : 0x0EA5C6
         case UInt8(ascii: "q"):
-            return isDark ? Color(hex: 0x186FA8) : Color(hex: 0x145B91)
+            return isDark ? 0x186FA8 : 0x145B91
         case UInt8(ascii: "Q"):
-            return isDark ? Color(hex: 0x5BE3FF) : Color(hex: 0x0284C7)
+            return isDark ? 0x5BE3FF : 0x0284C7
 
         // Gleaming Steel / Skate Blade / Top Hat Ramp
         case UInt8(ascii: "M"):
-            return isDark ? Color(hex: 0xEDF7FF) : Color(hex: 0x7A98B8)
+            return isDark ? 0xEDF7FF : 0x7A98B8
         case UInt8(ascii: "a"):
-            return isDark ? Color(hex: 0x9AB8D4) : Color(hex: 0x4E6B8A)
+            return isDark ? 0x9AB8D4 : 0x4E6B8A
         case UInt8(ascii: "A"):
-            return Color(hex: 0x546885)
+            return 0x546885
         case UInt8(ascii: "D"):
-            return Color(hex: 0x2E3B52)
+            return 0x2E3B52
 
         // 3-Tone Alpine Pine Ramp
         case UInt8(ascii: "P"):
-            return isDark ? Color(hex: 0x44CF84) : Color(hex: 0x28A664)
+            return isDark ? 0x44CF84 : 0x28A664
         case UInt8(ascii: "E"):
-            return isDark ? Color(hex: 0x1D965B) : Color(hex: 0x167848)
+            return isDark ? 0x1D965B : 0x167848
         case UInt8(ascii: "L"):
-            return isDark ? Color(hex: 0x105E3E) : Color(hex: 0x0D4D33)
+            return isDark ? 0x105E3E : 0x0D4D33
 
         // Warm Rose-Pink Heart Emote Ramp
         case UInt8(ascii: "H"):
-            return isDark ? Color(hex: 0xFF8EB6) : Color(hex: 0xF7598F)
+            return isDark ? 0xFF8EB6 : 0xF7598F
         case UInt8(ascii: "h"):
-            return isDark ? Color(hex: 0xE0366E) : Color(hex: 0xC22157)
+            return isDark ? 0xE0366E : 0xC22157
 
         default:
-            return .clear
+            return nil
         }
+    }
+
+    private static func resolveColor(_ key: UInt8, isDark: Bool) -> Color {
+        resolveColorHex(key, isDark: isDark).map { Color(hex: $0) } ?? .clear
     }
 
     /// Separate frost-crystal color resolver so `F`/`f` on corner dendrites stay delicate translucent ice.
@@ -4520,10 +4679,7 @@ private enum PixelWinterDioramaRenderer {
     ) {
         guard size.width >= 96, size.height >= 26 else { return }
 
-        // 1. Etched 1px pixel ice cracks & branching corner frost crystals (Figure 1 texture)
-        drawGlassFrostAndCracks(in: &context, size: size, isDark: isDark, isHighContrast: isHighContrast)
-
-        // 2. Background parallax snow motes
+        // 1. Background parallax snow motes (static etched cracks & corner frost are pre-rasterized in StudioFrostedIceBackdrop)
         drawSnowflakes(in: &context, size: size, elapsed: elapsed, isDark: isDark, foreground: false)
 
         // 3. Active rotating story (4 scenes × 22.0s = 88.0s full cycle; continuous Left-Enter → 4-Act Story → Right-Exit)
@@ -4556,14 +4712,15 @@ private enum PixelWinterDioramaRenderer {
         drawSnowflakes(in: &context, size: size, elapsed: elapsed, isDark: isDark, foreground: true)
     }
 
-    // MARK: Etched 1px Ice Cracks & Corner Frost Crystals (Figure 1)
+    // MARK: Etched 1px Ice Cracks & Corner Frost Crystals (Figure 1 — Pre-Rasterized in StudioFrostedIceBackdrop)
 
-    private static func drawGlassFrostAndCracks(
+    static func drawGlassFrostAndCracks(
         in context: inout GraphicsContext,
         size: CGSize,
         isDark: Bool,
         isHighContrast: Bool
     ) {
+        guard size.width >= 96, size.height >= 26 else { return }
         let w = size.width
         let h = size.height
 
@@ -6186,7 +6343,7 @@ private enum PixelWinterDioramaRenderer {
     // MARK: Shared Grounding, Glossy Ice Reflections, 60fps Scarf Physics & Pixel Primitives
 
     /// Renders a subtle vertically-flipped glossy ice reflection (14–18% fading down to 3%) beneath
-    /// grounded characters & major props on the frozen glass surface.
+    /// grounded characters & major props using a pre-baked nearest-neighbor `CGImage` (1 GPU blit).
     private static func drawIceReflection(
         _ sprite: PixelSprite,
         in context: inout GraphicsContext,
@@ -6202,27 +6359,28 @@ private enum PixelWinterDioramaRenderer {
         let baseAlpha = (isDark ? 0.17 : 0.15) * opacity * hopFade
         guard baseAlpha > 0.015 else { return }
 
+        let drawW = CGFloat(sprite.width) * px
+        if originX + drawW < 0 || originX > maxWidth { return }
+
         let reflectionRows = min(9, sprite.height)
-        let minSourceY = sprite.height - reflectionRows
+        guard reflectionRows > 0,
+              let cgImage = sprite.cachedReflectionImage(forPalette: isDark) else {
+            return
+        }
+
         let gapY = hopHeight * 0.32
+        let refY = snapToRetina(baselineY + 0.5 + gapY)
+        let refH = CGFloat(reflectionRows) * 0.45 + 0.10
 
-        for span in sprite.spans where span.y >= minSourceY {
-            let distFromBottom = sprite.height - 1 - span.y
-            let rowFalloff = max(0.0, 1.0 - Double(distFromBottom) / Double(reflectionRows))
-            let alpha = baseAlpha * rowFalloff
-            guard alpha > 0.015 else { continue }
-
-            let localX = flipX ? (sprite.width - span.x - span.length) : span.x
-            let rx = originX + CGFloat(localX) * px
-            let rw = CGFloat(span.length) * px
-            if rx + rw < 0 || rx > maxWidth { continue }
-
-            let ry = snapToRetina(baselineY + 0.5 + gapY + CGFloat(distFromBottom) * 0.45)
-            let resolved = resolveColor(span.colorKey, isDark: isDark)
-            context.fill(
-                Path(CGRect(x: rx, y: ry, width: rw, height: 0.55)),
-                with: .color(resolved.opacity(alpha))
-            )
+        var ctx = context
+        ctx.opacity *= baseAlpha
+        let image = Image(decorative: cgImage, scale: 1.0).interpolation(.none)
+        if flipX {
+            ctx.translateBy(x: originX + drawW, y: refY)
+            ctx.scaleBy(x: -1, y: 1)
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: drawW, height: refH))
+        } else {
+            ctx.draw(image, in: CGRect(x: originX, y: refY, width: drawW, height: refH))
         }
     }
 
@@ -6328,12 +6486,16 @@ private enum PixelWinterDioramaRenderer {
         let h = Double(size.height)
         let flakeSize: CGFloat = foreground ? 1.5 : 1.0
 
+        var batch = Path()
         for seed in snowflakeSeeds where seed.isForeground == foreground {
             let rawX = (seed.xPhase * w + elapsed * seed.driftX * 3.2).truncatingRemainder(dividingBy: w)
             let rawY = (seed.yPhase * h + elapsed * seed.speedY * 2.8).truncatingRemainder(dividingBy: h)
             let gx = snapToRetina(CGFloat(rawX < 0 ? rawX + w : rawX))
             let gy = snapToRetina(CGFloat(rawY < 0 ? rawY + h : rawY))
-            fillFinePixel(in: &context, x: gx, y: gy, width: flakeSize, height: flakeSize, color: color)
+            batch.addRect(CGRect(x: gx, y: gy, width: flakeSize, height: flakeSize))
+        }
+        if !batch.isEmpty {
+            context.fill(batch, with: .color(color))
         }
     }
 
@@ -6366,12 +6528,14 @@ private enum PixelWinterDioramaRenderer {
         let dx = end.x - start.x
         let dy = end.y - start.y
         let steps = max(Int(max(abs(dx), abs(dy))), 1)
+        var batch = Path()
         for i in 0...steps {
             let t = CGFloat(i) / CGFloat(steps)
             let gx = snapToRetina(start.x + dx * t)
             let gy = snapToRetina(start.y + dy * t)
-            fillFinePixel(in: &context, x: gx, y: gy, width: finePx, height: finePx, color: color)
+            batch.addRect(CGRect(x: gx, y: gy, width: finePx, height: finePx))
         }
+        context.fill(batch, with: .color(color))
     }
 
     private static func drawEmote(
@@ -6437,18 +6601,22 @@ private enum PixelWinterDioramaRenderer {
         opacity: Double = 1.0
     ) {
         guard opacity > 0.01 else { return }
-        for span in sprite.spans {
-            let localX = flipX ? (sprite.width - span.x - span.length) : span.x
-            let rx = originX + CGFloat(localX) * px
-            let rw = CGFloat(span.length) * px
-            if rx + rw < 0 || rx > maxWidth { continue }
-            let ry = originY + CGFloat(span.y) * px
-            let resolved = resolveColor(span.colorKey, isDark: isDark)
-            let color = opacity >= 0.999 ? resolved : resolved.opacity(opacity)
-            context.fill(
-                Path(CGRect(x: rx, y: ry, width: rw, height: px)),
-                with: .color(color)
-            )
+        let drawW = CGFloat(sprite.width) * px
+        let drawH = CGFloat(sprite.height) * px
+        if originX + drawW < 0 || originX > maxWidth { return }
+        guard let cgImage = sprite.cachedImage(forPalette: isDark) else { return }
+
+        var ctx = context
+        if opacity < 0.999 {
+            ctx.opacity *= opacity
+        }
+        let image = Image(decorative: cgImage, scale: 1.0).interpolation(.none)
+        if flipX {
+            ctx.translateBy(x: originX + drawW, y: originY)
+            ctx.scaleBy(x: -1, y: 1)
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: drawW, height: drawH))
+        } else {
+            ctx.draw(image, in: CGRect(x: originX, y: originY, width: drawW, height: drawH))
         }
     }
 
@@ -7198,11 +7366,14 @@ public enum HaskellSyntaxHighlighter {
     private final class CacheBox: @unchecked Sendable {
         let lock = NSLock()
         var tokenCache: [String: [SyntaxToken]] = [:]
+        var tokenOrder: [String] = []
         var adaptiveCache: [String: AttributedString] = [:]
+        var adaptiveOrder: [String] = []
     }
 
     private static let cache = CacheBox()
     private static let maxEntries = 1024
+    private static let evictionBatchSize = 256
 
     /// Returns the calibrated Quiet 3-Tone Editorial Monograph syntax palette for the given well polarity.
     public static func syntaxPalette(onDarkWell: Bool) -> EditorialSyntaxPalette {
@@ -7241,8 +7412,21 @@ public enum HaskellSyntaxHighlighter {
         let parsed = lexTokens(code)
 
         cache.lock.lock()
-        if cache.tokenCache.count >= maxEntries {
-            cache.tokenCache.removeAll(keepingCapacity: true)
+        if cache.tokenCache[code] == nil {
+            if cache.tokenCache.count >= maxEntries {
+                let removeCount = min(evictionBatchSize, cache.tokenOrder.count)
+                if removeCount > 0 {
+                    for idx in 0..<removeCount {
+                        cache.tokenCache.removeValue(forKey: cache.tokenOrder[idx])
+                    }
+                    cache.tokenOrder.removeFirst(removeCount)
+                } else {
+                    for staleKey in cache.tokenCache.keys.prefix(evictionBatchSize) {
+                        cache.tokenCache.removeValue(forKey: staleKey)
+                    }
+                }
+            }
+            cache.tokenOrder.append(code)
         }
         cache.tokenCache[code] = parsed
         cache.lock.unlock()
@@ -7253,8 +7437,17 @@ public enum HaskellSyntaxHighlighter {
     /// Returns a dynamic Light/Dark & font-scale invariant `AttributedString` for Haskell source.
     /// - Uses dynamic `UIColor`-backed `EditorialSyntaxPalette.adaptive` (0ms Light ↔ Dark switch, zero cache eviction).
     /// - Never bakes a fixed `.font` size into token runs so enclosing `Text.font(...)` scales instantaneously on `A- / 标准 / A+`.
-    public static func highlight(_ code: String, onDarkWell _: Bool = true) -> AttributedString {
+    /// - Pass `bypassCache: true` for transient live-edited code (e.g. sequencer previews) so edits never evict cached Reader/Hackage highlights.
+    public static func highlight(
+        _ code: String,
+        onDarkWell _: Bool = true,
+        bypassCache: Bool = false
+    ) -> AttributedString {
         guard !code.isEmpty else { return AttributedString("") }
+
+        if bypassCache {
+            return assembleAdaptiveAttributed(tokens: lexTokens(code))
+        }
 
         cache.lock.lock()
         if let hit = cache.adaptiveCache[code] {
@@ -7267,8 +7460,21 @@ public enum HaskellSyntaxHighlighter {
         let rendered = assembleAdaptiveAttributed(tokens: tokens)
 
         cache.lock.lock()
-        if cache.adaptiveCache.count >= maxEntries {
-            cache.adaptiveCache.removeAll(keepingCapacity: true)
+        if cache.adaptiveCache[code] == nil {
+            if cache.adaptiveCache.count >= maxEntries {
+                let removeCount = min(evictionBatchSize, cache.adaptiveOrder.count)
+                if removeCount > 0 {
+                    for idx in 0..<removeCount {
+                        cache.adaptiveCache.removeValue(forKey: cache.adaptiveOrder[idx])
+                    }
+                    cache.adaptiveOrder.removeFirst(removeCount)
+                } else {
+                    for staleKey in cache.adaptiveCache.keys.prefix(evictionBatchSize) {
+                        cache.adaptiveCache.removeValue(forKey: staleKey)
+                    }
+                }
+            }
+            cache.adaptiveOrder.append(code)
         }
         cache.adaptiveCache[code] = rendered
         cache.lock.unlock()
@@ -7645,6 +7851,7 @@ public struct CodePlateView: View {
     public let codeFont: Font?
     public let showLineNumbers: Bool
     public let railColor: Color?
+    public let onLookupTypeQuery: ((String) -> Void)?
 
     public init(
         title: String? = nil,
@@ -7656,7 +7863,8 @@ public struct CodePlateView: View {
         languageLabel: String = "Haskell",
         codeFont: Font? = nil,
         showLineNumbers: Bool = true,
-        railColor: Color? = nil
+        railColor: Color? = nil,
+        onLookupTypeQuery: ((String) -> Void)? = nil
     ) {
         self.title = title
         self.code = code
@@ -7668,13 +7876,15 @@ public struct CodePlateView: View {
         self.codeFont = codeFont
         self.showLineNumbers = showLineNumbers
         self.railColor = railColor
+        self.onLookupTypeQuery = onLookupTypeQuery
     }
 
     public init(
         snippet: CodeSnippet,
         codeFont: Font? = nil,
         showLineNumbers: Bool = true,
-        railColor: Color? = nil
+        railColor: Color? = nil,
+        onLookupTypeQuery: ((String) -> Void)? = nil
     ) {
         self.init(
             title: snippet.title,
@@ -7686,8 +7896,17 @@ public struct CodePlateView: View {
             languageLabel: "Haskell",
             codeFont: codeFont,
             showLineNumbers: showLineNumbers,
-            railColor: railColor
+            railColor: railColor,
+            onLookupTypeQuery: onLookupTypeQuery
         )
+    }
+
+    private var normalizedTypeQuery: String? {
+        guard let raw = typeQuery?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
     }
 
     private var visibleCode: String {
@@ -7726,8 +7945,11 @@ public struct CodePlateView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 0) {
-                // Quiet architectural title bar (shown only when a title or non-default language label adds meaning)
-                if (title != nil && !(title?.isEmpty ?? true)) || !languageLabel.lowercased().contains("haskell") {
+                // Quiet architectural title bar (shown when a title, typeQuery lookup pill, or non-default language label adds meaning)
+                let hasHeaderTitle = title != nil && !(title?.isEmpty ?? true)
+                let lookupQuery = (onLookupTypeQuery != nil) ? normalizedTypeQuery : nil
+                let isDefaultHaskell = languageLabel.lowercased().contains("haskell")
+                if hasHeaderTitle || lookupQuery != nil || !isDefaultHaskell {
                     HStack(spacing: 8) {
                         if let title, !title.isEmpty {
                             EditorialInlineText(
@@ -7743,7 +7965,7 @@ public struct CodePlateView: View {
                                 lineLimit: 1,
                                 showCodeBackground: false
                             )
-                        } else {
+                        } else if !languageLabel.isEmpty {
                             Text(languageLabel)
                                 .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.codeMuted)
@@ -7751,7 +7973,40 @@ public struct CodePlateView: View {
 
                         Spacer(minLength: 8)
 
-                        if !languageLabel.isEmpty, title != nil && !(title?.isEmpty ?? true) {
+                        if let query = lookupQuery, let onLookupTypeQuery {
+                            Button {
+                                StudioHaptics.selection()
+                                onLookupTypeQuery(query)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("λ")
+                                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
+                                    Text(query)
+                                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(palette.accentTint, in: Capsule(style: .continuous))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(
+                                            palette.accent.opacity(palette.isHighContrast ? 0.55 : 0.24),
+                                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                        )
+                                )
+                                .frame(maxWidth: 210, alignment: .trailing)
+                                .contentShape(Capsule(style: .continuous))
+                            }
+                            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                            .hoverEffect(.highlight)
+                            .accessibilityLabel("在 Hackage 查询 \(query) 的类型签名")
+                            .accessibilityHint("轻点跳转到 Hackage 类型检索")
+                        }
+
+                        if !languageLabel.isEmpty, hasHeaderTitle, (lookupQuery == nil || !isDefaultHaskell) {
                             Text(languageLabel)
                                 .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.codeMuted)
@@ -7855,12 +8110,6 @@ public struct CodePlateView: View {
                     ),
                     lineWidth: palette.isHighContrast ? 1.25 : 0.5
                 )
-        )
-        .shadow(
-            color: palette.isDark ? Color.black.opacity(0.28) : Color.clear,
-            radius: 12,
-            x: 0,
-            y: 5
         )
         .draggable(code)
     }
@@ -8275,13 +8524,13 @@ private enum ManimVideoPosterCache {
 /// Calm, paused-by-default Swiss-Japanese monograph figure card rendering BOTH:
 /// - Interactive Lottie concept diagrams (zero `TimelineView` when paused, play/pause + scrubber on demand)
 /// - Manim HD concept videos (off-main-thread static poster thumbnail when idle; mounts `AVPlayer`/`VideoPlayer`
-///   ONLY when tapped and releases it immediately on pause, `.onDisappear`, `!isWorkspaceActive`, or backgrounding).
+///   ONLY when tapped and releases it immediately on pause, `.onDisappear`, tab switch via `WorkspaceActiveModeGuard`, or backgrounding).
 public struct EditorialConceptMediaCard: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
+    @Environment(\.owningWorkspaceMode) private var owningWorkspaceMode
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let item: AnimationManifestItem
@@ -8461,26 +8710,19 @@ public struct EditorialConceptMediaCard: View {
                     }
                 }
             }
-            .onDisappear {
-                lottieJumpTask?.cancel()
-                lottieJumpTask = nil
-                isLottiePlaying = false
-                teardownVideoPlayer()
-            }
-            .onChange(of: isWorkspaceActive) { _, active in
-                if !active {
-                    lottieJumpTask?.cancel()
-                    lottieJumpTask = nil
-                    isLottiePlaying = false
-                    teardownVideoPlayer()
+            .background {
+                if activePlayer != nil || isLottiePlaying {
+                    WorkspaceActiveModeGuard(owningMode: owningWorkspaceMode) {
+                        pauseAndReleaseActivePlayback()
+                    }
                 }
+            }
+            .onDisappear {
+                pauseAndReleaseActivePlayback()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
-                    lottieJumpTask?.cancel()
-                    lottieJumpTask = nil
-                    isLottiePlaying = false
-                    teardownVideoPlayer()
+                    pauseAndReleaseActivePlayback()
                 }
             }
             .accessibilityElement(children: .contain)
@@ -9174,6 +9416,13 @@ public struct EditorialConceptMediaCard: View {
     }
 
     // MARK: Playback Actions
+
+    private func pauseAndReleaseActivePlayback() {
+        lottieJumpTask?.cancel()
+        lottieJumpTask = nil
+        isLottiePlaying = false
+        teardownVideoPlayer()
+    }
 
     private func toggleLottiePlayback() {
         guard !reduceMotion else { return }

@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import UIKit
 
 // MARK: - App Navigation Modes
 
@@ -52,6 +53,62 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
         case .patterns: return "square.stack.3d.up"
         }
     }
+}
+
+// MARK: - Shared Workspace Environment Keys & Active Mode Guard
+
+private struct OwningWorkspaceModeKey: EnvironmentKey {
+    static let defaultValue: AppMode? = nil
+}
+
+private struct StudioSidebarVisibleKey: EnvironmentKey {
+    static let defaultValue: Bool = true
+}
+
+public extension EnvironmentValues {
+    var owningWorkspaceMode: AppMode? {
+        get { self[OwningWorkspaceModeKey.self] }
+        set { self[OwningWorkspaceModeKey.self] = newValue }
+    }
+
+    var isStudioSidebarVisible: Bool {
+        get { self[StudioSidebarVisibleKey.self] }
+        set { self[StudioSidebarVisibleKey.self] = newValue }
+    }
+}
+
+public struct WorkspaceActiveModeGuard: View {
+    @Environment(AppStateStore.self) private var store: AppStateStore?
+    private let owningMode: AppMode?
+    private let onBecameInactive: () -> Void
+
+    public init(owningMode: AppMode?, onBecameInactive: @escaping () -> Void) {
+        self.owningMode = owningMode
+        self.onBecameInactive = onBecameInactive
+    }
+
+    public var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                fireIfInactive(currentMode: store?.activeMode)
+            }
+            .onChange(of: store?.activeMode) { _, newMode in
+                fireIfInactive(currentMode: newMode)
+            }
+    }
+
+    private func fireIfInactive(currentMode: AppMode?) {
+        guard let owningMode, let currentMode, currentMode != owningMode else { return }
+        onBecameInactive()
+    }
+}
+
+@MainActor
+public func dismissStudioKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
 // MARK: - Cross-Column Workspace Selection Enums
@@ -220,7 +277,7 @@ public enum HackageBrowseScope: String, CaseIterable, Identifiable, Hashable, Se
     }
 }
 
-// MARK: - Floating HUD Toast & Guided Next-Step Models
+// MARK: - Floating HUD Toast Models
 
 public enum StudioHudTone: String, Hashable, Sendable {
     case neutral
@@ -251,28 +308,6 @@ public struct StudioHudToast: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct RecommendedNextAction: Equatable, Sendable {
-    public let title: String
-    public let subtitle: String
-    public let icon: String
-    public let mode: AppMode
-    public let targetId: String
-
-    public init(
-        title: String,
-        subtitle: String,
-        icon: String,
-        mode: AppMode,
-        targetId: String
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.icon = icon
-        self.mode = mode
-        self.targetId = targetId
-    }
-}
-
 // MARK: - App State Store
 
 @MainActor
@@ -291,11 +326,19 @@ public final class AppStateStore {
         static let activeChapterId = "haskell.activeChapterId"
         static let solvedCheckpointIds = "haskell.solvedCheckpointIds"
         static let savedHighlightKeys = "haskell.savedHighlightKeys"
+        static let checkedTakeawayIds = "haskell.checkedTakeawayIds"
+        static let lastReadSectionIdByChapter = "haskell.lastReadSectionIdByChapter"
+        static let bookmarkedHackageIds = "haskell.bookmarkedHackageIds"
+        static let solvedTypedHoleIds = "haskell.solvedTypedHoleIds"
+        static let selectedTypedHoleCandidateById = "haskell.selectedTypedHoleCandidateById"
+        static let strudelStudioDraftJSON = "haskell.strudelStudioDraftJSON"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var hudDismissTask: Task<Void, Never>?
     @ObservationIgnored private var pendingSaveTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var pendingSaveCommits: [String: () -> Void] = [:]
+    @ObservationIgnored private var saveGenerationByKey: [String: UInt64] = [:]
 
     // MARK: Root Navigation & Workspace State
     public var activeMode: AppMode = .reader
@@ -346,6 +389,7 @@ public final class AppStateStore {
     // MARK: Hackage Explorer State
     public var hackageScope: HackageBrowseScope = .curated
     public var hackageSearchQuery: String = ""
+    public var hackageJumpNonce: Int = 0
     public var selectedCuratedSignatureId: String? = nil
     public var selectedIndexSignature: HackageIndexSignature? = nil
     public var selectedIndexPackage: HackageIndexPackage? = nil
@@ -422,6 +466,49 @@ public final class AppStateStore {
         }
     }
 
+    public var checkedTakeawayIds: Set<String> = [] {
+        didSet {
+            scheduleSaveJSON(Array(checkedTakeawayIds).sorted(), forKey: StorageKey.checkedTakeawayIds)
+        }
+    }
+
+    public var lastReadSectionIdByChapter: [Int: String] = [:] {
+        didSet {
+            let snapshot = Dictionary(uniqueKeysWithValues: lastReadSectionIdByChapter.map { (String($0.key), $0.value) })
+            scheduleSaveJSON(snapshot, forKey: StorageKey.lastReadSectionIdByChapter, debounceMs: 320)
+        }
+    }
+
+    public var bookmarkedHackageIds: Set<String> = [] {
+        didSet {
+            scheduleSaveJSON(Array(bookmarkedHackageIds).sorted(), forKey: StorageKey.bookmarkedHackageIds)
+        }
+    }
+
+    public var solvedTypedHoleIds: Set<String> = [] {
+        didSet {
+            scheduleSaveJSON(Array(solvedTypedHoleIds).sorted(), forKey: StorageKey.solvedTypedHoleIds)
+        }
+    }
+
+    public var selectedTypedHoleCandidateById: [String: String] = [:] {
+        didSet {
+            scheduleSaveJSON(selectedTypedHoleCandidateById, forKey: StorageKey.selectedTypedHoleCandidateById)
+        }
+    }
+
+    public var strudelStudioDraftJSON: String? = nil {
+        didSet {
+            if oldValue != strudelStudioDraftJSON {
+                scheduleSaveOptionalString(
+                    strudelStudioDraftJSON,
+                    forKey: StorageKey.strudelStudioDraftJSON,
+                    debounceMs: 400
+                )
+            }
+        }
+    }
+
     // MARK: Floating HUD Toast State
     public var activeHudToast: StudioHudToast? = nil
 
@@ -481,6 +568,47 @@ public final class AppStateStore {
             let set = Set(highlights)
             self.savedHighlightKeys = set
             self.savedHighlightCount = set.count
+        }
+        if let takeaways: [String] = Self.loadJSON([String].self, from: defaults, forKey: StorageKey.checkedTakeawayIds) {
+            self.checkedTakeawayIds = Set(takeaways)
+        }
+        if let rawLastSections: [String: String] = Self.loadJSON(
+            [String: String].self,
+            from: defaults,
+            forKey: StorageKey.lastReadSectionIdByChapter
+        ) {
+            var restored: [Int: String] = [:]
+            restored.reserveCapacity(rawLastSections.count)
+            for (key, value) in rawLastSections {
+                if let intKey = Int(key), !value.isEmpty {
+                    restored[intKey] = value
+                }
+            }
+            self.lastReadSectionIdByChapter = restored
+        }
+        if let hackageBookmarks: [String] = Self.loadJSON(
+            [String].self,
+            from: defaults,
+            forKey: StorageKey.bookmarkedHackageIds
+        ) {
+            self.bookmarkedHackageIds = Set(hackageBookmarks)
+        }
+        if let solvedHoles: [String] = Self.loadJSON(
+            [String].self,
+            from: defaults,
+            forKey: StorageKey.solvedTypedHoleIds
+        ) {
+            self.solvedTypedHoleIds = Set(solvedHoles)
+        }
+        if let selectedCandidates: [String: String] = Self.loadJSON(
+            [String: String].self,
+            from: defaults,
+            forKey: StorageKey.selectedTypedHoleCandidateById
+        ) {
+            self.selectedTypedHoleCandidateById = selectedCandidates
+        }
+        if let draft = defaults.string(forKey: StorageKey.strudelStudioDraftJSON), !draft.isEmpty {
+            self.strudelStudioDraftJSON = draft
         }
 
         #if DEBUG
@@ -553,6 +681,7 @@ public final class AppStateStore {
     public func jumpToHackage(query: String) {
         hackageSearchQuery = query
         hackageScope = .curated
+        hackageJumpNonce &+= 1
         activeMode = .hackage
     }
 
@@ -572,13 +701,21 @@ public final class AppStateStore {
         hackageScope = .curated
         hackageSearchQuery = ""
         selectedCuratedSignatureId = id
+        hackageJumpNonce &+= 1
         activeMode = .hackage
     }
 
     public func jumpToHackagePackage(name: String) {
         hackageScope = .packages
         hackageSearchQuery = name
+        hackageJumpNonce &+= 1
         activeMode = .hackage
+    }
+
+    public func clearHackageSearchQuery() {
+        if !hackageSearchQuery.isEmpty {
+            hackageSearchQuery = ""
+        }
     }
 
     public func jumpToPattern(_ id: String) {
@@ -593,66 +730,6 @@ public final class AppStateStore {
         reductionSubmode = .equational
         prefersReductionPredictMode = true
         activeMode = .reduction
-    }
-
-    // MARK: - Guided Next Reading Action
-
-    public var recommendedNextAction: RecommendedNextAction {
-        if !completedChapterIds.contains(activeChapterId) {
-            let num = String(format: "%02d", activeChapterId)
-            return RecommendedNextAction(
-                title: "精读第 \(num) 章",
-                subtitle: "完成本章检查点与核心推导，巩固纯函数式直觉",
-                icon: "book.closed",
-                mode: .reader,
-                targetId: "chapter:\(activeChapterId)"
-            )
-        }
-
-        if let nextUnread = (1...20).first(where: { !completedChapterIds.contains($0) }) {
-            let num = String(format: "%02d", nextUnread)
-            return RecommendedNextAction(
-                title: "精读第 \(num) 章",
-                subtitle: "沿着 5 阶段路线继续推进 Haskell 知识体系",
-                icon: "book.closed",
-                mode: .reader,
-                targetId: "chapter:\(nextUnread)"
-            )
-        }
-
-        return RecommendedNextAction(
-            title: "Typed Holes 类型推导",
-            subtitle: "通过 GHC 类型约束统一推导巩固代数层级直觉",
-            icon: "point.3.connected.trianglepath.dotted",
-            mode: .typeclass,
-            targetId: "typedholes"
-        )
-    }
-
-    /// Executes the 1-tap guided jump cleanly.
-    public func executeRecommendedNextAction() {
-        let next = recommendedNextAction
-        switch next.mode {
-        case .reader:
-            if next.targetId.hasPrefix("chapter:"),
-               let id = Int(next.targetId.dropFirst("chapter:".count)) {
-                jumpToChapter(id)
-            } else {
-                activeMode = .reader
-            }
-        case .reduction:
-            let scenarioId = next.targetId.hasPrefix("reduction:")
-                ? String(next.targetId.dropFirst("reduction:".count))
-                : nil
-            openReductionPredictChallenge(scenarioId: scenarioId)
-        case .typeclass:
-            if next.targetId == "typedholes" {
-                typeclassSubmode = .typedHoles
-            }
-            activeMode = .typeclass
-        case .hackage, .patterns:
-            activeMode = next.mode
-        }
     }
 
     // MARK: - Study Progress & Apple Books Reading Helpers
@@ -733,6 +810,67 @@ public final class AppStateStore {
         quizAnswers[questionId] = optionIndex
     }
 
+    public func isTakeawayChecked(_ key: String) -> Bool {
+        checkedTakeawayIds.contains(key)
+    }
+
+    public func toggleTakeaway(_ key: String) {
+        if checkedTakeawayIds.contains(key) {
+            checkedTakeawayIds.remove(key)
+        } else {
+            checkedTakeawayIds.insert(key)
+        }
+    }
+
+    public func recordLastReadSection(_ sectionId: String, for chapterId: Int) {
+        guard chapterId >= 1, !sectionId.isEmpty else { return }
+        if lastReadSectionIdByChapter[chapterId] != sectionId {
+            lastReadSectionIdByChapter[chapterId] = sectionId
+        }
+    }
+
+    public func lastReadSectionId(for chapterId: Int) -> String? {
+        lastReadSectionIdByChapter[chapterId]
+    }
+
+    public func isHackageBookmarked(_ id: String) -> Bool {
+        bookmarkedHackageIds.contains(id)
+    }
+
+    public func toggleHackageBookmark(_ id: String) {
+        if bookmarkedHackageIds.contains(id) {
+            bookmarkedHackageIds.remove(id)
+        } else {
+            bookmarkedHackageIds.insert(id)
+        }
+    }
+
+    public func recordTypedHoleSelection(holeId: String, candidateId: String, isSolved: Bool) {
+        if selectedTypedHoleCandidateById[holeId] != candidateId {
+            selectedTypedHoleCandidateById[holeId] = candidateId
+        }
+        if isSolved && !solvedTypedHoleIds.contains(holeId) {
+            solvedTypedHoleIds.insert(holeId)
+        }
+    }
+
+    public func resetTypedHole(holeId: String) {
+        selectedTypedHoleCandidateById.removeValue(forKey: holeId)
+        solvedTypedHoleIds.remove(holeId)
+    }
+
+    public func saveStrudelStudioDraft(_ json: String?) {
+        let normalized: String?
+        if let json, !json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            normalized = json
+        } else {
+            normalized = nil
+        }
+        if strudelStudioDraftJSON != normalized {
+            strudelStudioDraftJSON = normalized
+        }
+    }
+
     // MARK: - Raycast Floating HUD Toast Trigger (1.6s Tactile Auto-Dismiss)
 
     public func showHud(
@@ -762,21 +900,54 @@ public final class AppStateStore {
         activeHudToast = nil
     }
 
-    // MARK: - Debounced Async Persistence
+    // MARK: - Debounced Async Persistence & Synchronous Background Flush
 
-    private func scheduleSaveString(
-        _ value: String,
+    /// Cancels all pending debounced save tasks and synchronously commits every dirty payload
+    /// to `UserDefaults` immediately (called on `scenePhase != .active`).
+    public func flushPendingSaves() {
+        for task in pendingSaveTasks.values {
+            task.cancel()
+        }
+        pendingSaveTasks.removeAll()
+
+        let commits = pendingSaveCommits
+        pendingSaveCommits.removeAll()
+        for (key, commit) in commits {
+            saveGenerationByKey[key] = (saveGenerationByKey[key] ?? 0) &+ 1
+            commit()
+        }
+    }
+
+    private func scheduleSaveOptionalString(
+        _ value: String?,
         forKey key: String,
-        debounceMs: UInt64 = 160
+        debounceMs: UInt64 = 320
     ) {
         pendingSaveTasks[key]?.cancel()
+        let generation = (saveGenerationByKey[key] ?? 0) &+ 1
+        saveGenerationByKey[key] = generation
+
         let userDefaults = defaults
-        pendingSaveTasks[key] = Task(priority: .utility) {
+        pendingSaveCommits[key] = {
+            if let value, !value.isEmpty {
+                userDefaults.set(value, forKey: key)
+            } else {
+                userDefaults.removeObject(forKey: key)
+            }
+        }
+
+        pendingSaveTasks[key] = Task(priority: .utility) { [weak self] in
             if debounceMs > 0 {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
             }
-            guard !Task.isCancelled else { return }
-            userDefaults.set(value, forKey: key)
+            guard !Task.isCancelled, let self, self.saveGenerationByKey[key] == generation else { return }
+            if let value, !value.isEmpty {
+                userDefaults.set(value, forKey: key)
+            } else {
+                userDefaults.removeObject(forKey: key)
+            }
+            self.pendingSaveTasks.removeValue(forKey: key)
+            self.pendingSaveCommits.removeValue(forKey: key)
         }
     }
 
@@ -786,8 +957,17 @@ public final class AppStateStore {
         debounceMs: UInt64 = 180
     ) {
         pendingSaveTasks[key]?.cancel()
+        let generation = (saveGenerationByKey[key] ?? 0) &+ 1
+        saveGenerationByKey[key] = generation
+
         let userDefaults = defaults
-        pendingSaveTasks[key] = Task(priority: .utility) {
+        pendingSaveCommits[key] = {
+            if let encoded = try? JSONEncoder().encode(value) {
+                userDefaults.set(encoded, forKey: key)
+            }
+        }
+
+        pendingSaveTasks[key] = Task(priority: .utility) { [weak self] in
             if debounceMs > 0 {
                 try? await Task.sleep(nanoseconds: debounceMs * 1_000_000)
             }
@@ -795,8 +975,13 @@ public final class AppStateStore {
             let encoded = await Task.detached(priority: .utility) {
                 try? JSONEncoder().encode(value)
             }.value
-            guard !Task.isCancelled, let encoded else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  self.saveGenerationByKey[key] == generation,
+                  let encoded else { return }
             userDefaults.set(encoded, forKey: key)
+            self.pendingSaveTasks.removeValue(forKey: key)
+            self.pendingSaveCommits.removeValue(forKey: key)
         }
     }
 

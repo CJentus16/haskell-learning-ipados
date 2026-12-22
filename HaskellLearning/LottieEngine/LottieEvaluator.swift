@@ -127,6 +127,62 @@ public enum LottieThemeAdapter {
         PalettePair(paper: (0.847, 0.827, 0.784), ink: (0.180, 0.204, 0.259)),
     ]
 
+    private static let precomputedDarkPalette: [UInt32: (Double, Double, Double)] = {
+        var table: [UInt32: (Double, Double, Double)] = [:]
+        table.reserveCapacity(mappings.count)
+        for pair in mappings {
+            let key = quantizedRGBKey(r: pair.paper.0, g: pair.paper.1, b: pair.paper.2)
+            table[key] = pair.ink
+        }
+        return table
+    }()
+
+    private final class DarkColorCacheBox: @unchecked Sendable {
+        let lock = NSLock()
+        var storage: [UInt32: (Double, Double, Double)] = [:]
+    }
+
+    private static let dynamicDarkCache = DarkColorCacheBox()
+    private static let maxDynamicCacheEntries = 512
+
+    @inline(__always)
+    private static func quantizedRGBKey(r: Double, g: Double, b: Double) -> UInt32 {
+        let ri = UInt32(min(max((r * 255.0).rounded(), 0.0), 255.0))
+        let gi = UInt32(min(max((g * 255.0).rounded(), 0.0), 255.0))
+        let bi = UInt32(min(max((b * 255.0).rounded(), 0.0), 255.0))
+        return (ri << 16) | (gi << 8) | bi
+    }
+
+    private static func computeDarkRGB(r: Double, g: Double, b: Double) -> (Double, Double, Double) {
+        // Near-exact palette token match for quantized JSON rounding variations
+        var bestIndex = -1
+        var bestDistSq = Double.greatestFiniteMagnitude
+        for (idx, pair) in mappings.enumerated() {
+            let dr = r - pair.paper.0
+            let dg = g - pair.paper.1
+            let db = b - pair.paper.2
+            let distSq = dr * dr + dg * dg + db * db
+            if distSq < bestDistSq {
+                bestDistSq = distSq
+                bestIndex = idx
+            }
+        }
+
+        if bestIndex >= 0 && bestDistSq < 0.012 {
+            return mappings[bestIndex].ink
+        }
+
+        // Graceful fallback for arbitrary colors: invert luminance while preserving hue character
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        if lum > 0.72 {
+            let factor = 0.18
+            return (r * factor, g * factor, b * factor)
+        } else if lum < 0.28 {
+            return (min(1.0, r + 0.65), min(1.0, g + 0.65), min(1.0, b + 0.65))
+        }
+        return (min(1.0, r * 1.25), min(1.0, g * 1.25), min(1.0, b * 1.25))
+    }
+
     public static func adaptRGBA(_ rgba: [Double], isDarkTheme: Bool) -> (r: Double, g: Double, b: Double, a: Double) {
         let rawR = rgba.count > 0 ? rgba[0] : 0.0
         let rawG = rgba.count > 1 ? rgba[1] : 0.0
@@ -144,34 +200,35 @@ public enum LottieThemeAdapter {
             return (r, g, b, a)
         }
 
-        // Exact or near-exact palette token match
-        var bestIndex = -1
-        var bestDistSq = Double.greatestFiniteMagnitude
-        for (idx, pair) in mappings.enumerated() {
-            let dr = r - pair.paper.0
-            let dg = g - pair.paper.1
-            let db = b - pair.paper.2
-            let distSq = dr * dr + dg * dg + db * db
-            if distSq < bestDistSq {
-                bestDistSq = distSq
-                bestIndex = idx
+        let key = quantizedRGBKey(r: r, g: g, b: b)
+
+        // O(1) lock-free lookup for exact studio palette tokens
+        if let exact = precomputedDarkPalette[key] {
+            return (exact.0, exact.1, exact.2, a)
+        }
+
+        // O(1) memoized lookup for near-exact or arbitrary fallback colors
+        dynamicDarkCache.lock.lock()
+        if let cached = dynamicDarkCache.storage[key] {
+            dynamicDarkCache.lock.unlock()
+            return (cached.0, cached.1, cached.2, a)
+        }
+        dynamicDarkCache.lock.unlock()
+
+        let resolved = computeDarkRGB(r: r, g: g, b: b)
+
+        dynamicDarkCache.lock.lock()
+        if dynamicDarkCache.storage.count >= maxDynamicCacheEntries {
+            // Bounded eviction: drop a quarter of cached entries rather than clearing all
+            let dropCount = maxDynamicCacheEntries / 4
+            for staleKey in dynamicDarkCache.storage.keys.prefix(dropCount) {
+                dynamicDarkCache.storage.removeValue(forKey: staleKey)
             }
         }
+        dynamicDarkCache.storage[key] = resolved
+        dynamicDarkCache.lock.unlock()
 
-        if bestIndex >= 0 && bestDistSq < 0.012 {
-            let ink = mappings[bestIndex].ink
-            return (ink.0, ink.1, ink.2, a)
-        }
-
-        // Graceful fallback for arbitrary colors: invert luminance while preserving hue character
-        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        if lum > 0.72 {
-            let factor = 0.18
-            return (r * factor, g * factor, b * factor, a)
-        } else if lum < 0.28 {
-            return (min(1.0, r + 0.65), min(1.0, g + 0.65), min(1.0, b + 0.65), a)
-        }
-        return (min(1.0, r * 1.25), min(1.0, g * 1.25), min(1.0, b * 1.25), a)
+        return (resolved.0, resolved.1, resolved.2, a)
     }
 }
 

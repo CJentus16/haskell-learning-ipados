@@ -14,8 +14,7 @@ private final class TypeclassStudioCoordinator {
     var focusRequestToken: Int = 0
     var focusRequestNodeId: String? = nil
 
-    // Typed Holes interactive session state (calm per-hole candidate testing, zero achievement counters)
-    var selectedCandidateByHole: [String: String] = [:]
+    // Typed Holes ephemeral UI session state (candidate selections & solved state persist in `AppStateStore`)
     var revealedStepsCountByHole: [String: Int] = [:]
     var showGhcHintByHole: [String: Bool] = [:]
     var wrongShakeTriggerByKey: [String: Int] = [:]
@@ -665,8 +664,20 @@ public struct TypeclassSidebarView: View {
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
+            .padding(.trailing, 18)
             .padding(.vertical, 1)
         }
+        .mask(
+            HStack(spacing: 0) {
+                Color.black
+                LinearGradient(
+                    colors: [.black, .clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 22)
+            }
+        )
     }
 
     @ViewBuilder
@@ -917,6 +928,7 @@ private struct TypedHoleSidebarRow: View {
 
     var body: some View {
         let isSelected = (store.selectedTypedHoleId ?? defaultHoleId) == item.holeId
+        let isSolved = store.solvedTypedHoleIds.contains(item.holeId)
 
         Button {
             guard !isSelected else { return }
@@ -931,7 +943,7 @@ private struct TypedHoleSidebarRow: View {
                 StudioSidebarIndexBadge(
                     item.indexText,
                     isSelected: isSelected,
-                    isCompleted: false
+                    isCompleted: isSolved
                 )
 
                 VStack(alignment: .leading, spacing: 2.5) {
@@ -959,6 +971,13 @@ private struct TypedHoleSidebarRow: View {
                         .fixedSize(horizontal: false, vertical: item.allowsTwoLineSignature)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isSolved {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isSelected ? palette.accent : palette.verified)
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.leading, 9)
             .padding(.trailing, 8)
@@ -984,7 +1003,7 @@ private struct TypedHoleSidebarRow: View {
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
-        .accessibilityLabel("第 \(item.indexText) 题，\(item.fullTitle)，推断类型 \(item.compactSignature)")
+        .accessibilityLabel("第 \(item.indexText) 题，\(item.fullTitle)\(isSolved ? "，已完成推导" : "")，推断类型 \(item.compactSignature)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -1252,6 +1271,13 @@ private struct TypeclassGraphStageHost: View {
 
     var body: some View {
         graphStudioStage(isGraphActive: isGraphActive)
+            .background {
+                if presentedSheet != nil {
+                    WorkspaceActiveModeGuard(owningMode: .typeclass) {
+                        presentedSheet = nil
+                    }
+                }
+            }
             .sheet(item: $presentedSheet) { _ in
                 TypeclassSpecimenSheetView(
                     node: selectedNode,
@@ -1493,6 +1519,48 @@ private struct TypeclassGraphStageHost: View {
         return "\(node.laws.count) 条定律"
     }
 
+    /// Crisp 1-line summary tailored for the bottom-left floating specimen dock so text never
+    /// clips mid-parenthesis (e.g., `通过 (...`); the full intuition prose remains inside the sheet.
+    private static func conciseSpecimenSummary(for node: TypeclassNode) -> String {
+        switch node.id {
+        case "Eq": return "定义值之间的等价关系 · (==) 与 (/=)"
+        case "Ord": return "在等价之上建立全序 · 排序与有序集合"
+        case "Show": return "将值序列化为合法 Haskell 表达式"
+        case "Semigroup": return "满足结合律的二元合并操作 (<>)"
+        case "Monoid": return "带单位元 mempty 的可结合二元合并"
+        case "Functor": return "不破坏结构，在上下文中映射纯函数"
+        case "Applicative": return "将多元纯函数提升到独立上下文组合"
+        case "Alternative": return "Applicative 维度上的 Monoid · (<|>)"
+        case "Monad": return "支持“值依赖控制流”的顺序计算抽象"
+        case "MonadFail": return "do 块可失败模式匹配的安全收尾协议"
+        case "MonadPlus": return "兼具顺序依赖与选择/失败分支的抽象"
+        case "MonadTrans": return "Monad 变换器的统一提升接口 · lift"
+        case "MonadIO": return "将底层 IO 动作直接嵌入 Monad 栈"
+        case "MonadReader": return "以约束声明只读环境依赖与局部覆写"
+        case "MonadState": return "纯函数式可组合的状态读写接口"
+        case "MonadWriter": return "沿计算流只追加累积 Monoid 日志"
+        case "MonadError": return "把可预期业务错误显式编码进类型"
+        case "Contravariant": return "预处理输入以适配消费者的逆变函子"
+        case "Bifunctor": return "双类型参数的协变函子 · bimap"
+        case "Foldable": return "可逐元素压扁为单一汇总值的容器"
+        case "Traversable": return "保持形状并带效应遍历翻转上下文"
+        case "Category": return "推广恒等态射 id 与复合 (.) 的抽象"
+        case "Arrow": return "可分叉、可并行分轨的静态数据流管道"
+        case "Profunctor": return "带逆变输入与协变输出的转换器抽象"
+        default:
+            let raw = node.intuition.trimmingCharacters(in: .whitespacesAndNewlines)
+            for separator in ["：", "；", "。"] {
+                if let range = raw.range(of: separator) {
+                    let prefix = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if prefix.count >= 6 {
+                        return prefix
+                    }
+                }
+            }
+            return raw
+        }
+    }
+
     private func floatingSpecimenCard(
         for node: TypeclassNode,
         compact: Bool,
@@ -1500,6 +1568,7 @@ private struct TypeclassGraphStageHost: View {
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let lineageText = specimenLineageReadout(for: node)
+        let summaryText = Self.conciseSpecimenSummary(for: node)
 
         let cardBody = HStack(alignment: .center, spacing: compact ? 10 : 12) {
             VStack(alignment: .leading, spacing: 5) {
@@ -1548,7 +1617,7 @@ private struct TypeclassGraphStageHost: View {
                 }
 
                 EditorialInlineText(
-                    node.intuition,
+                    summaryText,
                     font: EditorialFonts.scaledFootnote(fontScale),
                     color: palette.secondaryInk,
                     codePointSize: 12,
@@ -1556,6 +1625,8 @@ private struct TypeclassGraphStageHost: View {
                     lineLimit: 1,
                     showCodeBackground: false
                 )
+                .minimumScaleFactor(0.88)
+                .allowsTightening(true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -1946,15 +2017,20 @@ private struct TypeclassHolesWorkspaceHost: View {
     var body: some View {
         let hole = activeHole
         let prepared = activePreparedHole
+        let selectedCandidateId = hole.flatMap { store.selectedTypedHoleCandidateById[$0.id] }
 
         TypedHolesWorkbenchView(
             hole: hole,
             allHoles: dataset.typedHoles,
             preparedHole: prepared,
+            selectedCandidateId: selectedCandidateId,
             relatedTypeclassNode: hole?.relatedTypeclass.flatMap { repository.typeclassNode(id: $0) },
             isTwoColumnLayout: stageWidth >= 940,
             onSelectCandidate: { candidate, currentHole in
                 testCandidate(candidate, for: currentHole)
+            },
+            onResetHole: { currentHole in
+                resetHole(currentHole)
             },
             onAdvanceToNextHole: {
                 advanceToNextTypedHole()
@@ -1970,13 +2046,23 @@ private struct TypeclassHolesWorkspaceHost: View {
 
     private func testCandidate(_ candidate: TypedHoleCandidate, for hole: TypedHoleChallenge) {
         withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
-            studio.selectedCandidateByHole[hole.id] = candidate.id
+            store.recordTypedHoleSelection(
+                holeId: hole.id,
+                candidateId: candidate.id,
+                isSolved: candidate.isValid
+            )
         }
         if candidate.isValid {
             StudioHaptics.success()
         } else {
             StudioHaptics.softError()
             studio.wrongShakeTriggerByKey["\(hole.id)::\(candidate.id)", default: 0] &+= 1
+        }
+    }
+
+    private func resetHole(_ hole: TypedHoleChallenge) {
+        withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
+            store.resetTypedHole(holeId: hole.id)
         }
     }
 
@@ -2024,15 +2110,16 @@ private struct TypedHolesWorkbenchView: View {
     let hole: TypedHoleChallenge?
     let allHoles: [TypedHoleChallenge]
     let preparedHole: PreparedTypedHole?
+    let selectedCandidateId: String?
     let relatedTypeclassNode: TypeclassNode?
     let isTwoColumnLayout: Bool
     let onSelectCandidate: (TypedHoleCandidate, TypedHoleChallenge) -> Void
+    let onResetHole: (TypedHoleChallenge) -> Void
     let onAdvanceToNextHole: () -> Void
 
     var body: some View {
         if let hole {
             if let prepared = preparedHole {
-                let selectedCandidateId = studio.selectedCandidateByHole[hole.id]
                 let selectedPreparedCandidate = selectedCandidateId.flatMap { prepared.candidatesById[$0] }
 
                 ScrollView {
@@ -2264,9 +2351,7 @@ private struct TypedHolesWorkbenchView: View {
 
                 if candidate != nil {
                     Button {
-                        withAnimation(EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion)) {
-                            _ = studio.selectedCandidateByHole.removeValue(forKey: hole.id)
-                        }
+                        onResetHole(hole)
                     } label: {
                         Label("恢复 _ 空洞", systemImage: "arrow.counterclockwise")
                             .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
@@ -3506,6 +3591,32 @@ private enum GraphNodeRole: Int, CaseIterable {
     case selected = 4
 }
 
+/// Non-observable mutable scratch state for 120Hz continuous pan/pinch gestures so intermediate
+/// gesture tracking never triggers extra SwiftUI body invalidations beyond live `scale`/`offset`.
+@MainActor
+private final class TypeclassGestureScratchBox {
+    var lineageRevealToken: Int = 0
+    var lastViewportSize: CGSize = .zero
+    var userHasManuallyTransformed: Bool = false
+
+    var isDragging: Bool = false
+    var dragStartOffset: CGSize = .zero
+    var dragStartTranslation: CGSize = .zero
+    var currentDragTranslation: CGSize = .zero
+
+    var isPinching: Bool = false
+    var pinchStartScale: CGFloat = 1.0
+    var pinchStartOffset: CGSize = .zero
+    var pinchStartDragTranslation: CGSize = .zero
+    var accumulatedPinchPan: CGSize = .zero
+    var currentPinchMagnification: CGFloat = 1.0
+    var currentPinchAnchorUnit: UnitPoint = .center
+
+    var lastGestureEndTimestamp: TimeInterval = 0
+    var lastEmptyTapTimestamp: TimeInterval = 0
+    var lastEmptyTapLocation: CGPoint = .zero
+}
+
 /// Full-bleed Apple Freeform / Maps-grade spatial graph stage backed by ONE unified GPU `Animatable` `Canvas`:
 /// - Zero per-node SwiftUI child `Button` views (all 24 nodes, edges, cluster frames & drafting dots draw in 1 pass).
 /// - Draws directly in live viewport coordinates (`screen = world * cameraScale + cameraOffset`) so text & vectors
@@ -3535,29 +3646,10 @@ private struct TypeclassGraphStageView: View {
     @State private var scale: CGFloat = 0.85
     @State private var offset: CGSize = .zero
     @State private var lineageReveal: CGFloat = 1.0
-    @State private var lineageRevealToken: Int = 0
-    @State private var lastViewportSize: CGSize = .zero
     @State private var hasFittedInitial: Bool = false
-    @State private var userHasManuallyTransformed: Bool = false
 
-    // Active continuous gesture tracking (plain @State — ZERO @GestureState snap-back glitches!)
-    @State private var isDragging: Bool = false
-    @State private var dragStartOffset: CGSize = .zero
-    @State private var dragStartTranslation: CGSize = .zero
-    @State private var currentDragTranslation: CGSize = .zero
-
-    @State private var isPinching: Bool = false
-    @State private var pinchStartScale: CGFloat = 1.0
-    @State private var pinchStartOffset: CGSize = .zero
-    @State private var pinchStartDragTranslation: CGSize = .zero
-    @State private var accumulatedPinchPan: CGSize = .zero
-    @State private var currentPinchMagnification: CGFloat = 1.0
-    @State private var currentPinchAnchorUnit: UnitPoint = .center
-
-    // Gesture arbitration & empty-canvas double-tap tracking
-    @State private var lastGestureEndTimestamp: TimeInterval = 0
-    @State private var lastEmptyTapTimestamp: TimeInterval = 0
-    @State private var lastEmptyTapLocation: CGPoint = .zero
+    // Non-observable reference scratch box for 120Hz continuous gesture tracking (zero extra SwiftUI invalidations)
+    @State private var gesture = TypeclassGestureScratchBox()
 
     private let minZoomLimit: CGFloat = 0.35
     private let maxZoomLimit: CGFloat = 2.40
@@ -3656,64 +3748,64 @@ private struct TypeclassGraphStageView: View {
             let dragGesture = DragGesture(minimumDistance: 5, coordinateSpace: .local)
                 .onChanged { value in
                     ensureInitialized(for: viewport)
-                    userHasManuallyTransformed = true
-                    currentDragTranslation = value.translation
+                    gesture.userHasManuallyTransformed = true
+                    gesture.currentDragTranslation = value.translation
 
-                    if !isDragging {
-                        isDragging = true
-                        dragStartOffset = offset
-                        dragStartTranslation = .zero
-                        if isPinching {
-                            pinchStartDragTranslation = value.translation
+                    if !gesture.isDragging {
+                        gesture.isDragging = true
+                        gesture.dragStartOffset = offset
+                        gesture.dragStartTranslation = .zero
+                        if gesture.isPinching {
+                            gesture.pinchStartDragTranslation = value.translation
                         }
                     }
 
                     setImmediate {
-                        if isPinching {
+                        if gesture.isPinching {
                             applyPinchTransform(
-                                magnification: currentPinchMagnification,
-                                startAnchor: currentPinchAnchorUnit,
+                                magnification: gesture.currentPinchMagnification,
+                                startAnchor: gesture.currentPinchAnchorUnit,
                                 viewport: viewport,
                                 minZ: minZ
                             )
                         } else {
-                            let dx = value.translation.width - dragStartTranslation.width
-                            let dy = value.translation.height - dragStartTranslation.height
+                            let dx = value.translation.width - gesture.dragStartTranslation.width
+                            let dy = value.translation.height - gesture.dragStartTranslation.height
                             let candidate = CGSize(
-                                width: dragStartOffset.width + dx,
-                                height: dragStartOffset.height + dy
+                                width: gesture.dragStartOffset.width + dx,
+                                height: gesture.dragStartOffset.height + dy
                             )
                             offset = rubberBandedOffset(candidate, scale: scale, viewport: viewport)
                         }
                     }
                 }
                 .onEnded { value in
-                    lastGestureEndTimestamp = CACurrentMediaTime()
-                    let wasPinching = isPinching
-                    isDragging = false
+                    gesture.lastGestureEndTimestamp = CACurrentMediaTime()
+                    let wasPinching = gesture.isPinching
+                    gesture.isDragging = false
 
                     if wasPinching {
-                        let panDx = value.translation.width - pinchStartDragTranslation.width
-                        let panDy = value.translation.height - pinchStartDragTranslation.height
-                        accumulatedPinchPan = CGSize(
-                            width: accumulatedPinchPan.width + panDx,
-                            height: accumulatedPinchPan.height + panDy
+                        let panDx = value.translation.width - gesture.pinchStartDragTranslation.width
+                        let panDy = value.translation.height - gesture.pinchStartDragTranslation.height
+                        gesture.accumulatedPinchPan = CGSize(
+                            width: gesture.accumulatedPinchPan.width + panDx,
+                            height: gesture.accumulatedPinchPan.height + panDy
                         )
-                        pinchStartDragTranslation = .zero
-                        currentDragTranslation = .zero
-                        dragStartTranslation = .zero
+                        gesture.pinchStartDragTranslation = .zero
+                        gesture.currentDragTranslation = .zero
+                        gesture.dragStartTranslation = .zero
                         return
                     }
 
-                    let dx = value.translation.width - dragStartTranslation.width
-                    let dy = value.translation.height - dragStartTranslation.height
+                    let dx = value.translation.width - gesture.dragStartTranslation.width
+                    let dy = value.translation.height - gesture.dragStartTranslation.height
                     let releaseRaw = CGSize(
-                        width: dragStartOffset.width + dx,
-                        height: dragStartOffset.height + dy
+                        width: gesture.dragStartOffset.width + dx,
+                        height: gesture.dragStartOffset.height + dy
                     )
                     let releaseOffset = rubberBandedOffset(releaseRaw, scale: scale, viewport: viewport)
-                    currentDragTranslation = .zero
-                    dragStartTranslation = .zero
+                    gesture.currentDragTranslation = .zero
+                    gesture.dragStartTranslation = .zero
 
                     // Natural damped inertial deceleration from predictedEndTranslation - translation
                     let rawMomentumX = value.predictedEndTranslation.width - value.translation.width
@@ -3745,16 +3837,16 @@ private struct TypeclassGraphStageView: View {
             let magnifyGesture = MagnifyGesture()
                 .onChanged { value in
                     ensureInitialized(for: viewport)
-                    userHasManuallyTransformed = true
-                    currentPinchMagnification = value.magnification
-                    currentPinchAnchorUnit = value.startAnchor
+                    gesture.userHasManuallyTransformed = true
+                    gesture.currentPinchMagnification = value.magnification
+                    gesture.currentPinchAnchorUnit = value.startAnchor
 
-                    if !isPinching {
-                        isPinching = true
-                        pinchStartScale = scale
-                        pinchStartOffset = offset
-                        accumulatedPinchPan = .zero
-                        pinchStartDragTranslation = isDragging ? currentDragTranslation : .zero
+                    if !gesture.isPinching {
+                        gesture.isPinching = true
+                        gesture.pinchStartScale = scale
+                        gesture.pinchStartOffset = offset
+                        gesture.accumulatedPinchPan = .zero
+                        gesture.pinchStartDragTranslation = gesture.isDragging ? gesture.currentDragTranslation : .zero
                     }
 
                     setImmediate {
@@ -3767,19 +3859,19 @@ private struct TypeclassGraphStageView: View {
                     }
                 }
                 .onEnded { value in
-                    lastGestureEndTimestamp = CACurrentMediaTime()
-                    let baseScale = pinchStartScale
-                    let baseOffset = pinchStartOffset
+                    gesture.lastGestureEndTimestamp = CACurrentMediaTime()
+                    let baseScale = gesture.pinchStartScale
+                    let baseOffset = gesture.pinchStartOffset
                     let finalScale = min(max(baseScale * value.magnification, minZ), maxZoomLimit)
                     let scaleRatio = finalScale / max(baseScale, 0.001)
                     let anchor = CGPoint(
                         x: value.startAnchor.x * viewport.width,
                         y: value.startAnchor.y * viewport.height
                     )
-                    let activePanDx = isDragging ? (currentDragTranslation.width - pinchStartDragTranslation.width) : 0
-                    let activePanDy = isDragging ? (currentDragTranslation.height - pinchStartDragTranslation.height) : 0
-                    let totalPanX = accumulatedPinchPan.width + activePanDx
-                    let totalPanY = accumulatedPinchPan.height + activePanDy
+                    let activePanDx = gesture.isDragging ? (gesture.currentDragTranslation.width - gesture.pinchStartDragTranslation.width) : 0
+                    let activePanDy = gesture.isDragging ? (gesture.currentDragTranslation.height - gesture.pinchStartDragTranslation.height) : 0
+                    let totalPanX = gesture.accumulatedPinchPan.width + activePanDx
+                    let totalPanY = gesture.accumulatedPinchPan.height + activePanDy
 
                     let rawEndOffset = CGSize(
                         width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + totalPanX,
@@ -3787,18 +3879,18 @@ private struct TypeclassGraphStageView: View {
                     )
                     let settledOffset = clampedOffset(rawEndOffset, scale: finalScale, viewport: viewport)
 
-                    isPinching = false
-                    currentPinchMagnification = 1.0
-                    accumulatedPinchPan = .zero
-                    pinchStartDragTranslation = .zero
+                    gesture.isPinching = false
+                    gesture.currentPinchMagnification = 1.0
+                    gesture.accumulatedPinchPan = .zero
+                    gesture.pinchStartDragTranslation = .zero
 
-                    if isDragging {
+                    if gesture.isDragging {
                         // One finger stayed down after pinch: seamlessly re-anchor drag with ZERO jump
+                        gesture.dragStartOffset = rawEndOffset
+                        gesture.dragStartTranslation = gesture.currentDragTranslation
                         setImmediate {
                             scale = finalScale
                             offset = rawEndOffset
-                            dragStartOffset = rawEndOffset
-                            dragStartTranslation = currentDragTranslation
                         }
                         updateZoomHUD(for: finalScale)
                     } else {
@@ -3852,25 +3944,33 @@ private struct TypeclassGraphStageView: View {
             .accessibilityValue(selectedNodeId.map { "当前选中 \($0)" } ?? "未选中节点")
             .accessibilityHint("轻点节点查看超类与子类谱系，双击节点打开定律与定义，双指缩放或拖动浏览，双击空白恢复全景")
             .onAppear {
-                lastViewportSize = viewport
-                if viewport.width > 40 && viewport.height > 40 {
+                let floored = CGSize(width: floor(viewport.width), height: floor(viewport.height))
+                gesture.lastViewportSize = floored
+                if floored.width > 40 && floored.height > 40 {
                     hasFittedInitial = true
                     if let pending = cameraRequest {
-                        handleCameraRequest(pending, viewport: viewport)
+                        handleCameraRequest(pending, viewport: floored)
                         cameraRequest = nil
                     } else {
-                        fitToViewport(viewport, animated: false)
+                        fitToViewport(floored, animated: false)
                     }
                 }
             }
             .onChange(of: selectedNodeId) { _, _ in
                 triggerLineageRevealAnimation()
             }
-            .onChange(of: viewport) { oldSize, newSize in
+            .onGeometryChange(for: CGSize.self) { proxy in
+                CGSize(
+                    width: proxy.size.width.isFinite ? floor(max(proxy.size.width, 0)) : 0,
+                    height: proxy.size.height.isFinite ? floor(max(proxy.size.height, 0)) : 0
+                )
+            } action: { newSize in
                 guard newSize.width > 40, newSize.height > 40 else { return }
-                let wasEmpty = oldSize.width <= 40 || lastViewportSize.width <= 40
-                let sizeDelta = abs(newSize.width - lastViewportSize.width) + abs(newSize.height - lastViewportSize.height)
-                lastViewportSize = newSize
+                let previousSize = gesture.lastViewportSize
+                guard previousSize != newSize || !hasFittedInitial else { return }
+                let wasEmpty = previousSize.width <= 40 || previousSize.height <= 40
+                let sizeDelta = abs(newSize.width - previousSize.width) + abs(newSize.height - previousSize.height)
+                gesture.lastViewportSize = newSize
 
                 if wasEmpty || !hasFittedInitial {
                     hasFittedInitial = true
@@ -3880,17 +3980,22 @@ private struct TypeclassGraphStageView: View {
                     } else {
                         fitToViewport(newSize, animated: false)
                     }
-                } else if !userHasManuallyTransformed && sizeDelta > 20 {
+                } else if !gesture.userHasManuallyTransformed && sizeDelta > 20 {
                     fitToViewport(newSize, animated: isGraphActive && store.activeMode == .typeclass)
-                } else if oldSize.width > 40 && oldSize.height > 40 {
+                } else if previousSize.width > 40 && previousSize.height > 40 {
                     // Keep the world point at viewport center anchored across sidebar/split resizes
-                    let oldCenterWorldX = (oldSize.width * 0.5 - offset.width) / max(scale, 0.001)
-                    let oldCenterWorldY = (oldSize.height * 0.5 - offset.height) / max(scale, 0.001)
+                    let oldCenterWorldX = (previousSize.width * 0.5 - offset.width) / max(scale, 0.001)
+                    let oldCenterWorldY = (previousSize.height * 0.5 - offset.height) / max(scale, 0.001)
                     let preserved = CGSize(
                         width: newSize.width * 0.5 - oldCenterWorldX * scale,
                         height: newSize.height * 0.5 - oldCenterWorldY * scale
                     )
-                    offset = clampedOffset(preserved, scale: scale, viewport: newSize)
+                    let nextOffset = clampedOffset(preserved, scale: scale, viewport: newSize)
+                    if nextOffset != offset {
+                        setImmediate {
+                            offset = nextOffset
+                        }
+                    }
                 }
             }
             .onChange(of: cameraRequest) { _, request in
@@ -3950,27 +4055,27 @@ private struct TypeclassGraphStageView: View {
         currentOffset: CGSize
     ) {
         let now = CACurrentMediaTime()
-        guard !isDragging, !isPinching,
-              (now - lastGestureEndTimestamp) > 0.14 else {
+        guard !gesture.isDragging, !gesture.isPinching,
+              (now - gesture.lastGestureEndTimestamp) > 0.14 else {
             return
         }
 
         if let hitNode = hitTestNode(at: location, cameraScale: currentScale, cameraOffset: currentOffset) {
-            lastEmptyTapTimestamp = 0
+            gesture.lastEmptyTapTimestamp = 0
             ensureInitialized(for: viewport)
             onTapNode(hitNode.node.id)
             nudgeCameraIfNodeClipped(hitNode, viewport: viewport)
         } else {
-            let isDoubleTapEmpty = (now - lastEmptyTapTimestamp) <= 0.40
-                && hypot(location.x - lastEmptyTapLocation.x, location.y - lastEmptyTapLocation.y) <= 44
+            let isDoubleTapEmpty = (now - gesture.lastEmptyTapTimestamp) <= 0.40
+                && hypot(location.x - gesture.lastEmptyTapLocation.x, location.y - gesture.lastEmptyTapLocation.y) <= 44
             if isDoubleTapEmpty {
-                lastEmptyTapTimestamp = 0
+                gesture.lastEmptyTapTimestamp = 0
                 StudioHaptics.selection()
-                userHasManuallyTransformed = false
+                gesture.userHasManuallyTransformed = false
                 fitToViewport(viewport, animated: true)
             } else {
-                lastEmptyTapTimestamp = now
-                lastEmptyTapLocation = location
+                gesture.lastEmptyTapTimestamp = now
+                gesture.lastEmptyTapLocation = location
             }
         }
     }
@@ -4005,7 +4110,7 @@ private struct TypeclassGraphStageView: View {
         }
         guard abs(dx) > 1.0 || abs(dy) > 1.0 else { return }
 
-        userHasManuallyTransformed = true
+        gesture.userHasManuallyTransformed = true
         let candidate = CGSize(width: offset.width + dx, height: offset.height + dy)
         let target = clampedOffset(candidate, scale: scale, viewport: viewport)
         if reduceMotion {
@@ -4022,13 +4127,13 @@ private struct TypeclassGraphStageView: View {
             setImmediate { lineageReveal = 1.0 }
             return
         }
-        lineageRevealToken &+= 1
-        let token = lineageRevealToken
+        gesture.lineageRevealToken &+= 1
+        let token = gesture.lineageRevealToken
         setImmediate {
             lineageReveal = 0.18
         }
         Task { @MainActor in
-            guard lineageRevealToken == token else { return }
+            guard gesture.lineageRevealToken == token else { return }
             withAnimation(EditorialMotion.heroMorph) {
                 lineageReveal = 1.0
             }
@@ -4043,18 +4148,18 @@ private struct TypeclassGraphStageView: View {
     ) {
         guard magnification.isFinite, magnification > 0.01,
               viewport.width > 1, viewport.height > 1 else { return }
-        let baseScale = sanitizedScale(pinchStartScale)
-        let baseOffset = sanitizedOffset(pinchStartOffset)
+        let baseScale = sanitizedScale(gesture.pinchStartScale)
+        let baseOffset = sanitizedOffset(gesture.pinchStartOffset)
         let clampedScale = min(max(baseScale * magnification, max(minZ, 0.25)), maxZoomLimit)
         let scaleRatio = clampedScale / max(baseScale, 0.001)
         let anchorX = startAnchor.x.isFinite ? startAnchor.x * viewport.width : viewport.width * 0.5
         let anchorY = startAnchor.y.isFinite ? startAnchor.y * viewport.height : viewport.height * 0.5
         let anchor = CGPoint(x: anchorX, y: anchorY)
-        let activePanDx = isDragging ? (currentDragTranslation.width - pinchStartDragTranslation.width) : 0
-        let activePanDy = isDragging ? (currentDragTranslation.height - pinchStartDragTranslation.height) : 0
+        let activePanDx = gesture.isDragging ? (gesture.currentDragTranslation.width - gesture.pinchStartDragTranslation.width) : 0
+        let activePanDy = gesture.isDragging ? (gesture.currentDragTranslation.height - gesture.pinchStartDragTranslation.height) : 0
         let adjustedOffset = sanitizedOffset(CGSize(
-            width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + accumulatedPinchPan.width + activePanDx,
-            height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + accumulatedPinchPan.height + activePanDy
+            width: anchor.x - (anchor.x - baseOffset.width) * scaleRatio + gesture.accumulatedPinchPan.width + activePanDx,
+            height: anchor.y - (anchor.y - baseOffset.height) * scaleRatio + gesture.accumulatedPinchPan.height + activePanDy
         ))
         scale = clampedScale
         offset = adjustedOffset
@@ -4099,11 +4204,11 @@ private struct TypeclassGraphStageView: View {
 
         switch request {
         case .fitToScreen:
-            userHasManuallyTransformed = false
+            gesture.userHasManuallyTransformed = false
             fitToViewport(viewport, animated: true)
 
         case .zoomBy(let delta):
-            userHasManuallyTransformed = true
+            gesture.userHasManuallyTransformed = true
             let nextScale = min(max(scale + delta, minZ), maxZoomLimit)
             let scaleRatio = nextScale / max(scale, 0.001)
             let anchor = usableCenter(for: viewport)
@@ -4125,7 +4230,7 @@ private struct TypeclassGraphStageView: View {
 
         case .focusNode(let nodeId):
             guard let target = layout.nodesById[nodeId] else { return }
-            userHasManuallyTransformed = true
+            gesture.userHasManuallyTransformed = true
             let fitScale = computeFitScale(for: viewport)
             let focusScale = min(max(max(scale, fitScale * 1.22), 0.94), 1.32)
             let destX = viewport.width * 0.5
@@ -4207,6 +4312,113 @@ private struct TypeclassGraphStageView: View {
             return maxVal + (value - maxVal) * 0.30
         }
         return value
+    }
+}
+
+// MARK: - Thread-Safe 120Hz Canvas Geometry & Typography Metrics Cache
+
+/// Caches batched world-space dependency edge `Path`s (rebuilt only on layout/selection change, never on pan/zoom)
+/// and per-string monospaced unit glyph metrics (measured once at 20pt so every 120Hz frame resolves text ONCE
+/// with zero `measure()` calls and zero double-resolve overflow retries).
+private final class TypeclassCanvasRenderCache: @unchecked Sendable {
+    static let shared = TypeclassCanvasRenderCache()
+
+    struct UnitTextMetrics {
+        let widthPerPt: CGFloat
+        let heightPerPt: CGFloat
+    }
+
+    struct EdgeLabelSpec {
+        let text: String
+        let worldPoint: CGPoint
+    }
+
+    struct BatchedWorldEdgeGeometry {
+        let dimmedSuperCurves: Path
+        let dimmedSuperArrows: Path
+        let dimmedConceptCurves: Path
+        let dimmedConceptArrows: Path
+        let dimmedLabels: [EdgeLabelSpec]
+
+        let ancestorCurves: Path
+        let ancestorArrows: Path
+        let ancestorLabels: [EdgeLabelSpec]
+
+        let descendantCurves: Path
+        let descendantArrows: Path
+        let descendantLabels: [EdgeLabelSpec]
+
+        let conceptualActiveCurves: Path
+        let conceptualActiveArrows: Path
+        let conceptualActiveLabels: [EdgeLabelSpec]
+    }
+
+    private let lock = NSLock()
+    private var edgeBatchCache: [String: BatchedWorldEdgeGeometry] = [:]
+    private var monospacedMetricsCache: [String: UnitTextMetrics] = [:]
+
+    private init() {}
+
+    func batchedEdges(
+        key: String,
+        builder: () -> BatchedWorldEdgeGeometry
+    ) -> BatchedWorldEdgeGeometry {
+        lock.lock()
+        if let cached = edgeBatchCache[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let built = builder()
+
+        lock.lock()
+        if edgeBatchCache.count >= 40 {
+            edgeBatchCache.removeAll(keepingCapacity: true)
+        }
+        edgeBatchCache[key] = built
+        lock.unlock()
+        return built
+    }
+
+    func monospacedUnitMetrics(
+        text: String,
+        weight: Font.Weight,
+        in context: inout GraphicsContext
+    ) -> UnitTextMetrics {
+        let weightTag: String
+        switch weight {
+        case .bold: weightTag = "b"
+        case .semibold: weightTag = "sb"
+        case .medium: weightTag = "m"
+        default: weightTag = "r"
+        }
+        let cacheKey = "\(weightTag)|\(text)"
+
+        lock.lock()
+        if let hit = monospacedMetricsCache[cacheKey] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+
+        let referenceSize: CGFloat = 20.0
+        let resolved = context.resolve(
+            Text(text).font(.system(size: referenceSize, weight: weight, design: .monospaced))
+        )
+        let measured = resolved.measure(in: CGSize(width: 1200, height: 120))
+        let metrics = UnitTextMetrics(
+            widthPerPt: max(measured.width / referenceSize, 0.2),
+            heightPerPt: max(measured.height / referenceSize, 0.5)
+        )
+
+        lock.lock()
+        if monospacedMetricsCache.count >= 256 {
+            monospacedMetricsCache.removeAll(keepingCapacity: true)
+        }
+        monospacedMetricsCache[cacheKey] = metrics
+        lock.unlock()
+        return metrics
     }
 }
 
@@ -4523,69 +4735,148 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         }
     }
 
-    private func screenCurvePath(for item: PrecomputedTypeclassEdge) -> Path {
-        var path = Path()
-        path.move(to: toScreen(item.start))
-        path.addCurve(
-            to: toScreen(item.end),
-            control1: toScreen(item.control1),
-            control2: toScreen(item.control2)
-        )
-        return path
+    private static func appendWorldCurve(of item: PrecomputedTypeclassEdge, to path: inout Path) {
+        path.move(to: item.start)
+        path.addCurve(to: item.end, control1: item.control1, control2: item.control2)
     }
 
-    private func screenArrowPath(for item: PrecomputedTypeclassEdge) -> Path {
-        var path = Path()
-        path.move(to: toScreen(item.arrowTip))
-        path.addLine(to: toScreen(item.arrowLeft))
-        path.addLine(to: toScreen(item.arrowRight))
+    private static func appendWorldArrow(of item: PrecomputedTypeclassEdge, to path: inout Path) {
+        path.move(to: item.arrowTip)
+        path.addLine(to: item.arrowLeft)
+        path.addLine(to: item.arrowRight)
         path.closeSubpath()
-        return path
+    }
+
+    private func buildBatchedWorldEdges() -> TypeclassCanvasRenderCache.BatchedWorldEdgeGeometry {
+        var dimmedSuperCurves = Path()
+        var dimmedSuperArrows = Path()
+        var dimmedConceptCurves = Path()
+        var dimmedConceptArrows = Path()
+        var dimmedLabels: [TypeclassCanvasRenderCache.EdgeLabelSpec] = []
+
+        var ancestorCurves = Path()
+        var ancestorArrows = Path()
+        var ancestorLabels: [TypeclassCanvasRenderCache.EdgeLabelSpec] = []
+
+        var descendantCurves = Path()
+        var descendantArrows = Path()
+        var descendantLabels: [TypeclassCanvasRenderCache.EdgeLabelSpec] = []
+
+        var conceptualActiveCurves = Path()
+        var conceptualActiveArrows = Path()
+        var conceptualActiveLabels: [TypeclassCanvasRenderCache.EdgeLabelSpec] = []
+
+        for item in layout.edges {
+            if !item.isSuperclass && !showConceptualEdges { continue }
+
+            switch highlightKind(for: item) {
+            case .dimmed:
+                if item.isSuperclass {
+                    Self.appendWorldCurve(of: item, to: &dimmedSuperCurves)
+                    Self.appendWorldArrow(of: item, to: &dimmedSuperArrows)
+                } else {
+                    Self.appendWorldCurve(of: item, to: &dimmedConceptCurves)
+                    Self.appendWorldArrow(of: item, to: &dimmedConceptArrows)
+                }
+                if let label = item.labelText, let pt = item.labelCenter {
+                    dimmedLabels.append(.init(text: label, worldPoint: pt))
+                }
+
+            case .ancestorChain:
+                Self.appendWorldCurve(of: item, to: &ancestorCurves)
+                Self.appendWorldArrow(of: item, to: &ancestorArrows)
+                if let label = item.labelText, let pt = item.labelCenter {
+                    ancestorLabels.append(.init(text: label, worldPoint: pt))
+                }
+
+            case .descendantChain:
+                Self.appendWorldCurve(of: item, to: &descendantCurves)
+                Self.appendWorldArrow(of: item, to: &descendantArrows)
+                if let label = item.labelText, let pt = item.labelCenter {
+                    descendantLabels.append(.init(text: label, worldPoint: pt))
+                }
+
+            case .conceptualActive:
+                Self.appendWorldCurve(of: item, to: &conceptualActiveCurves)
+                Self.appendWorldArrow(of: item, to: &conceptualActiveArrows)
+                if let label = item.labelText, let pt = item.labelCenter {
+                    conceptualActiveLabels.append(.init(text: label, worldPoint: pt))
+                }
+            }
+        }
+
+        return TypeclassCanvasRenderCache.BatchedWorldEdgeGeometry(
+            dimmedSuperCurves: dimmedSuperCurves,
+            dimmedSuperArrows: dimmedSuperArrows,
+            dimmedConceptCurves: dimmedConceptCurves,
+            dimmedConceptArrows: dimmedConceptArrows,
+            dimmedLabels: dimmedLabels,
+            ancestorCurves: ancestorCurves,
+            ancestorArrows: ancestorArrows,
+            ancestorLabels: ancestorLabels,
+            descendantCurves: descendantCurves,
+            descendantArrows: descendantArrows,
+            descendantLabels: descendantLabels,
+            conceptualActiveCurves: conceptualActiveCurves,
+            conceptualActiveArrows: conceptualActiveArrows,
+            conceptualActiveLabels: conceptualActiveLabels
+        )
     }
 
     private func drawDependencyEdges(in context: inout GraphicsContext, cullBounds: CGRect) {
         let scale = safeScale
+        let invScale = 1.0 / scale
         let hasFocus = selectedNodeId != nil
         let showMutedLabels = !hasFocus && scale >= 0.90
         let reveal = Double(reduceMotion ? 1.0 : safeLineageReveal)
         let beamAlpha = 0.25 + 0.75 * reveal
         let strokeAlpha = 0.58 + 0.42 * reveal
 
-        var highlightedEdges: [(edge: PrecomputedTypeclassEdge, kind: HighlightEdgeKind)] = []
-        highlightedEdges.reserveCapacity(12)
+        let batchKey = "\(layout.layoutKey)|\(selectedNodeId ?? "none")|\(showConceptualEdges ? 1 : 0)"
+        let batch = TypeclassCanvasRenderCache.shared.batchedEdges(key: batchKey) {
+            buildBatchedWorldEdges()
+        }
 
-        // Pass 1: Calm monochrome peripheral dependency edges
-        let dimmedSuperWidth = max(0.85, min(1.6, 1.15 * scale))
-        let dimmedConceptWidth = max(0.75, min(1.3, 0.95 * scale))
-        let dimmedDash: [CGFloat] = [max(3.0, 4.5 * scale), max(2.5, 3.8 * scale)]
+        // Transform a copy of `GraphicsContext` once into world space so cached combined `Path`s
+        // draw in a handful of GPU submissions with ZERO per-edge Path allocations on 120Hz pan/zoom.
+        var worldCtx = context
+        worldCtx.translateBy(x: safeOffsetX, y: safeOffsetY)
+        worldCtx.scaleBy(x: scale, y: scale)
 
-        for item in layout.edges {
-            if !item.isSuperclass && !showConceptualEdges { continue }
+        // Pass 1: Batched calm monochrome peripheral dependency edges & arrowheads
+        let dimmedSuperWidth = max(0.85, min(1.6, 1.15 * scale)) * invScale
+        let dimmedConceptWidth = max(0.75, min(1.3, 0.95 * scale)) * invScale
+        let dimmedDash: [CGFloat] = [max(3.0, 4.5 * scale) * invScale, max(2.5, 3.8 * scale) * invScale]
 
-            let kind = highlightKind(for: item)
-            if kind != .dimmed {
-                highlightedEdges.append((item, kind))
-                continue
-            }
+        if !batch.dimmedSuperCurves.isEmpty {
+            let superColor = palette.structuralRule.opacity(
+                hasFocus ? (palette.isDark ? 0.24 : 0.36) : (palette.isDark ? 0.48 : 0.54)
+            )
+            worldCtx.stroke(
+                batch.dimmedSuperCurves,
+                with: .color(superColor),
+                style: StrokeStyle(lineWidth: dimmedSuperWidth, lineCap: .round, lineJoin: .round)
+            )
+            worldCtx.fill(batch.dimmedSuperArrows, with: .color(superColor))
+        }
 
-            let curve = screenCurvePath(for: item)
-            guard curve.boundingRect.insetBy(dx: -16, dy: -16).intersects(cullBounds) else { continue }
+        if !batch.dimmedConceptCurves.isEmpty {
+            let conceptColor = palette.mutedInk.opacity(hasFocus ? 0.14 : 0.30)
+            worldCtx.stroke(
+                batch.dimmedConceptCurves,
+                with: .color(conceptColor),
+                style: StrokeStyle(lineWidth: dimmedConceptWidth, lineCap: .round, lineJoin: .round, dash: dimmedDash)
+            )
+            worldCtx.fill(batch.dimmedConceptArrows, with: .color(conceptColor))
+        }
 
-            let baseColor: Color = item.isSuperclass
-                ? palette.structuralRule.opacity(hasFocus ? (palette.isDark ? 0.24 : 0.36) : (palette.isDark ? 0.48 : 0.54))
-                : palette.mutedInk.opacity(hasFocus ? 0.14 : 0.30)
-
-            let style: StrokeStyle = item.isSuperclass
-                ? StrokeStyle(lineWidth: dimmedSuperWidth, lineCap: .round, lineJoin: .round)
-                : StrokeStyle(lineWidth: dimmedConceptWidth, lineCap: .round, lineJoin: .round, dash: dimmedDash)
-
-            context.stroke(curve, with: .color(baseColor), style: style)
-            context.fill(screenArrowPath(for: item), with: .color(baseColor))
-
-            if showMutedLabels, let label = item.labelText, let pt = item.labelCenter {
+        if showMutedLabels {
+            for spec in batch.dimmedLabels {
+                let pt = toScreen(spec.worldPoint)
+                guard cullBounds.contains(pt) else { continue }
                 drawEdgeLabel(
-                    label,
-                    at: toScreen(pt),
+                    spec.text,
+                    at: pt,
                     textColor: palette.secondaryInk,
                     borderColor: palette.hairline,
                     isHighlighted: false,
@@ -4594,98 +4885,94 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             }
         }
 
-        // Pass 2: Luminous active lineage spine on top (at most 2 disciplined hues: Indigo superclasses, Muted Sage subclasses; quiet monochrome conceptual curves)
-        let activeSuperWidth = max(1.8, min(2.35, 2.0 * scale))
-        let activeConceptWidth = max(1.3, min(1.9, 1.55 * scale))
-        let activeBeamWidth = max(4.5, min(8.8, 6.2 * scale))
-        let activeDash: [CGFloat] = [max(4.0, 5.5 * scale), max(3.0, 4.0 * scale)]
+        // Pass 2: Batched luminous active lineage spine on top (at most 2 disciplined hues: Indigo superclasses, Muted Sage subclasses; quiet monochrome conceptual curves)
+        let activeSuperWidth = max(1.8, min(2.35, 2.0 * scale)) * invScale
+        let activeConceptWidth = max(1.3, min(1.9, 1.55 * scale)) * invScale
+        let activeBeamWidth = max(4.5, min(8.8, 6.2 * scale)) * invScale
+        let activeConceptBeamWidth = max(3.5, 4.4 * scale) * invScale
+        let activeDash: [CGFloat] = [max(4.0, 5.5 * scale) * invScale, max(3.0, 4.0 * scale) * invScale]
 
-        for entry in highlightedEdges {
-            let item = entry.edge
-            let curve = screenCurvePath(for: item)
-            guard curve.boundingRect.insetBy(dx: -20, dy: -20).intersects(cullBounds) else { continue }
+        if !batch.ancestorCurves.isEmpty {
+            let color = palette.accent
+            worldCtx.stroke(
+                batch.ancestorCurves,
+                with: .color(color.opacity((palette.isDark ? 0.22 : 0.13) * beamAlpha)),
+                style: StrokeStyle(lineWidth: activeBeamWidth, lineCap: .round, lineJoin: .round)
+            )
+            worldCtx.stroke(
+                batch.ancestorCurves,
+                with: .color(color.opacity(strokeAlpha)),
+                style: StrokeStyle(lineWidth: activeSuperWidth, lineCap: .round, lineJoin: .round)
+            )
+            worldCtx.fill(batch.ancestorArrows, with: .color(color.opacity(strokeAlpha)))
 
-            let arrow = screenArrowPath(for: item)
-
-            switch entry.kind {
-            case .ancestorChain:
-                let color = palette.accent
-                context.stroke(
-                    curve,
-                    with: .color(color.opacity((palette.isDark ? 0.22 : 0.13) * beamAlpha)),
-                    style: StrokeStyle(lineWidth: activeBeamWidth, lineCap: .round, lineJoin: .round)
+            for spec in batch.ancestorLabels {
+                let pt = toScreen(spec.worldPoint)
+                guard cullBounds.contains(pt) else { continue }
+                drawEdgeLabel(
+                    spec.text,
+                    at: pt,
+                    textColor: color,
+                    borderColor: color.opacity(0.45),
+                    isHighlighted: true,
+                    in: &context
                 )
-                context.stroke(
-                    curve,
-                    with: .color(color.opacity(strokeAlpha)),
-                    style: StrokeStyle(lineWidth: activeSuperWidth, lineCap: .round, lineJoin: .round)
+            }
+        }
+
+        if !batch.descendantCurves.isEmpty {
+            let color = palette.jade
+            worldCtx.stroke(
+                batch.descendantCurves,
+                with: .color(color.opacity((palette.isDark ? 0.20 : 0.12) * beamAlpha)),
+                style: StrokeStyle(lineWidth: activeBeamWidth, lineCap: .round, lineJoin: .round)
+            )
+            worldCtx.stroke(
+                batch.descendantCurves,
+                with: .color(color.opacity(strokeAlpha)),
+                style: StrokeStyle(lineWidth: activeSuperWidth, lineCap: .round, lineJoin: .round)
+            )
+            worldCtx.fill(batch.descendantArrows, with: .color(color.opacity(strokeAlpha)))
+
+            for spec in batch.descendantLabels {
+                let pt = toScreen(spec.worldPoint)
+                guard cullBounds.contains(pt) else { continue }
+                drawEdgeLabel(
+                    spec.text,
+                    at: pt,
+                    textColor: color,
+                    borderColor: color.opacity(0.45),
+                    isHighlighted: true,
+                    in: &context
                 )
-                context.fill(arrow, with: .color(color.opacity(strokeAlpha)))
+            }
+        }
 
-                if let label = item.labelText, let pt = item.labelCenter {
-                    drawEdgeLabel(
-                        label,
-                        at: toScreen(pt),
-                        textColor: color,
-                        borderColor: color.opacity(0.45),
-                        isHighlighted: true,
-                        in: &context
-                    )
-                }
+        if !batch.conceptualActiveCurves.isEmpty {
+            let mono = palette.secondaryInk
+            worldCtx.stroke(
+                batch.conceptualActiveCurves,
+                with: .color(mono.opacity((palette.isDark ? 0.14 : 0.09) * beamAlpha)),
+                style: StrokeStyle(lineWidth: activeConceptBeamWidth, lineCap: .round, lineJoin: .round)
+            )
+            worldCtx.stroke(
+                batch.conceptualActiveCurves,
+                with: .color(mono.opacity(0.84 * strokeAlpha)),
+                style: StrokeStyle(lineWidth: activeConceptWidth, lineCap: .round, lineJoin: .round, dash: activeDash)
+            )
+            worldCtx.fill(batch.conceptualActiveArrows, with: .color(mono.opacity(0.84 * strokeAlpha)))
 
-            case .descendantChain:
-                let color = palette.jade
-                context.stroke(
-                    curve,
-                    with: .color(color.opacity((palette.isDark ? 0.20 : 0.12) * beamAlpha)),
-                    style: StrokeStyle(lineWidth: activeBeamWidth, lineCap: .round, lineJoin: .round)
+            for spec in batch.conceptualActiveLabels {
+                let pt = toScreen(spec.worldPoint)
+                guard cullBounds.contains(pt) else { continue }
+                drawEdgeLabel(
+                    spec.text,
+                    at: pt,
+                    textColor: palette.secondaryInk,
+                    borderColor: palette.structuralRule,
+                    isHighlighted: true,
+                    in: &context
                 )
-                context.stroke(
-                    curve,
-                    with: .color(color.opacity(strokeAlpha)),
-                    style: StrokeStyle(lineWidth: activeSuperWidth, lineCap: .round, lineJoin: .round)
-                )
-                context.fill(arrow, with: .color(color.opacity(strokeAlpha)))
-
-                if let label = item.labelText, let pt = item.labelCenter {
-                    drawEdgeLabel(
-                        label,
-                        at: toScreen(pt),
-                        textColor: color,
-                        borderColor: color.opacity(0.45),
-                        isHighlighted: true,
-                        in: &context
-                    )
-                }
-
-            case .conceptualActive:
-                // Quiet monochrome dashed conceptual curve — ZERO loud orange/coral clash
-                let mono = palette.secondaryInk
-                context.stroke(
-                    curve,
-                    with: .color(mono.opacity((palette.isDark ? 0.14 : 0.09) * beamAlpha)),
-                    style: StrokeStyle(lineWidth: max(3.5, 4.4 * scale), lineCap: .round, lineJoin: .round)
-                )
-                context.stroke(
-                    curve,
-                    with: .color(mono.opacity(0.84 * strokeAlpha)),
-                    style: StrokeStyle(lineWidth: activeConceptWidth, lineCap: .round, lineJoin: .round, dash: activeDash)
-                )
-                context.fill(arrow, with: .color(mono.opacity(0.84 * strokeAlpha)))
-
-                if let label = item.labelText, let pt = item.labelCenter {
-                    drawEdgeLabel(
-                        label,
-                        at: toScreen(pt),
-                        textColor: palette.secondaryInk,
-                        borderColor: palette.structuralRule,
-                        isHighlighted: true,
-                        in: &context
-                    )
-                }
-
-            case .dimmed:
-                break
             }
         }
     }
@@ -4701,16 +4988,19 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
         guard point.x.isFinite, point.y.isFinite else { return }
         let scale = safeScale
         let labelFontSize = min(max(9.8 * scale, 8.0), 16.0)
-        let text = Text(label)
-            .font(.system(size: labelFontSize, weight: isHighlighted ? .semibold : .medium, design: .monospaced))
-            .foregroundStyle(textColor)
-        let resolved = context.resolve(text)
-        let measured = resolved.measure(in: CGSize(width: 280, height: 48))
+        let weight: Font.Weight = isHighlighted ? .semibold : .medium
+        let unit = TypeclassCanvasRenderCache.shared.monospacedUnitMetrics(
+            text: label,
+            weight: weight,
+            in: &context
+        )
+        let measuredW = unit.widthPerPt * labelFontSize * 1.02
+        let measuredH = unit.heightPerPt * labelFontSize
 
         let padH = max(6.0, 7.5 * scale)
         let padV = max(2.5, 3.2 * scale)
-        let pillW = measured.width + padH * 2
-        let pillH = measured.height + padV * 2
+        let pillW = measuredW + padH * 2
+        let pillH = measuredH + padV * 2
         let pillRect = CGRect(
             x: point.x - pillW * 0.5,
             y: point.y - pillH * 0.5,
@@ -4725,7 +5015,10 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             with: .color(borderColor),
             style: StrokeStyle(lineWidth: isHighlighted ? 0.85 : 0.5)
         )
-        context.draw(resolved, at: point, anchor: .center)
+        let text = Text(label)
+            .font(.system(size: labelFontSize, weight: weight, design: .monospaced))
+            .foregroundStyle(textColor)
+        context.draw(text, at: point, anchor: .center)
     }
 
     // MARK: - Layer 4: All 24 Sculpted Monochrome & Lineage Node Cards (Vector-Resolved Text)
@@ -4895,24 +5188,23 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             }()
 
             var reservedTagWidth: CGFloat = 0
-            var resolvedTag: GraphicsContext.ResolvedText? = nil
+            var tagFontSize: CGFloat = 0
             var tagPillSize: CGSize = .zero
 
             if let spec = roleTagSpec {
-                let tagFontSize = max(7.2, 8.4 * effectiveScale)
-                let tagText = Text(spec.label)
-                    .font(.system(size: tagFontSize, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(spec.fg)
-                let resolved = context.resolve(tagText)
-                let measured = resolved.measure(in: CGSize(width: 80, height: 24))
-                let pillW = measured.width + 8.5 * effectiveScale
-                let pillH = measured.height + 3.2 * effectiveScale
-                resolvedTag = resolved
+                tagFontSize = max(7.2, 8.4 * effectiveScale)
+                let tagUnit = TypeclassCanvasRenderCache.shared.monospacedUnitMetrics(
+                    text: spec.label,
+                    weight: .semibold,
+                    in: &context
+                )
+                let pillW = tagUnit.widthPerPt * tagFontSize * 1.02 + 8.5 * effectiveScale
+                let pillH = tagUnit.heightPerPt * tagFontSize + 3.2 * effectiveScale
                 tagPillSize = CGSize(width: pillW, height: pillH)
                 reservedTagWidth = pillW + 4.0 * effectiveScale
             }
 
-            // Vector-resolved symbol title with automatic glyph-width fitting (razor sharp at 240% zoom, zero overflow)
+            // Cached unit-metric width fitting: resolves each node title ONCE per 120Hz frame with ZERO measure() calls
             let titleColor: Color = {
                 switch role {
                 case .selected: return palette.accentForeground
@@ -4927,30 +5219,18 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
             let desiredTitleSize = min(max(baseTitleFontSize * effectiveScale, 6.0), 48.0)
             let titleWeight: Font.Weight = role == .selected ? .bold : .semibold
 
-            // Pre-fit monospace title font size before resolving so long names (e.g. `Contravariant`, `Alternative`)
-            // resolve ONCE instead of twice per 120Hz frame, keeping the exact overflow check as a safety net.
-            let estTitleWidth = CGFloat(item.node.id.count) * desiredTitleSize * 0.62
-            let fittedTitleSize: CGFloat = estTitleWidth > titleMaxWidth
-                ? max(6.0, desiredTitleSize * max(0.68, (titleMaxWidth / max(estTitleWidth, 1)) * 0.98))
-                : desiredTitleSize
-
-            var resolvedTitle = context.resolve(
-                Text(item.node.id)
-                    .font(.system(size: fittedTitleSize, weight: titleWeight, design: .monospaced))
-                    .foregroundStyle(titleColor)
+            let titleUnit = TypeclassCanvasRenderCache.shared.monospacedUnitMetrics(
+                text: item.node.id,
+                weight: titleWeight,
+                in: &context
             )
-            var titleSize = resolvedTitle.measure(in: CGSize(width: 600, height: 80))
-            if titleSize.width > titleMaxWidth {
-                let shrink = max(0.68, (titleMaxWidth / max(titleSize.width, 1)) * 0.98)
-                resolvedTitle = context.resolve(
-                    Text(item.node.id)
-                        .font(.system(size: max(6.0, fittedTitleSize * shrink), weight: titleWeight, design: .monospaced))
-                        .foregroundStyle(titleColor)
-                )
-                titleSize = resolvedTitle.measure(in: CGSize(width: 600, height: 80))
-            }
+            let measuredTitleWidth = titleUnit.widthPerPt * desiredTitleSize
+            let fittedTitleSize: CGFloat = measuredTitleWidth > titleMaxWidth
+                ? max(6.0, desiredTitleSize * max(0.68, (titleMaxWidth / max(measuredTitleWidth, 1)) * 0.975))
+                : desiredTitleSize
+            let titleHeight = titleUnit.heightPerPt * fittedTitleSize
 
-            // Vector-resolved kind signature with pre-fitted width estimation
+            // Cached unit-metric kind fitting: resolves ONCE per 120Hz frame with ZERO measure() calls
             let kindColor: Color = {
                 switch role {
                 case .selected: return palette.accentForeground.opacity(0.86)
@@ -4963,40 +5243,33 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                 }
             }()
             let desiredKindSize = min(max(baseKindFontSize * effectiveScale, 6.0), 36.0)
-            let estKindWidth = CGFloat(item.node.kindShort.count) * desiredKindSize * 0.62
-            let fittedKindSize: CGFloat = estKindWidth > availableWidth
-                ? max(6.0, desiredKindSize * max(0.66, (availableWidth / max(estKindWidth, 1)) * 0.98))
-                : desiredKindSize
-            var resolvedKind = context.resolve(
-                Text(item.node.kindShort)
-                    .font(.system(size: fittedKindSize, weight: .regular, design: .monospaced))
-                    .foregroundStyle(kindColor)
+            let kindUnit = TypeclassCanvasRenderCache.shared.monospacedUnitMetrics(
+                text: item.node.kindShort,
+                weight: .regular,
+                in: &context
             )
-            var kindSize = resolvedKind.measure(in: CGSize(width: 600, height: 60))
-            if kindSize.width > availableWidth {
-                let shrink = max(0.66, (availableWidth / max(kindSize.width, 1)) * 0.98)
-                resolvedKind = context.resolve(
-                    Text(item.node.kindShort)
-                        .font(.system(size: max(6.0, fittedKindSize * shrink), weight: .regular, design: .monospaced))
-                        .foregroundStyle(kindColor)
-                )
-                kindSize = resolvedKind.measure(in: CGSize(width: 600, height: 60))
-            }
+            let measuredKindWidth = kindUnit.widthPerPt * desiredKindSize
+            let fittedKindSize: CGFloat = measuredKindWidth > availableWidth
+                ? max(6.0, desiredKindSize * max(0.66, (availableWidth / max(measuredKindWidth, 1)) * 0.975))
+                : desiredKindSize
+            let kindHeight = kindUnit.heightPerPt * fittedKindSize
 
             // Vertically center the 2-line typographic block inside the card
             let rowSpacing = 2.4 * effectiveScale
-            let totalTextH = titleSize.height + rowSpacing + kindSize.height
+            let totalTextH = titleHeight + rowSpacing + kindHeight
             let textTop = cardRect.midY - totalTextH * 0.5
-            let titleCenterY = textTop + titleSize.height * 0.5
-            let kindCenterY = textTop + titleSize.height + rowSpacing + kindSize.height * 0.5
+            let titleCenterY = textTop + titleHeight * 0.5
+            let kindCenterY = textTop + titleHeight + rowSpacing + kindHeight * 0.5
 
             context.draw(
-                resolvedTitle,
+                Text(item.node.id)
+                    .font(.system(size: fittedTitleSize, weight: titleWeight, design: .monospaced))
+                    .foregroundStyle(titleColor),
                 at: CGPoint(x: textLeft, y: titleCenterY),
                 anchor: .leading
             )
 
-            if let spec = roleTagSpec, let resolvedTag {
+            if let spec = roleTagSpec {
                 let tagRect = CGRect(
                     x: textRight - tagPillSize.width,
                     y: titleCenterY - tagPillSize.height * 0.5,
@@ -5006,14 +5279,18 @@ private struct TypeclassUnifiedGraphCanvas: View, Animatable {
                 let tagPath = Path(roundedRect: tagRect, cornerRadius: tagPillSize.height * 0.5)
                 context.fill(tagPath, with: .color(spec.bg))
                 context.draw(
-                    resolvedTag,
+                    Text(spec.label)
+                        .font(.system(size: tagFontSize, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(spec.fg),
                     at: CGPoint(x: tagRect.midX, y: tagRect.midY),
                     anchor: .center
                 )
             }
 
                 context.draw(
-                    resolvedKind,
+                    Text(item.node.kindShort)
+                        .font(.system(size: fittedKindSize, weight: .regular, design: .monospaced))
+                        .foregroundStyle(kindColor),
                     at: CGPoint(x: textLeft, y: kindCenterY),
                     anchor: .leading
                 )
@@ -6675,13 +6952,11 @@ private struct GeckoTypeNodeView: View {
                             .font(EditorialFonts.scaledCode(tokenFontSize - 1, weight: .medium, scale: fontScale))
                             .foregroundStyle(palette.mutedInk)
                     }
-                    AnyView(
-                        GeckoTypeNodeView(
-                            node: elem,
-                            registry: registry,
-                            depth: depth + 1,
-                            isInsideHigherOrderSlot: isInsideHigherOrderSlot
-                        )
+                    GeckoTypeNodeView(
+                        node: elem,
+                        registry: registry,
+                        depth: depth + 1,
+                        isInsideHigherOrderSlot: isInsideHigherOrderSlot
                     )
                 }
                 Text(")")
@@ -6715,13 +6990,11 @@ private struct GeckoTypeNodeView: View {
                     .accessibilityHidden(true)
 
                 ForEach(Array(chain.arguments.enumerated()), id: \.offset) { _, arg in
-                    AnyView(
-                        GeckoTypeNodeView(
-                            node: arg,
-                            registry: registry,
-                            depth: depth + 1,
-                            isInsideHigherOrderSlot: true
-                        )
+                    GeckoTypeNodeView(
+                        node: arg,
+                        registry: registry,
+                        depth: depth + 1,
+                        isInsideHigherOrderSlot: true
                     )
                     Image(systemName: "arrow.right")
                         .font(.system(size: max(9, round(9.5 * fontScale.scaleMultiplier)), weight: .semibold))
@@ -6729,13 +7002,11 @@ private struct GeckoTypeNodeView: View {
                         .accessibilityHidden(true)
                 }
 
-                AnyView(
-                    GeckoTypeNodeView(
-                        node: chain.result,
-                        registry: registry,
-                        depth: depth + 1,
-                        isInsideHigherOrderSlot: true
-                    )
+                GeckoTypeNodeView(
+                    node: chain.result,
+                    registry: registry,
+                    depth: depth + 1,
+                    isInsideHigherOrderSlot: true
                 )
             }
             .padding(.horizontal, 8)
@@ -6780,13 +7051,11 @@ private struct GeckoTypeNodeView: View {
                             .foregroundStyle(palette.mutedInk)
                             .accessibilityHidden(true)
                     }
-                    AnyView(
-                        GeckoTypeNodeView(
-                            node: arg,
-                            registry: registry,
-                            depth: depth + 1,
-                            isInsideHigherOrderSlot: isInsideHigherOrderSlot
-                        )
+                    GeckoTypeNodeView(
+                        node: arg,
+                        registry: registry,
+                        depth: depth + 1,
+                        isInsideHigherOrderSlot: isInsideHigherOrderSlot
                     )
                 }
             }

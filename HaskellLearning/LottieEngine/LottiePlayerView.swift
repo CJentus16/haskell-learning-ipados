@@ -14,7 +14,7 @@ public enum LottieLoopMode: String, CaseIterable, Sendable {
 /// Performance guarantees for iPadOS:
 /// - Mounts ZERO `TimelineView` when static/paused (0 idle CPU/GPU wakeups).
 /// - Automatically pauses & tears down `TimelineView` immediately when invisible (`.onDisappear`),
-///   off-tab (`isWorkspaceActive == false`), or app backgrounded (`scenePhase != .active`).
+///   off-tab (`WorkspaceActiveModeGuard` via `owningWorkspaceMode`), or app backgrounded (`scenePhase != .active`).
 /// - Defaults to 30fps for complex diagram plates and supports 60fps (`targetFPS: 60`) for crisp lightweight loaders.
 /// - Skips per-frame `.onChange` state syncing completely when looping with no external progress binding.
 /// - Never auto-spins `lambda_masthead_pulse` unless explicitly scrubbed.
@@ -30,13 +30,14 @@ public struct LottieAnimationView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
+    @Environment(\.owningWorkspaceMode) private var owningWorkspaceMode
 
     @State private var animationData: LottieAnimationData?
     @State private var loadedName: String = ""
     @State private var anchorDate: Date = Date()
     @State private var anchorProgress: Double = 0.0
     @State private var isVisible: Bool = false
+    @State private var isOwningModeActive: Bool = true
     @State private var isUserControlledProgress: Bool = false
     @State private var lastSyncedProgress: Double = -1.0
 
@@ -75,7 +76,7 @@ public struct LottieAnimationView: View {
     }
 
     private var effectivePlaying: Bool {
-        if reduceMotion || isStaticBrandAsset || !isVisible || !isWorkspaceActive || scenePhase != .active {
+        if reduceMotion || isStaticBrandAsset || !isVisible || !isOwningModeActive || scenePhase != .active {
             return false
         }
         guard isPlaying, let data = animationData, data.duration > 0 else {
@@ -155,6 +156,24 @@ public struct LottieAnimationView: View {
                 Color.clear
             }
         }
+        .background {
+            if isPlaying && owningWorkspaceMode != nil {
+                if isOwningModeActive {
+                    WorkspaceActiveModeGuard(owningMode: owningWorkspaceMode) {
+                        if let data = animationData, effectivePlaying {
+                            anchorProgress = resolvedProgress(at: Date(), data: data)
+                            anchorDate = Date()
+                        }
+                        isOwningModeActive = false
+                    }
+                } else {
+                    LottieWorkspaceResumeGuard(owningMode: owningWorkspaceMode) {
+                        anchorDate = Date()
+                        isOwningModeActive = true
+                    }
+                }
+            }
+        }
         .onAppear {
             isVisible = true
             anchorDate = Date()
@@ -169,6 +188,18 @@ public struct LottieAnimationView: View {
                 anchorProgress = resolvedProgress(at: Date(), data: data)
             }
             isVisible = false
+        }
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            guard let data = animationData else { return }
+            let now = Date()
+            if oldPhase == .active && newPhase != .active {
+                if isPlaying && isVisible && isOwningModeActive && !reduceMotion && !isStaticBrandAsset {
+                    anchorProgress = resolvedProgress(at: now, data: data)
+                }
+                anchorDate = now
+            } else if oldPhase != .active && newPhase == .active {
+                anchorDate = now
+            }
         }
         .task(id: name) {
             if loadedName == name, animationData != nil {
@@ -191,6 +222,9 @@ public struct LottieAnimationView: View {
             }
         }
         .onChange(of: isPlaying) { oldVal, newVal in
+            if !newVal {
+                isOwningModeActive = true
+            }
             guard let data = animationData else { return }
             let now = Date()
             if oldVal && !newVal {
@@ -285,303 +319,29 @@ public struct LottieAnimationView: View {
     }
 }
 
-// MARK: - Editorial Interactive Lottie Plate Card
+// MARK: - Isolated Active-Tab Resume Leaf (Mounted Only While Paused Off-Tab)
 
-/// Full editorial motion plate for iPadOS 17.0+ with Play/Pause, timeline scrubber,
-/// frame stepping, speed pill (`0.5x` / `1x` / `1.5x`), and zero idle CPU usage
-/// (starts on a crisp keyframe until the user taps Play, and auto-pauses offscreen).
-public struct LottieInteractivePlateView: View {
-    public let name: String
-    public let title: String
-    public let subtitle: String
-    public let concepts: [String]
-    public let isDarkThemeOverride: Bool?
+private struct LottieWorkspaceResumeGuard: View {
+    @Environment(AppStateStore.self) private var store: AppStateStore?
+    let owningMode: AppMode?
+    let onBecameActive: () -> Void
 
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
-
-    @State private var isPlaying: Bool = false
-    @State private var progress: Double = 0.56
-    @State private var speedIndex: Int = 1
-    @State private var wasPlayingBeforeScrub: Bool = false
-    @State private var animationMeta: LottieAnimationData?
-
-    private static let speedOptions: [Double] = [0.5, 1.0, 1.5]
-
-    public init(
-        name: String,
-        title: String,
-        subtitle: String,
-        concepts: [String] = [],
-        isDarkTheme: Bool? = nil
-    ) {
-        self.name = name
-        self.title = title
-        self.subtitle = subtitle
-        self.concepts = concepts
-        self.isDarkThemeOverride = isDarkTheme
-        let initialLoop: LottieLoopMode = name.contains("seal") ? .playOnce : .loop
-        _progress = State(initialValue: LottieAnimationView.representativeStaticProgress(for: name, loopMode: initialLoop))
-        if let cached = LottieCache.shared.cachedAnimation(named: name) {
-            _animationMeta = State(initialValue: cached)
-        }
-    }
-
-    private var resolvedDarkTheme: Bool {
-        isDarkThemeOverride ?? palette.isDark
-    }
-
-    private var currentSpeed: Double {
-        Self.speedOptions[speedIndex % Self.speedOptions.count]
-    }
-
-    private var speedLabel: String {
-        switch currentSpeed {
-        case 0.5: return "0.5×"
-        case 1.5: return "1.5×"
-        default: return "1×"
-        }
-    }
-
-    private var loopMode: LottieLoopMode {
-        name.contains("seal") ? .playOnce : .loop
-    }
-
-    private var aspectRatio: CGFloat {
-        guard let meta = animationMeta, meta.height > 0 else { return 16.0 / 9.0 }
-        return CGFloat(meta.width / meta.height)
-    }
-
-    private var currentFrameDisplay: String {
-        let total = Int((animationMeta?.totalFrames ?? 240).rounded())
-        let current = Int((progress * Double(total)).rounded())
-        return String(format: "%03d / %03d", min(current, total), total)
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Header
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(EditorialFonts.scaled(17, weight: .semibold, design: .serif, scale: fontScale))
-                        .foregroundStyle(palette.ink)
-
-                    Text(subtitle)
-                        .font(EditorialFonts.scaledCaption(fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                }
-
-                Spacer(minLength: 8)
-
-                Text(currentFrameDisplay)
-                    .font(EditorialFonts.scaledCode(11.5, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.mutedInk)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(palette.linen, in: Capsule())
-                    .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
-                    .accessibilityLabel("当前帧 \(currentFrameDisplay)")
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                fireIfActive(currentMode: store?.activeMode)
             }
-
-            // Lottie Canvas Stage
-            ZStack(alignment: .bottomTrailing) {
-                LottieAnimationView(
-                    name: name,
-                    loopMode: loopMode,
-                    speed: currentSpeed,
-                    isPlaying: isPlaying,
-                    isDarkTheme: resolvedDarkTheme,
-                    progress: $progress
-                )
-                .aspectRatio(aspectRatio, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 170, maxHeight: 340)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    togglePlayback()
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(title) 交互动效图板")
-                .accessibilityValue(subtitle)
-                .accessibilityHint(isPlaying ? "轻点以暂停动效" : "轻点以播放动效")
-
-                if reduceMotion {
-                    Label("减弱动态效果 · 可拖动进度条步进", systemImage: "hand.draw")
-                        .font(EditorialFonts.scaled(11.5, scale: fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(palette.folio.opacity(0.92), in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
-                        .padding(10)
-                } else if !isPlaying {
-                    Label("轻点播放动效", systemImage: "play.fill")
-                        .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(palette.folio.opacity(0.92), in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.accent.opacity(0.32), lineWidth: 0.75))
-                        .padding(10)
-                        .allowsHitTesting(false)
-                }
+            .onChange(of: store?.activeMode) { _, newMode in
+                fireIfActive(currentMode: newMode)
             }
-            .background(palette.codeWell)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: 0.5)
-            )
-
-            // Playback & Scrubbing Controls
-            HStack(spacing: 10) {
-                Button(action: togglePlayback) {
-                    Image(systemName: isPlaying && !reduceMotion ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: 36, height: 36)
-                        .foregroundStyle(palette.accentForeground)
-                        .background(palette.accent, in: Circle())
-                        .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel(isPlaying ? "暂停动效" : "播放动效")
-
-                Button(action: { stepFrame(delta: -12) }) {
-                    Image(systemName: "backward.frame.fill")
-                        .font(.system(size: 13, weight: .medium))
-                        .frame(width: 34, height: 34)
-                        .foregroundStyle(palette.ink)
-                        .background(palette.linen, in: Circle())
-                        .overlay(Circle().strokeBorder(palette.hairline, lineWidth: 0.5))
-                        .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("后退步进")
-
-                Button(action: { stepFrame(delta: 12) }) {
-                    Image(systemName: "forward.frame.fill")
-                        .font(.system(size: 13, weight: .medium))
-                        .frame(width: 34, height: 34)
-                        .foregroundStyle(palette.ink)
-                        .background(palette.linen, in: Circle())
-                        .overlay(Circle().strokeBorder(palette.hairline, lineWidth: 0.5))
-                        .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("前进步进")
-
-                Slider(
-                    value: $progress,
-                    in: 0.0...1.0,
-                    onEditingChanged: { editing in
-                        if editing {
-                            wasPlayingBeforeScrub = isPlaying
-                            isPlaying = false
-                        } else if wasPlayingBeforeScrub && !reduceMotion {
-                            isPlaying = true
-                        }
-                    }
-                )
-                .tint(palette.accent)
-                .accessibilityLabel("动效时间轴进度")
-                .accessibilityValue("\(Int((progress * 100).rounded()))%")
-
-                Button(action: cycleSpeed) {
-                    Text(speedLabel)
-                        .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 7)
-                        .background(palette.accentTint, in: Capsule())
-                        .frame(minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("播放倍速 \(speedLabel)")
-                .accessibilityHint("轻点切换 0.5 倍、1 倍或 1.5 倍速度")
-            }
-
-            // Concept Tags
-            if !concepts.isEmpty {
-                EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
-                    ForEach(concepts, id: \.self) { concept in
-                        Text(concept)
-                            .font(EditorialFonts.scaledCode(11.5, scale: fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                            .lineLimit(1)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(palette.linen, in: Capsule())
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .padding(18)
-        .background(palette.folio, in: RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
-        )
-        .task(id: name) {
-            if let cached = LottieCache.shared.cachedAnimation(named: name) {
-                animationMeta = cached
-            } else {
-                animationMeta = await LottieCache.shared.animationAsync(named: name)
-            }
-            isPlaying = false
-            progress = LottieAnimationView.representativeStaticProgress(for: name, loopMode: loopMode)
-        }
-        .onDisappear {
-            isPlaying = false
-        }
-        .onChange(of: isWorkspaceActive) { _, active in
-            if !active {
-                isPlaying = false
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
-                isPlaying = false
-            }
-        }
-        .accessibilityElement(children: .contain)
     }
 
-    private func togglePlayback() {
-        guard !reduceMotion, name != "lambda_masthead_pulse" else { return }
-        if !isPlaying && (loopMode == .playOnce && progress >= 0.995) {
-            progress = 0.0
-        }
-        isPlaying.toggle()
-    }
-
-    private func stepFrame(delta: Double) {
-        isPlaying = false
-        let total = max(1.0, animationMeta?.totalFrames ?? 240.0)
-        let next = progress + (delta / total)
-        if loopMode == .playOnce {
-            progress = min(1.0, max(0.0, next))
-        } else {
-            var wrapped = next.truncatingRemainder(dividingBy: 1.0)
-            if wrapped < 0.0 { wrapped += 1.0 }
-            progress = wrapped
-        }
-    }
-
-    private func cycleSpeed() {
-        speedIndex = (speedIndex + 1) % Self.speedOptions.count
+    private func fireIfActive(currentMode: AppMode?) {
+        guard let owningMode, let currentMode, currentMode == owningMode else { return }
+        onBecameActive()
     }
 }
 
@@ -589,7 +349,7 @@ public struct LottieInteractivePlateView: View {
 
 /// Minimal Swiss-Japanese calligraphic `λ` stroke-draw loading view powered by `chapter_loading_lambda.json`.
 /// - Runs at butter-smooth 60fps via `LottieAnimationView` with zero per-frame state sync.
-/// - Immediately stops its `TimelineView` on `.onDisappear` (0 background wakeups).
+/// - Immediately stops its `TimelineView` on `.onDisappear`, inactive tab (`owningWorkspaceMode`), or `scenePhase != .active` (0 background wakeups).
 /// - Automatically renders a calm static calligraphic keyframe when `accessibilityReduceMotion` is enabled.
 /// - Adapts cleanly between `柔白` (Light) and `墨夜` (Dark) palettes with zero spinning rings.
 public struct EditorialLottieLoadingView: View {

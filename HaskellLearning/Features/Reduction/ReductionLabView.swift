@@ -569,46 +569,54 @@ public struct ReductionDetailView: View {
     }
 
     private var equationalDetailContent: some View {
-        ZStack {
-            if let scenario = activeScenario {
-                if let prepared = resolvedPreparedScenario {
-                    equationalScrollCanvas(scenario: scenario, prepared: prepared)
-                        .transition(.opacity)
+        // Measure the real detail column width on a zero-minimum-width layout probe decoupled from
+        // the ScrollView overlay so fixed/wide inner layouts can NEVER ratchet or pin a stale width
+        // across Focus Reading / sidebar visibility transitions.
+        Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                let w = proxy.size.width
+                guard w.isFinite, w > 0 else { return 0 }
+                return floor(w)
+            } action: { width in
+                guard width > 0, abs(viewportWidth - width) >= 1 else { return }
+                if viewportWidth == 0 || store.activeMode != .reduction {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        viewportWidth = width
+                    }
                 } else {
-                    EditorialLottieLoadingView(
-                        title: "等式归约",
-                        subtitle: "正在构建「\(scenario.title)」推导步骤…"
-                    )
-                    .transition(.opacity)
-                }
-            } else if !repository.isCoreLoaded {
-                EditorialLottieLoadingView(
-                    title: "等式归约",
-                    subtitle: "正在载入等式归约模型…"
-                )
-            } else {
-                emptyDetailPlaceholder
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            let w = proxy.size.width
-            guard w.isFinite, w > 0 else { return 0 }
-            return (w / 8.0).rounded() * 8.0
-        } action: { width in
-            guard width > 0, abs(viewportWidth - width) >= 8 else { return }
-            if viewportWidth == 0 {
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
                     viewportWidth = width
                 }
-            } else {
-                viewportWidth = width
             }
-        }
-        .task(id: activeScenarioId) {
-            await prepareActiveScenarioIfNeeded()
-        }
+            .overlay {
+                ZStack {
+                    if let scenario = activeScenario {
+                        if let prepared = resolvedPreparedScenario {
+                            equationalScrollCanvas(scenario: scenario, prepared: prepared)
+                                .transition(.opacity)
+                        } else {
+                            EditorialLottieLoadingView(
+                                title: "等式归约",
+                                subtitle: "正在构建「\(scenario.title)」推导步骤…"
+                            )
+                            .transition(.opacity)
+                        }
+                    } else if !repository.isCoreLoaded {
+                        EditorialLottieLoadingView(
+                            title: "等式归约",
+                            subtitle: "正在载入等式归约模型…"
+                        )
+                    } else {
+                        emptyDetailPlaceholder
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .task(id: activeScenarioId) {
+                await prepareActiveScenarioIfNeeded()
+            }
     }
 
     @ViewBuilder
@@ -617,9 +625,11 @@ public struct ReductionDetailView: View {
         prepared: PreparedReductionScenario
     ) -> some View {
         let horizontalPadding: CGFloat = horizontalSizeClass == .regular ? 28 : 16
-        let lockedContentWidth: CGFloat? = viewportWidth > 0
-            ? min(max(viewportWidth - horizontalPadding * 2, 280), 1240)
+        let maxContentWidth: CGFloat = 1240
+        let availableContentWidth: CGFloat? = viewportWidth > horizontalPadding * 2
+            ? min(viewportWidth - horizontalPadding * 2, maxContentWidth)
             : nil
+        let containerMaxWidth: CGFloat = availableContentWidth ?? maxContentWidth
         let category = ReductionScenarioClassifier.category(for: scenario.id)
         let suggestedTypeclassId = ReductionScenarioClassifier.suggestedTypeclass(for: scenario.id)
         let relatedChapter = repository.chapter(id: scenario.relatedChapterId)
@@ -645,7 +655,7 @@ public struct ReductionDetailView: View {
                             prepared: prepared,
                             categoryTitle: category.title,
                             resetNonce: resetNonce,
-                            lockedCanvasWidth: lockedContentWidth,
+                            lockedCanvasWidth: availableContentWidth,
                             relatedChapterTitle: chapterLinkTitle,
                             relatedTypeclassId: relatedTypeclass?.id,
                             relatedTypeclassKind: relatedTypeclass?.kindShort,
@@ -666,8 +676,7 @@ public struct ReductionDetailView: View {
                                 store.jumpToTypeclass(typeclassId)
                             }
                         )
-                        .frame(width: lockedContentWidth, alignment: .leading)
-                        .frame(maxWidth: lockedContentWidth == nil ? 1240 : nil, alignment: .leading)
+                        .frame(maxWidth: containerMaxWidth, alignment: .leading)
                         .id(prepared.scenarioId)
 
                         if !conceptAnimations.isEmpty {
@@ -675,14 +684,12 @@ public struct ReductionDetailView: View {
                                 scenarioId: scenario.id,
                                 animations: conceptAnimations
                             )
-                            .frame(width: lockedContentWidth, alignment: .leading)
-                            .frame(maxWidth: lockedContentWidth == nil ? 1240 : nil, alignment: .leading)
+                            .frame(maxWidth: containerMaxWidth, alignment: .leading)
                             .clipped()
                             .id("concept-media-\(scenario.id)")
                         }
                     }
-                    .frame(width: lockedContentWidth, alignment: .leading)
-                    .frame(maxWidth: lockedContentWidth == nil ? 1240 : nil, alignment: .leading)
+                    .frame(maxWidth: containerMaxWidth, alignment: .leading)
                     .padding(.horizontal, horizontalPadding)
                     .padding(.top, 18)
                     .padding(.bottom, 40)

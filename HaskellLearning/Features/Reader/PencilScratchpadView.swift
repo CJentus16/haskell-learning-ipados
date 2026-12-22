@@ -363,6 +363,8 @@ public final class ReaderDoodleStore {
     @ObservationIgnored private var redoStack: [[ReaderInkStroke]] = []
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var customColorSaveTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingCustomColorHex: UInt32?
     @ObservationIgnored private var isDirty: Bool = false
     @ObservationIgnored private var hasPushedEraseSnapshot: Bool = false
     @ObservationIgnored private let maxUndoDepth: Int = 40
@@ -489,12 +491,30 @@ public final class ReaderDoodleStore {
         let hex = ReaderDoodleInkColor.hexFromColor(color)
         if customColorHex != hex {
             customColorHex = hex
-            UserDefaults.standard.set(Int(hex), forKey: Self.customColorHexKey)
+            scheduleSaveCustomColorHex(hex)
         }
         selectedColor = .custom
         if selectedTool == .eraser {
             selectedTool = lastInkingTool
         }
+    }
+
+    private func scheduleSaveCustomColorHex(_ hex: UInt32) {
+        pendingCustomColorHex = hex
+        customColorSaveTask?.cancel()
+        customColorSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.commitPendingCustomColorHex()
+        }
+    }
+
+    private func commitPendingCustomColorHex() {
+        customColorSaveTask?.cancel()
+        customColorSaveTask = nil
+        guard let hex = pendingCustomColorHex else { return }
+        pendingCustomColorHex = nil
+        UserDefaults.standard.set(Int(hex), forKey: Self.customColorHexKey)
     }
 
     public func undo() {
@@ -533,6 +553,7 @@ public final class ReaderDoodleStore {
     }
 
     public func flushSaveNow() {
+        commitPendingCustomColorHex()
         saveTask?.cancel()
         saveTask = nil
         guard chapterId > 0, isDirty else { return }
@@ -660,7 +681,196 @@ public final class ReaderDoodleStore {
     }
 }
 
-// MARK: - 120fps Viewport-Culled Persisted Ink Display Layer (Zero RAM Bloat)
+// MARK: - 120fps Viewport-Culled Persisted Ink Display Layer (Cached Document-Space Paths, Zero Scroll Alloc)
+
+private struct ReaderInkStrokeCacheKey: Hashable {
+    let id: UUID
+    let pointCount: Int
+}
+
+private struct ReaderPressureWidthBucket {
+    let path: Path
+    let lineWidth: CGFloat
+}
+
+private enum ReaderCachedStrokeGeometry {
+    case empty
+    case singleDot(Path)
+    case uniform(path: Path, lineWidth: CGFloat)
+    case pressureBuckets([ReaderPressureWidthBucket])
+}
+
+/// Lightweight non-observable reference cache holding precomputed document-space `Path`s
+/// keyed by `(stroke.id, stroke.points.count)` so 120Hz scrolling allocates 0 `Path`s per frame.
+private final class ReaderInkPathCacheBox {
+    private var entries: [ReaderInkStrokeCacheKey: ReaderCachedStrokeGeometry] = [:]
+    private var lastChapterId: Int = -1
+    private var lastRevision: Int = -1
+
+    func reconcileIfNeeded(chapterId: Int, revision: Int, strokes: [ReaderInkStroke]) {
+        if lastChapterId != chapterId {
+            entries.removeAll(keepingCapacity: true)
+            lastChapterId = chapterId
+            lastRevision = revision
+            return
+        }
+        guard lastRevision != revision else { return }
+        lastRevision = revision
+        if entries.count > strokes.count {
+            var liveKeys = Set<ReaderInkStrokeCacheKey>()
+            liveKeys.reserveCapacity(strokes.count)
+            for stroke in strokes {
+                liveKeys.insert(ReaderInkStrokeCacheKey(id: stroke.id, pointCount: stroke.points.count))
+            }
+            entries = entries.filter { liveKeys.contains($0.key) }
+        }
+    }
+
+    func geometry(for stroke: ReaderInkStroke) -> ReaderCachedStrokeGeometry {
+        let key = ReaderInkStrokeCacheKey(id: stroke.id, pointCount: stroke.points.count)
+        if let cached = entries[key] {
+            return cached
+        }
+        let built = Self.buildDocumentGeometry(for: stroke)
+        entries[key] = built
+        return built
+    }
+
+    private static func buildDocumentGeometry(for stroke: ReaderInkStroke) -> ReaderCachedStrokeGeometry {
+        let pts = stroke.points
+        guard !pts.isEmpty else { return .empty }
+
+        if pts.count == 1 {
+            let p = CGPoint(x: pts[0].dxFromCenter, y: pts[0].contentY)
+            let w = stroke.tool == .pen
+                ? stroke.baseWidth * (0.68 + 0.55 * pts[0].pressure)
+                : stroke.baseWidth
+            let r = max(1.1, w * 0.5)
+            return .singleDot(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)))
+        }
+
+        if stroke.tool == .pen, let pressureBounds = pressureRangeIfNoticeable(pts) {
+            return .pressureBuckets(
+                buildPressureQuantizedPaths(
+                    pts,
+                    baseWidth: stroke.baseWidth,
+                    minPressure: pressureBounds.min,
+                    maxPressure: pressureBounds.max
+                )
+            )
+        }
+
+        return .uniform(
+            path: buildDocumentSmoothQuadraticPath(pts),
+            lineWidth: stroke.baseWidth
+        )
+    }
+
+    private static func pressureRangeIfNoticeable(_ pts: [ReaderInkPoint]) -> (min: CGFloat, max: CGFloat)? {
+        guard pts.count >= 3 else { return nil }
+        var lo = pts[0].pressure
+        var hi = pts[0].pressure
+        for pt in pts {
+            if pt.pressure < lo { lo = pt.pressure }
+            if pt.pressure > hi { hi = pt.pressure }
+        }
+        return (hi - lo) > 0.14 ? (lo, hi) : nil
+    }
+
+    private static func buildDocumentSmoothQuadraticPath(_ pts: [ReaderInkPoint]) -> Path {
+        var path = Path()
+        let first = CGPoint(x: pts[0].dxFromCenter, y: pts[0].contentY)
+        path.move(to: first)
+
+        if pts.count == 2 {
+            path.addLine(to: CGPoint(x: pts[1].dxFromCenter, y: pts[1].contentY))
+            return path
+        }
+
+        let second = CGPoint(x: pts[1].dxFromCenter, y: pts[1].contentY)
+        path.addLine(to: CGPoint(x: (first.x + second.x) * 0.5, y: (first.y + second.y) * 0.5))
+
+        for i in 1..<(pts.count - 1) {
+            let curr = CGPoint(x: pts[i].dxFromCenter, y: pts[i].contentY)
+            let next = CGPoint(x: pts[i + 1].dxFromCenter, y: pts[i + 1].contentY)
+            let mid = CGPoint(x: (curr.x + next.x) * 0.5, y: (curr.y + next.y) * 0.5)
+            path.addQuadCurve(to: mid, control: curr)
+        }
+
+        let last = CGPoint(x: pts[pts.count - 1].dxFromCenter, y: pts[pts.count - 1].contentY)
+        path.addLine(to: last)
+        return path
+    }
+
+    /// Quantizes Apple Pencil pressure-modulated pen segments into 5 width buckets computed ONCE per stroke,
+    /// reducing 100–300 per-segment `Path` allocations and draw calls per frame down to <= 5 cached draws.
+    private static func buildPressureQuantizedPaths(
+        _ pts: [ReaderInkPoint],
+        baseWidth: CGFloat,
+        minPressure: CGFloat,
+        maxPressure: CGFloat
+    ) -> [ReaderPressureWidthBucket] {
+        let bucketCount = 5
+        var bucketPaths = Array(repeating: Path(), count: bucketCount)
+        var bucketHasSegments = Array(repeating: false, count: bucketCount)
+        var bucketLastPoints: [CGPoint?] = Array(repeating: nil, count: bucketCount)
+        let span = max(maxPressure - minPressure, 0.001)
+        let maxBucketIdx = bucketCount - 1
+
+        @inline(__always)
+        func bucketIndex(for pressure: CGFloat) -> Int {
+            let t = (pressure - minPressure) / span
+            return min(max(Int((t * CGFloat(maxBucketIdx)).rounded()), 0), maxBucketIdx)
+        }
+
+        @inline(__always)
+        func appendLine(bucket: Int, from: CGPoint, to: CGPoint) {
+            if bucketLastPoints[bucket] != from {
+                bucketPaths[bucket].move(to: from)
+            }
+            bucketPaths[bucket].addLine(to: to)
+            bucketLastPoints[bucket] = to
+            bucketHasSegments[bucket] = true
+        }
+
+        @inline(__always)
+        func appendQuad(bucket: Int, from: CGPoint, control: CGPoint, to: CGPoint) {
+            if bucketLastPoints[bucket] != from {
+                bucketPaths[bucket].move(to: from)
+            }
+            bucketPaths[bucket].addQuadCurve(to: to, control: control)
+            bucketLastPoints[bucket] = to
+            bucketHasSegments[bucket] = true
+        }
+
+        let p0 = CGPoint(x: pts[0].dxFromCenter, y: pts[0].contentY)
+        let p1 = CGPoint(x: pts[1].dxFromCenter, y: pts[1].contentY)
+        var prevMid = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
+
+        appendLine(bucket: bucketIndex(for: pts[0].pressure), from: p0, to: prevMid)
+
+        for i in 1..<(pts.count - 1) {
+            let curr = CGPoint(x: pts[i].dxFromCenter, y: pts[i].contentY)
+            let next = CGPoint(x: pts[i + 1].dxFromCenter, y: pts[i + 1].contentY)
+            let mid = CGPoint(x: (curr.x + next.x) * 0.5, y: (curr.y + next.y) * 0.5)
+            appendQuad(bucket: bucketIndex(for: pts[i].pressure), from: prevMid, control: curr, to: mid)
+            prevMid = mid
+        }
+
+        let lastPt = pts[pts.count - 1]
+        let last = CGPoint(x: lastPt.dxFromCenter, y: lastPt.contentY)
+        appendLine(bucket: bucketIndex(for: lastPt.pressure), from: prevMid, to: last)
+
+        var result: [ReaderPressureWidthBucket] = []
+        result.reserveCapacity(bucketCount)
+        for idx in 0..<bucketCount where bucketHasSegments[idx] {
+            let bucketPressure = minPressure + span * (CGFloat(idx) / CGFloat(maxBucketIdx))
+            let width = baseWidth * (0.62 + 0.68 * bucketPressure)
+            result.append(ReaderPressureWidthBucket(path: bucketPaths[idx], lineWidth: width))
+        }
+        return result
+    }
+}
 
 /// Viewport-sized SwiftUI `Canvas` overlaid on the Reader ScrollView with `.allowsHitTesting(false)`.
 /// Observes ONLY `scrollBridge.contentOffsetY` & `doodleStore.renderRevision` (and short-circuits when empty!).
@@ -668,6 +878,8 @@ public struct ReaderPersistedInkLayer: View {
     public let doodleStore: ReaderDoodleStore
     public let scrollBridge: ReaderInkScrollBridge
     public let isDark: Bool
+
+    @State private var pathCache = ReaderInkPathCacheBox()
 
     public init(doodleStore: ReaderDoodleStore, scrollBridge: ReaderInkScrollBridge, isDark: Bool) {
         self.doodleStore = doodleStore
@@ -685,23 +897,38 @@ public struct ReaderPersistedInkLayer: View {
             let scrollY = scrollBridge.contentOffsetY
             let revision = doodleStore.renderRevision
             let strokes = doodleStore.strokes
+            let chapterId = doodleStore.chapterId
+            let cache = pathCache
 
             Canvas(opaque: false, rendersAsynchronously: false) { context, size in
-                _ = revision
+                cache.reconcileIfNeeded(chapterId: chapterId, revision: revision, strokes: strokes)
                 let minVisibleY = scrollY - 100
                 let maxVisibleY = scrollY + size.height + 100
                 let centerX = size.width * 0.5
 
+                // Single context transform maps cached document-space paths `(dxFromCenter, contentY)` into viewport space
+                context.translateBy(x: centerX, y: -scrollY)
+
                 // Pass 1: Translucent highlighters underneath prose annotations
                 for stroke in strokes where stroke.tool == .highlighter {
                     guard stroke.maxY >= minVisibleY && stroke.minY <= maxVisibleY else { continue }
-                    Self.drawStroke(stroke, in: &context, centerX: centerX, scrollY: scrollY, isDark: isDark)
+                    Self.drawCachedStroke(
+                        stroke,
+                        geometry: cache.geometry(for: stroke),
+                        in: &context,
+                        isDark: isDark
+                    )
                 }
 
                 // Pass 2: Crisp pen ink on top
                 for stroke in strokes where stroke.tool == .pen {
                     guard stroke.maxY >= minVisibleY && stroke.minY <= maxVisibleY else { continue }
-                    Self.drawStroke(stroke, in: &context, centerX: centerX, scrollY: scrollY, isDark: isDark)
+                    Self.drawCachedStroke(
+                        stroke,
+                        geometry: cache.geometry(for: stroke),
+                        in: &context,
+                        isDark: isDark
+                    )
                 }
             }
             .allowsHitTesting(false)
@@ -709,142 +936,33 @@ public struct ReaderPersistedInkLayer: View {
         }
     }
 
-    private static func drawStroke(
+    private static func drawCachedStroke(
         _ stroke: ReaderInkStroke,
+        geometry: ReaderCachedStrokeGeometry,
         in context: inout GraphicsContext,
-        centerX: CGFloat,
-        scrollY: CGFloat,
         isDark: Bool
     ) {
-        let pts = stroke.points
-        guard !pts.isEmpty else { return }
-        let color = stroke.resolvedStrokeColor(isDark: isDark)
-        let shading = GraphicsContext.Shading.color(color)
-
-        if pts.count == 1 {
-            let p = CGPoint(x: centerX + pts[0].dxFromCenter, y: pts[0].contentY - scrollY)
-            let w = stroke.tool == .pen
-                ? stroke.baseWidth * (0.68 + 0.55 * pts[0].pressure)
-                : stroke.baseWidth
-            let r = max(1.1, w * 0.5)
-            context.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: shading)
+        let shading = GraphicsContext.Shading.color(stroke.resolvedStrokeColor(isDark: isDark))
+        switch geometry {
+        case .empty:
             return
-        }
-
-        if stroke.tool == .pen, hasNoticeablePressureRange(pts) {
-            drawPressureModulatedPen(pts, baseWidth: stroke.baseWidth, shading: shading, in: &context, centerX: centerX, scrollY: scrollY)
-            return
-        }
-
-        let path = buildSmoothQuadraticPath(pts, centerX: centerX, scrollY: scrollY)
-        context.stroke(
-            path,
-            with: shading,
-            style: StrokeStyle(lineWidth: stroke.baseWidth, lineCap: .round, lineJoin: .round)
-        )
-    }
-
-    private static func hasNoticeablePressureRange(_ pts: [ReaderInkPoint]) -> Bool {
-        guard pts.count >= 3 else { return false }
-        var lo = pts[0].pressure
-        var hi = pts[0].pressure
-        for pt in pts {
-            if pt.pressure < lo { lo = pt.pressure }
-            if pt.pressure > hi { hi = pt.pressure }
-            if hi - lo > 0.14 { return true }
-        }
-        return false
-    }
-
-    private static func buildSmoothQuadraticPath(
-        _ pts: [ReaderInkPoint],
-        centerX: CGFloat,
-        scrollY: CGFloat
-    ) -> Path {
-        var path = Path()
-        let first = CGPoint(x: centerX + pts[0].dxFromCenter, y: pts[0].contentY - scrollY)
-        path.move(to: first)
-
-        if pts.count == 2 {
-            let second = CGPoint(x: centerX + pts[1].dxFromCenter, y: pts[1].contentY - scrollY)
-            path.addLine(to: second)
-            return path
-        }
-
-        let second = CGPoint(x: centerX + pts[1].dxFromCenter, y: pts[1].contentY - scrollY)
-        path.addLine(to: CGPoint(x: (first.x + second.x) * 0.5, y: (first.y + second.y) * 0.5))
-
-        for i in 1..<(pts.count - 1) {
-            let curr = CGPoint(x: centerX + pts[i].dxFromCenter, y: pts[i].contentY - scrollY)
-            let next = CGPoint(x: centerX + pts[i + 1].dxFromCenter, y: pts[i + 1].contentY - scrollY)
-            let mid = CGPoint(x: (curr.x + next.x) * 0.5, y: (curr.y + next.y) * 0.5)
-            path.addQuadCurve(to: mid, control: curr)
-        }
-
-        let last = CGPoint(x: centerX + pts[pts.count - 1].dxFromCenter, y: pts[pts.count - 1].contentY - scrollY)
-        path.addLine(to: last)
-        return path
-    }
-
-    private static func drawPressureModulatedPen(
-        _ pts: [ReaderInkPoint],
-        baseWidth: CGFloat,
-        shading: GraphicsContext.Shading,
-        in context: inout GraphicsContext,
-        centerX: CGFloat,
-        scrollY: CGFloat
-    ) {
-        let p0 = CGPoint(x: centerX + pts[0].dxFromCenter, y: pts[0].contentY - scrollY)
-        let p1 = CGPoint(x: centerX + pts[1].dxFromCenter, y: pts[1].contentY - scrollY)
-        var prevMid = CGPoint(x: (p0.x + p1.x) * 0.5, y: (p0.y + p1.y) * 0.5)
-
-        var startSeg = Path()
-        startSeg.move(to: p0)
-        startSeg.addLine(to: prevMid)
-        context.stroke(
-            startSeg,
-            with: shading,
-            style: StrokeStyle(
-                lineWidth: baseWidth * (0.62 + 0.68 * pts[0].pressure),
-                lineCap: .round,
-                lineJoin: .round
-            )
-        )
-
-        for i in 1..<(pts.count - 1) {
-            let curr = CGPoint(x: centerX + pts[i].dxFromCenter, y: pts[i].contentY - scrollY)
-            let next = CGPoint(x: centerX + pts[i + 1].dxFromCenter, y: pts[i + 1].contentY - scrollY)
-            let mid = CGPoint(x: (curr.x + next.x) * 0.5, y: (curr.y + next.y) * 0.5)
-
-            var seg = Path()
-            seg.move(to: prevMid)
-            seg.addQuadCurve(to: mid, control: curr)
+        case .singleDot(let dotPath):
+            context.fill(dotPath, with: shading)
+        case .uniform(let path, let lineWidth):
             context.stroke(
-                seg,
+                path,
                 with: shading,
-                style: StrokeStyle(
-                    lineWidth: baseWidth * (0.62 + 0.68 * pts[i].pressure),
-                    lineCap: .round,
-                    lineJoin: .round
+                style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+            )
+        case .pressureBuckets(let buckets):
+            for bucket in buckets {
+                context.stroke(
+                    bucket.path,
+                    with: shading,
+                    style: StrokeStyle(lineWidth: bucket.lineWidth, lineCap: .round, lineJoin: .round)
                 )
-            )
-            prevMid = mid
+            }
         }
-
-        let lastPt = pts[pts.count - 1]
-        let last = CGPoint(x: centerX + lastPt.dxFromCenter, y: lastPt.contentY - scrollY)
-        var endSeg = Path()
-        endSeg.move(to: prevMid)
-        endSeg.addLine(to: last)
-        context.stroke(
-            endSeg,
-            with: shading,
-            style: StrokeStyle(
-                lineWidth: baseWidth * (0.62 + 0.68 * lastPt.pressure),
-                lineCap: .round,
-                lineJoin: .round
-            )
-        )
     }
 }
 
@@ -1345,7 +1463,7 @@ public final class ReaderLiveDoodleUIView: UIView, UIGestureRecognizerDelegate {
 // MARK: - WeChat Read-Style Minimal Floating Doodle Dock
 
 /// Translucent floating capsule dock displayed at the bottom of the Reader while inline doodle mode is active.
-/// Replaces `AppleBooksReadingFolioPill` cleanly with `[钢笔 | 荧光笔 | 橡皮] · [黑/红 + 自选色] · [手绘/翻页] · [撤销] · [清空] · [完成]`.
+/// Replaces `AppleBooksReadingFolioPill` cleanly with `[钢笔 | 荧光笔 | 橡皮] · [黑/红 + 自选色] · [手绘/翻页] · [撤销 | 重做 | 清空] · [完成]`.
 public struct ReaderDoodleFloatingDock: View {
     public let doodleStore: ReaderDoodleStore
     public let chapterNumber: String
@@ -1373,9 +1491,9 @@ public struct ReaderDoodleFloatingDock: View {
     }
 
     public var body: some View {
-        let dockContent = HStack(spacing: isCompactWidth ? 6 : 9) {
+        let dockContent = HStack(spacing: isCompactWidth ? 5 : 9) {
             // 1. Tools: 钢笔 | 荧光笔 | 橡皮
-            HStack(spacing: 3) {
+            HStack(spacing: isCompactWidth ? 2 : 3) {
                 ForEach(ReaderDoodleTool.allCases) { tool in
                     let isSelected = doodleStore.selectedTool == tool
                     Button {
@@ -1389,7 +1507,7 @@ public struct ReaderDoodleFloatingDock: View {
                                     ? (tool == .eraser ? palette.vermilion : palette.accent)
                                     : palette.secondaryInk
                             )
-                            .frame(width: isCompactWidth ? 34 : 38, height: 34)
+                            .frame(width: isCompactWidth ? 30 : 38, height: 34)
                             .background(
                                 Capsule(style: .continuous)
                                     .fill(
@@ -1410,7 +1528,7 @@ public struct ReaderDoodleFloatingDock: View {
             dockDivider
 
             // 2. 2 Curated Default Swatches (黑色 + 红色) + Native Custom ColorPicker
-            HStack(spacing: isCompactWidth ? 5 : 7) {
+            HStack(spacing: isCompactWidth ? 4 : 7) {
                 let effectiveTool = doodleStore.selectedTool == .eraser
                     ? doodleStore.lastInkingTool
                     : doodleStore.selectedTool
@@ -1435,7 +1553,7 @@ public struct ReaderDoodleFloatingDock: View {
                                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                                 )
                         }
-                        .frame(width: isCompactWidth ? 28 : 30, height: 34)
+                        .frame(width: isCompactWidth ? 26 : 30, height: 34)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1466,7 +1584,7 @@ public struct ReaderDoodleFloatingDock: View {
                     }
                 }
                 .foregroundStyle(doodleStore.allowsFingerDrawing ? palette.ink : palette.accent)
-                .padding(.horizontal, isCompactWidth ? 8 : 10)
+                .padding(.horizontal, isCompactWidth ? 7 : 10)
                 .frame(height: 32)
                 .background(
                     Capsule(style: .continuous)
@@ -1480,8 +1598,8 @@ public struct ReaderDoodleFloatingDock: View {
 
             dockDivider
 
-            // 4. Undo & Clear
-            HStack(spacing: 2) {
+            // 4. Undo, Redo & Clear
+            HStack(spacing: isCompactWidth ? 1 : 2) {
                 Button {
                     StudioHaptics.tap()
                     doodleStore.undo()
@@ -1489,8 +1607,8 @@ public struct ReaderDoodleFloatingDock: View {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(doodleStore.canUndo ? palette.ink : palette.mutedInk.opacity(0.38))
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
+                        .frame(width: isCompactWidth ? 30 : 34, height: 34)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!doodleStore.canUndo)
@@ -1499,13 +1617,28 @@ public struct ReaderDoodleFloatingDock: View {
 
                 Button {
                     StudioHaptics.tap()
+                    doodleStore.redo()
+                } label: {
+                    Image(systemName: "arrow.uturn.forward")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(doodleStore.canRedo ? palette.ink : palette.mutedInk.opacity(0.38))
+                        .frame(width: isCompactWidth ? 30 : 34, height: 34)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!doodleStore.canRedo)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("重做上一笔")
+
+                Button {
+                    StudioHaptics.tap()
                     showClearConfirmation = true
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(doodleStore.hasStrokes ? palette.vermilion : palette.mutedInk.opacity(0.38))
-                        .frame(width: 34, height: 34)
-                        .contentShape(Rectangle())
+                        .frame(width: isCompactWidth ? 30 : 34, height: 34)
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!doodleStore.hasStrokes)
@@ -1522,7 +1655,7 @@ public struct ReaderDoodleFloatingDock: View {
                 Text("完成")
                     .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.accentForeground)
-                    .padding(.horizontal, isCompactWidth ? 12 : 14)
+                    .padding(.horizontal, isCompactWidth ? 10 : 14)
                     .frame(height: 32)
                     .background(palette.accent, in: Capsule())
                     .contentShape(Capsule())
@@ -1532,7 +1665,7 @@ public struct ReaderDoodleFloatingDock: View {
             .accessibilityLabel("完成")
             .accessibilityHint("保存当前涂鸦并返回正常精读模式")
         }
-        .padding(.horizontal, isCompactWidth ? 10 : 12)
+        .padding(.horizontal, isCompactWidth ? 8 : 12)
         .padding(.vertical, 6)
 
         ZStack(alignment: .bottom) {
@@ -1662,6 +1795,8 @@ private enum ScratchpadPaperStyle: String, CaseIterable, Identifiable {
 // MARK: - Pencil Scratchpad Persistence
 
 public enum ScratchpadStorage {
+    private static let ioQueue = DispatchQueue(label: "com.haskelllearning.scratchpad.io", qos: .utility)
+
     public static func fileURL(for chapterId: Int) -> URL? {
         FileManager.default
             .urls(for: .documentDirectory, in: .userDomainMask)
@@ -1698,17 +1833,19 @@ public enum ScratchpadStorage {
     }
 
     nonisolated static func writeDrawingData(_ data: Data?, for chapterId: Int) {
-        guard let url = FileManager.default
-            .urls(for: .documentDirectory, in: .userDomainMask)
-            .first?
-            .appendingPathComponent("scratchpad_ch\(chapterId).pkdrawing") else {
-            return
+        ioQueue.sync {
+            guard let url = FileManager.default
+                .urls(for: .documentDirectory, in: .userDomainMask)
+                .first?
+                .appendingPathComponent("scratchpad_ch\(chapterId).pkdrawing") else {
+                return
+            }
+            guard let data, !data.isEmpty else {
+                try? FileManager.default.removeItem(at: url)
+                return
+            }
+            try? data.write(to: url, options: .atomic)
         }
-        guard let data, !data.isEmpty else {
-            try? FileManager.default.removeItem(at: url)
-            return
-        }
-        try? data.write(to: url, options: .atomic)
     }
 
     nonisolated static func loadDrawingAsync(for chapterId: Int) async -> PKDrawing? {
@@ -1765,7 +1902,7 @@ public struct PencilScratchpadView: View {
     public var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
-                // Paper / Ink surface + subtle grid texture (GPU-cached & Equatable)
+                // Paper / Ink surface + subtle grid texture (Equatable async Canvas)
                 ScratchpadPaperBackground(style: paperStyle, palette: palette)
                     .equatable()
                     .animation(
@@ -2056,7 +2193,7 @@ private struct ActivityShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-// MARK: - Paper / Ink Grid Background (Equatable & GPU-Cached)
+// MARK: - Paper / Ink Grid Background (Equatable Async Canvas — Zero Redundant Metal Backing)
 
 private struct ScratchpadPaperBackground: View, Equatable {
     let style: ScratchpadPaperStyle
@@ -2107,7 +2244,6 @@ private struct ScratchpadPaperBackground: View, Equatable {
                         break
                     }
                 }
-                .drawingGroup()
             }
         }
     }
@@ -2119,32 +2255,47 @@ private struct ScratchpadPaperBackground: View, Equatable {
 private final class PencilCanvasController {
     weak var canvasView: PKCanvasView?
     var lastInkingTool: PKTool = PKInkingTool(.pen, color: UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1), width: 3.5)
+    var hasUnsavedChanges: Bool = false
+    var isSuppressingDrawingChange: Bool = false
     var onStateSync: (@MainActor () -> Void)?
     var onCancelPendingSave: (() -> Void)?
 
     func undo() {
-        canvasView?.undoManager?.undo()
+        guard let undoManager = canvasView?.undoManager, undoManager.canUndo else { return }
+        undoManager.undo()
+        hasUnsavedChanges = true
         onStateSync?()
     }
 
     func redo() {
-        canvasView?.undoManager?.redo()
+        guard let undoManager = canvasView?.undoManager, undoManager.canRedo else { return }
+        undoManager.redo()
+        hasUnsavedChanges = true
         onStateSync?()
     }
 
     func clear(for chapterId: Int) {
         guard let canvasView else { return }
         onCancelPendingSave?()
+        isSuppressingDrawingChange = true
         canvasView.drawing = PKDrawing()
-        ScratchpadStorage.clearDrawing(for: chapterId)
+        isSuppressingDrawingChange = false
+        hasUnsavedChanges = false
+        Task.detached(priority: .utility) {
+            ScratchpadStorage.writeDrawingData(nil, for: chapterId)
+        }
         onStateSync?()
     }
 
     func saveNow(for chapterId: Int) {
-        guard let canvasView else { return }
         onCancelPendingSave?()
-        let data = canvasView.drawing.strokes.isEmpty ? nil : canvasView.drawing.dataRepresentation()
-        ScratchpadStorage.writeDrawingData(data, for: chapterId)
+        guard hasUnsavedChanges, let canvasView else { return }
+        hasUnsavedChanges = false
+        let drawing = canvasView.drawing
+        let data = drawing.strokes.isEmpty ? nil : drawing.dataRepresentation()
+        Task.detached(priority: .utility) {
+            ScratchpadStorage.writeDrawingData(data, for: chapterId)
+        }
     }
 
     func togglePenEraser(defaultInkColor: UIColor) {
@@ -2317,10 +2468,14 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
     static func dismantleUIView(_ uiView: PKCanvasView, coordinator: Coordinator) {
         coordinator.loadTask?.cancel()
         coordinator.cancelPendingSave()
-        let data = uiView.drawing.strokes.isEmpty ? nil : uiView.drawing.dataRepresentation()
-        let chapterId = coordinator.parent.chapterId
-        Task.detached(priority: .utility) {
-            ScratchpadStorage.writeDrawingData(data, for: chapterId)
+        if coordinator.parent.controller.hasUnsavedChanges {
+            coordinator.parent.controller.hasUnsavedChanges = false
+            let drawing = uiView.drawing
+            let data = drawing.strokes.isEmpty ? nil : drawing.dataRepresentation()
+            let chapterId = coordinator.parent.chapterId
+            Task.detached(priority: .utility) {
+                ScratchpadStorage.writeDrawingData(data, for: chapterId)
+            }
         }
         coordinator.toolPicker.setVisible(false, forFirstResponder: uiView)
         coordinator.toolPicker.removeObserver(uiView)
@@ -2367,29 +2522,45 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             guard !isApplyingLoadedDrawing else { return }
+            let isSuppressed = MainActor.assumeIsolated { () -> Bool in
+                if parent.controller.isSuppressingDrawingChange {
+                    return true
+                }
+                parent.controller.hasUnsavedChanges = true
+                return false
+            }
+            guard !isSuppressed else { return }
+
             let chapterId = parent.chapterId
             let drawing = canvasView.drawing
             let isEmpty = drawing.strokes.isEmpty
 
+            Task { @MainActor [weak self, weak canvasView] in
+                guard let self, let canvasView else { return }
+                self.syncState(from: canvasView)
+            }
+
             pendingSaveTask?.cancel()
-            pendingSaveTask = Task {
+            pendingSaveTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 450_000_000)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let self else { return }
+                let shouldWrite = await MainActor.run { () -> Bool in
+                    guard self.parent.controller.hasUnsavedChanges else { return false }
+                    self.parent.controller.hasUnsavedChanges = false
+                    return true
+                }
+                guard shouldWrite else { return }
                 await Task.detached(priority: .utility) {
                     let data = isEmpty ? nil : drawing.dataRepresentation()
                     ScratchpadStorage.writeDrawingData(data, for: chapterId)
                 }.value
             }
-
-            Task { @MainActor in
-                self.syncState(from: canvasView)
-            }
         }
 
         func toolPickerSelectedToolDidChange(_ toolPicker: PKToolPicker) {
             let selected = toolPicker.selectedTool
-            Task { @MainActor in
-                guard let canvasView = self.parent.controller.canvasView else { return }
+            Task { @MainActor [weak self] in
+                guard let self, let canvasView = self.parent.controller.canvasView else { return }
                 if selected is PKInkingTool {
                     self.parent.controller.lastInkingTool = selected
                 }
@@ -2398,7 +2569,8 @@ private struct PencilKitCanvasRepresentable: UIViewRepresentable {
         }
 
         func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
                 self.parent.controller.togglePenEraser(defaultInkColor: self.parent.defaultInkUIColor)
             }
         }

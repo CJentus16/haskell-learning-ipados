@@ -1,5 +1,6 @@
 import Observation
 import SwiftUI
+import UIKit
 
 // MARK: - Isolated Keep-Alive Mode Coordinator (Staggered Idle Pre-Mount + Zero-Interference Switch)
 
@@ -342,6 +343,7 @@ struct RootShellView: View {
                 coordinator: keepAliveCoordinator,
                 scrollTargetSectionId: $scrollTargetSectionId
             )
+            .environment(\.isStudioSidebarVisible, columnVisibility != .detailOnly)
             .navigationSplitViewColumnWidth(
                 min: EditorialMetrics.sidebarMinWidth,
                 ideal: EditorialMetrics.sidebarIdealWidth,
@@ -372,7 +374,7 @@ struct RootShellView: View {
         .navigationSplitViewStyle(.balanced)
         .onAppear {
             keepAliveCoordinator.ensureMounted(store.activeMode)
-            repository.prewarmFirstLaunchCaches()
+            repository.prewarmFirstLaunchCaches(activeFontScale: store.readerFontScale)
             keepAliveCoordinator.startStaggeredPremount()
         }
         .onDisappear {
@@ -418,12 +420,17 @@ private struct KeepAliveSidebarHost: View {
                     KeepAliveSlotView(mode: mode) {
                         sidebarView(for: mode)
                     }
-                    .modifier(KeepAliveVisibilityModifier(mode: mode))
+                    .environment(\.owningWorkspaceMode, mode)
+                    .modifier(KeepAliveVisibilityModifier(mode: mode, isSidebar: true))
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.sidebarBackground.ignoresSafeArea())
+        .background {
+            // Isolated UIKit AX bridge so inactive keep-alive `UITextField`s never leak into UIAccessibility.
+            SidebarAccessibilitySyncLeaf(mountedCount: coordinator.mountedSidebarModes.count)
+        }
     }
 
     @ViewBuilder
@@ -444,7 +451,8 @@ private struct KeepAliveSidebarHost: View {
 }
 
 /// Renders mounted detail views in a persistent `ZStack` without reading `store.activeMode`
-/// and without mutating `.environment(\.isWorkspaceActive)` on tab switches.
+/// and injects a static, non-changing `.environment(\.owningWorkspaceMode, mode)` per slot
+/// so switching tabs causes ZERO view-tree invalidations across all 5 workspaces.
 private struct KeepAliveDetailHost: View {
     let coordinator: RootKeepAliveCoordinator
     @Binding var scrollTargetSectionId: String?
@@ -456,7 +464,8 @@ private struct KeepAliveDetailHost: View {
                     KeepAliveSlotView(mode: mode) {
                         detailView(for: mode)
                     }
-                    .modifier(KeepAliveVisibilityModifier(mode: mode))
+                    .environment(\.owningWorkspaceMode, mode)
+                    .modifier(KeepAliveVisibilityModifier(mode: mode, isSidebar: false))
                 }
             }
         }
@@ -501,18 +510,126 @@ private struct KeepAliveSlotView<Content: View>: View {
 }
 
 /// Tiny outer visibility modifier: the ONLY node that observes `store.activeMode == mode`
-/// per keep-alive slot, flipping pure-GPU layer visibility with zero child view-tree diffing.
+/// per keep-alive slot, flipping pure-GPU layer visibility with zero detail view-tree diffing.
+/// For sidebar slots, also disables inactive slots so hidden search fields cannot steal focus or AX navigation.
 private struct KeepAliveVisibilityModifier: ViewModifier {
     @Environment(AppStateStore.self) private var store
     let mode: AppMode
+    let isSidebar: Bool
 
+    @ViewBuilder
     func body(content: Content) -> some View {
         let isActive = store.activeMode == mode
-        content
-            .opacity(isActive ? 1 : 0)
-            .allowsHitTesting(isActive)
-            .accessibilityHidden(!isActive)
-            .zIndex(isActive ? 1 : 0)
+        if isSidebar {
+            content
+                .opacity(isActive ? 1 : 0)
+                .allowsHitTesting(isActive)
+                .disabled(!isActive)
+                .accessibilityHidden(!isActive)
+                .zIndex(isActive ? 1 : 0)
+        } else {
+            content
+                .opacity(isActive ? 1 : 0)
+                .allowsHitTesting(isActive)
+                .accessibilityHidden(!isActive)
+                .zIndex(isActive ? 1 : 0)
+        }
+    }
+}
+
+/// Isolated zero-layout bridge keeping UIKit `UITextField` accessibility visibility synchronized
+/// with the single active sidebar slot (UIKit text fields bypass parent SwiftUI `.accessibilityHidden`).
+private struct SidebarAccessibilitySyncLeaf: View {
+    @Environment(AppStateStore.self) private var store
+    let mountedCount: Int
+
+    var body: some View {
+        SidebarTextFieldAccessibilityBridge(
+            activeMode: store.activeMode,
+            mountedCount: mountedCount
+        )
+        .frame(width: 0, height: 0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct SidebarTextFieldAccessibilityBridge: UIViewRepresentable {
+    let activeMode: AppMode
+    let mountedCount: Int
+
+    private static let identifierByMode: [AppMode: String] = [
+        .reader: "chapter-sidebar-search",
+        .reduction: "reduction_sidebar_search",
+        .typeclass: "typeclass_sidebar_search_field",
+        .hackage: "hackage_sidebar_search",
+        .patterns: "patterns_sidebar_search",
+    ]
+    private static let knownIdentifiers: Set<String> = Set(identifierByMode.values)
+
+    final class ProbeView: UIView {
+        var onAttachToWindow: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                onAttachToWindow?()
+            }
+        }
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView(frame: .zero)
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        let targetMode = activeMode
+        uiView.onAttachToWindow = { [weak uiView] in
+            guard let uiView else { return }
+            Self.syncTextFields(from: uiView, activeMode: targetMode)
+        }
+        Self.syncTextFields(from: uiView, activeMode: targetMode)
+        DispatchQueue.main.async { [weak uiView] in
+            guard let uiView else { return }
+            Self.syncTextFields(from: uiView, activeMode: targetMode)
+        }
+    }
+
+    @MainActor
+    private static func syncTextFields(from anchor: UIView, activeMode: AppMode) {
+        guard let activeId = identifierByMode[activeMode] else { return }
+
+        // Walk up a few ancestors to find the enclosing sidebar hosting container, falling back to this scene's window.
+        var root: UIView = anchor
+        var steps = 0
+        while let parent = root.superview, steps < 6 {
+            root = parent
+            steps += 1
+        }
+        let searchRoot = anchor.window ?? root
+
+        var stack: [UIView] = [searchRoot]
+        while let current = stack.popLast() {
+            if let textField = current as? UITextField,
+               let id = textField.accessibilityIdentifier,
+               knownIdentifiers.contains(id) {
+                let isActiveField = (id == activeId)
+                textField.isAccessibilityElement = isActiveField
+                textField.accessibilityElementsHidden = !isActiveField
+                textField.isUserInteractionEnabled = isActiveField
+                if !isActiveField && textField.isFirstResponder {
+                    textField.resignFirstResponder()
+                }
+                continue
+            }
+            if !current.subviews.isEmpty {
+                stack.append(contentsOf: current.subviews)
+            }
+        }
     }
 }
 
@@ -549,9 +666,10 @@ private struct StudioModeSwitcherToolbarItem: View {
     }
 }
 
-/// Zero-layout observer keeping `mountedModes` and compact navigation synced with external mode jumps.
+/// Zero-layout observer keeping `mountedModes`, compact navigation, and deferred datasets synced with external mode jumps.
 private struct RootModeSyncObserver: View {
     @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
 
     let coordinator: RootKeepAliveCoordinator
     @Binding var compactTab: CompactRootTab
@@ -565,11 +683,32 @@ private struct RootModeSyncObserver: View {
             .onAppear {
                 coordinator.ensureMounted(store.activeMode)
                 syncCompactNavigation(for: store.activeMode)
+                triggerOnDemandDatasetsIfNeeded(for: store.activeMode)
             }
             .onChange(of: store.activeMode) { oldMode, newMode in
                 coordinator.handleExternalModeChange(oldMode: oldMode, newMode: newMode)
                 syncCompactNavigation(for: newMode)
+                triggerOnDemandDatasetsIfNeeded(for: newMode)
             }
+    }
+
+    private func triggerOnDemandDatasetsIfNeeded(for mode: AppMode) {
+        switch mode {
+        case .hackage:
+            if !repository.isHackageIndexLoaded && !repository.isLoadingHackageIndex {
+                Task {
+                    await repository.loadHackageIndexIfNeeded()
+                }
+            }
+        case .typeclass, .patterns:
+            if !repository.isCoreSecondaryLoaded {
+                Task {
+                    await repository.ensureCoreSecondaryLoaded()
+                }
+            }
+        case .reader, .reduction:
+            break
+        }
     }
 
     private func syncCompactNavigation(for mode: AppMode) {
@@ -618,6 +757,7 @@ private struct CompactRootWorkspaceView: View {
                     chapterIdOverride: nil,
                     scrollTargetSectionId: $scrollTargetSectionId
                 )
+                .environment(\.owningWorkspaceMode, .reader)
                 .background(palette.canvas.ignoresSafeArea())
                 .navigationTitle(compactReaderTitle)
                 .navigationBarTitleDisplayMode(.inline)
@@ -637,6 +777,7 @@ private struct CompactRootWorkspaceView: View {
 
             NavigationStack {
                 ReductionDetailView()
+                    .environment(\.owningWorkspaceMode, .reduction)
                     .background(palette.canvas.ignoresSafeArea())
                     .navigationTitle(AppMode.reduction.title)
                     .navigationBarTitleDisplayMode(.inline)
@@ -656,6 +797,7 @@ private struct CompactRootWorkspaceView: View {
 
             NavigationStack {
                 TypeclassDetailView()
+                    .environment(\.owningWorkspaceMode, .typeclass)
                     .background(palette.canvas.ignoresSafeArea())
                     .navigationTitle(AppMode.typeclass.title)
                     .navigationBarTitleDisplayMode(.inline)
@@ -684,6 +826,7 @@ private struct CompactRootWorkspaceView: View {
                     }
                     .navigationDestination(for: AppMode.self) { mode in
                         compactDetailView(for: mode)
+                            .environment(\.owningWorkspaceMode, mode)
                             .background(palette.canvas.ignoresSafeArea())
                             .navigationTitle(mode.title)
                             .navigationBarTitleDisplayMode(.inline)
@@ -735,6 +878,24 @@ private struct CompactRootWorkspaceView: View {
             }
             .onChange(of: store.selectedReductionId) { _, _ in
                 if mode == .reduction { compactSidebarMode = nil }
+            }
+            .onChange(of: store.selectedPlayground) { _, _ in
+                if mode == .reduction { compactSidebarMode = nil }
+            }
+            .onChange(of: store.selectedTypeclassId) { _, _ in
+                if mode == .typeclass { compactSidebarMode = nil }
+            }
+            .onChange(of: store.selectedTypedHoleId) { _, _ in
+                if mode == .typeclass { compactSidebarMode = nil }
+            }
+            .onChange(of: store.selectedCuratedSignatureId) { _, _ in
+                if mode == .hackage { compactSidebarMode = nil }
+            }
+            .onChange(of: store.selectedIndexSignature) { _, _ in
+                if mode == .hackage { compactSidebarMode = nil }
+            }
+            .onChange(of: store.selectedIndexPackage) { _, _ in
+                if mode == .hackage { compactSidebarMode = nil }
             }
             .onChange(of: store.selectedPatternId) { _, _ in
                 if mode == .patterns { compactSidebarMode = nil }
@@ -1054,7 +1215,7 @@ private struct StudioModeSwitcherCapsule: View {
 
     var body: some View {
         capsuleSurface
-            .accessibilityIdentifier("studioModeSwitcherCapsule")
+            .accessibilityElement(children: .contain)
             .onChange(of: activeMode) { _, newMode in
                 guard !isScrubbing, displayedMode != newMode else { return }
                 let fromRect = resolvedRect(for: displayedMode)
@@ -1412,21 +1573,20 @@ private struct StudioModeSwitcherCapsule: View {
 
     private func interpolatedWidth(atX x: CGFloat) -> CGFloat {
         let modes = AppMode.allCases
-        let rects = modes.map { resolvedRect(for: $0) }
-        guard let first = rects.first, let last = rects.last else { return 58 }
-        if x <= first.midX { return first.width }
-        if x >= last.midX { return last.width }
+        guard let firstMode = modes.first else { return 58 }
+        var prevRect = resolvedRect(for: firstMode)
+        if x <= prevRect.midX { return prevRect.width }
 
-        for idx in 0..<(rects.count - 1) {
-            let a = rects[idx]
-            let b = rects[idx + 1]
-            if x >= a.midX && x <= b.midX {
-                let span = max(b.midX - a.midX, 1.0)
-                let t = (x - a.midX) / span
-                return a.width + (b.width - a.width) * t
+        for idx in 1..<modes.count {
+            let nextRect = resolvedRect(for: modes[idx])
+            if x <= nextRect.midX {
+                let span = max(nextRect.midX - prevRect.midX, 1.0)
+                let t = (x - prevRect.midX) / span
+                return prevRect.width + (nextRect.width - prevRect.width) * t
             }
+            prevRect = nextRect
         }
-        return last.width
+        return prevRect.width
     }
 }
 

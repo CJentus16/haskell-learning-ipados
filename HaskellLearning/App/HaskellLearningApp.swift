@@ -43,30 +43,128 @@ struct HaskellLearningApp: App {
 
         let host = url.host?.lowercased() ?? ""
         let pathComponents = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+        let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
 
-        var targetChapterId: Int?
-        if host == "chapter" {
-            if let first = pathComponents.first, let id = Int(first) {
-                targetChapterId = id
-            } else if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-                      let idValue = components.queryItems?.first(where: { $0.name == "id" })?.value,
-                      let id = Int(idValue) {
-                targetChapterId = id
+        func queryValue(_ names: String...) -> String? {
+            for name in names {
+                if let val = queryItems.first(where: { $0.name.lowercased() == name })?.value {
+                    let trimmed = val.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
             }
-        } else if pathComponents.count >= 2,
-                  pathComponents[0].lowercased() == "chapter",
-                  let id = Int(pathComponents[1]) {
-            targetChapterId = id
+            return nil
         }
 
-        if let chapterId = targetChapterId {
-            let maxId = max(repository.chapters.last?.id ?? 20, 20)
-            let clamped = min(max(chapterId, 1), maxId)
+        let route: String
+        let args: [String]
+        if !host.isEmpty {
+            route = host
+            args = pathComponents
+        } else if let first = pathComponents.first {
+            route = first.lowercased()
+            args = Array(pathComponents.dropFirst())
+        } else {
+            return
+        }
+
+        func performInstant(_ action: () -> Void) {
             var transaction = Transaction()
             transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                store.jumpToChapter(clamped)
+            withTransaction(transaction, action)
+        }
+
+        switch route {
+        case "chapter":
+            let rawChapterId = args.first ?? queryValue("id")
+            guard let rawChapterId, let chapterId = Int(rawChapterId) else { return }
+            let maxId = max(repository.chapters.last?.id ?? 20, 20)
+            let clamped = min(max(chapterId, 1), maxId)
+            let sectionId = (args.count >= 2 ? args[1] : queryValue("section", "sec"))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            performInstant {
+                if let sectionId, !sectionId.isEmpty {
+                    store.jumpToSection(chapterId: clamped, sectionId: sectionId)
+                } else {
+                    store.jumpToChapter(clamped)
+                }
             }
+
+        case "reduction":
+            guard let scenarioId = (args.first ?? queryValue("id"))?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !scenarioId.isEmpty else { return }
+            Task { @MainActor in
+                await repository.loadCoreDatasetsIfNeeded()
+                let resolvedId = repository.reductionScenario(id: scenarioId)?.id
+                    ?? repository.reductionScenarios.first(where: { $0.id.caseInsensitiveCompare(scenarioId) == .orderedSame })?.id
+                    ?? scenarioId
+                performInstant {
+                    store.jumpToReduction(resolvedId)
+                }
+            }
+
+        case "typeclass":
+            guard let nodeId = (args.first ?? queryValue("id"))?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !nodeId.isEmpty else { return }
+            Task { @MainActor in
+                await repository.ensureCoreSecondaryLoaded()
+                let resolvedId = repository.typeclassNode(id: nodeId)?.id
+                    ?? repository.typeclassGraph.nodes.first(where: { $0.id.caseInsensitiveCompare(nodeId) == .orderedSame })?.id
+                    ?? nodeId
+                performInstant {
+                    store.jumpToTypeclass(resolvedId)
+                }
+            }
+
+        case "typedhole", "typed-hole", "hole":
+            guard let holeId = (args.first ?? queryValue("id"))?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !holeId.isEmpty else { return }
+            Task { @MainActor in
+                await repository.ensureCoreSecondaryLoaded()
+                let resolvedId = repository.typedHole(id: holeId)?.id
+                    ?? repository.typeclassGraph.typedHoles.first(where: { $0.id.caseInsensitiveCompare(holeId) == .orderedSame })?.id
+                    ?? holeId
+                performInstant {
+                    store.jumpToTypedHole(resolvedId)
+                }
+            }
+
+        case "hackage":
+            let rawTarget = args.isEmpty ? queryValue("id", "q", "query") : args.joined(separator: "/")
+            guard let target = rawTarget?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !target.isEmpty else { return }
+            Task { @MainActor in
+                await repository.loadCoreDatasetsIfNeeded()
+                let curatedMatch = repository.hackageSignature(id: target)
+                    ?? repository.hackageSignatures.first(where: { $0.id.caseInsensitiveCompare(target) == .orderedSame })
+                performInstant {
+                    if let curatedMatch {
+                        store.jumpToHackageCurated(id: curatedMatch.id)
+                    } else {
+                        store.jumpToHackage(query: target)
+                    }
+                }
+            }
+
+        case "pattern", "patterns":
+            guard let patternId = (args.first ?? queryValue("id"))?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !patternId.isEmpty else { return }
+            Task { @MainActor in
+                await repository.ensureCoreSecondaryLoaded()
+                let resolvedId = repository.fpPattern(id: patternId)?.id
+                    ?? repository.fpPatterns.first(where: { $0.id.caseInsensitiveCompare(patternId) == .orderedSame })?.id
+                    ?? patternId
+                performInstant {
+                    store.jumpToPattern(resolvedId)
+                }
+            }
+
+        default:
+            break
         }
     }
 
@@ -182,6 +280,7 @@ private struct EditorialSceneContainer<Content: View>: View {
     private let content: Content
 
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.scenePhase) private var scenePhase
     #if DEBUG
     @State private var didRequestDebugLandscape: Bool = false
     #endif
@@ -215,9 +314,17 @@ private struct EditorialSceneContainer<Content: View>: View {
             .tint(palette.accent)
             .task {
                 await repository.loadCoreDatasetsIfNeeded()
+                if store.activeMode != .reader {
+                    await repository.ensureCoreSecondaryLoaded()
+                }
                 #if DEBUG
                 requestDebugLandscapeIfNeeded()
                 #endif
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase != .active {
+                    store.flushPendingSaves()
+                }
             }
             #if DEBUG
             .onAppear {
@@ -256,7 +363,7 @@ struct StandaloneChapterWindowView: View {
     }
 
     private var maxChapterId: Int {
-        repository.chapters.last?.id ?? 18
+        repository.chapters.last?.id ?? 20
     }
 
     private var windowTitle: String {
@@ -301,6 +408,10 @@ struct StandaloneChapterWindowView: View {
                     .disabled(currentChapterId >= maxChapterId)
                     .hoverEffect(.highlight)
                     .accessibilityLabel("下一章")
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    StudioAppearanceButton()
                 }
             }
         }

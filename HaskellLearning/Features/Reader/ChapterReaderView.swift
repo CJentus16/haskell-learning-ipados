@@ -1776,7 +1776,8 @@ public struct ChapterReaderView: View {
             return
         }
 
-        let isShowingLoader = preparedContent?.chapterId != key.chapterId
+        let isInitialColdMount = preparedContent == nil
+        let isShowingLoader = !isInitialColdMount && preparedContent?.chapterId != key.chapterId
         let startUptimeNanos = DispatchTime.now().uptimeNanoseconds
         let snapshot = makeSnapshot(for: chapter, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
 
@@ -1786,11 +1787,11 @@ public struct ChapterReaderView: View {
 
         guard !Task.isCancelled else { return }
 
-        // Enforce a brief ~185ms visual floor when the custom Lottie loader is visible so the
-        // calligraphic λ reveal never flickers for a single frame before fading into prose.
+        // On cold launch into Ch.01, reveal immediately on the earliest frame (0ms artificial sleep!)
+        // so first-launch settles rapidly. Keep a brief ~120ms floor only on chapter-to-chapter cold switches.
         if isShowingLoader && !reduceMotion {
             let elapsedNanos = DispatchTime.now().uptimeNanoseconds - startUptimeNanos
-            let minDisplayNanos: UInt64 = 185_000_000
+            let minDisplayNanos: UInt64 = 120_000_000
             if elapsedNanos < minDisplayNanos {
                 try? await Task.sleep(nanoseconds: minDisplayNanos - elapsedNanos)
             }
@@ -1799,14 +1800,14 @@ public struct ChapterReaderView: View {
         guard !Task.isCancelled else { return }
         ReaderChapterPreparationCache.shared.set(built, for: key)
         if preparationKey == key {
-            if reduceMotion || !isShowingLoader {
+            if reduceMotion || isInitialColdMount || !isShowingLoader {
                 var tx = Transaction()
                 tx.disablesAnimations = true
                 withTransaction(tx) {
                     preparedContent = built
                 }
             } else {
-                withAnimation(.easeOut(duration: 0.16)) {
+                withAnimation(.easeOut(duration: 0.14)) {
                     preparedContent = built
                 }
             }
@@ -1917,25 +1918,40 @@ public struct ChapterReaderView: View {
     }
 
     private func refreshScratchpadStatus() {
-        hasSavedScratchpad = ScratchpadStorage.hasSavedDrawing(for: effectiveChapterId)
+        let targetId = effectiveChapterId
+        Task.detached(priority: .utility) {
+            let exists = ScratchpadStorage.hasSavedDrawing(for: targetId)
+            await MainActor.run {
+                guard effectiveChapterId == targetId else { return }
+                if hasSavedScratchpad != exists {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        hasSavedScratchpad = exists
+                    }
+                }
+            }
+        }
     }
 }
 
-// MARK: - Lightweight Single-View Chapter Reveal (Zero Dual-ScrollView Overlap)
+// MARK: - Lightweight Single-View Chapter Reveal (Zero Dual-ScrollView Overlap, Instant Cold First Paint)
 
 private struct ReaderChapterFadeInModifier: ViewModifier {
     let chapterId: Int
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealedChapterId: Int = -1
+    @State private var revealedChapterId: Int
+
+    init(chapterId: Int) {
+        self.chapterId = chapterId
+        self._revealedChapterId = State(initialValue: chapterId)
+    }
 
     func body(content: Content) -> some View {
         let isVisible = reduceMotion || revealedChapterId == chapterId
         content
             .opacity(isVisible ? 1.0 : 0.01)
-            .onAppear {
-                reveal(chapterId)
-            }
             .onChange(of: chapterId) { _, newChapterId in
                 reveal(newChapterId)
             }
@@ -2079,7 +2095,13 @@ private struct ReaderScrollCanvasView: View {
                 .padding(.top, isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18))
                 .padding(.bottom, 120)
                 .frame(maxWidth: .infinity)
-                .modifier(LegacyInkOffsetTracker(inkScrollBridge: inkScrollBridge))
+                .modifier(
+                    LegacyInkOffsetTracker(
+                        doodleStore: doodleStore,
+                        inkScrollBridge: inkScrollBridge,
+                        isDoodleMode: isDoodleMode
+                    )
+                )
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if !isDoodleMode {
@@ -2091,36 +2113,25 @@ private struct ReaderScrollCanvasView: View {
             .modifier(
                 ReaderScrollProgressModifier(
                     scrollState: scrollState,
-                    inkScrollBridge: inkScrollBridge,
                     totalSections: prepared.sectionsMeta.count,
                     sectionFractions: prepared.sectionFractions
                 )
             )
+            .modifier(
+                ReaderInkScrollTrackingModifier(
+                    doodleStore: doodleStore,
+                    inkScrollBridge: inkScrollBridge,
+                    isDoodleMode: isDoodleMode
+                )
+            )
             .modifier(ReaderSoftScrollEdgeModifier())
             .overlay {
-                ZStack {
-                    // 120fps viewport-culled persisted inline ink layer (short-circuits to 0 work when empty)
-                    ReaderPersistedInkLayer(
-                        doodleStore: doodleStore,
-                        scrollBridge: inkScrollBridge,
-                        isDark: palette.isDark
-                    )
-
-                    // Viewport-sized 120fps live capture layer mounted ONLY while inline doodle mode is active
-                    if isDoodleMode {
-                        ReaderLiveDoodleOverlay(
-                            doodleStore: doodleStore,
-                            scrollBridge: inkScrollBridge,
-                            isDark: palette.isDark,
-                            tool: doodleStore.selectedTool,
-                            colorId: doodleStore.selectedColor,
-                            customHex: doodleStore.customColorHex,
-                            allowsFingerDrawing: doodleStore.allowsFingerDrawing
-                        )
-                        .accessibilityLabel("精读正文实时涂鸦层")
-                    }
-                }
-                .clipped()
+                ReaderInkOverlayHost(
+                    isDoodleMode: isDoodleMode,
+                    doodleStore: doodleStore,
+                    inkScrollBridge: inkScrollBridge,
+                    isDark: palette.isDark
+                )
             }
             .onChange(of: scrollTargetSectionId) { _, targetId in
                 guard let targetId, !targetId.isEmpty else { return }
@@ -2187,23 +2198,66 @@ private struct LegacySectionAppearTracker: ViewModifier {
     }
 }
 
-/// iOS 17 fallback ink scroll-offset tracker (zero cost on iOS 18+ where `onScrollGeometryChange` runs).
+/// iOS 17 fallback ink scroll-offset tracker (zero cost on iOS 18+ or when no ink/doodle is active).
 private struct LegacyInkOffsetTracker: ViewModifier {
+    let doodleStore: ReaderDoodleStore
     let inkScrollBridge: ReaderInkScrollBridge
+    let isDoodleMode: Bool
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content
         } else {
+            let isTrackingActive = isDoodleMode || (doodleStore.hasStrokes && !doodleStore.isInkHidden)
             content.onGeometryChange(for: CGFloat.self) { proxy in
-                ((-proxy.frame(in: .named("readerScrollViewport")).minY) * 2.0).rounded() / 2.0
+                guard isTrackingActive else { return .greatestFiniteMagnitude }
+                return ((-proxy.frame(in: .named("readerScrollViewport")).minY) * 2.0).rounded() / 2.0
             } action: { offsetY in
+                guard offsetY != .greatestFiniteMagnitude else { return }
                 inkScrollBridge.update(
                     offsetY: offsetY,
                     viewportWidth: inkScrollBridge.viewportWidth,
                     viewportHeight: inkScrollBridge.viewportHeight
                 )
             }
+        }
+    }
+}
+
+/// Isolated ink overlay host: returns EmptyView (0 ZStack / 0 `.clipped()` offscreen mask) when
+/// doodle mode is OFF and chapter has no visible ink strokes.
+private struct ReaderInkOverlayHost: View {
+    let isDoodleMode: Bool
+    let doodleStore: ReaderDoodleStore
+    let inkScrollBridge: ReaderInkScrollBridge
+    let isDark: Bool
+
+    var body: some View {
+        let showPersisted = doodleStore.hasStrokes && !doodleStore.isInkHidden
+        if isDoodleMode || showPersisted {
+            ZStack {
+                if showPersisted {
+                    ReaderPersistedInkLayer(
+                        doodleStore: doodleStore,
+                        scrollBridge: inkScrollBridge,
+                        isDark: isDark
+                    )
+                }
+
+                if isDoodleMode {
+                    ReaderLiveDoodleOverlay(
+                        doodleStore: doodleStore,
+                        scrollBridge: inkScrollBridge,
+                        isDark: isDark,
+                        tool: doodleStore.selectedTool,
+                        colorId: doodleStore.selectedColor,
+                        customHex: doodleStore.customColorHex,
+                        allowsFingerDrawing: doodleStore.allowsFingerDrawing
+                    )
+                    .accessibilityLabel("精读正文实时涂鸦层")
+                }
+            }
+            .clipped()
         }
     }
 }
@@ -2555,6 +2609,7 @@ private struct AppleBooksReadingFolioLivePill: View {
             } label: {
                 Group {
                     if #available(iOS 26.0, *) {
+                        // Native Liquid Glass supplies its own optical elevation shadow — avoid double-composited `.shadow`
                         pillSurface
                             .background(
                                 palette.elevatedSurface.opacity(palette.isDark ? 0.56 : 0.68),
@@ -2572,14 +2627,14 @@ private struct AppleBooksReadingFolioLivePill: View {
                                 Capsule()
                                     .strokeBorder(palette.hairline, lineWidth: 0.5)
                             )
+                            .shadow(
+                                color: Color.black.opacity(palette.isDark ? 0.32 : 0.08),
+                                radius: 10,
+                                x: 0,
+                                y: 4
+                            )
                     }
                 }
-                .shadow(
-                    color: Color.black.opacity(palette.isDark ? 0.32 : 0.08),
-                    radius: 10,
-                    x: 0,
-                    y: 4
-                )
                 .frame(minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Capsule())
             }
@@ -2937,11 +2992,16 @@ private struct ReaderInkScrollGeometry: Equatable {
     let exactOffsetY: CGFloat
     let viewportWidth: CGFloat
     let viewportHeight: CGFloat
+
+    static let inactive = ReaderInkScrollGeometry(
+        exactOffsetY: .greatestFiniteMagnitude,
+        viewportWidth: 0,
+        viewportHeight: 0
+    )
 }
 
 private struct ReaderScrollProgressModifier: ViewModifier {
     let scrollState: ReaderScrollState
-    let inkScrollBridge: ReaderInkScrollBridge
     let totalSections: Int
     let sectionFractions: [Double]
 
@@ -2967,13 +3027,34 @@ private struct ReaderScrollProgressModifier: ViewModifier {
                         sectionFractions: sectionFractions
                     )
                 }
+        } else {
+            content
+        }
+    }
+}
+
+/// Dedicated pixel-level ink scroll tracker isolated from `ReaderScrollCanvasView.body`.
+/// Returns constant `.inactive` whenever doodle mode is OFF and chapter has no visible ink strokes,
+/// guaranteeing strictly 0 `@MainActor` `inkScrollBridge.update(...)` calls during normal 120fps scrolling,
+/// while snapping immediately to the exact scroll offset the frame doodle mode activates!
+private struct ReaderInkScrollTrackingModifier: ViewModifier {
+    let doodleStore: ReaderDoodleStore
+    let inkScrollBridge: ReaderInkScrollBridge
+    let isDoodleMode: Bool
+
+    func body(content: Content) -> some View {
+        let isTrackingActive = isDoodleMode || (doodleStore.hasStrokes && !doodleStore.isInkHidden)
+        if #available(iOS 18.0, *) {
+            content
                 .onScrollGeometryChange(for: ReaderInkScrollGeometry.self) { geo in
+                    guard isTrackingActive else { return .inactive }
                     // Continuous un-clamped Retina-snapped scroll offset so persisted ink tracks rubber-band bounce 1:1
                     let exactY = ((geo.contentOffset.y + geo.contentInsets.top) * 2.0).rounded() / 2.0
                     let w = (geo.containerSize.width * 2.0).rounded() / 2.0
                     let h = (geo.containerSize.height * 2.0).rounded() / 2.0
                     return ReaderInkScrollGeometry(exactOffsetY: exactY, viewportWidth: w, viewportHeight: h)
                 } action: { _, geom in
+                    guard geom != .inactive else { return }
                     inkScrollBridge.update(
                         offsetY: geom.exactOffsetY,
                         viewportWidth: geom.viewportWidth,

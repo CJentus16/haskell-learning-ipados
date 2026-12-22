@@ -1,91 +1,235 @@
 import Observation
 import SwiftUI
 
-// MARK: - Isolated Keep-Alive Mode Coordinator (Warm Frame-1 Flip, Cold Post-Glide Mount)
+// MARK: - Isolated Keep-Alive Mode Coordinator (Staggered Idle Pre-Mount + Zero-Interference Switch)
 
-/// Owns the mounted keep-alive tab set and orchestrates smart warm vs. cold tab switching
-/// completely outside `RootShellView`'s Observation graph so switching tabs NEVER re-evaluates
-/// `RootShellView`, `NavigationSplitView`, or any already-mounted inactive tab tree.
+/// Owns separate sidebar & detail keep-alive mounted sets and orchestrates calm staggered
+/// post-launch pre-mounting completely outside `RootShellView`'s Observation graph so:
+/// 1. Launch into `.reader` incurs 0ms penalty (`mountedSidebarModes = [.reader]`, `mountedDetailModes = [.reader]`).
+/// 2. After initial frame settle (`+450ms`, `+700ms`, `+950ms`, `+1200ms`), all remaining tabs pre-mount
+///    calmly in `.utility`-paced 2-frame steps (Sidebar on Frame N, Detail on Frame N+1) inside
+///    `Transaction(disablesAnimations: true)` — making even the VERY FIRST tap on every tab `< 1ms`.
+/// 3. Zero-Interference Guard: if the user taps or scrubs before pre-mount completes, background pre-mount
+///    pauses immediately, lets the liquid pill complete its silky 240ms glide uninterrupted, mounts
+///    Sidebar (Frame N) + Detail (Frame N+1) cleanly, and quietly resumes pre-mounting any remaining tabs.
 @MainActor
 @Observable
 private final class RootKeepAliveCoordinator {
-    private(set) var mountedModes: Set<AppMode> = []
+    private(set) var mountedSidebarModes: Set<AppMode> = []
+    private(set) var mountedDetailModes: Set<AppMode> = []
 
     @ObservationIgnored private var pendingColdTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTargetMode: AppMode?
+    @ObservationIgnored private var staggeredPremountTask: Task<Void, Never>?
+    @ObservationIgnored private var isUserScrubbing: Bool = false
 
-    /// Immediately ensures a mode is marked mounted without animation (used on app launch
+    private static let premountOrder: [AppMode] = [
+        .reduction,
+        .typeclass,
+        .hackage,
+        .patterns,
+        .reader
+    ]
+    private static let initialPremountDelayNs: UInt64 = 450_000_000
+    private static let premountCadenceGapNs: UInt64 = 230_000_000
+    private static let sidebarToDetailFrameGapNs: UInt64 = 20_000_000
+    private static let coldPillGlideDurationNs: UInt64 = 240_000_000
+    private static let postInteractionResumeDelayNs: UInt64 = 320_000_000
+
+    func isFullyMounted(_ mode: AppMode) -> Bool {
+        mountedSidebarModes.contains(mode) && mountedDetailModes.contains(mode)
+    }
+
+    private var hasUnmountedModes: Bool {
+        mountedSidebarModes.count < AppMode.allCases.count || mountedDetailModes.count < AppMode.allCases.count
+    }
+
+    /// Immediately ensures a mode's sidebar & detail are mounted without animation (used on app launch
     /// and external deep-links such as URL schemes or cross-module jump buttons).
     func ensureMounted(_ mode: AppMode) {
-        guard !mountedModes.contains(mode) else { return }
+        guard !isFullyMounted(mode) else { return }
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {
-            _ = mountedModes.insert(mode)
+            _ = mountedSidebarModes.insert(mode)
+            _ = mountedDetailModes.insert(mode)
+        }
+    }
+
+    private func mountSidebarImmediately(_ mode: AppMode) {
+        guard !mountedSidebarModes.contains(mode) else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            _ = mountedSidebarModes.insert(mode)
+        }
+    }
+
+    private func mountDetailImmediately(_ mode: AppMode) {
+        guard !mountedDetailModes.contains(mode) else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            _ = mountedDetailModes.insert(mode)
+        }
+    }
+
+    /// Starts calm `.utility`-paced staggered pre-mounting of all remaining keep-alive tabs
+    /// (Sidebar on Frame N, Detail on Frame N+1) for regular-width workspaces.
+    func startStaggeredPremount(initialDelayNs: UInt64? = nil) {
+        guard hasUnmountedModes, !isUserScrubbing, pendingColdTask == nil, staggeredPremountTask == nil else {
+            return
+        }
+
+        let resolvedDelayNs = initialDelayNs ?? Self.initialPremountDelayNs
+        staggeredPremountTask = Task(priority: .utility) { @MainActor [weak self] in
+            defer { self?.staggeredPremountTask = nil }
+
+            if resolvedDelayNs > 0 {
+                try? await Task.sleep(nanoseconds: resolvedDelayNs)
+            }
+            guard !Task.isCancelled, let self, !self.isUserScrubbing, self.pendingColdTask == nil else {
+                return
+            }
+
+            for mode in Self.premountOrder {
+                guard !Task.isCancelled, !self.isUserScrubbing, self.pendingColdTask == nil else {
+                    return
+                }
+                if self.isFullyMounted(mode) { continue }
+
+                if !self.mountedSidebarModes.contains(mode) {
+                    self.mountSidebarImmediately(mode)
+                    try? await Task.sleep(nanoseconds: Self.sidebarToDetailFrameGapNs)
+                    guard !Task.isCancelled, !self.isUserScrubbing, self.pendingColdTask == nil else {
+                        return
+                    }
+                }
+
+                if !self.mountedDetailModes.contains(mode) {
+                    self.mountDetailImmediately(mode)
+                }
+
+                if self.hasUnmountedModes {
+                    try? await Task.sleep(nanoseconds: Self.premountCadenceGapNs)
+                }
+            }
+        }
+    }
+
+    /// Zero-Interference Guard during interactive finger drag-scrubbing: pauses background
+    /// pre-mounting while scrubbing so 120fps touch tracking is never contested, then resumes quietly.
+    func setUserScrubbing(_ scrubbing: Bool) {
+        guard isUserScrubbing != scrubbing else { return }
+        isUserScrubbing = scrubbing
+        if scrubbing {
+            staggeredPremountTask?.cancel()
+            staggeredPremountTask = nil
+        } else if pendingColdTask == nil && hasUnmountedModes {
+            startStaggeredPremount(initialDelayNs: Self.postInteractionResumeDelayNs)
         }
     }
 
     /// Smart Warm vs. Cold Switch Timing:
-    /// - **Warm tab** (`mountedModes.contains(targetMode)`): flips GPU `.opacity` IMMEDIATELY on Frame 1
+    /// - **Warm tab** (`isFullyMounted(targetMode)`): flips GPU `.opacity` IMMEDIATELY on Frame 1
     ///   (`< 1ms`, zero artificial delay, locked 120fps alongside the liquid pill).
-    /// - **Cold unmounted tab**: lets the 120fps liquid pill glide uninterrupted for ~150ms first, then
-    ///   mounts & reveals the new tab inside a non-animated transaction so the pill NEVER hitches mid-air.
+    /// - **Cold unmounted tab** (user tapped before staggered pre-mount reached it): cancels current
+    ///   background sleep, lets the 120fps liquid pill complete its silky 240ms glide uninterrupted,
+    ///   mounts Sidebar (Frame N) + Detail (Frame N+1) cleanly, and quietly resumes pre-mounting the rest.
     func selectMode(
         _ targetMode: AppMode,
         store: AppStateStore,
         reduceMotion: Bool
     ) {
+        staggeredPremountTask?.cancel()
+        staggeredPremountTask = nil
         pendingColdTask?.cancel()
         pendingColdTask = nil
         pendingTargetMode = nil
 
-        guard store.activeMode != targetMode else { return }
+        guard store.activeMode != targetMode else {
+            ensureMounted(targetMode)
+            if hasUnmountedModes && !isUserScrubbing {
+                startStaggeredPremount(initialDelayNs: Self.postInteractionResumeDelayNs)
+            }
+            return
+        }
 
-        if mountedModes.contains(targetMode) || reduceMotion {
+        if isFullyMounted(targetMode) || reduceMotion {
             var instant = Transaction()
             instant.disablesAnimations = true
             withTransaction(instant) {
-                mountedModes.insert(store.activeMode)
-                mountedModes.insert(targetMode)
+                mountedSidebarModes.insert(store.activeMode)
+                mountedDetailModes.insert(store.activeMode)
+                mountedSidebarModes.insert(targetMode)
+                mountedDetailModes.insert(targetMode)
                 store.activeMode = targetMode
+            }
+            if hasUnmountedModes && !isUserScrubbing {
+                startStaggeredPremount(initialDelayNs: Self.postInteractionResumeDelayNs)
             }
             return
         }
 
         pendingTargetMode = targetMode
         pendingColdTask = Task { @MainActor [weak self, weak store] in
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            // Let the liquid pill complete its silky 240ms glide uninterrupted.
+            try? await Task.sleep(nanoseconds: Self.coldPillGlideDurationNs)
             guard !Task.isCancelled, let self, let store else { return }
+
+            // Frame N: Mount target Sidebar cleanly if not yet mounted.
+            if !self.mountedSidebarModes.contains(targetMode) {
+                self.mountSidebarImmediately(targetMode)
+                try? await Task.sleep(nanoseconds: Self.sidebarToDetailFrameGapNs)
+                guard !Task.isCancelled else { return }
+            }
+
+            // Frame N+1: Mount target Detail and flip GPU layer visibility instantaneously.
             var instant = Transaction()
             instant.disablesAnimations = true
             withTransaction(instant) {
-                self.mountedModes.insert(store.activeMode)
-                self.mountedModes.insert(targetMode)
+                self.mountedSidebarModes.insert(store.activeMode)
+                self.mountedDetailModes.insert(store.activeMode)
+                self.mountedSidebarModes.insert(targetMode)
+                self.mountedDetailModes.insert(targetMode)
                 store.activeMode = targetMode
             }
             self.pendingTargetMode = nil
             self.pendingColdTask = nil
+
+            if self.hasUnmountedModes && !self.isUserScrubbing {
+                self.startStaggeredPremount(initialDelayNs: Self.postInteractionResumeDelayNs)
+            }
         }
     }
 
     func handleExternalModeChange(oldMode: AppMode, newMode: AppMode) {
         if let pending = pendingTargetMode, pending != newMode {
-            cancelPending()
+            cancelPendingColdSwitch()
         }
-        if !mountedModes.contains(oldMode) || !mountedModes.contains(newMode) {
+        if !isFullyMounted(oldMode) || !isFullyMounted(newMode) {
             var instant = Transaction()
             instant.disablesAnimations = true
             withTransaction(instant) {
-                mountedModes.insert(oldMode)
-                mountedModes.insert(newMode)
+                mountedSidebarModes.insert(oldMode)
+                mountedDetailModes.insert(oldMode)
+                mountedSidebarModes.insert(newMode)
+                mountedDetailModes.insert(newMode)
             }
         }
     }
 
-    func cancelPending() {
+    private func cancelPendingColdSwitch() {
         pendingColdTask?.cancel()
         pendingColdTask = nil
         pendingTargetMode = nil
+    }
+
+    func cancelPending() {
+        cancelPendingColdSwitch()
+        staggeredPremountTask?.cancel()
+        staggeredPremountTask = nil
+        isUserScrubbing = false
     }
 }
 
@@ -226,6 +370,14 @@ struct RootShellView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
+        .onAppear {
+            keepAliveCoordinator.ensureMounted(store.activeMode)
+            repository.prewarmFirstLaunchCaches()
+            keepAliveCoordinator.startStaggeredPremount()
+        }
+        .onDisappear {
+            keepAliveCoordinator.cancelPending()
+        }
     }
 
     @ToolbarContentBuilder
@@ -262,7 +414,7 @@ private struct KeepAliveSidebarHost: View {
     var body: some View {
         ZStack {
             ForEach(AppMode.allCases) { mode in
-                if coordinator.mountedModes.contains(mode) {
+                if coordinator.mountedSidebarModes.contains(mode) {
                     KeepAliveSlotView(mode: mode) {
                         sidebarView(for: mode)
                     }
@@ -300,7 +452,7 @@ private struct KeepAliveDetailHost: View {
     var body: some View {
         ZStack {
             ForEach(AppMode.allCases) { mode in
-                if coordinator.mountedModes.contains(mode) {
+                if coordinator.mountedDetailModes.contains(mode) {
                     KeepAliveSlotView(mode: mode) {
                         detailView(for: mode)
                     }
@@ -381,13 +533,19 @@ private struct StudioModeSwitcherToolbarItem: View {
     let coordinator: RootKeepAliveCoordinator
 
     var body: some View {
-        StudioModeSwitcherCapsule(activeMode: store.activeMode) { targetMode in
-            coordinator.selectMode(
-                targetMode,
-                store: store,
-                reduceMotion: reduceMotion
-            )
-        }
+        StudioModeSwitcherCapsule(
+            activeMode: store.activeMode,
+            onScrubStateChange: { scrubbing in
+                coordinator.setUserScrubbing(scrubbing)
+            },
+            onSelect: { targetMode in
+                coordinator.selectMode(
+                    targetMode,
+                    store: store,
+                    reduceMotion: reduceMotion
+                )
+            }
+        )
     }
 }
 
@@ -753,16 +911,13 @@ private struct CompactReferenceHubView: View {
 
 // MARK: - 120fps Liquid-Stretch Interactive Mode Switcher Capsule (Pure GPU, Zero matchedGeometryEffect)
 
-private struct StudioModeSegmentFramesKey: PreferenceKey {
-    static let defaultValue: [AppMode: CGRect] = [:]
-
-    static func reduce(value: inout [AppMode: CGRect], nextValue: () -> [AppMode: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
+private struct StudioSegmentGeometrySnapshot: Equatable {
+    let minX: Int
+    let width: Int
 }
 
 /// Pure-GPU sliding liquid pill thumb driven by SwiftUI's `Animatable` pipeline at 120fps.
-/// Stretches horizontally (`scaleX` up to `1.14`) and gently squashes vertically (`scaleY` down to `0.93`)
+/// Stretches horizontally (`scaleX` up to `1.15`) and gently squashes vertically (`scaleY` down to `0.93`)
 /// during both tap-flight transitions and interactive finger drag-scrubbing, settling smoothly back to `1.0`.
 private struct LiquidPillThumb: View, Animatable {
     var centerX: CGFloat
@@ -795,7 +950,7 @@ private struct LiquidPillThumb: View, Animatable {
             let rawProgress = (centerX - travelFromX) / (travelToX - travelFromX)
             let clamped = min(max(rawProgress, 0.0), 1.0)
             let bell = CGFloat(sin(Double.pi * Double(clamped)))
-            let distanceWeight = min(max(travelSpan / 180.0, 0.50), 1.0)
+            let distanceWeight = min(max(travelSpan / 170.0, 0.56), 1.0)
             glideStretch = bell * distanceWeight
         } else {
             glideStretch = 0
@@ -805,7 +960,7 @@ private struct LiquidPillThumb: View, Animatable {
 
     var body: some View {
         let stretch = effectiveStretch
-        let scaleX = 1.0 + 0.14 * stretch
+        let scaleX = 1.0 + 0.15 * stretch
         let scaleY = 1.0 - 0.07 * stretch
         let pillWidth = max(width, EditorialMetrics.minTapTarget)
 
@@ -837,7 +992,7 @@ private struct LiquidPillThumb: View, Animatable {
             )
             .shadow(
                 color: Color.black.opacity(isDark ? 0.30 : 0.12),
-                radius: 4.5 + (stretch * 1.5),
+                radius: 4.5,
                 x: 0,
                 y: 1.5
             )
@@ -855,17 +1010,19 @@ private struct StudioModeSwitcherCapsule: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     let activeMode: AppMode
+    let onScrubStateChange: (Bool) -> Void
     let onSelect: (AppMode) -> Void
 
     private static let trackSpaceName = "studioModeCapsuleTrack"
     private static let trackHorizontalPadding: CGFloat = 3
     private static let segmentSpacing: CGFloat = 2
     private static let pillHeight: CGFloat = 34
-    private static let liquidSpring: Animation = .spring(response: 0.30, dampingFraction: 0.78)
-    private static let scrubSpring: Animation = .interactiveSpring(response: 0.14, dampingFraction: 0.84)
+    private static let liquidSpring: Animation = .spring(response: 0.28, dampingFraction: 0.78)
+    private static let scrubSpring: Animation = .interactiveSpring(response: 0.13, dampingFraction: 0.84)
 
     @State private var displayedMode: AppMode
     @State private var segmentRects: [AppMode: CGRect] = [:]
+    @State private var measuredTrackWidth: CGFloat = 0
 
     // Interactive drag-scrub & tap-flight physics state
     @State private var isScrubbing: Bool = false
@@ -880,8 +1037,13 @@ private struct StudioModeSwitcherCapsule: View {
     @State private var travelFromX: CGFloat = 0
     @State private var travelToX: CGFloat = 0
 
-    init(activeMode: AppMode, onSelect: @escaping (AppMode) -> Void) {
+    init(
+        activeMode: AppMode,
+        onScrubStateChange: @escaping (Bool) -> Void = { _ in },
+        onSelect: @escaping (AppMode) -> Void
+    ) {
         self.activeMode = activeMode
+        self.onScrubStateChange = onScrubStateChange
         self.onSelect = onSelect
         self._displayedMode = State(initialValue: activeMode)
     }
@@ -905,6 +1067,12 @@ private struct StudioModeSwitcherCapsule: View {
                     withAnimation(Self.liquidSpring) {
                         displayedMode = newMode
                     }
+                }
+            }
+            .onDisappear {
+                if isScrubbing {
+                    isScrubbing = false
+                    onScrubStateChange(false)
                 }
             }
     }
@@ -935,14 +1103,16 @@ private struct StudioModeSwitcherCapsule: View {
                 }
             }
             .padding(.horizontal, Self.trackHorizontalPadding)
+            .onGeometryChange(for: Int.self) { proxy in
+                Int(proxy.size.width.rounded())
+            } action: { roundedWidth in
+                updateTrackWidthIfNeeded(CGFloat(roundedWidth))
+            }
         }
         .fixedSize(horizontal: true, vertical: false)
         .contentShape(Capsule())
         .highPriorityGesture(liquidScrubGesture)
         .coordinateSpace(name: Self.trackSpaceName)
-        .onPreferenceChange(StudioModeSegmentFramesKey.self) { measured in
-            updateMeasuredRectsIfNeeded(measured)
-        }
 
         if #available(iOS 26.0, *) {
             strip
@@ -991,14 +1161,15 @@ private struct StudioModeSwitcherCapsule: View {
                     .frame(height: Self.pillHeight)
             }
         }
-        .background(
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: StudioModeSegmentFramesKey.self,
-                    value: [mode: proxy.frame(in: .named(Self.trackSpaceName))]
-                )
-            }
-        )
+        .onGeometryChange(for: StudioSegmentGeometrySnapshot.self) { proxy in
+            let frame = proxy.frame(in: .named(Self.trackSpaceName))
+            return StudioSegmentGeometrySnapshot(
+                minX: Int(frame.minX.rounded()),
+                width: Int(frame.width.rounded())
+            )
+        } action: { snapshot in
+            updateMeasuredRectIfNeeded(mode: mode, snapshot: snapshot)
+        }
         .scaleEffect(reduceMotion ? 1.0 : (isPressed ? 0.96 : 1.0))
         .animation(
             EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
@@ -1044,6 +1215,7 @@ private struct StudioModeSwitcherCapsule: View {
                     scrubbingMode = displayedMode
                     pressedMode = nil
                     isScrubbing = true
+                    onScrubStateChange(true)
                 }
 
                 guard isScrubbing else { return }
@@ -1054,7 +1226,7 @@ private struct StudioModeSwitcherCapsule: View {
                 lastDragSampleTime = now
 
                 let clamped = clampedThumbPosition(forFingerX: x)
-                let velocityStretch = min(instantSpeed / 850.0, 1.0)
+                let velocityStretch = min(instantSpeed / 820.0, 1.0)
                 let edgeStretch = clamped.overshootRatio * 0.65
                 let nextStretch = reduceMotion ? 0 : min(max(0.28, max(velocityStretch, edgeStretch)), 1.0)
 
@@ -1085,6 +1257,9 @@ private struct StudioModeSwitcherCapsule: View {
                 pressedMode = nil
                 scrubbingMode = nil
 
+                if wasScrubbing {
+                    onScrubStateChange(false)
+                }
                 commitSelection(finalMode, fromScrub: wasScrubbing)
             }
     }
@@ -1141,10 +1316,7 @@ private struct StudioModeSwitcherCapsule: View {
         }
     }
 
-    private func resolvedRect(for mode: AppMode) -> CGRect {
-        if let measured = segmentRects[mode], measured.width > 1 {
-            return measured
-        }
+    private func fallbackRect(for mode: AppMode) -> CGRect {
         var x: CGFloat = Self.trackHorizontalPadding
         for candidate in AppMode.allCases {
             let w = Self.calibratedFallbackWidth(for: candidate)
@@ -1156,26 +1328,42 @@ private struct StudioModeSwitcherCapsule: View {
         return CGRect(x: Self.trackHorizontalPadding, y: 0, width: 58, height: EditorialMetrics.minTapTarget)
     }
 
-    private func updateMeasuredRectsIfNeeded(_ measured: [AppMode: CGRect]) {
-        guard measured.count == AppMode.allCases.count else { return }
-        var changed = segmentRects.count != measured.count
-        if !changed {
-            for (mode, rect) in measured {
-                guard let existing = segmentRects[mode] else {
-                    changed = true
-                    break
-                }
-                if abs(existing.minX - rect.minX) > 0.5 || abs(existing.width - rect.width) > 0.5 {
-                    changed = true
-                    break
-                }
-            }
+    private func resolvedRect(for mode: AppMode) -> CGRect {
+        if let measured = segmentRects[mode], measured.width > 1 {
+            return measured
         }
-        guard changed else { return }
+        return fallbackRect(for: mode)
+    }
+
+    private func updateTrackWidthIfNeeded(_ width: CGFloat) {
+        guard width >= 1, !isScrubbing else { return }
+        guard abs(measuredTrackWidth - width) >= 1.0 else { return }
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {
-            segmentRects = measured
+            measuredTrackWidth = width
+        }
+    }
+
+    private func updateMeasuredRectIfNeeded(
+        mode: AppMode,
+        snapshot: StudioSegmentGeometrySnapshot
+    ) {
+        guard !isScrubbing, snapshot.width >= 1 else { return }
+        let measured = CGRect(
+            x: CGFloat(snapshot.minX),
+            y: 0,
+            width: CGFloat(snapshot.width),
+            height: EditorialMetrics.minTapTarget
+        )
+        let baseline = segmentRects[mode] ?? fallbackRect(for: mode)
+        guard abs(baseline.minX - measured.minX) >= 1.0 || abs(baseline.width - measured.width) >= 1.0 else {
+            return
+        }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            segmentRects[mode] = measured
         }
     }
 

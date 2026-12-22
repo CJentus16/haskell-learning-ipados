@@ -5,7 +5,6 @@ import SwiftUI
 private struct IndexedPatternEntry: Identifiable, Hashable {
     let pattern: FPPatternItem
     let conciseSubtitle: String
-    let searchHaystack: String
 
     var id: String { pattern.id }
 }
@@ -28,8 +27,11 @@ public struct PatternsSidebarView: View {
     @State private var searchText: String = ""
     @State private var selectedCategory: String = "ALL"
     @State private var indexedEntries: [IndexedPatternEntry] = []
+    @State private var unfilteredGroups: [PatternCategoryGroup] = []
+    @State private var searchHaystacksById: [String: String] = [:]
     @State private var groupedSections: [PatternCategoryGroup] = []
     @State private var filteredCount: Int = 0
+    @State private var lastAppliedFilterKey: String = ""
     @State private var cachedCategoryOptions: [StudioSidebarFilterOption] = [
         StudioSidebarFilterOption(id: "ALL", title: "全部", count: 0)
     ]
@@ -54,28 +56,49 @@ public struct PatternsSidebarView: View {
         return options
     }
 
-    private func rebuildIndexIfNeeded() {
+    @discardableResult
+    private func rebuildIndexIfNeeded() -> Bool {
         let patterns = allPatterns
-        guard indexedEntries.count != patterns.count else { return }
+        guard indexedEntries.count != patterns.count else { return false }
 
         var built: [IndexedPatternEntry] = []
         built.reserveCapacity(patterns.count)
+        var order: [String] = []
+        var buckets: [String: [IndexedPatternEntry]] = [:]
+
         for item in patterns {
             let subtitle = item.enTitle.isEmpty
                 ? item.difficulty
                 : "\(item.enTitle) · \(item.difficulty)"
-            let takeaways = item.keyTakeaways.joined(separator: " ")
-            let haystack = "\(item.num) \(item.title) \(item.enTitle) \(item.category) \(item.summary) \(takeaways)".lowercased()
-            built.append(
-                IndexedPatternEntry(
-                    pattern: item,
-                    conciseSubtitle: subtitle,
-                    searchHaystack: haystack
-                )
+            let entry = IndexedPatternEntry(
+                pattern: item,
+                conciseSubtitle: subtitle
             )
+            built.append(entry)
+            let cat = item.category
+            if buckets[cat] == nil {
+                order.append(cat)
+                buckets[cat] = []
+            }
+            buckets[cat, default: []].append(entry)
         }
-        indexedEntries = built
-        cachedCategoryOptions = buildCategoryOptions()
+
+        let defaultGroups = order.map { cat in
+            PatternCategoryGroup(category: cat, entries: buckets[cat] ?? [])
+        }
+        let options = buildCategoryOptions()
+
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            indexedEntries = built
+            unfilteredGroups = defaultGroups
+            cachedCategoryOptions = options
+            if !searchHaystacksById.isEmpty {
+                searchHaystacksById.removeAll(keepingCapacity: true)
+            }
+        }
+        return true
     }
 
     private var filterTaskKey: String {
@@ -144,8 +167,10 @@ public struct PatternsSidebarView: View {
         }
         .background(palette.sidebarBackground.ignoresSafeArea())
         .onAppear {
-            rebuildIndexIfNeeded()
-            rebuildGroups()
+            let didRebuild = rebuildIndexIfNeeded()
+            if didRebuild || lastAppliedFilterKey != filterTaskKey {
+                rebuildGroups()
+            }
             if store.selectedPatternId == nil, let first = allPatterns.first {
                 var tx = Transaction()
                 tx.disablesAnimations = true
@@ -155,8 +180,9 @@ public struct PatternsSidebarView: View {
             }
         }
         .onChange(of: allPatterns.count) { _, _ in
-            rebuildIndexIfNeeded()
-            rebuildGroups()
+            if rebuildIndexIfNeeded() {
+                rebuildGroups()
+            }
             if store.selectedPatternId == nil, let first = allPatterns.first {
                 var tx = Transaction()
                 tx.disablesAnimations = true
@@ -166,6 +192,7 @@ public struct PatternsSidebarView: View {
             }
         }
         .task(id: filterTaskKey) {
+            guard !indexedEntries.isEmpty, filterTaskKey != lastAppliedFilterKey else { return }
             let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 try? await Task.sleep(nanoseconds: 130_000_000)
@@ -189,36 +216,66 @@ public struct PatternsSidebarView: View {
     /// transaction. NEVER auto-mutates `store.selectedPatternId` while typing so detail view
     /// syntax highlighting never rebuilds on every keystroke.
     private func rebuildGroups() {
+        let taskKey = filterTaskKey
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let matched = indexedEntries.filter { entry in
-            if selectedCategory != "ALL" && entry.pattern.category != selectedCategory {
-                return false
+
+        // O(1) fast path for default unfiltered mount/reset: reuse pre-bucketed groups directly
+        if selectedCategory == "ALL" && query.isEmpty {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                groupedSections = unfilteredGroups
+                filteredCount = indexedEntries.count
+                lastAppliedFilterKey = taskKey
             }
-            guard !query.isEmpty else { return true }
-            return entry.searchHaystack.contains(query)
+            return
+        }
+
+        // Lazily build lowercased search haystacks ONLY on the first non-empty search query (0ms on Frame 1)
+        if !query.isEmpty && searchHaystacksById.count != indexedEntries.count {
+            var map: [String: String] = [:]
+            map.reserveCapacity(indexedEntries.count)
+            for entry in indexedEntries {
+                let item = entry.pattern
+                let takeaways = item.keyTakeaways.joined(separator: " ")
+                map[item.id] = "\(item.num) \(item.title) \(item.enTitle) \(item.category) \(item.summary) \(takeaways)".lowercased()
+            }
+            searchHaystacksById = map
         }
 
         var order: [String] = []
         var buckets: [String: [IndexedPatternEntry]] = [:]
-        for entry in matched {
+        var nextCount = 0
+
+        for entry in indexedEntries {
+            if selectedCategory != "ALL" && entry.pattern.category != selectedCategory {
+                continue
+            }
+            if !query.isEmpty {
+                let haystack = searchHaystacksById[entry.id] ?? ""
+                if !haystack.contains(query) {
+                    continue
+                }
+            }
             let category = entry.pattern.category
             if buckets[category] == nil {
                 order.append(category)
                 buckets[category] = []
             }
             buckets[category, default: []].append(entry)
+            nextCount += 1
         }
 
         let nextGroups = order.map { cat in
             PatternCategoryGroup(category: cat, entries: buckets[cat] ?? [])
         }
-        let nextCount = matched.count
 
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
             groupedSections = nextGroups
             filteredCount = nextCount
+            lastAppliedFilterKey = taskKey
         }
     }
 }
@@ -362,6 +419,97 @@ private struct PatternSidebarRow: View {
     }
 }
 
+// MARK: - Off-Main-Thread Prepared Pattern Presentation & Thread-Safe Cache
+
+private struct PreparedPatternCodeBlock: Equatable, Sendable {
+    let highlightedCode: AttributedString
+    let lineCount: Int
+    let lineNumberText: String
+    let maxDisplayColumns: Int
+
+    static func build(code: String) -> PreparedPatternCodeBlock {
+        var count = 1
+        var maxCols = 0
+        var current = 0
+        for scalar in code.unicodeScalars {
+            if scalar == "\n" {
+                count += 1
+                if current > maxCols { maxCols = current }
+                current = 0
+            } else {
+                current += scalar.value > 0x2E7F ? 2 : 1
+            }
+        }
+        let finalMaxCols = max(maxCols, current)
+        let lineNums = count >= 2 ? (1...count).map(String.init).joined(separator: "\n") : ""
+        let highlighted = HaskellSyntaxHighlighter.highlight(code)
+        return PreparedPatternCodeBlock(
+            highlightedCode: highlighted,
+            lineCount: count,
+            lineNumberText: lineNums,
+            maxDisplayColumns: finalMaxCols
+        )
+    }
+}
+
+private struct PreparedPatternPresentation: Equatable, Sendable {
+    let patternId: String
+    let antiPattern: PreparedPatternCodeBlock
+    let idiomatic: PreparedPatternCodeBlock
+    let maxPatternCodeColumns: Int
+    let relatedTypeclasses: [TypeclassNode]
+
+    static func build(pattern: FPPatternItem, typeclassNodes: [TypeclassNode]) -> PreparedPatternPresentation {
+        let anti = PreparedPatternCodeBlock.build(code: pattern.antiPatternCode)
+        let idio = PreparedPatternCodeBlock.build(code: pattern.idiomaticCode)
+
+        var matched: [TypeclassNode] = []
+        if !typeclassNodes.isEmpty {
+            let searchable = "\(pattern.title) \(pattern.enTitle) \(pattern.summary) \(pattern.solutionExplanation) \(pattern.idiomaticCode)"
+            var seen: Set<String> = []
+            for node in typeclassNodes {
+                if searchable.contains(node.id), seen.insert(node.id).inserted {
+                    matched.append(node)
+                    if matched.count >= 4 { break }
+                }
+            }
+        }
+
+        return PreparedPatternPresentation(
+            patternId: pattern.id,
+            antiPattern: anti,
+            idiomatic: idio,
+            maxPatternCodeColumns: max(anti.maxDisplayColumns, idio.maxDisplayColumns),
+            relatedTypeclasses: matched
+        )
+    }
+}
+
+private enum PreparedPatternPresentationCache {
+    private final class Box: @unchecked Sendable {
+        let lock = NSLock()
+        var byId: [String: PreparedPatternPresentation] = [:]
+    }
+
+    private static let box = Box()
+
+    static func cached(for patternId: String) -> PreparedPatternPresentation? {
+        box.lock.lock()
+        let hit = box.byId[patternId]
+        box.lock.unlock()
+        return hit
+    }
+
+    static func store(_ presentation: PreparedPatternPresentation) {
+        box.lock.lock()
+        if box.byId.count >= 64 && box.byId[presentation.patternId] == nil {
+            box.byId.removeAll(keepingCapacity: true)
+        }
+        box.byId[presentation.patternId] = presentation
+        box.lock.unlock()
+    }
+}
+
 // MARK: - Patterns Detail View (Sculptural Swiss-Japanese Editorial Contrast)
 
 public struct PatternsDetailView: View {
@@ -369,6 +517,8 @@ public struct PatternsDetailView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+
+    @State private var preparedPresentation: PreparedPatternPresentation? = nil
 
     public init() {}
 
@@ -378,6 +528,14 @@ public struct PatternsDetailView: View {
             return direct
         }
         return repository.fpPatterns.first
+    }
+
+    private var resolvedPresentation: PreparedPatternPresentation? {
+        guard let pattern = activePattern else { return nil }
+        if let preparedPresentation, preparedPresentation.patternId == pattern.id {
+            return preparedPresentation
+        }
+        return PreparedPatternPresentationCache.cached(for: pattern.id)
     }
 
     public var body: some View {
@@ -392,7 +550,12 @@ public struct PatternsDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let pattern = activePattern {
-                PatternEditorialArticleView(pattern: pattern)
+                if let presentation = resolvedPresentation {
+                    PatternEditorialArticleView(pattern: pattern, presentation: presentation)
+                } else {
+                    // Building syntax highlights & column metrics off-main-thread (~1ms); 0ms spike on background pre-mount
+                    Color.clear
+                }
             } else {
                 ContentUnavailableView {
                     Label("未选择实战模式", systemImage: "square.stack.3d.up")
@@ -403,6 +566,39 @@ public struct PatternsDetailView: View {
         }
         .studioArchitecturalSettle(activePattern?.id ?? "empty")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: activePattern?.id) {
+            await prepareActivePatternIfNeeded()
+        }
+    }
+
+    private func prepareActivePatternIfNeeded() async {
+        guard let pattern = activePattern else { return }
+        if let hit = PreparedPatternPresentationCache.cached(for: pattern.id) {
+            if preparedPresentation?.patternId != hit.patternId {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    preparedPresentation = hit
+                }
+            }
+            return
+        }
+
+        let nodes = repository.typeclassGraph.nodes
+        // Read `store.activeMode` inside async `.task` (NOT in `body`) so background pre-mount runs at `.utility`
+        let isVisible = store.activeMode == .patterns
+        let built = await Task.detached(priority: isVisible ? .userInitiated : .utility) {
+            PreparedPatternPresentation.build(pattern: pattern, typeclassNodes: nodes)
+        }.value
+
+        PreparedPatternPresentationCache.store(built)
+        guard !Task.isCancelled, activePattern?.id == pattern.id else { return }
+
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            preparedPresentation = built
+        }
     }
 }
 
@@ -410,10 +606,7 @@ public struct PatternsDetailView: View {
 
 private struct PatternEditorialArticleView: View {
     let pattern: FPPatternItem
-    private let maxPatternCodeColumns: Int
-
-    @MainActor
-    private static var maxColumnsCache: [String: Int] = [:]
+    let presentation: PreparedPatternPresentation
 
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -421,22 +614,7 @@ private struct PatternEditorialArticleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.studioFontScale) private var fontScale
 
-    @State private var relatedTypeclasses: [TypeclassNode] = []
     @State private var canvasWidth: CGFloat = 820
-
-    init(pattern: FPPatternItem) {
-        self.pattern = pattern
-        if let cached = Self.maxColumnsCache[pattern.id] {
-            self.maxPatternCodeColumns = cached
-        } else {
-            let computed = max(
-                Self.maxDisplayColumns(in: pattern.antiPatternCode),
-                Self.maxDisplayColumns(in: pattern.idiomaticCode)
-            )
-            Self.maxColumnsCache[pattern.id] = computed
-            self.maxPatternCodeColumns = computed
-        }
-    }
 
     private var isWideCanvas: Bool {
         canvasWidth >= 720
@@ -456,7 +634,7 @@ private struct PatternEditorialArticleView: View {
         let containerWidth = min(canvasWidth, 1080) - horizontalPadding * 2
         let halfPlateWidth = (containerWidth - 20) * 0.5
         let sideBySideCodeSize = fontScale.scaledCodePoints(12.5)
-        let requiredPlateWidth = CGFloat(maxPatternCodeColumns) * (sideBySideCodeSize * 0.60) + 60
+        let requiredPlateWidth = CGFloat(presentation.maxPatternCodeColumns) * (sideBySideCodeSize * 0.60) + 60
         return halfPlateWidth >= requiredPlateWidth
     }
 
@@ -477,27 +655,13 @@ private struct PatternEditorialArticleView: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             (proxy.size.width / 8).rounded() * 8
         } action: { quantizedWidth in
-            if canvasWidth != quantizedWidth {
+            guard quantizedWidth > 0, canvasWidth != quantizedWidth else { return }
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
                 canvasWidth = quantizedWidth
             }
         }
-        .task(id: pattern.id) {
-            relatedTypeclasses = resolveRelatedTypeclasses()
-        }
-    }
-
-    private static func maxDisplayColumns(in code: String) -> Int {
-        var maxCols = 0
-        var current = 0
-        for scalar in code.unicodeScalars {
-            if scalar == "\n" {
-                if current > maxCols { maxCols = current }
-                current = 0
-            } else {
-                current += scalar.value > 0x2E7F ? 2 : 1
-            }
-        }
-        return max(maxCols, current)
     }
 
     // MARK: Expressive Asymmetric Editorial Opener
@@ -622,17 +786,25 @@ private struct PatternEditorialArticleView: View {
                     PatternContrastPlate(
                         title: "反模式",
                         code: pattern.antiPatternCode,
+                        prepared: presentation.antiPattern,
                         isAntiPattern: true,
-                        isSideBySide: true
+                        isSideBySide: true,
+                        palette: palette,
+                        fontScale: fontScale
                     )
+                    .equatable()
                     .frame(maxWidth: .infinity)
 
                     PatternContrastPlate(
                         title: "地道写法",
                         code: pattern.idiomaticCode,
+                        prepared: presentation.idiomatic,
                         isAntiPattern: false,
-                        isSideBySide: true
+                        isSideBySide: true,
+                        palette: palette,
+                        fontScale: fontScale
                     )
+                    .equatable()
                     .frame(maxWidth: .infinity)
                 }
             } else {
@@ -640,15 +812,24 @@ private struct PatternEditorialArticleView: View {
                     PatternContrastPlate(
                         title: "反模式",
                         code: pattern.antiPatternCode,
+                        prepared: presentation.antiPattern,
                         isAntiPattern: true,
-                        isSideBySide: false
+                        isSideBySide: false,
+                        palette: palette,
+                        fontScale: fontScale
                     )
+                    .equatable()
+
                     PatternContrastPlate(
                         title: "地道写法",
                         code: pattern.idiomaticCode,
+                        prepared: presentation.idiomatic,
                         isAntiPattern: false,
-                        isSideBySide: false
+                        isSideBySide: false,
+                        palette: palette,
+                        fontScale: fontScale
                     )
+                    .equatable()
                 }
             }
         }
@@ -762,13 +943,6 @@ private struct PatternEditorialArticleView: View {
                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                 )
         )
-        .background {
-            if palette.isDark {
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .fill(surface)
-                    .shadow(color: Color.black.opacity(0.24), radius: 10, x: 0, y: 4)
-            }
-        }
     }
 
     // MARK: Sculpted Hairline-Ruled Key Takeaways
@@ -833,6 +1007,7 @@ private struct PatternEditorialArticleView: View {
 
     @ViewBuilder
     private var crossLinksSection: some View {
+        let relatedTypeclasses = presentation.relatedTypeclasses
         if !pattern.relatedChapterIds.isEmpty || !relatedTypeclasses.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 EditorialSectionHeader(title: "延伸精读")
@@ -864,55 +1039,22 @@ private struct PatternEditorialArticleView: View {
             }
         }
     }
-
-    private func resolveRelatedTypeclasses() -> [TypeclassNode] {
-        let nodes = repository.typeclassGraph.nodes
-        guard !nodes.isEmpty else { return [] }
-        let searchable = "\(pattern.title) \(pattern.enTitle) \(pattern.summary) \(pattern.solutionExplanation) \(pattern.idiomaticCode)"
-        var matched: [TypeclassNode] = []
-        var seen: Set<String> = []
-        for node in nodes {
-            if searchable.contains(node.id), seen.insert(node.id).inserted {
-                matched.append(node)
-                if matched.count >= 4 { break }
-            }
-        }
-        return matched
-    }
 }
 
-// MARK: - Sculpted Architectural Contrast Code Plate (Zero Copy-Button Clutter)
+// MARK: - Sculpted Architectural Contrast Code Plate (Zero Copy-Button Clutter, Equatable, Zero Offscreen Shadow)
 
-private struct PatternContrastPlate: View {
+private struct PatternContrastPlate: View, Equatable {
     let title: String
     let code: String
+    let prepared: PreparedPatternCodeBlock
     let isAntiPattern: Bool
     let isSideBySide: Bool
-    private let lineCount: Int
-    private let lineNumberText: String
-    private let highlightedCode: AttributedString
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
 
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-
-    init(
-        title: String,
-        code: String,
-        isAntiPattern: Bool,
-        isSideBySide: Bool
-    ) {
-        self.title = title
-        self.code = code
-        self.isAntiPattern = isAntiPattern
-        self.isSideBySide = isSideBySide
-        var count = 1
-        for scalar in code.unicodeScalars where scalar == "\n" {
-            count += 1
-        }
-        self.lineCount = count
-        self.lineNumberText = count >= 2 ? (1...count).map(String.init).joined(separator: "\n") : ""
-        self.highlightedCode = HaskellSyntaxHighlighter.highlight(code)
-    }
+    private var lineCount: Int { prepared.lineCount }
+    private var lineNumberText: String { prepared.lineNumberText }
+    private var highlightedCode: AttributedString { prepared.highlightedCode }
 
     private var plateCodeFont: Font {
         EditorialFonts.scaledCode(isSideBySide ? 12.5 : 13.0, weight: .regular, scale: fontScale)
@@ -1013,13 +1155,6 @@ private struct PatternContrastPlate: View {
                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                 )
         )
-        .background {
-            if palette.isDark {
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                    .fill(palette.codeWell)
-                    .shadow(color: Color.black.opacity(0.32), radius: 14, x: 0, y: 6)
-            }
-        }
         .draggable(code)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title)代码示例")

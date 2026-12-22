@@ -19,7 +19,9 @@ public struct ReductionSidebarView: View {
 
     // Cached index & grouped list rebuilt ONLY when dataset/query/category changes (never inside `body`)
     @State private var indexedScenarios: [IndexedReductionScenario] = []
+    @State private var unfilteredGroups: [ReductionScenarioGroup] = []
     @State private var filteredGroups: [ReductionScenarioGroup] = []
+    @State private var searchHaystacksById: [String: String] = [:]
     @State private var totalVariantCount: Int = 0
 
     public init() {}
@@ -91,18 +93,51 @@ public struct ReductionSidebarView: View {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let category = ReductionScenarioCategory(rawValue: selectedCategoryId) ?? .all
 
-        let matched = indexedScenarios.filter { entry in
-            if category != .all && entry.category != category {
-                return false
+        // O(1) fast path for default unfiltered mount/reset: reuse pre-bucketed groups with zero array scanning
+        if query.isEmpty && category == .all {
+            if disableAnimation {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    filteredGroups = unfilteredGroups
+                }
+            } else {
+                filteredGroups = unfilteredGroups
             }
-            if query.isEmpty { return true }
-            return entry.searchText.contains(query)
+            return
+        }
+
+        // Lazily construct lowercased search haystacks ONLY on the first non-empty search query (0ms on Frame 1 mount)
+        if !query.isEmpty && searchHaystacksById.count != indexedScenarios.count {
+            var map: [String: String] = [:]
+            map.reserveCapacity(indexedScenarios.count)
+            for entry in indexedScenarios {
+                let s = entry.scenario
+                let exprs = s.variants.map(\.expression).joined(separator: " ")
+                let rules = s.variants.flatMap { $0.steps.map(\.rule) }.joined(separator: " ")
+                map[s.id] = "\(s.num) \(s.title) \(s.shortTitle) \(s.enTitle) \(entry.compactSubtitle) \(s.tagline) \(exprs) \(rules)".lowercased()
+            }
+            searchHaystacksById = map
+        }
+
+        // Single-pass O(N) category bucketing
+        var buckets: [ReductionScenarioCategory: [IndexedReductionScenario]] = [:]
+        for entry in indexedScenarios {
+            if category != .all && entry.category != category {
+                continue
+            }
+            if !query.isEmpty {
+                let haystack = searchHaystacksById[entry.id] ?? ""
+                if !haystack.contains(query) {
+                    continue
+                }
+            }
+            buckets[entry.category, default: []].append(entry)
         }
 
         let ordered: [ReductionScenarioCategory] = [.laziness, .folds, .monadic, .structure]
         let nextGroups = ordered.compactMap { cat -> ReductionScenarioGroup? in
-            let items = matched.filter { $0.category == cat }
-            guard !items.isEmpty else { return nil }
+            guard let items = buckets[cat], !items.isEmpty else { return nil }
             return ReductionScenarioGroup(category: cat, items: items)
         }
 
@@ -178,9 +213,17 @@ public struct ReductionSidebarView: View {
         }
         .background(palette.sidebarBackground.ignoresSafeArea())
         .onAppear {
-            segmentedSubmode = store.reductionSubmode
-            rebuildCacheIfNeeded()
-            rebuildFilteredGroups(disableAnimation: true)
+            if segmentedSubmode != store.reductionSubmode {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    segmentedSubmode = store.reductionSubmode
+                }
+            }
+            let didRebuild = rebuildCacheIfNeeded()
+            if didRebuild || filteredGroups.isEmpty {
+                rebuildFilteredGroups(disableAnimation: true)
+            }
             ensureValidSelection()
         }
         .onChange(of: segmentedSubmode) { _, newMode in
@@ -193,8 +236,9 @@ public struct ReductionSidebarView: View {
             }
         }
         .onChange(of: repository.reductionScenarios.count) { _, _ in
-            rebuildCacheIfNeeded()
-            rebuildFilteredGroups(disableAnimation: true)
+            if rebuildCacheIfNeeded() {
+                rebuildFilteredGroups(disableAnimation: true)
+            }
             ensureValidSelection()
         }
         .onChange(of: searchQuery) { _, _ in
@@ -351,37 +395,50 @@ public struct ReductionSidebarView: View {
         }
     }
 
-    private func rebuildCacheIfNeeded() {
+    @discardableResult
+    private func rebuildCacheIfNeeded() -> Bool {
         let scenarios = repository.reductionScenarios
-        guard indexedScenarios.count != scenarios.count else { return }
+        guard indexedScenarios.count != scenarios.count else { return false }
 
         var built: [IndexedReductionScenario] = []
         built.reserveCapacity(scenarios.count)
+        var buckets: [ReductionScenarioCategory: [IndexedReductionScenario]] = [:]
         var variantsSum = 0
 
         for scenario in scenarios {
             variantsSum += scenario.variants.count
-            let exprs = scenario.variants.map(\.expression).joined(separator: " ")
-            let rules = scenario.variants.flatMap { $0.steps.map(\.rule) }.joined(separator: " ")
             let compactSub = ReductionScenarioClassifier.compactSubtitle(for: scenario)
             let trailingText: String = scenario.variants.count > 1
                 ? "\(scenario.variants.count) 变体"
                 : "\(scenario.variants.first?.steps.count ?? 0) 步"
-            let searchText = "\(scenario.num) \(scenario.title) \(scenario.shortTitle) \(scenario.enTitle) \(compactSub) \(scenario.tagline) \(exprs) \(rules)".lowercased()
             let category = ReductionScenarioClassifier.category(for: scenario.id)
-            built.append(
-                IndexedReductionScenario(
-                    scenario: scenario,
-                    category: category,
-                    compactSubtitle: compactSub,
-                    trailingMetric: trailingText,
-                    searchText: searchText
-                )
+            let entry = IndexedReductionScenario(
+                scenario: scenario,
+                category: category,
+                compactSubtitle: compactSub,
+                trailingMetric: trailingText
             )
+            built.append(entry)
+            buckets[category, default: []].append(entry)
         }
 
-        indexedScenarios = built
-        totalVariantCount = variantsSum
+        let ordered: [ReductionScenarioCategory] = [.laziness, .folds, .monadic, .structure]
+        let defaultGroups = ordered.compactMap { cat -> ReductionScenarioGroup? in
+            guard let items = buckets[cat], !items.isEmpty else { return nil }
+            return ReductionScenarioGroup(category: cat, items: items)
+        }
+
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            indexedScenarios = built
+            unfilteredGroups = defaultGroups
+            totalVariantCount = variantsSum
+            if !searchHaystacksById.isEmpty {
+                searchHaystacksById.removeAll(keepingCapacity: true)
+            }
+        }
+        return true
     }
 }
 
@@ -534,9 +591,11 @@ public struct ReductionDetailView: View {
             }
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width.rounded()
+            let w = proxy.size.width
+            guard w.isFinite, w > 0 else { return 0 }
+            return (w / 8.0).rounded() * 8.0
         } action: { width in
-            guard width > 0, abs(viewportWidth - width) >= 2 else { return }
+            guard width > 0, abs(viewportWidth - width) >= 8 else { return }
             if viewportWidth == 0 {
                 var tx = Transaction()
                 tx.disablesAnimations = true
@@ -658,9 +717,12 @@ public struct ReductionDetailView: View {
             return
         }
 
-        // Cold path: `EditorialLottieLoadingView` is already visible on Frame 1; build AST & highlights off-main-thread.
+        // Cold path: build AST & highlights strictly off-main-thread.
+        // Read `store.activeMode` inside async `.task` (NOT in `body`) so background pre-mounts run quietly
+        // at `.utility` priority with zero loader sleep and zero main-thread animation churn.
+        let isVisible = store.activeMode == .reduction
         let startUptimeNanos = DispatchTime.now().uptimeNanoseconds
-        let built = await Task.detached(priority: .userInitiated) {
+        let built = await Task.detached(priority: isVisible ? .userInitiated : .utility) {
             PreparedReductionScenarioCache.build(scenario)
         }.value
 
@@ -668,10 +730,10 @@ public struct ReductionDetailView: View {
         PreparedReductionScenarioCache.store(built)
         guard !Task.isCancelled else { return }
 
-        // Calm ~150ms minimum display floor ONLY during cold off-main-thread builds to avoid 1-frame flicker.
-        if !reduceMotion {
+        // Calm ~120ms minimum display floor ONLY when visibly showing the cold loader (never during background pre-mount).
+        if isVisible && !reduceMotion && store.activeMode == .reduction {
             let elapsedNanos = DispatchTime.now().uptimeNanoseconds - startUptimeNanos
-            let minDisplayNanos: UInt64 = 150_000_000
+            let minDisplayNanos: UInt64 = 120_000_000
             if elapsedNanos < minDisplayNanos {
                 try? await Task.sleep(nanoseconds: minDisplayNanos - elapsedNanos)
             }
@@ -679,7 +741,7 @@ public struct ReductionDetailView: View {
 
         guard !Task.isCancelled, activeScenario?.id == scenario.id else { return }
 
-        if reduceMotion {
+        if reduceMotion || store.activeMode != .reduction {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
@@ -960,7 +1022,6 @@ private struct IndexedReductionScenario: Identifiable {
     let category: ReductionScenarioCategory
     let compactSubtitle: String
     let trailingMetric: String
-    let searchText: String
 
     var id: String { scenario.id }
 }

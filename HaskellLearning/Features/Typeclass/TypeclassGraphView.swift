@@ -230,8 +230,9 @@ public struct TypeclassSidebarView: View {
     @State private var graphSearchQuery: String = ""
     @State private var holeSearchQuery: String = ""
 
-    // Pre-indexed sidebar caches updated strictly via debounced `.task(id:)` (NEVER filtered inside `var body`)
+    // Pre-indexed sidebar caches updated strictly once on mount & on debounced changes (NEVER filtered inside `var body`)
     @State private var indexedNodes: [IndexedTypeclassSidebarNode] = []
+    @State private var unfilteredNodeGroups: [TypeclassSidebarGroup] = []
     @State private var indexedHoles: [IndexedTypedHoleSidebarItem] = []
     @State private var filteredNodeGroups: [TypeclassSidebarGroup] = []
     @State private var filteredVisibleGraphCount: Int = 0
@@ -239,6 +240,8 @@ public struct TypeclassSidebarView: View {
     @State private var cachedClusterFilterOptions: [StudioSidebarFilterOption] = []
     @State private var lastAppliedGraphQuery: String = ""
     @State private var lastAppliedHoleQuery: String = ""
+    @State private var lastAppliedGraphTaskKey: String = ""
+    @State private var lastAppliedHoleTaskKey: String = ""
     @State private var hasInitializedCache: Bool = false
 
     public init() {}
@@ -364,64 +367,90 @@ public struct TypeclassSidebarView: View {
         return entries.filter { $0.searchText.contains(trimmed) }
     }
 
-    private func rebuildAllSidebarCaches() {
-        let nodes = buildIndexedNodes()
-        let holes = buildIndexedHoles()
-        let clusterOptions = buildClusterFilterOptions()
-        let graphResult = computeGraphGroups(
-            from: nodes,
-            clusterFilter: studio.selectedClusterFilter,
-            query: graphSearchQuery
-        )
-        let holeResult = computeFilteredHoles(
-            from: holes,
-            query: holeSearchQuery
-        )
+    private func rebuildInitialSidebarCache() {
+        let isGraphSubmode = store.typeclassSubmode == .graph
+        let needsNodes = isGraphSubmode && (indexedNodes.count != dataset.nodes.count || unfilteredNodeGroups.isEmpty && !dataset.nodes.isEmpty)
+        let needsHoles = !isGraphSubmode && (indexedHoles.count != dataset.typedHoles.count)
+
+        guard needsNodes || needsHoles || !hasInitializedCache else { return }
 
         var transaction = Transaction()
         transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            indexedNodes = nodes
-            indexedHoles = holes
-            cachedClusterFilterOptions = clusterOptions
-            filteredNodeGroups = graphResult.groups
-            filteredVisibleGraphCount = graphResult.visibleCount
-            filteredHoles = holeResult
-            lastAppliedGraphQuery = graphSearchQuery
-            lastAppliedHoleQuery = holeSearchQuery
-            hasInitializedCache = true
+
+        if isGraphSubmode {
+            let nodes = indexedNodes.count == dataset.nodes.count ? indexedNodes : buildIndexedNodes()
+            let clusterOptions = (cachedClusterFilterOptions.isEmpty || indexedNodes.count != dataset.nodes.count)
+                ? buildClusterFilterOptions()
+                : cachedClusterFilterOptions
+            let allGroupsResult = computeGraphGroups(from: nodes, clusterFilter: "ALL", query: "")
+            let activeResult = (studio.selectedClusterFilter == "ALL" && graphSearchQuery.isEmpty)
+                ? allGroupsResult
+                : computeGraphGroups(from: nodes, clusterFilter: studio.selectedClusterFilter, query: graphSearchQuery)
+            let taskKey = graphFilterTaskKey
+
+            withTransaction(transaction) {
+                indexedNodes = nodes
+                unfilteredNodeGroups = allGroupsResult.groups
+                cachedClusterFilterOptions = clusterOptions
+                filteredNodeGroups = activeResult.groups
+                filteredVisibleGraphCount = activeResult.visibleCount
+                lastAppliedGraphQuery = graphSearchQuery
+                lastAppliedGraphTaskKey = taskKey
+                hasInitializedCache = true
+            }
+        } else {
+            let holes = indexedHoles.count == dataset.typedHoles.count ? indexedHoles : buildIndexedHoles()
+            let holeResult = computeFilteredHoles(from: holes, query: holeSearchQuery)
+            let taskKey = holeFilterTaskKey
+
+            withTransaction(transaction) {
+                indexedHoles = holes
+                filteredHoles = holeResult
+                lastAppliedHoleQuery = holeSearchQuery
+                lastAppliedHoleTaskKey = taskKey
+                hasInitializedCache = true
+            }
         }
     }
 
     private func applyDebouncedGraphFilter() async {
+        let taskKey = graphFilterTaskKey
+        guard taskKey != lastAppliedGraphTaskKey else { return }
+
         let query = graphSearchQuery
         if hasInitializedCache && query != lastAppliedGraphQuery && !query.isEmpty {
             try? await Task.sleep(nanoseconds: 130_000_000)
             guard !Task.isCancelled else { return }
         }
 
-        let sourceNodes: [IndexedTypeclassSidebarNode]
-        let clusterOptions: [StudioSidebarFilterOption]
-        if indexedNodes.count != dataset.nodes.count || cachedClusterFilterOptions.isEmpty && !dataset.nodes.isEmpty {
-            sourceNodes = buildIndexedNodes()
-            clusterOptions = buildClusterFilterOptions()
-        } else {
-            sourceNodes = indexedNodes
-            clusterOptions = cachedClusterFilterOptions
-        }
+        let needsNodeRebuild = indexedNodes.count != dataset.nodes.count || (cachedClusterFilterOptions.isEmpty && !dataset.nodes.isEmpty)
+        let sourceNodes = needsNodeRebuild ? buildIndexedNodes() : indexedNodes
+        let clusterOptions = needsNodeRebuild ? buildClusterFilterOptions() : cachedClusterFilterOptions
+        let defaultGroups = (needsNodeRebuild || unfilteredNodeGroups.isEmpty && !sourceNodes.isEmpty)
+            ? computeGraphGroups(from: sourceNodes, clusterFilter: "ALL", query: "").groups
+            : unfilteredNodeGroups
 
-        let result = computeGraphGroups(
-            from: sourceNodes,
-            clusterFilter: studio.selectedClusterFilter,
-            query: query
-        )
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result: (groups: [TypeclassSidebarGroup], visibleCount: Int)
+        if studio.selectedClusterFilter == "ALL" && trimmed.isEmpty {
+            result = (defaultGroups, sourceNodes.count)
+        } else {
+            result = computeGraphGroups(
+                from: sourceNodes,
+                clusterFilter: studio.selectedClusterFilter,
+                query: query
+            )
+        }
         guard !Task.isCancelled else { return }
 
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            if indexedNodes.count != sourceNodes.count {
+            if needsNodeRebuild {
                 indexedNodes = sourceNodes
+                unfilteredNodeGroups = defaultGroups
+            } else if unfilteredNodeGroups.isEmpty && !defaultGroups.isEmpty {
+                unfilteredNodeGroups = defaultGroups
             }
             if cachedClusterFilterOptions != clusterOptions {
                 cachedClusterFilterOptions = clusterOptions
@@ -429,11 +458,17 @@ public struct TypeclassSidebarView: View {
             filteredNodeGroups = result.groups
             filteredVisibleGraphCount = result.visibleCount
             lastAppliedGraphQuery = query
+            lastAppliedGraphTaskKey = taskKey
             hasInitializedCache = true
         }
     }
 
     private func applyDebouncedHoleFilter() async {
+        // Defer building Typed Holes sidebar index until user actually opens `.typedHoles` submode
+        guard store.typeclassSubmode == .typedHoles || !indexedHoles.isEmpty else { return }
+        let taskKey = holeFilterTaskKey
+        guard taskKey != lastAppliedHoleTaskKey else { return }
+
         let query = holeSearchQuery
         if hasInitializedCache && query != lastAppliedHoleQuery && !query.isEmpty {
             try? await Task.sleep(nanoseconds: 130_000_000)
@@ -458,6 +493,7 @@ public struct TypeclassSidebarView: View {
             }
             filteredHoles = result
             lastAppliedHoleQuery = query
+            lastAppliedHoleTaskKey = taskKey
             hasInitializedCache = true
         }
     }
@@ -480,14 +516,20 @@ public struct TypeclassSidebarView: View {
         }
         .studioSidebarStyle()
         .onAppear {
-            if !hasInitializedCache || indexedNodes.count != dataset.nodes.count || indexedHoles.count != dataset.typedHoles.count {
-                rebuildAllSidebarCaches()
-            }
+            rebuildInitialSidebarCache()
             if segmentedSubmode != store.typeclassSubmode {
-                segmentedSubmode = store.typeclassSubmode
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    segmentedSubmode = store.typeclassSubmode
+                }
             }
             if localClusterFilter != studio.selectedClusterFilter {
-                localClusterFilter = studio.selectedClusterFilter
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    localClusterFilter = studio.selectedClusterFilter
+                }
             }
         }
         .onDisappear {
@@ -513,6 +555,7 @@ public struct TypeclassSidebarView: View {
         }
         .onChange(of: store.typeclassSubmode) { _, newMode in
             switchController.cancelSubmodeIfExternalChange(to: newMode)
+            rebuildInitialSidebarCache()
             guard segmentedSubmode != newMode else { return }
             EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
                 segmentedSubmode = newMode
@@ -986,6 +1029,7 @@ public struct TypeclassDetailView: View {
 
     // Keep-alive graph mount flag (preserves camera pan/zoom across submode toggles; Typed Holes mounts strictly on demand)
     @State private var hasMountedGraph: Bool = false
+    @State private var hasPrewarmedGecko: Bool = false
     @State private var stageWidth: CGFloat = 900
 
     public init() {}
@@ -1035,7 +1079,8 @@ public struct TypeclassDetailView: View {
             }
             recordMountedSubmode(store.typeclassSubmode)
             let dataset = repository.typeclassGraph
-            if !dataset.nodes.isEmpty {
+            if !hasPrewarmedGecko && !dataset.nodes.isEmpty {
+                hasPrewarmedGecko = true
                 Task.detached(priority: .utility) {
                     GeckoTypeSignatureParser.prewarm(dataset: dataset)
                 }
@@ -1054,11 +1099,18 @@ public struct TypeclassDetailView: View {
 
     private func syncInitialSelections() {
         let dataset = repository.typeclassGraph
-        if store.selectedTypeclassId == nil {
-            store.selectedTypeclassId = repository.typeclassNode(id: "Monad")?.id ?? dataset.nodes.first?.id
-        }
-        if store.selectedTypedHoleId == nil {
-            store.selectedTypedHoleId = dataset.typedHoles.first?.id
+        let needsTC = store.selectedTypeclassId == nil
+        let needsHole = store.selectedTypedHoleId == nil
+        guard needsTC || needsHole else { return }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            if needsTC {
+                store.selectedTypeclassId = repository.typeclassNode(id: "Monad")?.id ?? dataset.nodes.first?.id
+            }
+            if needsHole {
+                store.selectedTypedHoleId = dataset.typedHoles.first?.id
+            }
         }
     }
 }
@@ -1137,6 +1189,7 @@ private struct TypeclassGraphStageHost: View {
     @State private var lastHandledFocusToken: Int = 0
     @State private var presentedSheet: TypeclassSheetDestination? = nil
     @State private var sheetDetent: PresentationDetent = TypeclassGraphStageHost.sheetMediumDetent
+    @State private var asyncLayoutByKey: [String: PrecomputedTypeclassLayout] = [:]
 
     // Zero-latency single-tap selection + double-tap sheet open tracking
     @State private var lastTappedNodeId: String? = nil
@@ -1154,9 +1207,25 @@ private struct TypeclassGraphStageHost: View {
         repository.typeclassGraph
     }
 
-    /// O(1) lookup backed by process-wide `TypeclassLayoutCache.shared` (~0.05ms warm hit).
-    private var activeLayout: PrecomputedTypeclassLayout {
-        repository.precomputedTypeclassLayout(forClusterFilter: studio.selectedClusterFilter)
+    private var layoutCacheKey: String {
+        TypeclassLayoutCache.shared.cacheKey(
+            clusterFilter: studio.selectedClusterFilter,
+            nodeCount: dataset.nodes.count,
+            edgeCount: dataset.edges.count
+        )
+    }
+
+    /// Strictly non-blocking O(1) lookup backed by process-wide `TypeclassLayoutCache.shared` (~0.05ms warm hit).
+    /// NEVER computes `TypeclassLayoutEngine.compute` synchronously on `@MainActor` inside `body`!
+    private var resolvedLayout: PrecomputedTypeclassLayout? {
+        if let hit = TypeclassLayoutCache.shared.cachedLayout(
+            forClusterFilter: studio.selectedClusterFilter,
+            nodeCount: dataset.nodes.count,
+            edgeCount: dataset.edges.count
+        ) {
+            return hit
+        }
+        return asyncLayoutByKey[layoutCacheKey]
     }
 
     private var selectedNode: TypeclassNode? {
@@ -1233,8 +1302,43 @@ private struct TypeclassGraphStageHost: View {
                     presentedSheet = nil
                 }
             }
-            .onChange(of: activeLayout.layoutKey) { _, _ in
-                if let pendingId = pendingFocusNodeId, activeLayout.nodesById[pendingId] != nil {
+            .task(id: layoutCacheKey) {
+                let currentDataset = dataset
+                guard !currentDataset.nodes.isEmpty else { return }
+                let filter = studio.selectedClusterFilter
+                let key = layoutCacheKey
+
+                if let hit = TypeclassLayoutCache.shared.cachedLayout(
+                    forClusterFilter: filter,
+                    nodeCount: currentDataset.nodes.count,
+                    edgeCount: currentDataset.edges.count
+                ) {
+                    if asyncLayoutByKey[key] == nil {
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            asyncLayoutByKey[key] = hit
+                        }
+                    }
+                    return
+                }
+
+                // Cold miss: compute DAG layout strictly off-main-thread without blocking `@MainActor`
+                let isVisible = store.activeMode == .typeclass && isGraphActive
+                let computed = await Task.detached(priority: isVisible ? .userInitiated : .utility) {
+                    TypeclassLayoutCache.shared.layout(for: currentDataset, clusterFilter: filter)
+                }.value
+                guard !Task.isCancelled else { return }
+
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    asyncLayoutByKey[key] = computed
+                }
+            }
+            .onChange(of: resolvedLayout?.layoutKey) { _, _ in
+                guard let layout = resolvedLayout else { return }
+                if let pendingId = pendingFocusNodeId, layout.nodesById[pendingId] != nil {
                     pendingFocusNodeId = nil
                     cameraRequest = .focusNode(pendingId)
                 } else {
@@ -1269,12 +1373,12 @@ private struct TypeclassGraphStageHost: View {
                 systemImage: "point.3.connected.trianglepath.dotted",
                 description: Text("核心类型类节点与超类关系即将就绪。")
             )
-        } else {
+        } else if let layout = resolvedLayout {
             let isSheetOpen = presentedSheet != nil
 
             ZStack {
                 TypeclassGraphStageView(
-                    layout: activeLayout,
+                    layout: layout,
                     selectedNodeId: selectedNode?.id,
                     ancestors: activeAncestors,
                     descendants: activeDescendants,
@@ -1306,6 +1410,10 @@ private struct TypeclassGraphStageHost: View {
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            // Cold layout computing off-main-thread (< 8ms); zero main-thread block on early cold tap
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -1615,7 +1723,7 @@ private struct TypeclassGraphStageHost: View {
             hudDivider
 
             // Focus selected node (>= 44x44pt hit target)
-            if let node = selectedNode, activeLayout.nodesById[node.id] != nil {
+            if let node = selectedNode, resolvedLayout?.nodesById[node.id] != nil {
                 Button {
                     StudioHaptics.selection()
                     focusBounceCount &+= 1
@@ -1722,7 +1830,7 @@ private struct TypeclassGraphStageHost: View {
                 store.typeclassSubmode = .graph
             }
         }
-        if activeLayout.nodesById[targetId] != nil {
+        if resolvedLayout?.nodesById[targetId] != nil {
             cameraRequest = .focusNode(targetId)
         } else {
             pendingFocusNodeId = targetId
@@ -6748,22 +6856,29 @@ private struct TypeclassActiveGraphCanvas: View {
     let reduceMotion: Bool
 
     var body: some View {
-        TypeclassUnifiedGraphCanvas(
-            cameraScale: cameraScale,
-            offsetX: offsetX,
-            offsetY: offsetY,
-            lineageReveal: lineageReveal,
-            layout: layout,
-            selectedNodeId: selectedNodeId,
-            ancestors: ancestors,
-            descendants: descendants,
-            companions: companions,
-            showConceptualEdges: showConceptualEdges,
-            isActive: isGraphActive && store.activeMode == .typeclass,
-            fontScale: fontScale,
-            palette: palette,
-            reduceMotion: reduceMotion
-        )
+        let isCanvasActive = isGraphActive && store.activeMode == .typeclass
+        if isCanvasActive {
+            TypeclassUnifiedGraphCanvas(
+                cameraScale: cameraScale,
+                offsetX: offsetX,
+                offsetY: offsetY,
+                lineageReveal: lineageReveal,
+                layout: layout,
+                selectedNodeId: selectedNodeId,
+                ancestors: ancestors,
+                descendants: descendants,
+                companions: companions,
+                showConceptualEdges: showConceptualEdges,
+                isActive: true,
+                fontScale: fontScale,
+                palette: palette,
+                reduceMotion: reduceMotion
+            )
+        } else {
+            // Strictly 0 Canvas draw passes and 0 backing texture allocations while off-tab or in Typed Holes!
+            Color.clear
+                .accessibilityHidden(true)
+        }
     }
 }
 

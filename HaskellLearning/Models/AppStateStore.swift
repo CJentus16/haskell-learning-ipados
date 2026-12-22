@@ -312,6 +312,7 @@ public final class AppStateStore {
     public var debugShowHudDemo: Bool = false
     #if DEBUG
     public var debugShowPixelEasterEgg: Bool = false
+    public var debugPixelEasterEggScene: String? = nil
     #endif
 
     // MARK: Reader State
@@ -485,6 +486,23 @@ public final class AppStateStore {
         let launchArguments = ProcessInfo.processInfo.arguments
         if launchArguments.contains("--debug-pixel-easter-egg") || launchArguments.contains("-debugPixelEasterEgg") {
             self.debugShowPixelEasterEgg = true
+        }
+        for (index, argument) in launchArguments.enumerated() {
+            let candidateScene: String?
+            if argument.hasPrefix("--debug-pixel-scene=") {
+                candidateScene = String(argument.dropFirst("--debug-pixel-scene=".count))
+            } else if (argument == "--debug-pixel-scene" || argument == "-debugPixelScene"),
+                      index + 1 < launchArguments.count {
+                candidateScene = launchArguments[index + 1]
+            } else {
+                candidateScene = nil
+            }
+            if let rawScene = candidateScene?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased(),
+               rawScene == "hockey" || rawScene == "skiing" || rawScene == "fishing" {
+                self.debugPixelEasterEggScene = rawScene
+            }
         }
         #endif
     }

@@ -36,7 +36,6 @@ public struct ReductionStepperView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     @State private var fallbackPrepared: PreparedReductionScenario?
     @State private var selectedVariantIndex: Int = 0
@@ -74,7 +73,7 @@ public struct ReductionStepperView: View {
         self.onCanResetChange = nil
         self.onJumpToChapter = nil
         self.onJumpToTypeclass = nil
-        self._fallbackPrepared = State(initialValue: PreparedReductionScenarioCache.prepared(for: scenario))
+        self._fallbackPrepared = State(initialValue: PreparedReductionScenarioCache.cached(for: scenario.id))
     }
 
     /// Studio workspace initializer used by `ReductionDetailView` for full-width 3-tier hierarchy.
@@ -119,14 +118,14 @@ public struct ReductionStepperView: View {
 
     // MARK: - Derived Safe State
 
-    private var prepared: PreparedReductionScenario {
+    private var prepared: PreparedReductionScenario? {
         if let externalPrepared {
             return externalPrepared
         }
         if let fallbackPrepared, fallbackPrepared.scenarioId == scenario.id {
             return fallbackPrepared
         }
-        return PreparedReductionScenarioCache.prepared(for: scenario)
+        return PreparedReductionScenarioCache.cached(for: scenario.id)
     }
 
     private var effectiveCanvasWidth: CGFloat {
@@ -137,12 +136,12 @@ public struct ReductionStepperView: View {
     }
 
     private var safeVariantIndex: Int {
-        guard !prepared.variants.isEmpty else { return 0 }
+        guard let prepared, !prepared.variants.isEmpty else { return 0 }
         return min(max(selectedVariantIndex, 0), prepared.variants.count - 1)
     }
 
     private var activeVariant: PreparedReductionVariant? {
-        guard !prepared.variants.isEmpty else { return nil }
+        guard let prepared, !prepared.variants.isEmpty else { return nil }
         return prepared.variants[safeVariantIndex]
     }
 
@@ -232,7 +231,7 @@ public struct ReductionStepperView: View {
                 // Studio Header (compact inline Variant Menu Pill + ONE primary mode switch)
                 if !compact {
                     studioHeader(variant: variant)
-                } else if prepared.variants.count > 1 {
+                } else if (prepared?.variants.count ?? 0) > 1 {
                     HStack(alignment: .center, spacing: 8) {
                         Text("对比变体")
                             .font(EditorialFonts.scaledFootnote(fontScale))
@@ -365,17 +364,48 @@ public struct ReductionStepperView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
+            guard lockedCanvasWidth == nil else { return 0 }
+            let w = proxy.size.width
+            guard w.isFinite, w > 0 else { return 0 }
+            return (w / 8.0).rounded() * 8.0
         } action: { width in
             guard lockedCanvasWidth == nil else { return }
-            guard width > 0, abs(canvasWidth - width) >= 2 else { return }
-            canvasWidth = width
+            guard width > 0, abs(canvasWidth - width) >= 8 else { return }
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                canvasWidth = width
+            }
+        }
+        .task(id: externalPrepared == nil ? scenario.id : "__external__") {
+            guard externalPrepared == nil else { return }
+            let target = scenario
+            if let hit = PreparedReductionScenarioCache.cached(for: target.id) {
+                if fallbackPrepared?.scenarioId != hit.scenarioId {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        fallbackPrepared = hit
+                    }
+                }
+                return
+            }
+            let built = await Task.detached(priority: .utility) {
+                PreparedReductionScenarioCache.build(target)
+            }.value
+            PreparedReductionScenarioCache.store(built)
+            guard !Task.isCancelled, scenario.id == target.id else { return }
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                fallbackPrepared = built
+            }
         }
         .onChange(of: scenario.id) { _, _ in
             stopAutoPlay()
             cancelAutoAdvance()
             if externalPrepared == nil {
-                fallbackPrepared = PreparedReductionScenarioCache.prepared(for: scenario)
+                fallbackPrepared = PreparedReductionScenarioCache.cached(for: scenario.id)
             }
             selectedVariantIndex = 0
             currentStepIndex = 0
@@ -404,10 +434,12 @@ public struct ReductionStepperView: View {
             cancelAutoAdvance()
             resetPredictionStateForStep()
         }
-        .onChange(of: isWorkspaceActive) { _, active in
-            if !active {
-                stopAutoPlay()
-                cancelAutoAdvance()
+        .background {
+            if !compact && (isAutoPlaying || autoAdvanceTask != nil) {
+                ReductionStepperAutoPlayGuard {
+                    stopAutoPlay()
+                    cancelAutoAdvance()
+                }
             }
         }
         .onDisappear {
@@ -517,9 +549,10 @@ public struct ReductionStepperView: View {
     private func predictCompletionBannerView(
         variant: PreparedReductionVariant
     ) -> some View {
-        ReductionPredictCompletionBanner(
+        let variantCount = prepared?.variants.count ?? 0
+        return ReductionPredictCompletionBanner(
             variant: variant,
-            totalVariants: prepared.variants.count,
+            totalVariants: variantCount,
             currentVariantIndex: safeVariantIndex,
             palette: palette,
             fontScale: fontScale,
@@ -527,8 +560,8 @@ public struct ReductionStepperView: View {
                 StudioHaptics.tap()
                 resetSteps()
             },
-            onNextVariant: prepared.variants.count > 1 ? {
-                selectVariant((safeVariantIndex + 1) % prepared.variants.count)
+            onNextVariant: variantCount > 1 ? {
+                selectVariant((safeVariantIndex + 1) % variantCount)
             } : nil
         )
     }
@@ -560,9 +593,10 @@ public struct ReductionStepperView: View {
                 }
             }
 
-            if !prepared.tagline.isEmpty {
+            let tagline = prepared?.tagline ?? scenario.tagline
+            if !tagline.isEmpty {
                 EditorialInlineText(
-                    prepared.tagline,
+                    tagline,
                     font: EditorialFonts.captionProse,
                     color: palette.secondaryInk,
                     codePointSize: 13.5,
@@ -575,7 +609,7 @@ public struct ReductionStepperView: View {
 
     private var headerTitleLockup: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(prepared.num)
+            Text(prepared?.num ?? scenario.num)
                 .font(EditorialFonts.scaled(28, weight: .light, design: .serif, scale: fontScale).monospacedDigit())
                 .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.36 : 0.28))
                 .fixedSize()
@@ -588,7 +622,7 @@ public struct ReductionStepperView: View {
                 }
 
                 EditorialInlineText(
-                    prepared.title,
+                    prepared?.title ?? scenario.title,
                     font: EditorialFonts.scaled(23, weight: .bold, design: .serif, scale: fontScale),
                     color: palette.ink,
                     codePointSize: 19,
@@ -603,9 +637,10 @@ public struct ReductionStepperView: View {
     /// Sleek inline Variant Menu Pill (`let 共享求值 ⌄`) replacing the heavy full-width segmented control.
     @ViewBuilder
     private func variantMenuControl(variant: PreparedReductionVariant) -> some View {
-        if prepared.variants.count > 1 {
+        let variants = prepared?.variants ?? []
+        if variants.count > 1 {
             Menu {
-                ForEach(Array(prepared.variants.enumerated()), id: \.element.id) { idx, item in
+                ForEach(Array(variants.enumerated()), id: \.element.id) { idx, item in
                     Button {
                         selectVariant(idx, fireHaptics: true)
                     } label: {
@@ -619,7 +654,7 @@ public struct ReductionStepperView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text("\(safeVariantIndex + 1)/\(prepared.variants.count)")
+                    Text("\(safeVariantIndex + 1)/\(variants.count)")
                         .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(palette.accent)
                         .padding(.horizontal, 5.5)
@@ -929,7 +964,7 @@ public struct ReductionStepperView: View {
     }
 
     private func selectVariant(_ index: Int, fireHaptics: Bool = true) {
-        let clamped = min(max(index, 0), max(prepared.variants.count - 1, 0))
+        let clamped = min(max(index, 0), max((prepared?.variants.count ?? 1) - 1, 0))
         guard clamped != safeVariantIndex else { return }
         if fireHaptics {
             StudioHaptics.selection()
@@ -1108,6 +1143,25 @@ public struct ReductionStepperView: View {
         if isAutoPlaying {
             isAutoPlaying = false
         }
+    }
+}
+
+// MARK: - Isolated Auto-Play Active-Mode Guard (Mounted Strictly While Playing)
+
+private struct ReductionStepperAutoPlayGuard: View {
+    @Environment(AppStateStore.self) private var store: AppStateStore?
+    let onDeactivate: () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: store?.activeMode) { _, newMode in
+                if let newMode, newMode != .reduction {
+                    onDeactivate()
+                }
+            }
     }
 }
 

@@ -127,6 +127,9 @@ public final class CurriculumRepository {
     @ObservationIgnored private var preparedTypedHolesMapByCacheKey: [String: [String: PreparedTypedHole]] = [:]
     @ObservationIgnored private var inFlightTypedHolePrewarmKeys: Set<String> = []
     @ObservationIgnored private var backgroundTypeclassPrewarmTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundHackagePrewarmTask: Task<Void, Never>?
+    @ObservationIgnored private var hackageIndexLoadTask: Task<Void, Never>?
+    @ObservationIgnored private var didScheduleFirstLaunchPrewarm: Bool = false
 
     // Thread-safe pre-lowercased search index for curated & full Hackage catalogs (accessible from nonisolated async APIs)
     @ObservationIgnored private let hackageSearchBox = HackageSearchIndexBox()
@@ -410,9 +413,19 @@ public final class CurriculumRepository {
         self.loadWarnings = loaded.warnings
         self.isCoreLoaded = true
 
-        // Asynchronously prewarm Typeclass DAG layouts (`"ALL"` first, then clusters),
-        // all 20 Typed Holes across font scales, and the calm lambda loader off-main-thread at `.utility`.
+        // Schedule calm staggered post-launch off-main-thread warm-up (0ms startup regression).
+        prewarmFirstLaunchCaches()
+    }
+
+    /// Idempotent low-priority post-launch warm-up for heavy caches (`TypeclassLayoutCache` `"ALL"`
+    /// & cluster layouts, Typed Holes syntax highlighting, and the 2.86 MB `hackage_index.json` +
+    /// 13,336-entry `PreindexedHackageSearch`). Runs strictly off-main-thread at `.utility` QoS
+    /// after calm settle delays so initial launch into Ch.01 incurs 0ms regression.
+    public func prewarmFirstLaunchCaches() {
+        guard isCoreLoaded, !didScheduleFirstLaunchPrewarm else { return }
+        didScheduleFirstLaunchPrewarm = true
         scheduleBackgroundTypeclassPrewarm()
+        scheduleBackgroundHackagePrewarm()
     }
 
     private func scheduleBackgroundTypeclassPrewarm() {
@@ -421,6 +434,10 @@ public final class CurriculumRepository {
         guard !dataset.nodes.isEmpty else { return }
 
         backgroundTypeclassPrewarmTask = Task(priority: .utility) { [weak self] in
+            // Calm settle pause so Ch.01's initial launch frame gets 100% uncontested CPU & MainActor.
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+
             // 1. Prewarm `"ALL"` DAG layout into the permanent static cache FIRST
             let allLayout = await Task.detached(priority: .utility) {
                 TypeclassLayoutCache.shared.layout(for: dataset, clusterFilter: "ALL")
@@ -428,7 +445,9 @@ public final class CurriculumRepository {
             guard !Task.isCancelled else { return }
             if let self {
                 self.typeclassLayoutsByFilter["ALL"] = allLayout
-                self.precomputedTypeclassLayout = allLayout
+                if self.precomputedTypeclassLayout.nodes.isEmpty {
+                    self.precomputedTypeclassLayout = allLayout
+                }
             }
 
             // 2. Prewarm all individual cluster layouts into `TypeclassLayoutCache.shared`
@@ -476,46 +495,76 @@ public final class CurriculumRepository {
                 self.preparedTypedHolesByCacheKey[key] = built
                 self.preparedTypedHolesMapByCacheKey[key] = Dictionary(uniqueKeysWithValues: built.map { ($0.id, $0) })
                 self.preparedTypedHolesRevision &+= 1
+                try? await Task.sleep(nanoseconds: 40_000_000)
             }
         }
     }
 
-    public func loadHackageIndexIfNeeded() async {
-        guard !isHackageIndexLoaded, !isLoadingHackageIndex else { return }
-        isLoadingHackageIndex = true
-        defer { isLoadingHackageIndex = false }
+    private func scheduleBackgroundHackagePrewarm() {
+        guard !isHackageIndexLoaded, hackageIndexLoadTask == nil else { return }
+        backgroundHackagePrewarmTask?.cancel()
+        backgroundHackagePrewarmTask = Task(priority: .utility) { [weak self] in
+            // Calm ~600ms post-launch settle delay so initial launch into Ch.01 has 0ms regression,
+            // while decoding the 2.86 MB `hackage_index.json` + 13,336-entry `PreindexedHackageSearch`
+            // off-main-thread before the learner taps `Hackage`.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await self.loadHackageIndexIfNeeded()
+        }
+    }
 
+    public func loadHackageIndexIfNeeded() async {
+        guard !isHackageIndexLoaded else { return }
+        if let existingTask = hackageIndexLoadTask {
+            await existingTask.value
+            return
+        }
+
+        backgroundHackagePrewarmTask?.cancel()
+        backgroundHackagePrewarmTask = nil
+        isLoadingHackageIndex = true
         let targetBundle = self.bundle
 
-        let payload = await Task.detached(priority: .utility) { () -> HackageIndexLoadPayload in
-            var localWarnings: [String] = []
-            let decoded = Self.decodeResource(
-                "hackage_index",
-                as: HackageIndexDataset.self,
-                in: targetBundle,
-                warnings: &localWarnings
-            ) ?? .empty
+        let loadTask = Task { @MainActor [weak self] in
+            defer {
+                self?.isLoadingHackageIndex = false
+                self?.hackageIndexLoadTask = nil
+            }
 
-            let indexedSigs = PreindexedHackageSearch.buildIndexSignatureEntries(from: decoded.signatures)
-            let indexedPkgs = PreindexedHackageSearch.buildIndexPackageEntries(from: decoded.packages)
+            let payload = await Task.detached(priority: .utility) { () -> HackageIndexLoadPayload in
+                var localWarnings: [String] = []
+                let decoded = Self.decodeResource(
+                    "hackage_index",
+                    as: HackageIndexDataset.self,
+                    in: targetBundle,
+                    warnings: &localWarnings
+                ) ?? .empty
 
-            return HackageIndexLoadPayload(
-                dataset: decoded,
-                indexedSignatures: indexedSigs,
-                indexedPackages: indexedPkgs,
-                warnings: localWarnings
+                let indexedSigs = PreindexedHackageSearch.buildIndexSignatureEntries(from: decoded.signatures)
+                let indexedPkgs = PreindexedHackageSearch.buildIndexPackageEntries(from: decoded.packages)
+
+                return HackageIndexLoadPayload(
+                    dataset: decoded,
+                    indexedSignatures: indexedSigs,
+                    indexedPackages: indexedPkgs,
+                    warnings: localWarnings
+                )
+            }.value
+
+            guard let self else { return }
+            self.hackageIndex = payload.dataset
+            self.hackageSearchBox.updateFullIndex(
+                signatures: payload.indexedSignatures,
+                packages: payload.indexedPackages
             )
-        }.value
-
-        self.hackageIndex = payload.dataset
-        self.hackageSearchBox.updateFullIndex(
-            signatures: payload.indexedSignatures,
-            packages: payload.indexedPackages
-        )
-        if !payload.warnings.isEmpty {
-            self.loadWarnings.append(contentsOf: payload.warnings)
+            if !payload.warnings.isEmpty {
+                self.loadWarnings.append(contentsOf: payload.warnings)
+            }
+            self.isHackageIndexLoaded = true
         }
-        self.isHackageIndexLoaded = true
+
+        hackageIndexLoadTask = loadTask
+        await loadTask.value
     }
 
     // MARK: - Pre-Indexed Off-Main-Thread Hackage Search

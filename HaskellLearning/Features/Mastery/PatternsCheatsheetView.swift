@@ -86,11 +86,7 @@ public struct PatternsSidebarView: View {
         VStack(spacing: 0) {
             // Stationary top header pinned ABOVE `List` (zero `.searchable`, zero `.numericText()`, zero `matchedGeometryEffect`)
             VStack(alignment: .leading, spacing: 9) {
-                StudioSidebarSearchField(
-                    text: $searchText,
-                    prompt: "搜索模式、反模式或关键词",
-                    accessibilityIdentifier: "patterns_sidebar_search"
-                )
+                PatternsSidebarSearchBar(text: $searchText)
 
                 PatternCategoryFilterStrip(
                     options: cachedCategoryOptions,
@@ -373,7 +369,6 @@ public struct PatternsDetailView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     public init() {}
 
@@ -408,9 +403,6 @@ public struct PatternsDetailView: View {
         }
         .studioArchitecturalSettle(activePattern?.id ?? "empty")
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            StudioCanvasBackdrop()
-        }
     }
 }
 
@@ -1031,5 +1023,22 @@ private struct PatternContrastPlate: View {
         .draggable(code)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title)代码示例")
+    }
+}
+
+
+// MARK: - Isolated Sidebar Search Leaf (Zero Patterns Body Re-Evaluation on Tab Switch)
+
+private struct PatternsSidebarSearchBar: View {
+    @Environment(AppStateStore.self) private var store
+    @Binding var text: String
+
+    var body: some View {
+        StudioSidebarSearchField(
+            text: $text,
+            prompt: "搜索模式、反模式或关键词",
+            accessibilityIdentifier: "patterns_sidebar_search",
+            isActiveWorkspace: store.activeMode == .patterns
+        )
     }
 }

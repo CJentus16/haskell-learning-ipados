@@ -1453,7 +1453,6 @@ public struct ChapterReaderView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var studioFontScale
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1532,8 +1531,10 @@ public struct ChapterReaderView: View {
         let activePrepared = resolvedPreparedContent
 
         ZStack(alignment: .top) {
-            // Static Metal paper-grain backdrop applied ONCE behind the ScrollView (zero shader cost per cell)
-            StudioCanvasBackdrop()
+            // Standalone windows supply flat canvas; main workspace inherits RootShellView's single shared StudioCanvasBackdrop
+            if chapterIdOverride != nil {
+                palette.canvas.ignoresSafeArea()
+            }
 
             if let prepared = activePrepared {
                 ReaderScrollCanvasView(
@@ -1625,7 +1626,13 @@ public struct ChapterReaderView: View {
             }
         }
         .toolbar {
-            readerToolbarContent
+            ReaderDoodleToolbarContent(
+                isStandalone: chapterIdOverride != nil,
+                hasActiveChapter: activeChapter != nil,
+                isDoodleMode: isDoodleMode,
+                doodleStore: doodleStore,
+                onToggleDoodle: { toggleDoodleMode() }
+            )
         }
         .sheet(isPresented: $showLocalScratchpad) {
             PencilScratchpadView(chapterId: effectiveChapterId)
@@ -1650,9 +1657,11 @@ public struct ChapterReaderView: View {
             doodleStore.cancelPendingWork()
             sectionHighlightState.reset()
         }
-        .onChange(of: isWorkspaceActive) { _, active in
-            if !active && isDoodleMode {
-                exitDoodleMode()
+        .background {
+            if isDoodleMode && chapterIdOverride == nil {
+                ReaderModeDoodleGuard {
+                    exitDoodleMode()
+                }
             }
         }
         .onChange(of: effectiveChapterId) { _, newChapterId in
@@ -1850,91 +1859,6 @@ public struct ChapterReaderView: View {
                 }.value
                 guard !Task.isCancelled else { return }
                 ReaderChapterPreparationCache.shared.set(built, for: neighborKey)
-            }
-        }
-    }
-
-    // MARK: - Minimal 2-Button Reader Top-Right Toolbar (Apple-Native Circular Glass Siblings)
-
-    @ToolbarContentBuilder
-    private var readerToolbarContent: some ToolbarContent {
-        if isWorkspaceActive && activeChapter != nil {
-            if #available(iOS 26.0, *) {
-                if isDoodleMode {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            toggleDoodleMode()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "pencil.tip")
-                                    .font(.caption.weight(.bold))
-                                    .accessibilityHidden(true)
-                                Text("完成")
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(palette.accentForeground)
-                            .fixedSize(horizontal: true, vertical: false)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
-                        .hoverEffect(.highlight)
-                        .accessibilityLabel("退出涂鸦")
-                        .accessibilityHint("保存涂鸦并返回正常精读")
-                    }
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            toggleDoodleMode()
-                        } label: {
-                            Image(systemName: "pencil.tip")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(doodleStore.hasStrokes ? palette.accent : palette.ink)
-                        }
-                        .hoverEffect(.highlight)
-                        .accessibilityLabel("涂鸦")
-                        .accessibilityValue(doodleStore.hasStrokes ? "已有 \(doodleStore.strokeCount) 笔涂鸦" : "未涂鸦")
-                        .accessibilityHint("直接在精读正文上手写或荧光笔涂鸦")
-                    }
-                }
-
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    StudioAppearanceButton()
-                }
-            } else {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button {
-                        toggleDoodleMode()
-                    } label: {
-                        if isDoodleMode {
-                            HStack(spacing: 4) {
-                                Image(systemName: "pencil.tip")
-                                    .font(.caption.weight(.bold))
-                                    .accessibilityHidden(true)
-                                Text("完成")
-                                    .font(.subheadline.weight(.semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(palette.accentForeground)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(palette.accent, in: Capsule())
-                            .fixedSize(horizontal: true, vertical: false)
-                        } else {
-                            Image(systemName: "pencil.tip")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(doodleStore.hasStrokes ? palette.accent : palette.ink)
-                        }
-                    }
-                    .hoverEffect(.highlight)
-                    .accessibilityLabel(isDoodleMode ? "退出涂鸦" : "涂鸦")
-                    .accessibilityValue(doodleStore.hasStrokes ? "已有 \(doodleStore.strokeCount) 笔涂鸦" : "未涂鸦")
-                    .accessibilityHint(isDoodleMode ? "保存涂鸦并返回正常精读" : "直接在精读正文上手写或荧光笔涂鸦")
-
-                    StudioAppearanceButton()
-                }
             }
         }
     }
@@ -6142,5 +6066,112 @@ private struct EditorialWrapLayout: Layout {
             rowHeight = max(rowHeight, size.height)
             currentX += size.width + horizontalSpacing
         }
+    }
+}
+
+
+// MARK: - Isolated Active-Mode Leaves (Zero Root-Body Re-Evaluation on Tab Switch)
+
+/// Dedicated `ToolbarContent` leaf so `ChapterReaderView.body` never observes `store.activeMode` or `doodleStore.hasStrokes`.
+/// `RootShellView` permanently mounts `StudioAppearanceButton()` across all 5 modes; Reader supplies only the `涂鸦` button.
+private struct ReaderDoodleToolbarContent: ToolbarContent {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+
+    let isStandalone: Bool
+    let hasActiveChapter: Bool
+    let isDoodleMode: Bool
+    let doodleStore: ReaderDoodleStore
+    let onToggleDoodle: () -> Void
+
+    private var isToolbarActive: Bool {
+        (isStandalone || store.activeMode == .reader) && hasActiveChapter
+    }
+
+    var body: some ToolbarContent {
+        if isToolbarActive {
+            if #available(iOS 26.0, *) {
+                if isDoodleMode {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onToggleDoodle) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "pencil.tip")
+                                    .font(.caption.weight(.bold))
+                                    .accessibilityHidden(true)
+                                Text("完成")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(palette.accentForeground)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(palette.accent)
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("退出涂鸦")
+                        .accessibilityHint("保存涂鸦并返回正常精读")
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onToggleDoodle) {
+                            Image(systemName: "pencil.tip")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(doodleStore.hasStrokes ? palette.accent : palette.ink)
+                        }
+                        .hoverEffect(.highlight)
+                        .accessibilityLabel("涂鸦")
+                        .accessibilityValue(doodleStore.hasStrokes ? "已有 \(doodleStore.strokeCount) 笔涂鸦" : "未涂鸦")
+                        .accessibilityHint("直接在精读正文上手写或荧光笔涂鸦")
+                    }
+                }
+            } else {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(action: onToggleDoodle) {
+                        if isDoodleMode {
+                            HStack(spacing: 4) {
+                                Image(systemName: "pencil.tip")
+                                    .font(.caption.weight(.bold))
+                                    .accessibilityHidden(true)
+                                Text("完成")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(palette.accentForeground)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(palette.accent, in: Capsule())
+                            .fixedSize(horizontal: true, vertical: false)
+                        } else {
+                            Image(systemName: "pencil.tip")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(doodleStore.hasStrokes ? palette.accent : palette.ink)
+                        }
+                    }
+                    .hoverEffect(.highlight)
+                    .accessibilityLabel(isDoodleMode ? "退出涂鸦" : "涂鸦")
+                    .accessibilityValue(doodleStore.hasStrokes ? "已有 \(doodleStore.strokeCount) 笔涂鸦" : "未涂鸦")
+                    .accessibilityHint(isDoodleMode ? "保存涂鸦并返回正常精读" : "直接在精读正文上手写或荧光笔涂鸦")
+                }
+            }
+        }
+    }
+}
+
+/// Mounted only while inline doodle mode is active in the main shell; auto-exits when leaving `.reader`
+/// without causing `ChapterReaderView.body` to observe `store.activeMode`.
+private struct ReaderModeDoodleGuard: View {
+    @Environment(AppStateStore.self) private var store
+    let onExitDoodle: () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: store.activeMode) { _, newMode in
+                if newMode != .reader {
+                    onExitDoodle()
+                }
+            }
     }
 }

@@ -123,12 +123,11 @@ public struct ReductionSidebarView: View {
         VStack(spacing: 0) {
             // Stationary top header pinned ABOVE `List` (zero `.searchable` UISearchController churn across tabs)
             VStack(alignment: .leading, spacing: 10) {
-                StudioSidebarSearchField(
+                ReductionSidebarSearchBar(
                     text: activeSearchBinding,
                     prompt: store.reductionSubmode == .equational
                         ? "搜索场景、表达式或规则"
-                        : "搜索 Cube、Enso、Strudel…",
-                    accessibilityIdentifier: "reduction_sidebar_search"
+                        : "搜索 Cube、Enso、Strudel…"
                 )
 
                 StudioSlidingSegmentedControl(
@@ -399,7 +398,6 @@ public struct ReductionDetailView: View {
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     @State private var resetNonce: Int = 0
     @State private var canReset: Bool = false
@@ -474,24 +472,10 @@ public struct ReductionDetailView: View {
             }
         }
         .toolbar {
-            if isWorkspaceActive && store.reductionSubmode == .equational {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        StudioHaptics.tap()
-                        resetNonce &+= 1
-                    } label: {
-                        Label {
-                            Text("重置")
-                        } icon: {
-                            Image(systemName: "arrow.counterclockwise")
-                                .symbolEffect(.bounce, value: resetNonce)
-                                .symbolEffectsRemoved(reduceMotion)
-                        }
-                    }
-                    .disabled(activeScenario == nil || !canReset)
-                    .accessibilityLabel("重置当前归约步骤")
-                }
-            }
+            ReductionResetToolbarContent(
+                isDisabled: activeScenario == nil || !canReset,
+                resetNonce: $resetNonce
+            )
         }
         .onAppear {
             applyDebugPredictModeIfNeeded()
@@ -529,9 +513,6 @@ public struct ReductionDetailView: View {
 
     private var equationalDetailContent: some View {
         ZStack {
-            // Static Metal 柔白 / 墨夜 studio micro-grain backdrop (applied once behind ScrollView)
-            StudioCanvasBackdrop()
-
             if let scenario = activeScenario {
                 if let prepared = resolvedPreparedScenario {
                     equationalScrollCanvas(scenario: scenario, prepared: prepared)
@@ -1072,6 +1053,53 @@ private enum ReductionScenarioClassifier {
             return "Traversable"
         default:
             return "Monad"
+        }
+    }
+}
+
+
+// MARK: - Isolated Active-Mode Leaves (Zero Body Re-Evaluation on Tab Switch)
+
+private struct ReductionSidebarSearchBar: View {
+    @Environment(AppStateStore.self) private var store
+    @Binding var text: String
+    let prompt: String
+
+    var body: some View {
+        StudioSidebarSearchField(
+            text: $text,
+            prompt: prompt,
+            accessibilityIdentifier: "reduction_sidebar_search",
+            isActiveWorkspace: store.activeMode == .reduction
+        )
+    }
+}
+
+private struct ReductionResetToolbarContent: ToolbarContent {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isDisabled: Bool
+    @Binding var resetNonce: Int
+
+    var body: some ToolbarContent {
+        if store.activeMode == .reduction && store.reductionSubmode == .equational {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    StudioHaptics.tap()
+                    resetNonce &+= 1
+                } label: {
+                    Label {
+                        Text("重置")
+                    } icon: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .symbolEffect(.bounce, value: resetNonce)
+                            .symbolEffectsRemoved(reduceMotion)
+                    }
+                }
+                .disabled(isDisabled)
+                .accessibilityLabel("重置当前归约步骤")
+            }
         }
     }
 }

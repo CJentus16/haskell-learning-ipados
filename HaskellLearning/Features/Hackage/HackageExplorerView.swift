@@ -117,10 +117,9 @@ public struct HackageSidebarView: View {
         VStack(spacing: 0) {
             // Stationary top header pinned ABOVE `List` (zero `.searchable`, zero `.numericText()`, zero `matchedGeometryEffect` in scrolling rows)
             VStack(alignment: .leading, spacing: 9) {
-                StudioSidebarSearchField(
+                HackageSidebarSearchBar(
                     text: $searchText,
-                    prompt: searchPrompt,
-                    accessibilityIdentifier: "hackage_sidebar_search"
+                    prompt: searchPrompt
                 )
 
                 StudioSlidingSegmentedControl(
@@ -722,8 +721,6 @@ public struct HackageDetailView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     public init() {}
 
@@ -838,21 +835,8 @@ public struct HackageDetailView: View {
         }
         .studioArchitecturalSettle(activeDetailTransitionKey)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            StudioCanvasBackdrop()
-        }
         .toolbar {
-            if isWorkspaceActive, let url = toolbarWebURL {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        StudioHaptics.tap()
-                        openURL(url)
-                    } label: {
-                        Label("Hackage 文档", systemImage: "safari")
-                    }
-                    .accessibilityLabel("在浏览器中打开 Hackage 文档")
-                }
-            }
+            HackageWebToolbarContent(webURL: toolbarWebURL)
         }
         .task {
             if store.hackageScope != .curated {
@@ -1565,5 +1549,44 @@ private enum HackageLabels {
         let isOperator = cleanedSymbol.first.map { !($0.isLetter || $0 == "_") } ?? false
         let formattedSymbol = isOperator && !cleanedSymbol.hasPrefix("(") ? "(\(cleanedSymbol))" : cleanedSymbol
         return "import \(primaryModule) (\(formattedSymbol))"
+    }
+}
+
+
+// MARK: - Isolated Active-Mode Leaves (Zero Hackage Body Re-Evaluation on Tab Switch)
+
+private struct HackageSidebarSearchBar: View {
+    @Environment(AppStateStore.self) private var store
+    @Binding var text: String
+    let prompt: String
+
+    var body: some View {
+        StudioSidebarSearchField(
+            text: $text,
+            prompt: prompt,
+            accessibilityIdentifier: "hackage_sidebar_search",
+            isActiveWorkspace: store.activeMode == .hackage
+        )
+    }
+}
+
+private struct HackageWebToolbarContent: ToolbarContent {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.openURL) private var openURL
+
+    let webURL: URL?
+
+    var body: some ToolbarContent {
+        if store.activeMode == .hackage, let url = webURL {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    StudioHaptics.tap()
+                    openURL(url)
+                } label: {
+                    Label("Hackage 文档", systemImage: "safari")
+                }
+                .accessibilityLabel("在浏览器中打开 Hackage 文档")
+            }
+        }
     }
 }

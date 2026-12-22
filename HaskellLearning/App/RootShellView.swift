@@ -1,53 +1,90 @@
+import Observation
 import SwiftUI
 
-// MARK: - Non-Observable Two-Stage Mode Switch Scheduler (Zero Frame-1 RootShellView Invalidation)
+// MARK: - Isolated Keep-Alive Mode Coordinator (Warm Frame-1 Flip, Cold Post-Glide Mount)
 
+/// Owns the mounted keep-alive tab set and orchestrates smart warm vs. cold tab switching
+/// completely outside `RootShellView`'s Observation graph so switching tabs NEVER re-evaluates
+/// `RootShellView`, `NavigationSplitView`, or any already-mounted inactive tab tree.
 @MainActor
-private final class RootModeSwitchController {
-    private var pendingTask: Task<Void, Never>?
-    private var pendingTargetMode: AppMode?
+@Observable
+private final class RootKeepAliveCoordinator {
+    private(set) var mountedModes: Set<AppMode> = []
 
-    /// Stage 2 of top 5-mode switching: yields past Frame 1 so `StudioModeSwitcherCapsule`
-    /// commits its gliding Indigo pill to CoreAnimation (< 2ms) before SwiftUI flips the
-    /// keep-alive workspace layers inside a non-animated transaction.
-    /// Rapid taps across multiple tabs cancel prior pending commits so intermediate tabs never mount.
-    func scheduleSwitch(
-        to mode: AppMode,
-        currentMode: AppMode,
-        commit: @escaping @MainActor (AppMode) -> Void
-    ) {
-        pendingTask?.cancel()
-        pendingTask = nil
+    @ObservationIgnored private var pendingColdTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingTargetMode: AppMode?
 
-        guard currentMode != mode else {
-            pendingTargetMode = nil
-            return
+    /// Immediately ensures a mode is marked mounted without animation (used on app launch
+    /// and external deep-links such as URL schemes or cross-module jump buttons).
+    func ensureMounted(_ mode: AppMode) {
+        guard !mountedModes.contains(mode) else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            _ = mountedModes.insert(mode)
         }
+    }
 
-        pendingTargetMode = mode
-        pendingTask = Task { @MainActor [weak self] in
-            await Task.yield()
-            try? await Task.sleep(nanoseconds: 8_000_000)
-            guard !Task.isCancelled else { return }
+    /// Smart Warm vs. Cold Switch Timing:
+    /// - **Warm tab** (`mountedModes.contains(targetMode)`): flips GPU `.opacity` IMMEDIATELY on Frame 1
+    ///   (`< 1ms`, zero artificial delay, locked 120fps alongside the liquid pill).
+    /// - **Cold unmounted tab**: lets the 120fps liquid pill glide uninterrupted for ~150ms first, then
+    ///   mounts & reveals the new tab inside a non-animated transaction so the pill NEVER hitches mid-air.
+    func selectMode(
+        _ targetMode: AppMode,
+        store: AppStateStore,
+        reduceMotion: Bool
+    ) {
+        pendingColdTask?.cancel()
+        pendingColdTask = nil
+        pendingTargetMode = nil
+
+        guard store.activeMode != targetMode else { return }
+
+        if mountedModes.contains(targetMode) || reduceMotion {
             var instant = Transaction()
             instant.disablesAnimations = true
             withTransaction(instant) {
-                commit(mode)
+                mountedModes.insert(store.activeMode)
+                mountedModes.insert(targetMode)
+                store.activeMode = targetMode
             }
-            self?.pendingTargetMode = nil
-            self?.pendingTask = nil
+            return
+        }
+
+        pendingTargetMode = targetMode
+        pendingColdTask = Task { @MainActor [weak self, weak store] in
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard !Task.isCancelled, let self, let store else { return }
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                self.mountedModes.insert(store.activeMode)
+                self.mountedModes.insert(targetMode)
+                store.activeMode = targetMode
+            }
+            self.pendingTargetMode = nil
+            self.pendingColdTask = nil
         }
     }
 
-    func cancelIfExternalModeChanged(to newMode: AppMode) {
+    func handleExternalModeChange(oldMode: AppMode, newMode: AppMode) {
         if let pending = pendingTargetMode, pending != newMode {
-            cancel()
+            cancelPending()
+        }
+        if !mountedModes.contains(oldMode) || !mountedModes.contains(newMode) {
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                mountedModes.insert(oldMode)
+                mountedModes.insert(newMode)
+            }
         }
     }
 
-    func cancel() {
-        pendingTask?.cancel()
-        pendingTask = nil
+    func cancelPending() {
+        pendingColdTask?.cancel()
+        pendingColdTask = nil
         pendingTargetMode = nil
     }
 }
@@ -64,15 +101,11 @@ struct RootShellView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var didApplyInitialVisibility: Bool = false
     @State private var scrollTargetSectionId: String? = nil
-    @State private var modeSwitchController = RootModeSwitchController()
-    @State private var mountedModes: Set<AppMode> = [.reader]
+    @State private var keepAliveCoordinator = RootKeepAliveCoordinator()
 
     // Compact size class navigation state (Slide Over & 1/3 Split View)
     @State private var compactTab: CompactRootTab = .reader
     @State private var compactMorePath: [AppMode] = []
-    @State private var compactSidebarMode: AppMode? = nil
-
-    private static let referenceModes: [AppMode] = [.hackage, .patterns]
 
     var body: some View {
         Group {
@@ -81,28 +114,29 @@ struct RootShellView: View {
             } else if sizeClass == .regular {
                 regularWorkspace
             } else {
-                compactWorkspace
-                    .overlay(alignment: .bottom) {
-                        RootHudToastOverlayView(extraBottom: 52)
-                    }
+                CompactRootWorkspaceView(
+                    compactTab: $compactTab,
+                    compactMorePath: $compactMorePath,
+                    scrollTargetSectionId: $scrollTargetSectionId
+                )
+                .overlay(alignment: .bottom) {
+                    RootHudToastOverlayView(extraBottom: 52)
+                }
             }
         }
         .background(palette.canvas.ignoresSafeArea())
-        .modifier(RootScratchpadSheetModifier())
-        .onChange(of: store.activeMode) { oldMode, newMode in
-            modeSwitchController.cancelIfExternalModeChanged(to: newMode)
-            if !mountedModes.contains(oldMode) || !mountedModes.contains(newMode) {
-                var instant = Transaction()
-                instant.disablesAnimations = true
-                withTransaction(instant) {
-                    mountedModes.insert(oldMode)
-                    mountedModes.insert(newMode)
-                }
-            }
-            syncCompactNavigation(for: newMode)
+        .background {
+            // Isolated zero-layout observer: keeps `store.activeMode` out of `RootShellView.body`
+            // so switching modes NEVER invalidates `NavigationSplitView` or the toolbar.
+            RootModeSyncObserver(
+                coordinator: keepAliveCoordinator,
+                compactTab: $compactTab,
+                compactMorePath: $compactMorePath
+            )
         }
+        .modifier(RootScratchpadSheetModifier())
         .onDisappear {
-            modeSwitchController.cancel()
+            keepAliveCoordinator.cancelPending()
         }
         .onChange(of: store.isFocusReadingMode) { _, isFocus in
             let targetVisibility: NavigationSplitViewVisibility = isFocus ? .detailOnly : .all
@@ -135,8 +169,7 @@ struct RootShellView: View {
                     columnVisibility = .detailOnly
                 }
             }
-            mountedModes.insert(store.activeMode)
-            syncCompactNavigation(for: store.activeMode)
+            keepAliveCoordinator.ensureMounted(store.activeMode)
             if let pendingSection = store.pendingScrollSectionId {
                 scrollTargetSectionId = pendingSection
                 store.pendingScrollSectionId = nil
@@ -157,77 +190,88 @@ struct RootShellView: View {
         }
     }
 
-    // MARK: - Regular Width Layout (ONE Root NavigationSplitView + Lazy Keep-Alive Workspace)
+    // MARK: - Regular Width Layout (ONE Root NavigationSplitView + Zero-Diff Keep-Alive Workspace)
 
     private var regularWorkspace: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            keepAliveSidebarContainer
-                .navigationSplitViewColumnWidth(
-                    min: EditorialMetrics.sidebarMinWidth,
-                    ideal: EditorialMetrics.sidebarIdealWidth,
-                    max: EditorialMetrics.sidebarMaxWidth
-                )
-                .navigationTitle(store.activeMode.title)
-                .navigationBarTitleDisplayMode(.inline)
+            KeepAliveSidebarHost(
+                coordinator: keepAliveCoordinator,
+                scrollTargetSectionId: $scrollTargetSectionId
+            )
+            .navigationSplitViewColumnWidth(
+                min: EditorialMetrics.sidebarMinWidth,
+                ideal: EditorialMetrics.sidebarIdealWidth,
+                max: EditorialMetrics.sidebarMaxWidth
+            )
+            .modifier(SidebarTitleSyncModifier())
+            .navigationBarTitleDisplayMode(.inline)
         } detail: {
-            keepAliveDetailContainer
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(palette.canvas.ignoresSafeArea())
-                .overlay(alignment: .bottom) {
-                    RootHudToastOverlayView(extraBottom: 0)
-                }
-                .navigationTitle(detailNavigationTitle)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    regularDetailToolbar
-                }
+            ZStack {
+                // Single shared Metal micro-grain backdrop behind all 5 keep-alive detail views.
+                StudioCanvasBackdrop()
+
+                KeepAliveDetailHost(
+                    coordinator: keepAliveCoordinator,
+                    scrollTargetSectionId: $scrollTargetSectionId
+                )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) {
+                RootHudToastOverlayView(extraBottom: 0)
+            }
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                regularDetailToolbar
+            }
         }
         .navigationSplitViewStyle(.balanced)
     }
 
-    private func isModeMounted(_ mode: AppMode) -> Bool {
-        mode == store.activeMode || mountedModes.contains(mode)
-    }
+    @ToolbarContentBuilder
+    private var regularDetailToolbar: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .principal) {
+                StudioModeSwitcherToolbarItem(coordinator: keepAliveCoordinator)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .principal) {
+                StudioModeSwitcherToolbarItem(coordinator: keepAliveCoordinator)
+            }
+        }
 
-    /// Persistent lazy keep-alive sidebar stack: each mode mounts once on first visit and stays warm
-    /// in memory (`< 2ms` revisits), while inactive layers receive `isWorkspaceActive == false`.
-    private var keepAliveSidebarContainer: some View {
+        // Permanently mounted across ALL 5 modes (including `.reader`) to eliminate
+        // UIKit UINavigationBar Liquid Glass toolbar rebuilds on tab switches.
+        ToolbarItem(placement: .topBarTrailing) {
+            StudioAppearanceButton()
+        }
+    }
+}
+
+// MARK: - Zero-Diff Keep-Alive Hosts & Visibility Isolation
+
+/// Renders mounted sidebar views in a persistent `ZStack` without reading `store.activeMode`
+/// and without injecting changing environment values into child hierarchies.
+private struct KeepAliveSidebarHost: View {
+    @Environment(\.editorialPalette) private var palette
+
+    let coordinator: RootKeepAliveCoordinator
+    @Binding var scrollTargetSectionId: String?
+
+    var body: some View {
         ZStack {
             ForEach(AppMode.allCases) { mode in
-                if isModeMounted(mode) {
-                    let isActive = store.activeMode == mode
-                    sidebarView(for: mode)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .opacity(isActive ? 1 : 0)
-                        .allowsHitTesting(isActive)
-                        .accessibilityHidden(!isActive)
-                        .zIndex(isActive ? 1 : 0)
-                        .environment(\.isWorkspaceActive, isActive)
+                if coordinator.mountedModes.contains(mode) {
+                    KeepAliveSlotView(mode: mode) {
+                        sidebarView(for: mode)
+                    }
+                    .modifier(KeepAliveVisibilityModifier(mode: mode))
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.sidebarBackground.ignoresSafeArea())
-    }
-
-    /// Persistent lazy keep-alive detail stack: inactive tabs automatically pause audio, video,
-    /// Canvas animations, and withhold their `.toolbar` items via `\.isWorkspaceActive == false`.
-    private var keepAliveDetailContainer: some View {
-        ZStack {
-            ForEach(AppMode.allCases) { mode in
-                if isModeMounted(mode) {
-                    let isActive = store.activeMode == mode
-                    detailView(for: mode)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .opacity(isActive ? 1 : 0)
-                        .allowsHitTesting(isActive)
-                        .accessibilityHidden(!isActive)
-                        .zIndex(isActive ? 1 : 0)
-                        .environment(\.isWorkspaceActive, isActive)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -244,6 +288,27 @@ struct RootShellView: View {
         case .patterns:
             PatternsSidebarView()
         }
+    }
+}
+
+/// Renders mounted detail views in a persistent `ZStack` without reading `store.activeMode`
+/// and without mutating `.environment(\.isWorkspaceActive)` on tab switches.
+private struct KeepAliveDetailHost: View {
+    let coordinator: RootKeepAliveCoordinator
+    @Binding var scrollTargetSectionId: String?
+
+    var body: some View {
+        ZStack {
+            ForEach(AppMode.allCases) { mode in
+                if coordinator.mountedModes.contains(mode) {
+                    KeepAliveSlotView(mode: mode) {
+                        detailView(for: mode)
+                    }
+                    .modifier(KeepAliveVisibilityModifier(mode: mode))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -264,50 +329,146 @@ struct RootShellView: View {
             PatternsDetailView()
         }
     }
+}
 
-    @ToolbarContentBuilder
-    private var regularDetailToolbar: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .principal) {
-                StudioModeSwitcherCapsule(
-                    activeMode: store.activeMode,
-                    onSelect: selectMode
-                )
-            }
-            .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .principal) {
-                StudioModeSwitcherCapsule(
-                    activeMode: store.activeMode,
-                    onSelect: selectMode
-                )
-            }
+/// Structurally stable slot container whose inner `content` receives zero changing inputs
+/// when switching between already-mounted tabs.
+private struct KeepAliveSlotView<Content: View>: View {
+    let mode: AppMode
+    private let content: Content
+
+    init(mode: AppMode, @ViewBuilder content: () -> Content) {
+        self.mode = mode
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// Tiny outer visibility modifier: the ONLY node that observes `store.activeMode == mode`
+/// per keep-alive slot, flipping pure-GPU layer visibility with zero child view-tree diffing.
+private struct KeepAliveVisibilityModifier: ViewModifier {
+    @Environment(AppStateStore.self) private var store
+    let mode: AppMode
+
+    func body(content: Content) -> some View {
+        let isActive = store.activeMode == mode
+        content
+            .opacity(isActive ? 1 : 0)
+            .allowsHitTesting(isActive)
+            .accessibilityHidden(!isActive)
+            .zIndex(isActive ? 1 : 0)
+    }
+}
+
+/// Isolated sidebar navigation title updater so `store.activeMode` never invalidates `RootShellView`.
+private struct SidebarTitleSyncModifier: ViewModifier {
+    @Environment(AppStateStore.self) private var store
+
+    func body(content: Content) -> some View {
+        content.navigationTitle(store.activeMode.title)
+    }
+}
+
+/// Isolated principal toolbar host bridging `store.activeMode` to `StudioModeSwitcherCapsule`.
+private struct StudioModeSwitcherToolbarItem: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let coordinator: RootKeepAliveCoordinator
+
+    var body: some View {
+        StudioModeSwitcherCapsule(activeMode: store.activeMode) { targetMode in
+            coordinator.selectMode(
+                targetMode,
+                store: store,
+                reduceMotion: reduceMotion
+            )
         }
+    }
+}
 
-        // Unified minimal Settings Popover across all non-reader modes;
-        // ChapterReaderView places the exact same `StudioAppearanceButton()` inline with its reading tools.
-        if store.activeMode != .reader {
-            ToolbarItem(placement: .topBarTrailing) {
-                StudioAppearanceButton()
+/// Zero-layout observer keeping `mountedModes` and compact navigation synced with external mode jumps.
+private struct RootModeSyncObserver: View {
+    @Environment(AppStateStore.self) private var store
+
+    let coordinator: RootKeepAliveCoordinator
+    @Binding var compactTab: CompactRootTab
+    @Binding var compactMorePath: [AppMode]
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                coordinator.ensureMounted(store.activeMode)
+                syncCompactNavigation(for: store.activeMode)
+            }
+            .onChange(of: store.activeMode) { oldMode, newMode in
+                coordinator.handleExternalModeChange(oldMode: oldMode, newMode: newMode)
+                syncCompactNavigation(for: newMode)
+            }
+    }
+
+    private func syncCompactNavigation(for mode: AppMode) {
+        switch mode {
+        case .reader:
+            if compactTab != .reader { compactTab = .reader }
+        case .reduction:
+            if compactTab != .reduction { compactTab = .reduction }
+        case .typeclass:
+            if compactTab != .typeclass { compactTab = .typeclass }
+        case .hackage, .patterns:
+            if compactTab != .reference { compactTab = .reference }
+            if compactMorePath.last != mode {
+                compactMorePath = [mode]
             }
         }
     }
+}
 
-    // MARK: - Compact Width Layout (Slide Over & 1/3 Split View)
+// MARK: - Compact Width Layout (Slide Over & 1/3 Split View)
 
-    private var compactWorkspace: some View {
+private struct CompactRootWorkspaceView: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+
+    @Binding var compactTab: CompactRootTab
+    @Binding var compactMorePath: [AppMode]
+    @Binding var scrollTargetSectionId: String?
+
+    @State private var compactSidebarMode: AppMode? = nil
+
+    private static let referenceModes: [AppMode] = [.hackage, .patterns]
+
+    private var compactReaderTitle: String {
+        if let chapter = repository.chapter(id: store.activeChapterId) {
+            return "\(chapter.formattedNumber) · \(chapter.title)"
+        }
+        return "精读"
+    }
+
+    var body: some View {
         TabView(selection: $compactTab) {
             NavigationStack {
                 ChapterReaderView(
                     chapterIdOverride: nil,
                     scrollTargetSectionId: $scrollTargetSectionId
                 )
-                .environment(\.isWorkspaceActive, compactTab == .reader)
+                .background(palette.canvas.ignoresSafeArea())
                 .navigationTitle(compactReaderTitle)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         compactDirectoryButton(for: .reader, label: "章节目录")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        StudioAppearanceButton()
                     }
                 }
             }
@@ -318,7 +479,7 @@ struct RootShellView: View {
 
             NavigationStack {
                 ReductionDetailView()
-                    .environment(\.isWorkspaceActive, compactTab == .reduction)
+                    .background(palette.canvas.ignoresSafeArea())
                     .navigationTitle(AppMode.reduction.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -337,7 +498,7 @@ struct RootShellView: View {
 
             NavigationStack {
                 TypeclassDetailView()
-                    .environment(\.isWorkspaceActive, compactTab == .typeclass)
+                    .background(palette.canvas.ignoresSafeArea())
                     .navigationTitle(AppMode.typeclass.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -364,8 +525,8 @@ struct RootShellView: View {
                         }
                     }
                     .navigationDestination(for: AppMode.self) { mode in
-                        detailView(for: mode)
-                            .environment(\.isWorkspaceActive, compactTab == .reference && compactMorePath.last == mode)
+                        compactDetailView(for: mode)
+                            .background(palette.canvas.ignoresSafeArea())
                             .navigationTitle(mode.title)
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar {
@@ -396,7 +557,7 @@ struct RootShellView: View {
         }
         .sheet(item: $compactSidebarMode) { mode in
             NavigationStack {
-                sidebarView(for: mode)
+                compactSidebarView(for: mode)
                     .navigationTitle(mode.title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -433,46 +594,38 @@ struct RootShellView: View {
         .accessibilityLabel("打开\(label)")
     }
 
-    // MARK: - Helpers
-
-    private var detailNavigationTitle: String {
-        if store.activeMode == .reader, let chapter = repository.chapter(id: store.activeChapterId) {
-            return "第 \(chapter.formattedNumber) 章 · \(chapter.title)"
-        }
-        return store.activeMode.title
-    }
-
-    private var compactReaderTitle: String {
-        if let chapter = repository.chapter(id: store.activeChapterId) {
-            return "\(chapter.formattedNumber) · \(chapter.title)"
-        }
-        return "精读"
-    }
-
-    private func selectMode(_ mode: AppMode) {
-        // Stage 1 (immediate haptic + gliding Indigo pill on Frame 1) already fired inside
-        // `StudioModeSwitcherCapsule`. Here we commit the non-animated keep-alive layer flip off
-        // Frame 1 with zero synchronous `@State` / `@Observable` mutations on `RootShellView`.
-        modeSwitchController.scheduleSwitch(to: mode, currentMode: store.activeMode) { targetMode in
-            mountedModes.insert(store.activeMode)
-            mountedModes.insert(targetMode)
-            store.activeMode = targetMode
-        }
-    }
-
-    private func syncCompactNavigation(for mode: AppMode) {
+    @ViewBuilder
+    private func compactSidebarView(for mode: AppMode) -> some View {
         switch mode {
         case .reader:
-            compactTab = .reader
+            ChapterSidebarView(selectedSectionId: $scrollTargetSectionId)
         case .reduction:
-            compactTab = .reduction
+            ReductionSidebarView()
         case .typeclass:
-            compactTab = .typeclass
-        case .hackage, .patterns:
-            compactTab = .reference
-            if compactMorePath.last != mode {
-                compactMorePath = [mode]
-            }
+            TypeclassSidebarView()
+        case .hackage:
+            HackageSidebarView()
+        case .patterns:
+            PatternsSidebarView()
+        }
+    }
+
+    @ViewBuilder
+    private func compactDetailView(for mode: AppMode) -> some View {
+        switch mode {
+        case .reader:
+            ChapterReaderView(
+                chapterIdOverride: nil,
+                scrollTargetSectionId: $scrollTargetSectionId
+            )
+        case .reduction:
+            ReductionDetailView()
+        case .typeclass:
+            TypeclassDetailView()
+        case .hackage:
+            HackageDetailView()
+        case .patterns:
+            PatternsDetailView()
         }
     }
 }
@@ -598,7 +751,103 @@ private struct CompactReferenceHubView: View {
     }
 }
 
-// MARK: - Floating Top Mode Switcher Capsule (Single Fixed-Width Strip, Zero ViewThatFits Probing)
+// MARK: - 120fps Liquid-Stretch Interactive Mode Switcher Capsule (Pure GPU, Zero matchedGeometryEffect)
+
+private struct StudioModeSegmentFramesKey: PreferenceKey {
+    static let defaultValue: [AppMode: CGRect] = [:]
+
+    static func reduce(value: inout [AppMode: CGRect], nextValue: () -> [AppMode: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+/// Pure-GPU sliding liquid pill thumb driven by SwiftUI's `Animatable` pipeline at 120fps.
+/// Stretches horizontally (`scaleX` up to `1.14`) and gently squashes vertically (`scaleY` down to `0.93`)
+/// during both tap-flight transitions and interactive finger drag-scrubbing, settling smoothly back to `1.0`.
+private struct LiquidPillThumb: View, Animatable {
+    var centerX: CGFloat
+    var width: CGFloat
+    var stretchFactor: CGFloat
+
+    let height: CGFloat
+    let travelFromX: CGFloat
+    let travelToX: CGFloat
+    let accentColor: Color
+    let isDark: Bool
+    let reduceMotion: Bool
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get {
+            AnimatablePair(AnimatablePair(centerX, width), stretchFactor)
+        }
+        set {
+            centerX = newValue.first.first
+            width = newValue.first.second
+            stretchFactor = newValue.second
+        }
+    }
+
+    private var effectiveStretch: CGFloat {
+        guard !reduceMotion else { return 0 }
+        let travelSpan = abs(travelToX - travelFromX)
+        let glideStretch: CGFloat
+        if travelSpan > 2.0 {
+            let rawProgress = (centerX - travelFromX) / (travelToX - travelFromX)
+            let clamped = min(max(rawProgress, 0.0), 1.0)
+            let bell = CGFloat(sin(Double.pi * Double(clamped)))
+            let distanceWeight = min(max(travelSpan / 180.0, 0.50), 1.0)
+            glideStretch = bell * distanceWeight
+        } else {
+            glideStretch = 0
+        }
+        return min(max(glideStretch, stretchFactor), 1.0)
+    }
+
+    var body: some View {
+        let stretch = effectiveStretch
+        let scaleX = 1.0 + 0.14 * stretch
+        let scaleY = 1.0 - 0.07 * stretch
+        let pillWidth = max(width, EditorialMetrics.minTapTarget)
+
+        Capsule()
+            .fill(
+                LinearGradient(
+                    colors: [
+                        accentColor.opacity(isDark ? 1.0 : 0.96),
+                        accentColor
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(isDark ? 0.34 : 0.44),
+                                Color.white.opacity(0.06),
+                                Color.clear
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.75
+                    )
+            )
+            .shadow(
+                color: Color.black.opacity(isDark ? 0.30 : 0.12),
+                radius: 4.5 + (stretch * 1.5),
+                x: 0,
+                y: 1.5
+            )
+            .frame(width: pillWidth, height: height)
+            .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
+            .offset(x: centerX - pillWidth * 0.5)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
 
 private struct StudioModeSwitcherCapsule: View {
     @Environment(\.editorialPalette) private var palette
@@ -608,8 +857,28 @@ private struct StudioModeSwitcherCapsule: View {
     let activeMode: AppMode
     let onSelect: (AppMode) -> Void
 
+    private static let trackSpaceName = "studioModeCapsuleTrack"
+    private static let trackHorizontalPadding: CGFloat = 3
+    private static let segmentSpacing: CGFloat = 2
+    private static let pillHeight: CGFloat = 34
+    private static let liquidSpring: Animation = .spring(response: 0.30, dampingFraction: 0.78)
+    private static let scrubSpring: Animation = .interactiveSpring(response: 0.14, dampingFraction: 0.84)
+
     @State private var displayedMode: AppMode
-    @Namespace private var activeIndicatorNamespace
+    @State private var segmentRects: [AppMode: CGRect] = [:]
+
+    // Interactive drag-scrub & tap-flight physics state
+    @State private var isScrubbing: Bool = false
+    @State private var scrubbingMode: AppMode? = nil
+    @State private var pressedMode: AppMode? = nil
+    @State private var dragStartX: CGFloat? = nil
+    @State private var dragCenterX: CGFloat = 0
+    @State private var dragWidth: CGFloat = 58
+    @State private var dragStretch: CGFloat = 0
+    @State private var lastDragSampleX: CGFloat = 0
+    @State private var lastDragSampleTime: TimeInterval = 0
+    @State private var travelFromX: CGFloat = 0
+    @State private var travelToX: CGFloat = 0
 
     init(activeMode: AppMode, onSelect: @escaping (AppMode) -> Void) {
         self.activeMode = activeMode
@@ -617,35 +886,63 @@ private struct StudioModeSwitcherCapsule: View {
         self._displayedMode = State(initialValue: activeMode)
     }
 
+    private var highlightedMode: AppMode {
+        isScrubbing ? (scrubbingMode ?? displayedMode) : displayedMode
+    }
+
     var body: some View {
         capsuleSurface
+            .accessibilityIdentifier("studioModeSwitcherCapsule")
             .onChange(of: activeMode) { _, newMode in
-                guard displayedMode != newMode else { return }
-                EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                guard !isScrubbing, displayedMode != newMode else { return }
+                let fromRect = resolvedRect(for: displayedMode)
+                let toRect = resolvedRect(for: newMode)
+                travelFromX = fromRect.midX
+                travelToX = toRect.midX
+                if reduceMotion {
                     displayedMode = newMode
+                } else {
+                    withAnimation(Self.liquidSpring) {
+                        displayedMode = newMode
+                    }
                 }
             }
     }
 
-    private func triggerSelection(_ mode: AppMode) {
-        guard displayedMode != mode else { return }
-        // Stage 1 (Frame 1, < 2ms): immediate haptic + fixed-width pill glide BEFORE the deferred workspace flip.
-        StudioHaptics.selection()
-        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-            displayedMode = mode
-        }
-        onSelect(mode)
-    }
-
     @ViewBuilder
     private var capsuleSurface: some View {
-        let strip = HStack(spacing: 2) {
-            ForEach(AppMode.allCases) { mode in
-                modeButton(for: mode)
+        let restingRect = resolvedRect(for: displayedMode)
+        let thumbCenterX = isScrubbing ? dragCenterX : restingRect.midX
+        let thumbWidth = isScrubbing ? dragWidth : restingRect.width
+        let thumbStretch = isScrubbing ? dragStretch : 0
+
+        let strip = ZStack(alignment: .leading) {
+            LiquidPillThumb(
+                centerX: thumbCenterX,
+                width: thumbWidth,
+                stretchFactor: thumbStretch,
+                height: Self.pillHeight,
+                travelFromX: isScrubbing ? 0 : travelFromX,
+                travelToX: isScrubbing ? 0 : travelToX,
+                accentColor: palette.accent,
+                isDark: palette.isDark,
+                reduceMotion: reduceMotion
+            )
+
+            HStack(spacing: Self.segmentSpacing) {
+                ForEach(AppMode.allCases) { mode in
+                    segmentLabel(for: mode)
+                }
             }
+            .padding(.horizontal, Self.trackHorizontalPadding)
         }
-        .padding(.horizontal, 3)
         .fixedSize(horizontal: true, vertical: false)
+        .contentShape(Capsule())
+        .highPriorityGesture(liquidScrubGesture)
+        .coordinateSpace(name: Self.trackSpaceName)
+        .onPreferenceChange(StudioModeSegmentFramesKey.self) { measured in
+            updateMeasuredRectsIfNeeded(measured)
+        }
 
         if #available(iOS 26.0, *) {
             strip
@@ -660,81 +957,288 @@ private struct StudioModeSwitcherCapsule: View {
         }
     }
 
-    private func modeButton(for mode: AppMode) -> some View {
-        let isSelected = displayedMode == mode
+    private func segmentLabel(for mode: AppMode) -> some View {
+        let isHighlighted = highlightedMode == mode
+        let isPressed = !isScrubbing && pressedMode == mode && !isHighlighted
 
-        return Button {
-            triggerSelection(mode)
-        } label: {
-            // Fixed-width label container: invisible semibold reference locks exact geometry so tapping
-            // any tab causes 0.0pt horizontal shift and zero UINavigationBar toolbar relayout.
-            ZStack {
-                Text(mode.shortTitle)
-                    .font(.subheadline)
-                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
-                    .lineLimit(1)
-                    .opacity(0)
-                    .accessibilityHidden(true)
+        return ZStack {
+            // Invisible semibold reference locks exact horizontal width so tapping any tab
+            // causes 0.0pt shift and zero UINavigationBar toolbar relayout.
+            Text(mode.shortTitle)
+                .font(.subheadline)
+                .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
+                .lineLimit(1)
+                .opacity(0)
+                .accessibilityHidden(true)
 
-                Text(mode.shortTitle)
-                    .font(.subheadline)
-                    .fontWeight(EditorialFonts.weight(
-                        for: legibilityWeight,
-                        regular: isSelected ? .semibold : .medium,
-                        bold: .bold
-                    ))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
-            .padding(.horizontal, 12)
-            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: 36)
-            .background {
-                if isSelected {
-                    Capsule()
-                        .fill(palette.accent)
-                        .shadow(
-                            color: Color.black.opacity(palette.isDark ? 0.28 : 0.10),
-                            radius: 4,
-                            x: 0,
-                            y: 1
-                        )
-                        .matchedGeometryEffect(
-                            id: "studioModeSelection",
-                            in: activeIndicatorNamespace
-                        )
-                }
-            }
-            .padding(.vertical, 4)
-            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-            .contentShape(Capsule())
+            Text(mode.shortTitle)
+                .font(.subheadline)
+                .fontWeight(EditorialFonts.weight(
+                    for: legibilityWeight,
+                    regular: isHighlighted ? .semibold : .medium,
+                    bold: .bold
+                ))
+                .lineLimit(1)
         }
-        .buttonStyle(StudioModeCapsuleButtonStyle(isSelected: isSelected))
+        .foregroundStyle(isHighlighted ? palette.accentForeground : palette.secondaryInk)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHighlighted)
+        .padding(.horizontal, 12)
+        .frame(minWidth: Self.calibratedFallbackWidth(for: mode), minHeight: 36)
+        .background {
+            if isPressed {
+                Capsule()
+                    .fill(palette.linen.opacity(0.65))
+                    .frame(height: Self.pillHeight)
+            }
+        }
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: StudioModeSegmentFramesKey.self,
+                    value: [mode: proxy.frame(in: .named(Self.trackSpaceName))]
+                )
+            }
+        )
+        .scaleEffect(reduceMotion ? 1.0 : (isPressed ? 0.96 : 1.0))
+        .animation(
+            EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+            value: isPressed
+        )
+        .padding(.vertical, 4)
+        .frame(minHeight: EditorialMetrics.minTapTarget)
+        .contentShape(Capsule())
         .hoverEffect(.highlight)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(mode.title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("studioModeTab_\(mode.rawValue)")
+        .accessibilityAddTraits(displayedMode == mode ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction {
+            commitSelection(mode, fromScrub: false)
+        }
     }
-}
 
-private struct StudioModeCapsuleButtonStyle: ButtonStyle {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let isSelected: Bool
+    // MARK: - Unified Tap + 1:1 Interactive Finger Drag-Scrub Gesture
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background {
-                if configuration.isPressed && !isSelected {
-                    Capsule()
-                        .fill(palette.linen.opacity(0.65))
-                        .padding(.vertical, 4)
+    private var liquidScrubGesture: some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackSpaceName))
+            .onChanged { value in
+                let x = value.location.x
+                let now = value.time.timeIntervalSinceReferenceDate
+
+                if dragStartX == nil {
+                    dragStartX = value.startLocation.x
+                    lastDragSampleX = x
+                    lastDragSampleTime = now
+                    pressedMode = mode(atX: value.startLocation.x)
+                }
+
+                let startX = dragStartX ?? value.startLocation.x
+                let travel = abs(x - startX)
+                let startMode = mode(atX: startX)
+                let currentMode = mode(atX: x)
+
+                if !isScrubbing && (travel > 7.0 || currentMode != startMode) {
+                    let initialRect = resolvedRect(for: displayedMode)
+                    dragCenterX = initialRect.midX
+                    dragWidth = initialRect.width
+                    scrubbingMode = displayedMode
+                    pressedMode = nil
+                    isScrubbing = true
+                }
+
+                guard isScrubbing else { return }
+
+                let dt = max(now - lastDragSampleTime, 1.0 / 240.0)
+                let instantSpeed = abs(x - lastDragSampleX) / CGFloat(dt)
+                lastDragSampleX = x
+                lastDragSampleTime = now
+
+                let clamped = clampedThumbPosition(forFingerX: x)
+                let velocityStretch = min(instantSpeed / 850.0, 1.0)
+                let edgeStretch = clamped.overshootRatio * 0.65
+                let nextStretch = reduceMotion ? 0 : min(max(0.28, max(velocityStretch, edgeStretch)), 1.0)
+
+                if currentMode != scrubbingMode {
+                    scrubbingMode = currentMode
+                    StudioHaptics.selection()
+                }
+
+                if reduceMotion {
+                    dragCenterX = clamped.centerX
+                    dragWidth = interpolatedWidth(atX: clamped.centerX)
+                    dragStretch = 0
+                } else {
+                    withAnimation(Self.scrubSpring) {
+                        dragCenterX = clamped.centerX
+                        dragWidth = interpolatedWidth(atX: clamped.centerX)
+                        dragStretch = nextStretch
+                    }
                 }
             }
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.96 : 1.0))
-            .opacity(configuration.isPressed && isSelected ? 0.90 : 1.0)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
+            .onEnded { value in
+                let wasScrubbing = isScrubbing
+                let finalMode = wasScrubbing
+                    ? (scrubbingMode ?? mode(atX: value.location.x))
+                    : mode(atX: value.location.x)
+
+                dragStartX = nil
+                pressedMode = nil
+                scrubbingMode = nil
+
+                commitSelection(finalMode, fromScrub: wasScrubbing)
+            }
+    }
+
+    private func commitSelection(_ targetMode: AppMode, fromScrub: Bool) {
+        let targetRect = resolvedRect(for: targetMode)
+
+        if fromScrub {
+            let startX = dragCenterX
+            travelFromX = startX
+            travelToX = targetRect.midX
+
+            if reduceMotion {
+                isScrubbing = false
+                dragStretch = 0
+                displayedMode = targetMode
+            } else {
+                withAnimation(Self.liquidSpring) {
+                    isScrubbing = false
+                    dragStretch = 0
+                    displayedMode = targetMode
+                }
+            }
+            onSelect(targetMode)
+            return
+        }
+
+        // Single tap: immediate haptic + 120fps liquid stretch glide on Frame 1.
+        if displayedMode != targetMode {
+            StudioHaptics.selection()
+            let fromRect = resolvedRect(for: displayedMode)
+            travelFromX = fromRect.midX
+            travelToX = targetRect.midX
+
+            if reduceMotion {
+                displayedMode = targetMode
+            } else {
+                withAnimation(Self.liquidSpring) {
+                    displayedMode = targetMode
+                }
+            }
+        }
+        onSelect(targetMode)
+    }
+
+    // MARK: - Calibrated Segment Geometry & Rubber-Band Helpers
+
+    private static func calibratedFallbackWidth(for mode: AppMode) -> CGFloat {
+        switch mode {
+        case .hackage:
+            return 84
+        case .reader, .reduction, .typeclass, .patterns:
+            return 58
+        }
+    }
+
+    private func resolvedRect(for mode: AppMode) -> CGRect {
+        if let measured = segmentRects[mode], measured.width > 1 {
+            return measured
+        }
+        var x: CGFloat = Self.trackHorizontalPadding
+        for candidate in AppMode.allCases {
+            let w = Self.calibratedFallbackWidth(for: candidate)
+            if candidate == mode {
+                return CGRect(x: x, y: 0, width: w, height: EditorialMetrics.minTapTarget)
+            }
+            x += w + Self.segmentSpacing
+        }
+        return CGRect(x: Self.trackHorizontalPadding, y: 0, width: 58, height: EditorialMetrics.minTapTarget)
+    }
+
+    private func updateMeasuredRectsIfNeeded(_ measured: [AppMode: CGRect]) {
+        guard measured.count == AppMode.allCases.count else { return }
+        var changed = segmentRects.count != measured.count
+        if !changed {
+            for (mode, rect) in measured {
+                guard let existing = segmentRects[mode] else {
+                    changed = true
+                    break
+                }
+                if abs(existing.minX - rect.minX) > 0.5 || abs(existing.width - rect.width) > 0.5 {
+                    changed = true
+                    break
+                }
+            }
+        }
+        guard changed else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            segmentRects = measured
+        }
+    }
+
+    private func mode(atX x: CGFloat) -> AppMode {
+        let modes = AppMode.allCases
+        guard let first = modes.first, let last = modes.last else { return displayedMode }
+        if x <= resolvedRect(for: first).maxX { return first }
+        if x >= resolvedRect(for: last).minX { return last }
+
+        var nearest = displayedMode
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for candidate in modes {
+            let rect = resolvedRect(for: candidate)
+            if x >= rect.minX && x <= rect.maxX {
+                return candidate
+            }
+            let distance = abs(x - rect.midX)
+            if distance < bestDistance {
+                bestDistance = distance
+                nearest = candidate
+            }
+        }
+        return nearest
+    }
+
+    private func clampedThumbPosition(forFingerX x: CGFloat) -> (centerX: CGFloat, overshootRatio: CGFloat) {
+        let modes = AppMode.allCases
+        guard let first = modes.first, let last = modes.last else {
+            return (x, 0)
+        }
+        let minCenter = resolvedRect(for: first).midX
+        let maxCenter = resolvedRect(for: last).midX
+        let maxRubber: CGFloat = 9.0
+
+        if x < minCenter {
+            let excess = minCenter - x
+            let damped = maxRubber * (1.0 - exp(-excess / 28.0))
+            return (minCenter - damped, min(damped / maxRubber, 1.0))
+        } else if x > maxCenter {
+            let excess = x - maxCenter
+            let damped = maxRubber * (1.0 - exp(-excess / 28.0))
+            return (maxCenter + damped, min(damped / maxRubber, 1.0))
+        }
+        return (x, 0)
+    }
+
+    private func interpolatedWidth(atX x: CGFloat) -> CGFloat {
+        let modes = AppMode.allCases
+        let rects = modes.map { resolvedRect(for: $0) }
+        guard let first = rects.first, let last = rects.last else { return 58 }
+        if x <= first.midX { return first.width }
+        if x >= last.midX { return last.width }
+
+        for idx in 0..<(rects.count - 1) {
+            let a = rects[idx]
+            let b = rects[idx + 1]
+            if x >= a.midX && x <= b.midX {
+                let span = max(b.midX - a.midX, 1.0)
+                let t = (x - a.midX) / span
+                return a.width + (b.width - a.width) * t
+            }
+        }
+        return last.width
     }
 }
 

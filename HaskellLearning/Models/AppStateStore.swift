@@ -310,6 +310,9 @@ public final class AppStateStore {
     public var debugReductionPredictMode: Bool = false
     public var debugScrollToCheckpoint: Bool = false
     public var debugShowHudDemo: Bool = false
+    #if DEBUG
+    public var debugShowPixelEasterEgg: Bool = false
+    #endif
 
     // MARK: Reader State
     public var activeChapterId: Int = 1 {
@@ -477,6 +480,13 @@ public final class AppStateStore {
             self.savedHighlightKeys = set
             self.savedHighlightCount = set.count
         }
+
+        #if DEBUG
+        let launchArguments = ProcessInfo.processInfo.arguments
+        if launchArguments.contains("--debug-pixel-easter-egg") || launchArguments.contains("-debugPixelEasterEgg") {
+            self.debugShowPixelEasterEgg = true
+        }
+        #endif
     }
 
     // MARK: - Deep-Link Navigation Helpers

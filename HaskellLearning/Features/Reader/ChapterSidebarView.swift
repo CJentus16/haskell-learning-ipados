@@ -117,11 +117,7 @@ public struct ChapterSidebarView: View {
         let collapsedChapterId = expansionModel.collapsedChapterId
 
         VStack(spacing: 0) {
-            StudioSidebarSearchField(
-                text: $searchText,
-                prompt: "搜索章节、小节或主题…",
-                accessibilityIdentifier: "chapter-sidebar-search"
-            )
+            ChapterSidebarSearchBar(text: $searchText)
             .padding(.horizontal, 12)
             .padding(.top, 8)
             .padding(.bottom, 8)
@@ -794,5 +790,22 @@ private struct ChapterSidebarSectionRow: View {
         .accessibilityLabel("第 \(section.index + 1) 节：\(section.cleanTitle)")
         .accessibilityHint("轻点跳转至正文对应小节")
         .accessibilityAddTraits(isSectionSelected ? .isSelected : [])
+    }
+}
+
+
+// MARK: - Isolated Sidebar Search Leaf (Zero Sidebar Body Re-Evaluation on Tab Switch)
+
+private struct ChapterSidebarSearchBar: View {
+    @Environment(AppStateStore.self) private var store
+    @Binding var text: String
+
+    var body: some View {
+        StudioSidebarSearchField(
+            text: $text,
+            prompt: "搜索章节、小节或主题…",
+            accessibilityIdentifier: "chapter-sidebar-search",
+            isActiveWorkspace: store.activeMode == .reader
+        )
     }
 }

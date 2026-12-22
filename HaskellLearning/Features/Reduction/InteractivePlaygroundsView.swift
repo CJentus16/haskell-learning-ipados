@@ -38,8 +38,6 @@ public struct InteractivePlaygroundsDetailView: View {
         let horizontalInset: CGFloat = horizontalSizeClass == .regular ? 28 : 16
 
         ZStack {
-            StudioCanvasBackdrop()
-
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     playgroundMasthead
@@ -3118,7 +3116,6 @@ public struct StrudelRhythmLabView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.studioPlaygroundWidth) private var playgroundWidth
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -3230,9 +3227,7 @@ public struct StrudelRhythmLabView: View {
         .onDisappear {
             playback.stop()
         }
-        .onChange(of: isWorkspaceActive) { _, active in
-            if !active { playback.stop() }
-        }
+        .background(ReductionActiveModeAudioGuard { playback.stop() })
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { playback.stop() }
         }
@@ -5375,7 +5370,6 @@ public struct StrudelSongStudioView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.studioPlaygroundWidth) private var playgroundWidth
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -5485,9 +5479,7 @@ public struct StrudelSongStudioView: View {
         .onDisappear {
             playbackClock.stop()
         }
-        .onChange(of: isWorkspaceActive) { _, active in
-            if !active { playbackClock.stop() }
-        }
+        .background(ReductionActiveModeAudioGuard { playbackClock.stop() })
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { playbackClock.stop() }
         }
@@ -6908,5 +6900,27 @@ private struct SongPlayheadCanvas: View {
                 context.fill(Path(progressRect), with: .color(palette.verified.opacity(0.65)))
             }
         }
+    }
+}
+
+
+// MARK: - Isolated Active-Mode Audio Guard (Zero Playground Body Re-Evaluation on Tab Switch)
+
+/// Stops `AVAudioEngine` playback immediately when switching away from `.reduction`
+/// without forcing `StrudelRhythmLabView.body` or `StrudelSongStudioView.body` to observe `store.activeMode`.
+private struct ReductionActiveModeAudioGuard: View {
+    @Environment(AppStateStore.self) private var store
+    let onDeactivate: () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: store.activeMode) { _, newMode in
+                if newMode != .reduction {
+                    onDeactivate()
+                }
+            }
     }
 }

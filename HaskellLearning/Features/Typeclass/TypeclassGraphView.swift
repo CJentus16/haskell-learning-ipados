@@ -522,12 +522,11 @@ public struct TypeclassSidebarView: View {
 
     private func stationarySidebarHeader(isGraphSubmode: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            StudioSidebarSearchField(
+            TypeclassSidebarSearchBar(
                 text: activeSearchBinding,
                 prompt: isGraphSubmode
                     ? "搜索 Functor、Monad、模块…"
-                    : "搜索空洞类型、概念标签…",
-                accessibilityIdentifier: "typeclass_sidebar_search_field"
+                    : "搜索空洞类型、概念标签…"
             )
 
             StudioSlidingSegmentedControl(
@@ -975,7 +974,7 @@ private struct TypeclassZoomPercentReadout: View {
 // MARK: - Full-Bleed Spatial Graph Studio & Zero-Lag Typed Holes Detail (`TypeclassDetailView`)
 
 /// Full-bleed iPadOS spatial studio for the Typeclassopedia Algebraic Graph & Typed Holes Workbench:
-/// - Clean architectural world-space infinite drafting dot grid over matte `StudioCanvasBackdrop` (ZERO circular rings).
+/// - Clean architectural world-space infinite drafting dot grid over RootShellView's shared studio canvas (ZERO circular rings).
 /// - Apple Freeform / Maps-grade 1:1 pixel-locked pan, two-finger focal-point pinch zoom & damped inertial deceleration.
 /// - Keep-alive graph host + isolated Typed Holes host so switching holes NEVER re-evaluates the hidden Canvas
 ///   and switching `代数图谱 <-> Typed Holes` swaps instantaneously with ZERO outer opacity animation stutter.
@@ -984,7 +983,6 @@ public struct TypeclassDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.isWorkspaceActive) private var isWorkspaceActive
 
     // Keep-alive graph mount flag (preserves camera pan/zoom across submode toggles; Typed Holes mounts strictly on demand)
     @State private var hasMountedGraph: Bool = false
@@ -1001,8 +999,7 @@ public struct TypeclassDetailView: View {
             if shouldMountGraph {
                 TypeclassGraphStageHost(
                     stageWidth: stageWidth,
-                    isGraphActive: isGraphActive,
-                    isWorkspaceActive: isWorkspaceActive
+                    isGraphActive: isGraphActive
                 )
                 .opacity(isGraphActive ? 1 : 0)
                 .allowsHitTesting(isGraphActive)
@@ -1013,7 +1010,7 @@ public struct TypeclassDetailView: View {
             if isHolesActive {
                 TypeclassHolesWorkspaceHost(
                     stageWidth: stageWidth,
-                    isActive: isHolesActive && isWorkspaceActive
+                    isHolesActive: isHolesActive
                 )
                 .zIndex(2)
             }
@@ -1028,9 +1025,8 @@ public struct TypeclassDetailView: View {
                 stageWidth = nextWidth
             }
         }
-        .background(palette.canvas.ignoresSafeArea())
         .toolbar {
-            detailToolbarItems
+            TypeclassDetailToolbarContent()
         }
         .onAppear {
             syncInitialSelections()
@@ -1050,17 +1046,6 @@ public struct TypeclassDetailView: View {
         }
     }
 
-    // MARK: - Native Detail Toolbar
-
-    @ToolbarContentBuilder
-    private var detailToolbarItems: some ToolbarContent {
-        if isWorkspaceActive && store.typeclassSubmode == .typedHoles {
-            ToolbarItem(placement: .topBarTrailing) {
-                TypedHoleRelatedToolbarButton()
-            }
-        }
-    }
-
     private func recordMountedSubmode(_ mode: TypeclassSubmode) {
         if mode == .graph, !hasMountedGraph {
             hasMountedGraph = true
@@ -1074,6 +1059,19 @@ public struct TypeclassDetailView: View {
         }
         if store.selectedTypedHoleId == nil {
             store.selectedTypedHoleId = dataset.typedHoles.first?.id
+        }
+    }
+}
+
+/// Isolated `ToolbarContent` leaf so `TypeclassDetailView.body` never re-evaluates when `store.activeMode` changes.
+private struct TypeclassDetailToolbarContent: ToolbarContent {
+    @Environment(AppStateStore.self) private var store
+
+    var body: some ToolbarContent {
+        if store.activeMode == .typeclass && store.typeclassSubmode == .typedHoles {
+            ToolbarItem(placement: .topBarTrailing) {
+                TypedHoleRelatedToolbarButton()
+            }
         }
     }
 }
@@ -1126,7 +1124,6 @@ private struct TypeclassGraphStageHost: View {
 
     let stageWidth: CGFloat
     let isGraphActive: Bool
-    let isWorkspaceActive: Bool
 
     @State private var studio = TypeclassStudioCoordinator.shared
     @State private var cameraHUD = TypeclassCameraHUDState()
@@ -1185,7 +1182,7 @@ private struct TypeclassGraphStageHost: View {
     }
 
     var body: some View {
-        graphStudioStage(isActive: isGraphActive && isWorkspaceActive)
+        graphStudioStage(isGraphActive: isGraphActive)
             .sheet(item: $presentedSheet) { _ in
                 TypeclassSpecimenSheetView(
                     node: selectedNode,
@@ -1265,7 +1262,7 @@ private struct TypeclassGraphStageHost: View {
     // MARK: - Full-Bleed Architectural Graph Stage
 
     @ViewBuilder
-    private func graphStudioStage(isActive: Bool) -> some View {
+    private func graphStudioStage(isGraphActive: Bool) -> some View {
         if dataset.nodes.isEmpty {
             ContentUnavailableView(
                 "正在载入 Typeclassopedia 代数图谱",
@@ -1284,7 +1281,7 @@ private struct TypeclassGraphStageHost: View {
                     companions: activeCompanions,
                     showConceptualEdges: showConceptualEdges,
                     isDetailSheetOpen: isSheetOpen,
-                    isStageActive: isActive,
+                    isGraphActive: isGraphActive,
                     cameraHUD: cameraHUD,
                     cameraRequest: $cameraRequest,
                     onTapNode: { nodeId in
@@ -1814,7 +1811,7 @@ private struct TypeclassHolesWorkspaceHost: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let stageWidth: CGFloat
-    let isActive: Bool
+    let isHolesActive: Bool
 
     @State private var studio = TypeclassStudioCoordinator.shared
 
@@ -1848,7 +1845,6 @@ private struct TypeclassHolesWorkspaceHost: View {
             preparedHole: prepared,
             relatedTypeclassNode: hole?.relatedTypeclass.flatMap { repository.typeclassNode(id: $0) },
             isTwoColumnLayout: stageWidth >= 940,
-            isActive: isActive,
             onSelectCandidate: { candidate, currentHole in
                 testCandidate(candidate, for: currentHole)
             },
@@ -1856,16 +1852,12 @@ private struct TypeclassHolesWorkspaceHost: View {
                 advanceToNextTypedHole()
             }
         )
-        .task(
-            id: "\(isActive)::\(hole?.id ?? "none")::\(CurriculumRepository.typedHoleCacheKey(isHighContrast: palette.isHighContrast, fontScale: fontScale))"
-        ) {
-            guard isActive else { return }
-            await repository.prewarmTypedHoles(
-                isHighContrast: palette.isHighContrast,
-                fontScale: fontScale,
-                priorityHoleId: hole?.id
+        .background(
+            TypedHolesPrewarmObserver(
+                holeId: hole?.id,
+                isHolesActive: isHolesActive
             )
-        }
+        )
     }
 
     private func testCandidate(_ candidate: TypedHoleCandidate, for hole: TypedHoleChallenge) {
@@ -1926,7 +1918,6 @@ private struct TypedHolesWorkbenchView: View {
     let preparedHole: PreparedTypedHole?
     let relatedTypeclassNode: TypeclassNode?
     let isTwoColumnLayout: Bool
-    let isActive: Bool
     let onSelectCandidate: (TypedHoleCandidate, TypedHoleChallenge) -> Void
     let onAdvanceToNextHole: () -> Void
 
@@ -1936,10 +1927,7 @@ private struct TypedHolesWorkbenchView: View {
                 let selectedCandidateId = studio.selectedCandidateByHole[hole.id]
                 let selectedPreparedCandidate = selectedCandidateId.flatMap { prepared.candidatesById[$0] }
 
-                ZStack {
-                    StudioCanvasBackdrop()
-
-                    ScrollView {
+                ScrollView {
                         VStack(alignment: .leading, spacing: 20) {
                             // Open editorial challenge header directly on canvas
                             typedHoleHeader(prepared: prepared)
@@ -2063,13 +2051,9 @@ private struct TypedHolesWorkbenchView: View {
                         .padding(.bottom, 36)
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
-                }
             } else {
                 // Cold-entry calm Lottie loader while `prewarmTypedHoles` builds off-main-thread (0ms main-thread stall)
-                ZStack {
-                    StudioCanvasBackdrop()
-                    EditorialLottieLoadingView(title: "正在准备类型空洞推导…")
-                }
+                EditorialLottieLoadingView(title: "正在准备类型空洞推导…")
             }
         } else {
             ContentUnavailableView(
@@ -3421,6 +3405,7 @@ private enum GraphNodeRole: Int, CaseIterable {
 /// - O(1) `SpatialTapGesture` hit-testing with 6pt ergonomic slack for instant single-tap selection & double-tap sheet/fit.
 /// - Preserves 100% of Wave 5 Freeform physics: 1:1 pixel-locked pan, focal-point pinch zoom, damped momentum glide.
 private struct TypeclassGraphStageView: View {
+    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -3432,7 +3417,7 @@ private struct TypeclassGraphStageView: View {
     let companions: Set<String>
     let showConceptualEdges: Bool
     let isDetailSheetOpen: Bool
-    let isStageActive: Bool
+    let isGraphActive: Bool
     let cameraHUD: TypeclassCameraHUDState
     @Binding var cameraRequest: GraphCameraRequest?
     let onTapNode: (String) -> Void
@@ -3724,12 +3709,9 @@ private struct TypeclassGraphStageView: View {
 
             ZStack(alignment: .topLeading) {
                 if viewport.width > 1 && viewport.height > 1 {
-                    // Layer 0: Clean matte tactile architectural canvas
-                    StudioCanvasBackdrop()
-                        .frame(width: viewport.width, height: viewport.height)
-
                     // Layer 1–4: ONE unified GPU-backed Animatable Retina Canvas (dots + clusters + curves + all 24 nodes)
-                    TypeclassUnifiedGraphCanvas(
+                    // Wrapped in an isolated leaf so `TypeclassGraphStageView.body` never re-evaluates on tab switch.
+                    TypeclassActiveGraphCanvas(
                         cameraScale: effectiveScale,
                         offsetX: effectiveOffset.width,
                         offsetY: effectiveOffset.height,
@@ -3740,7 +3722,7 @@ private struct TypeclassGraphStageView: View {
                         descendants: descendants,
                         companions: companions,
                         showConceptualEdges: showConceptualEdges,
-                        isActive: isStageActive,
+                        isGraphActive: isGraphActive,
                         fontScale: fontScale,
                         palette: palette,
                         reduceMotion: reduceMotion
@@ -3748,7 +3730,7 @@ private struct TypeclassGraphStageView: View {
                     .frame(width: viewport.width, height: viewport.height)
                     .allowsHitTesting(false)
                 } else {
-                    palette.canvas
+                    Color.clear
                 }
             }
             .frame(width: max(viewport.width, 1), height: max(viewport.height, 1), alignment: .topLeading)
@@ -3791,7 +3773,7 @@ private struct TypeclassGraphStageView: View {
                         fitToViewport(newSize, animated: false)
                     }
                 } else if !userHasManuallyTransformed && sizeDelta > 20 {
-                    fitToViewport(newSize, animated: isStageActive)
+                    fitToViewport(newSize, animated: isGraphActive && store.activeMode == .typeclass)
                 } else if oldSize.width > 40 && oldSize.height > 40 {
                     // Keep the world point at viewport center anchored across sidebar/split resizes
                     let oldCenterWorldX = (oldSize.width * 0.5 - offset.width) / max(scale, 0.001)
@@ -6724,5 +6706,93 @@ private struct GeckoTypeNodeView: View {
                     lineWidth: palette.isHighContrast ? 1.1 : 0.75
                 )
         )
+    }
+}
+
+
+// MARK: - Isolated Active-Mode Leaves (Zero Typeclass Body Re-Evaluation on Tab Switch)
+
+private struct TypeclassSidebarSearchBar: View {
+    @Environment(AppStateStore.self) private var store
+    @Binding var text: String
+    let prompt: String
+
+    var body: some View {
+        StudioSidebarSearchField(
+            text: $text,
+            prompt: prompt,
+            accessibilityIdentifier: "typeclass_sidebar_search_field",
+            isActiveWorkspace: store.activeMode == .typeclass
+        )
+    }
+}
+
+/// Gates `TypeclassUnifiedGraphCanvas` drawing strictly on `isGraphActive && store.activeMode == .typeclass`
+/// without causing `TypeclassDetailView`, `TypeclassGraphStageHost`, or `TypeclassGraphStageView` to observe `store.activeMode`.
+private struct TypeclassActiveGraphCanvas: View {
+    @Environment(AppStateStore.self) private var store
+
+    let cameraScale: CGFloat
+    let offsetX: CGFloat
+    let offsetY: CGFloat
+    let lineageReveal: CGFloat
+    let layout: PrecomputedTypeclassLayout
+    let selectedNodeId: String?
+    let ancestors: Set<String>
+    let descendants: Set<String>
+    let companions: Set<String>
+    let showConceptualEdges: Bool
+    let isGraphActive: Bool
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+    let reduceMotion: Bool
+
+    var body: some View {
+        TypeclassUnifiedGraphCanvas(
+            cameraScale: cameraScale,
+            offsetX: offsetX,
+            offsetY: offsetY,
+            lineageReveal: lineageReveal,
+            layout: layout,
+            selectedNodeId: selectedNodeId,
+            ancestors: ancestors,
+            descendants: descendants,
+            companions: companions,
+            showConceptualEdges: showConceptualEdges,
+            isActive: isGraphActive && store.activeMode == .typeclass,
+            fontScale: fontScale,
+            palette: palette,
+            reduceMotion: reduceMotion
+        )
+    }
+}
+
+/// Gates off-main-thread `prewarmTypedHoles` strictly on `isHolesActive && store.activeMode == .typeclass`
+/// without causing `TypeclassHolesWorkspaceHost.body` to observe `store.activeMode`.
+private struct TypedHolesPrewarmObserver: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let holeId: String?
+    let isHolesActive: Bool
+
+    var body: some View {
+        let isActive = isHolesActive && store.activeMode == .typeclass
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .task(
+                id: "\(isActive)::\(holeId ?? "none")::\(CurriculumRepository.typedHoleCacheKey(isHighContrast: palette.isHighContrast, fontScale: fontScale))"
+            ) {
+                guard isActive else { return }
+                await repository.prewarmTypedHoles(
+                    isHighContrast: palette.isHighContrast,
+                    fontScale: fontScale,
+                    priorityHoleId: holeId
+                )
+            }
     }
 }

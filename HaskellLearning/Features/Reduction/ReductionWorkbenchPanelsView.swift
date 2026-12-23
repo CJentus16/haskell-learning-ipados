@@ -49,7 +49,6 @@ internal struct ReductionPredictionDeck: View, Equatable {
         }
         .padding(.top, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var deckHeader: some View {
@@ -150,7 +149,6 @@ internal struct ReductionPredictionDeck: View, Equatable {
                         lineWidth: (isCorrectRevealed || isWrong || palette.isHighContrast) ? 1.25 : 0.6
                     )
             )
-            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
             .animation(
                 EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
@@ -325,8 +323,15 @@ internal struct ReductionProgressScrubber: View, Equatable {
     let onJump: (Int) -> Void
     let onScrub: (Int) -> Void
 
+    private enum ScrubGestureState {
+        case undecided
+        case horizontalScrubbing
+        case cancelledVertical
+    }
+
     @State private var trackWidth: CGFloat = 1
     @State private var lastScrubbedIndex: Int = -1
+    @State private var scrubGestureState: ScrubGestureState = .undecided
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.variantId == rhs.variantId
@@ -399,9 +404,20 @@ internal struct ReductionProgressScrubber: View, Equatable {
             } action: { width in
                 trackWidth = width
             }
-            .gesture(
-                DragGesture(minimumDistance: 6)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10)
                     .onChanged { value in
+                        let dx = abs(value.translation.width)
+                        let dy = abs(value.translation.height)
+                        if scrubGestureState == .undecided {
+                            if dy > dx {
+                                scrubGestureState = .cancelledVertical
+                                return
+                            }
+                            guard dx > 10 && dx > dy * 1.5 else { return }
+                            scrubGestureState = .horizontalScrubbing
+                        }
+                        guard scrubGestureState == .horizontalScrubbing else { return }
                         let ratio = min(max(value.location.x / max(trackWidth, 1), 0), 0.9999)
                         let target = min(max(Int(ratio * CGFloat(count)), 0), count - 1)
                         if target != lastScrubbedIndex {
@@ -410,6 +426,7 @@ internal struct ReductionProgressScrubber: View, Equatable {
                         }
                     }
                     .onEnded { _ in
+                        scrubGestureState = .undecided
                         lastScrubbedIndex = -1
                     }
             )
@@ -660,7 +677,6 @@ internal struct ReductionStepInsightPanel: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var spoilerFreePlaceholder: some View {
@@ -805,7 +821,7 @@ internal struct ReductionProofLedger: View, Equatable {
                 ))
                 .foregroundStyle(palette.ink)
 
-            // Small deterministic step list (5–15 rows): plain `VStack` + `.fixedSize(horizontal: false, vertical: true)`
+            // Small deterministic step list (5–15 rows): plain `VStack` without outer `.fixedSize`
             // avoids iPadOS 17 `LazyVStack`-inside-`HStack`-inside-`ScrollView` repeated size re-probing.
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(steps.enumerated()), id: \.element.id) { idx, step in
@@ -838,10 +854,8 @@ internal struct ReductionProofLedger: View, Equatable {
                 RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.1 : 0.5)
             )
-            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -867,15 +881,13 @@ internal struct ReductionLedgerRow: View, Equatable {
 
     var body: some View {
         let indicatorColor = step.isFinalStep ? palette.verified : palette.accent
+        let rowVisualState = (isCurrent ? 1 : 0) | (isMasked ? 2 : 0)
 
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 10) {
-                // Crisp 3pt pure-GPU active indicator rail synced with step metamorphosis spring
                 Capsule()
                     .fill(indicatorColor)
-                    .scaleEffect(y: (!reduceMotion && !isCurrent) ? 0.26 : 1.0, anchor: .center)
                     .opacity(isCurrent ? 1.0 : 0.0)
-                    .animation(EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion), value: isCurrent)
                     .frame(width: 3, height: 22)
                     .padding(.top, 1)
                     .accessibilityHidden(true)
@@ -899,7 +911,6 @@ internal struct ReductionLedgerRow: View, Equatable {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 2)
-                    .transition(.opacity)
                 } else {
                     VStack(alignment: .leading, spacing: 3.5) {
                         composedExpressionText
@@ -913,27 +924,22 @@ internal struct ReductionLedgerRow: View, Equatable {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 4)))
                 }
             }
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
-                value: isMasked
-            )
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-            .background {
+            .background(
                 RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
-                    .fill(palette.tintedSelectionFill)
-                    .scaleEffect(x: (!reduceMotion && !isCurrent) ? 0.985 : 1.0, y: 1.0, anchor: .leading)
-                    .opacity(isCurrent ? 1.0 : 0.0)
-                    .animation(EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion), value: isCurrent)
-            }
+                    .fill(isCurrent ? palette.tintedSelectionFill : Color.clear)
+            )
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                value: rowVisualState
+            )
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         }
         .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
-        .hoverEffect(.highlight)
         .disabled(isMasked)
         .opacity(isMasked ? 0.65 : 1.0)
         .accessibilityLabel(

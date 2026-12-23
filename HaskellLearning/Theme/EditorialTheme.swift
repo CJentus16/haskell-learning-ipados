@@ -1531,6 +1531,12 @@ public struct EditorialRasterColors: Sendable {
     public let tintedSelectionInk: UIColor
     public let cardTopHighlight: UIColor
     public let hoverSurface: UIColor
+    public let linen: UIColor
+    public let accentTint: UIColor
+    public let archivalWash: UIColor
+    public let archivalRail: UIColor
+    public let archivalBorder: UIColor
+    public let archivalIcon: UIColor
 
     /// Alias matching `EditorialPalette.folio` card surface.
     public var folio: UIColor { surface }
@@ -1572,7 +1578,13 @@ public struct EditorialRasterColors: Sendable {
         tintedSelectionBorder: uiColor(hex: 0x2B4ACB, alpha: 0.28),
         tintedSelectionInk: uiColor(hex: 0x1F3BB3),
         cardTopHighlight: .clear,
-        hoverSurface: uiColor(hex: 0xECEBE6)
+        hoverSurface: uiColor(hex: 0xECEBE6),
+        linen: uiColor(hex: 0xECEBE6),
+        accentTint: uiColor(hex: 0x2B4ACB, alpha: 0.085),
+        archivalWash: uiColor(hex: 0xB8915E, alpha: 0.11),
+        archivalRail: uiColor(hex: 0x8F6B3E),
+        archivalBorder: uiColor(hex: 0x9C7646, alpha: 0.24),
+        archivalIcon: uiColor(hex: 0x7D5A38)
     )
 
     private static let lightHighContrast = EditorialRasterColors(
@@ -1603,7 +1615,13 @@ public struct EditorialRasterColors: Sendable {
         tintedSelectionBorder: uiColor(hex: 0x2B4ACB, alpha: 0.48),
         tintedSelectionInk: uiColor(hex: 0x162C8F),
         cardTopHighlight: .clear,
-        hoverSurface: uiColor(hex: 0xECEBE6)
+        hoverSurface: uiColor(hex: 0xECEBE6),
+        linen: uiColor(hex: 0xECEBE6),
+        accentTint: uiColor(hex: 0x1E38AD, alpha: 0.14),
+        archivalWash: uiColor(hex: 0xB8915E, alpha: 0.18),
+        archivalRail: uiColor(hex: 0x8F6B3E),
+        archivalBorder: uiColor(hex: 0x9C7646, alpha: 0.44),
+        archivalIcon: uiColor(hex: 0x7D5A38)
     )
 
     private static let darkStandard = EditorialRasterColors(
@@ -1634,7 +1652,13 @@ public struct EditorialRasterColors: Sendable {
         tintedSelectionBorder: uiColor(hex: 0x8FA8FF, alpha: 0.34),
         tintedSelectionInk: uiColor(hex: 0xB8CAFF),
         cardTopHighlight: UIColor.white.withAlphaComponent(0.065),
-        hoverSurface: uiColor(hex: 0x1D2332)
+        hoverSurface: uiColor(hex: 0x1D2332),
+        linen: uiColor(hex: 0x1D2332),
+        accentTint: uiColor(hex: 0x7C9BFF, alpha: 0.13),
+        archivalWash: uiColor(hex: 0xC8A97E, alpha: 0.12),
+        archivalRail: uiColor(hex: 0xCFAF82),
+        archivalBorder: uiColor(hex: 0xCFAF82, alpha: 0.24),
+        archivalIcon: uiColor(hex: 0xD4B68C)
     )
 
     private static let darkHighContrast = EditorialRasterColors(
@@ -1665,7 +1689,13 @@ public struct EditorialRasterColors: Sendable {
         tintedSelectionBorder: uiColor(hex: 0x8FA8FF, alpha: 0.56),
         tintedSelectionInk: uiColor(hex: 0xD6E2FF),
         cardTopHighlight: UIColor.white.withAlphaComponent(0.11),
-        hoverSurface: uiColor(hex: 0x1D2332)
+        hoverSurface: uiColor(hex: 0x1D2332),
+        linen: uiColor(hex: 0x1D2332),
+        accentTint: uiColor(hex: 0xA4BCFF, alpha: 0.21),
+        archivalWash: uiColor(hex: 0xC8A97E, alpha: 0.20),
+        archivalRail: uiColor(hex: 0xCFAF82),
+        archivalBorder: uiColor(hex: 0xCFAF82, alpha: 0.45),
+        archivalIcon: uiColor(hex: 0xD4B68C)
     )
 
     public static func resolve(isDark: Bool, isHighContrast: Bool) -> EditorialRasterColors {
@@ -1676,6 +1706,28 @@ public struct EditorialRasterColors: Sendable {
         case (true, true): return darkHighContrast
         }
     }
+
+    private static func dynamicUIColor(
+        _ extract: @escaping @Sendable (EditorialRasterColors) -> UIColor
+    ) -> UIColor {
+        UIColor { traits in
+            extract(
+                EditorialRasterColors.resolve(
+                    isDark: traits.userInterfaceStyle == .dark,
+                    isHighContrast: traits.accessibilityContrast == .high
+                )
+            )
+        }
+    }
+
+    /// Dynamic trait-adaptive `UIColor` tokens matching `EditorialPalette` 1:1
+    /// across Light, Light High Contrast, Dark, and Dark High Contrast.
+    public static let linen: UIColor = dynamicUIColor { $0.linen }
+    public static let accentTint: UIColor = dynamicUIColor { $0.accentTint }
+    public static let archivalWash: UIColor = dynamicUIColor { $0.archivalWash }
+    public static let archivalRail: UIColor = dynamicUIColor { $0.archivalRail }
+    public static let archivalBorder: UIColor = dynamicUIColor { $0.archivalBorder }
+    public static let archivalIcon: UIColor = dynamicUIColor { $0.archivalIcon }
 }
 
 // MARK: - Color Hex & RGBA Helpers

@@ -131,9 +131,6 @@ internal struct ReductionHeroStage: View, Equatable {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         )
-        .studioTopHighlight(cornerRadius: cornerRadius, palette: palette)
-        .draggable(step.fullExpression)
-        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
     }
 

@@ -370,7 +370,6 @@ public struct ReductionStepperView: View {
                     }
                 }
                 .frame(width: stageColumnWidth, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
 
                 VStack(alignment: .leading, spacing: 20) {
                     ReductionStepInsightPanel(
@@ -406,9 +405,7 @@ public struct ReductionStepperView: View {
                     }
                 }
                 .frame(width: rightColumnWidth, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
             }
-            .fixedSize(horizontal: false, vertical: true)
             .overlay(alignment: .leading) {
                 Rectangle()
                     .fill(palette.hairline)
@@ -417,7 +414,6 @@ public struct ReductionStepperView: View {
                     .accessibilityHidden(true)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -848,13 +844,10 @@ public struct ReductionStepperView: View {
                 HStack(alignment: .top, spacing: 36.5) {
                     insightColumn
                         .frame(width: halfColumnWidth, alignment: .topLeading)
-                        .fixedSize(horizontal: false, vertical: true)
 
                     ledgerColumn
                         .frame(width: halfColumnWidth, alignment: .topLeading)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .fixedSize(horizontal: false, vertical: true)
                 .overlay(alignment: .center) {
                     Rectangle()
                         .fill(palette.hairline)
@@ -862,13 +855,11 @@ public struct ReductionStepperView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
         } else {
             VStack(alignment: .leading, spacing: 20) {
                 insightColumn
                 ledgerColumn
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 

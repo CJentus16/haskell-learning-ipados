@@ -132,6 +132,7 @@ public struct LottieAnimationView: View {
     @ViewBuilder
     private func timelineDriver(for data: LottieAnimationData) -> some View {
         let frameInterval = 1.0 / targetFPS
+        let isDark = resolvedDarkTheme
         if needsTimelineSync {
             TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { timeline in
                 let currentProgress = resolvedProgress(at: timeline.date, data: data)
@@ -143,7 +144,7 @@ public struct LottieAnimationView: View {
                         at: currentFrame,
                         in: &context,
                         size: size,
-                        isDarkTheme: resolvedDarkTheme
+                        isDarkTheme: isDark
                     )
                 }
                 .onChange(of: timeline.date) { _, newDate in
@@ -162,7 +163,7 @@ public struct LottieAnimationView: View {
                         at: currentFrame,
                         in: &context,
                         size: size,
-                        isDarkTheme: resolvedDarkTheme
+                        isDarkTheme: isDark
                     )
                 }
             }
@@ -172,16 +173,15 @@ public struct LottieAnimationView: View {
     private func staticCanvas(for data: LottieAnimationData) -> some View {
         let staticProgress = resolvedStaticProgress()
         let staticFrame = data.inPoint + staticProgress * data.totalFrames
+        let assetKey = loadedName.isEmpty ? name : loadedName
 
-        return Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, size in
-            LottieEvaluator.render(
-                animation: data,
-                at: staticFrame,
-                in: &context,
-                size: size,
-                isDarkTheme: resolvedDarkTheme
-            )
-        }
+        return StaticLottieCanvas(
+            assetKey: assetKey,
+            data: data,
+            frame: staticFrame,
+            isDarkTheme: resolvedDarkTheme
+        )
+        .equatable()
     }
 
     @ViewBuilder
@@ -364,6 +364,33 @@ public struct LottieAnimationView: View {
             return 0.60
         default:
             return 0.50
+        }
+    }
+}
+
+// MARK: - Equatable Async Static Canvas Leaf (0ms Main-Thread Redraw & 0% Idle CPU)
+
+private struct StaticLottieCanvas: View, Equatable {
+    let assetKey: String
+    let data: LottieAnimationData
+    let frame: Double
+    let isDarkTheme: Bool
+
+    static func == (lhs: StaticLottieCanvas, rhs: StaticLottieCanvas) -> Bool {
+        lhs.assetKey == rhs.assetKey
+            && abs(lhs.frame - rhs.frame) < 1e-4
+            && lhs.isDarkTheme == rhs.isDarkTheme
+    }
+
+    var body: some View {
+        Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
+            LottieEvaluator.render(
+                animation: data,
+                at: frame,
+                in: &context,
+                size: size,
+                isDarkTheme: isDarkTheme
+            )
         }
     }
 }

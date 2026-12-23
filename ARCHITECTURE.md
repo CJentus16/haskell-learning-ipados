@@ -1,6 +1,6 @@
 # HaskellLearning iPadOS — Architecture Overview
 
-**Targets:** `HaskellLearning` (iPadOS 17.0+, Swift 5.0, 75 Swift files + 1 Metal shader), `HaskellLearningWidgetExtension` (WidgetKit `.appex`, Swift 6.0, 4 top-level Swift files), and `HaskellLearningTests` (hosted Simulator `XCTest` bundle, 7 test suites + shared `DailyCardStore.swift`).
+**Targets:** `HaskellLearning` (iPadOS 17.0+, Swift 5.0, 78 Swift files + 1 Metal shader), `HaskellLearningWidgetExtension` (WidgetKit `.appex`, Swift 6.0, 4 top-level Swift files), and `HaskellLearningTests` (hosted Simulator `XCTest` bundle, 8 test suites / 51 tests + shared `DailyCardStore.swift`).
 **Project Generation & Guardrails:** Deterministic Xcode 26.6 project generated via `scripts/generate_xcodeproj.py`, audited by `scripts/verify_swift_project.py` and `scripts/verify_curriculum_contracts.py`, and synced with `project.yml`.
 
 ---
@@ -33,7 +33,7 @@ flowchart TD
 
 ---
 
-## 2. Directory & File Map (79 Production Swift Files + 1 Metal Shader)
+## 2. Directory & File Map (82 Production Swift Files + 1 Metal Shader)
 
 ### `HaskellLearning/App/` (5 files)
 | File | Responsibility |
@@ -62,13 +62,13 @@ flowchart TD
 | File | Responsibility |
 | --- | --- |
 | `LottieModel.swift` | Pure `Codable`/`Sendable` Bodymovin v5 vector schema & pre-indexed layer maps |
-| `LottieEvaluator.swift` | Cubic-Bezier solver, keyframe interpolation, `LottieThemeAdapter` Light/Dark palette mapping, Canvas renderer |
-| `LottiePlayerView.swift` | SwiftUI `TimelineView` playback host and interactive scrubbing plate |
+| `LottieEvaluator.swift` | Cubic-Bezier solver, keyframe interpolation, `LottieThemeAdapter` Light/Dark palette mapping, opacity-gated `drawLayer` Canvas renderer |
+| `LottiePlayerView.swift` | SwiftUI `TimelineView` playback host, `Equatable` `StaticLottieCanvas` (0% idle CPU when paused), and interactive scrubbing plate |
 
 ### `HaskellLearning/Theme/` (13 files) + `HaskellLearning/Shaders/` (1 Metal file)
 | File | Responsibility |
 | --- | --- |
-| `EditorialTheme.swift` | Light (`柔白`), Dark (`墨夜`), High-Contrast, and dynamic `UIColor`-backed `EditorialPalette` tokens |
+| `EditorialTheme.swift` | Light (`柔白`), Dark (`墨夜`), High-Contrast, dynamic `UIColor`-backed `EditorialPalette`, and `EditorialRasterColors` UIKit tokens |
 | `EditorialMotionAndTypography.swift` | Calibrated typography scale & spring/easing motion tokens |
 | `EditorialInlineMarkdown.swift` | Two-tier cached O(n) inline Markdown renderer (Word Joiner protection, preserves Haskell `* -> *`) |
 | `HaskellSyntaxHighlighter.swift` | Cached O(n) Haskell lexer & dynamic Light/Dark font-scale-invariant highlighter |
@@ -82,7 +82,7 @@ flowchart TD
 | `StudioPixelWinterDiorama.swift` | Idle search-field pixel diorama animation engine |
 | `StudioPixelWinterSprites.swift` | Sprite-sheet data tables (`extension PixelWinterDioramaRenderer`) |
 
-### `HaskellLearning/Features/Reader/` (17 files)
+### `HaskellLearning/Features/Reader/` (20 files)
 | File | Responsibility |
 | --- | --- |
 | `ChapterReaderView.swift` | Chapter reader host, progress veil, lifecycle guards, floating folio pill |
@@ -91,9 +91,12 @@ flowchart TD
 | `ChapterExerciseExtractor.swift` | Pure (`Foundation`-only) `ExercisePracticeExtractor` blank-slot & distractor builder |
 | `ChapterPreparedBuilder.swift` | Off-main-thread chapter preparation pipeline |
 | `ChapterReaderUIKitBridges.swift` | Smooth scroll bridge, offset observer, and focus restoration |
-| `ChapterCodeRasterEngine.swift` | High-speed CoreGraphics code-plate rasterization & token hit-rect layout |
-| `ChapterProseRasterEngine.swift` | CoreGraphics prose rasterization with inline code & bold runs |
-| `ChapterScrollCanvasView.swift` | Flat equatable block list & display-metric prewarming |
+| `ChapterCodeRasterEngine.swift` | High-speed CoreGraphics code-plate rasterization, zero-alloc render stamps & token hit-rect layout |
+| `ChapterProseRasterEngine.swift` | CoreGraphics prose rasterization with inline code/bold runs, exact-width premeasure/prefetch & zero-alloc render stamps |
+| `ReaderMonographLayout.swift` | Custom `UICollectionViewLayout` with O(log N) binary-searched frames, single-source metrics & reading-anchor preservation |
+| `ReaderMonographCells.swift` | `ReaderBaseMonographCell` + 16 recycled pure-UIKit block cells (0 Auto Layout, 0 SwiftUI) covering ~92% of monograph scroll |
+| `ReaderMonographCollectionView.swift` | Persistent `UICollectionView` representable, `UICollectionViewDataSourcePrefetching`, direct `UIScrollViewDelegate`, and 9 `UIHostingConfiguration` reuse IDs |
+| `ChapterScrollCanvasView.swift` | Reader scroll canvas host wiring `ReaderMonographCollectionView`, ink overlay, folio pill & premeasure/prewarm |
 | `ChapterReaderOverlays.swift` | Anchored symbol inspector card & Apple Books-style section scrubber popover |
 | `ChapterMonographBlocksView.swift` | Narrative, opener, key-points, takeaways, cross-links, and footer blocks |
 | `ChapterInteractiveBlocksView.swift` | Quizzes, fill-in-the-blank exercises, notes editor, and inline lab bridges |
@@ -121,7 +124,7 @@ flowchart TD
 | --- | --- |
 | `ReductionLabView.swift` | Reduction Lab & Interactive Playgrounds split container |
 | `ReductionSidebarView.swift` | Scenario & playground sidebar with fluid selection rows |
-| `ReductionConceptMediaDrawer.swift` | Paired Manim MP4 / Lottie concept media drawer |
+| `ReductionConceptMediaDrawer.swift` | Fixed-height trigger card presenting paired Manim MP4 / Lottie media in a native iPadOS `.sheet` with pinned close bar, single-active-card switcher, isolated Lottie leaf & serialized poster extraction |
 | `ReductionStepperView.swift` | Step-by-step lazy vs strict reduction stepper host |
 | `ReductionPreparedModels.swift` | Precomputed reduction steps, redex/contractum diffs, and Socratic prediction options |
 | `ReductionHeroStageView.swift` | Animated reduction stage & transformation footer |
@@ -156,7 +159,7 @@ flowchart TD
 
 ---
 
-## 3. Unit Test Moat (`HaskellLearningTests/`, 7 Suites)
+## 3. Unit Test Moat (`HaskellLearningTests/`, 8 Suites / 51 Tests)
 
 `HaskellLearningTests` is a hosted Simulator `XCTest` target (`com.apple.product-type.bundle.unit-test`, `GENERATE_INFOPLIST_FILE = YES`, zero `.entitlements`, zero impact on physical iPad signing) compiling `HaskellLearningTests/**/*.swift` plus `HaskellLearningWidget/DailyCardStore.swift`:
 
@@ -166,7 +169,8 @@ flowchart TD
 - `DailyCardStoreTests.swift` — Coprime stride invariants, 3,650-day zero-consecutive-repeat & sliding 64-day bijection, negative ordinals & DST transitions, isolated `UserDefaults(suiteName:)` persistence, `lockScreenSignature` & deep-link URLs.
 - `LottieEngineTests.swift` — `solveCubicBezier`, keyframe evaluation (scalar/vector/point/hold/separated/transform), `LottieThemeAdapter` Light/Dark & alpha invariance, full decode & finite evaluation of all 9 bundled `Resources/Lottie/*.json`.
 - `CurriculumAndParsersTests.swift` — Zero-warning full decode of all 9 bundled JSON datasets, 28-node Kahn DAG acyclicity, deterministic non-overlapping `TypeclassLayoutEngine.compute`, `EditorialInlineMarkdown`, and `HaskellSyntaxHighlighter`.
-- `PureEnginesExpansionTests.swift` — `ExercisePracticeExtractor` (determinism + all bundled chapter exercises), `GeckoTypeSignatureParser` (21-row table + all 28 typeclasses & 20 typed holes), `ReductExpressionParser` (constructs + all 198 reduction steps), and `StudioPureEvaluator` (`arp` unfolding, collision preservation, `every 2 rev`).
+- `PureEnginesExpansionTests.swift` — `ExercisePracticeExtractor` (determinism + all bundled chapter exercises), `GeckoTypeSignatureParser` (21-row table + all 28 typeclasses & 20 typed holes), `ReductExpressionParser` (constructs + all 234 reduction steps), and `StudioPureEvaluator` (`arp` unfolding, collision preservation, `every 2 rev`).
+- `StrudelSongDSPTests.swift` — Lock-free SPSC event queue, 2048-point sine LUT accuracy, real-time polyphonic `StudioSongDSPState.renderCore` budget & WAV export verification.
 
 ---
 
@@ -174,7 +178,7 @@ flowchart TD
 
 1. **Zero `.matchedGeometryEffect(`**: Prohibited across the entire codebase to prevent SwiftUI geometry anchor glitches and scroll-hitch regressions on iPadOS.
 2. **Zero `import CoreText`**: Prohibited across all targets (`verify_swift_project.py` enforces `ALLOWED_IMPORTS` per target); prose/code rasterization uses `UIKit` / `NSAttributedString` / `CoreGraphics`.
-3. **120Hz ProMotion / A10X Isolation**: High-frequency animation/gesture/scroll state lives in dedicated micro-observables or `UIKit`/`CALayer` bridges (`TypeclassGPUGraphEngine` 3-layer `UIScrollView` compositing, `ChapterScrollCanvasView` flat `.equatable()` rows, theme-invariant dynamic `UIColor` caches).
+3. **120Hz ProMotion / A10X Isolation**: High-frequency animation/gesture/scroll state lives in dedicated micro-observables or `UIKit`/`CALayer` bridges (`TypeclassGPUGraphEngine` 3-layer `UIScrollView` compositing, `ReaderMonographCollectionView` + `ReaderMonographLayout` with 16 pure-UIKit recycled cells & 9 `UIHostingConfiguration` reuse IDs, `LottieEvaluator` opacity-gated `drawLayer`, and theme-invariant dynamic `UIColor` caches).
 4. **Real-Time Audio Safety**: `StudioSongDSPState.renderCore` executes strictly lock-free/non-blocking (`queueLock.withLockIfAvailable`) with precomputed multiplicative decay factors and zero heap allocations on the CoreAudio render thread.
 5. **Swift 6 Widget Target & Top-Level Layout**: `HaskellLearningWidgetExtension` compiles cleanly under Swift 6.0 strict concurrency with all widget `.swift` files at top level of `HaskellLearningWidget/` and zero App Group / `.entitlements` requirements.
 6. **iPadOS 17.0 Compatibility & Global Filename Uniqueness**: All targets enforce `IPHONEOS_DEPLOYMENT_TARGET = 17.0` (zero unguarded iOS 18+/26+ APIs) and globally unique `.swift` basenames across `HaskellLearning/`, audited continuously by `scripts/verify_swift_project.py` and `scripts/verify_curriculum_contracts.py`.

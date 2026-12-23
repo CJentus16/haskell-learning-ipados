@@ -24,15 +24,16 @@
 | **Wave 31 全代码库 BAMA 模块化拆分、长函数拆解、47 项原生单元测试护城河与 `ARCHITECTURE.md`** | 遵循 BAMA 单向依赖与深度模块方法论完成零行为变更全量重构：① **22 → 79 份高内聚 Swift 文件**（主应用 `75` 份 + 小组件顶层 `4` 份，全局文件名无碰撞），彻底拆解 `ChapterReaderView`、`EditorialComponents`、`TypeclassGraphView`、`InteractivePlaygroundsView`、`ReductionStepperView`、`CurriculumRepository`、`HackageExplorerView` 等全部巨型文件与 70+ 处长函数/SwiftUI `body`；② **原生托管单元测试护城河 (`HaskellLearningTests`)**：新增无 `.entitlements`、零真机签名影响的 `XCTest` 目标（直接编译 `DailyCardStore.swift` + `@testable import HaskellLearning`），**7 个测试套件共 47 项确定性表驱动单元测试全部通过（1.92s）**，覆盖 `HoogleTypeCanonicalizer`、`PreindexedHackageSearch`、`lookupSymbolForTap`、`DailyCardStore` 十年 3,650 天互质双射、`LottieEvaluator`/`LottieThemeAdapter`、28 节点图谱无环布局、`EditorialInlineMarkdown`、`HaskellSyntaxHighlighter`、`ExercisePracticeExtractor`、`GeckoTypeSignatureParser`、`ReductExpressionParser` 与 `StudioPureEvaluator`；③ **双构建零告警与架构文档**：Debug Simulator 测试与 ARM64 Release 真机构建均达 **0 警告 / 0 错误**，并落地根级 **`ARCHITECTURE.md`** 记录单向依赖分层、79 文件映射与全部硬性性能不变量。 |
 | **Wave 32 全课程内容闭环：21 归约场景、60+60 测验习题满编与 9 部 1080p 概念短片** | 完成最后三块高阶教学内容闭环并全面接入归约分类器、媒体抽屉与单元测试护城河：① **新增 3 套高阶等式归约场景（`18 → 21` 场景 / `42` 变体 / `234` 步）**：补齐 `#19 monad-transformer-lift`（Ch.15 `ReaderT`/`ExceptT` 堆叠与 `lift` 穿透）、`#20 stm-retry-orelse`（Ch.17 STM `TLog` 乐观回滚、`retry` 挂起与 `orElse` 原子切换）与 `#21 optics-lens-van-laarhoven`（Ch.18 `Const` 读取与 `Identity` 结构共享更新），同步接入 `ReductionScenarioClassifier` 分类/副标题/推荐类型类与 `ReductionConceptMediaDrawer` 视频直连；② **全 20 章严格 3 测验 + 3 交互习题满编（`60` 测验 + `60` 交互习题）**：补齐 Ch.09 `countNonEmptyLines`（`withFile` + 严格 `hGetContents'`）与 Ch.10 `evalRPN`（`foldM` + `Either`），全部 60 题均通过 `ExercisePracticeExtractor` 紧凑模板与干扰项校验；③ **新增 3 部 36 秒 1080p 中文三幕高清短片（`6 → 9` 部 MP4、`16` 项动效清单）**：补齐 Ch.18 `gadts_optics_focus.mp4`、Ch.19 `tagless_final_effects.mp4` 与 Ch.20 `ghc_core_list_fusion.mp4`（覆盖 Ch.06/11/14/15/16/17/18/19/20），零缺字并同步更新 `HaskellLearningTests` 严格契约断言。 |
 | **Wave 33 实机 A10X（iPadOS 17.7.8）9 项全链路性能优化、P0 叠加修复与零爆音 CoreAudio DSP** | 针对实体 iPad Pro 10.5"（A10X / iPadOS 17.7.8）完成全部 9 项实机性能、交互与音频根治并通过 Release 真机实测：① **分阶段静默启动预热管线 (`StudioStagedStartupPrewarmObserver`)**：首屏 0ms 零回归，Stage 1（`+350ms` `.utility` 遇滚/设置让路）预热次级数据、Hackage 全量索引、Patterns/Hackage/Reduction 缓存、双主题图谱位图及离主线程泛型元数据并将冷切换延迟降至 `16ms`；Stage 2（`+1.8s` 闲置每 `350ms` 节拍、低电量/内存警告自动让停）后台错峰预挂载 `.patterns → .hackage → .reduction → .typeclass` 并以 O(5) `StudioSidebarSearchFieldRegistry` 替代全侧栏子树遍历；② **P0 Hackage 叠绘精读根治与 `专注阅读` 精简**：`KeepAliveVisibilityModifier` 升级硬隔离 UIKit `isHidden` + `CATransaction.setDisableActions(true)` 与每槽不透明画布底色，`AppStateStore.jumpTo*` 原子无动画提交，Hackage 侧栏/详情重构为原子单活动槽杜绝作用域重影，移除冗余 `专注阅读` 开关（保留原生 `NavigationSplitView` 侧栏折叠）；③ **120Hz 精读滚动/侧栏恢复与全 4 侧栏 0 延迟点选**：精读侧栏切换 `LazyVStack` 并按需挂载 `StudioSidebarSelectPulse` 消除 40 个常驻 `KeyframeAnimator`，精读正文移除滚动行 `.studioTopHighlight`/`.hoverEffect` 并升级 4pt 宽度分桶防 CoreText 缓存穿透 + `EditorialFlowLayout.Cache` 缓存测量；全 4 侧栏统一 `delaysContentTouches = false`、`Transaction(disablesAnimations: true)` 原地详情更新与 128 项 `HackageDeclarationHighlightCache` LRU 缓存；④ **归约交互工坊丝滑切换与 Strudel Studio 真机 CoreAudio 零爆音**：`ReductionResetToolbarContent` 零导航栏重建且无 iPadOS 17 灰显残留、预注入视口宽度消除首帧双倍重排、`1.2s` 工坊静默预热与逐工坊 Keep-Alive；`StudioSongDSPState` 重构为声部外层/帧内层 + 2048 点 `Float` 正弦查找表 + 无锁 SPSC 环形队列（实机 A10X Release 512 帧仅 **`0.179ms`**，占 RT 预算 **1.68%**），共享音频队列 + `.playback` 512 帧缓冲与全生命周期中断/路由/配置变更自动恢复；⑤ **类型类图谱 1 帧双主题瞬切与 51 项测试护城河**：图谱常驻 Keep-Alive 零视口销毁、`64MB` 双主题位图预烘焙 + 反向主题后台补烘并接入 `StudioWindowTransition` `160ms` 就绪屏障实现 `柔白 ↔ 墨夜` 单帧统一过渡，新增 `StrudelSongDSPTests`（全工程 **8 套件 / 51 测试** 0 警告全通过）。 |
+| **Wave 34 精读原生 `UICollectionView` 120Hz 专著引擎、归约 `原理动态演示` 原生 `.sheet` 根治与 Lottie 零离屏渲染** | 针对实体 iPad Pro 10.5"（A10X / iPadOS 17.7.8, ARM64 Release `-O`）根治两大高频体验瓶颈并完成真机 `CADisplayLink` 与全链路 XCUITest 双验证：① **精读原生 `UICollectionView` 120Hz 引擎 (`ReaderMonographLayout` / `ReaderMonographCells` / `ReaderMonographCollectionView`)**：以 O(log N) 二分帧缓存布局 + **16 类零 SwiftUI / 零 Auto Layout 纯 UIKit 复用 Cell**（覆盖 ~92% 滚动内容）+ **9 组专属 `UIHostingConfiguration` 复用池**与零分配光栅键彻底取代 `LazyVStack`，完整保留点按代码 `take` 直跳 Hackage、要点高亮收藏、测验/习题折叠、`柔白 ↔ 墨夜` 瞬切与 `A+` 锚点保位；实机 A10X Release (`-O`) 全章 1500pt/s 实测 **Ch.02 (`15,445pt`)** `mean 11.78ms → 8.67ms`、**`p95 19.62ms → 8.33ms`（锁满 120.00Hz）**，**Ch.14 Zippers (`15,565pt`)** `mean 13.07ms → 8.48ms`、**`p95 24.76ms → 8.33ms`、`p99 = 8.64ms`**（99.1% 帧锁满 120Hz）；② **归约右侧 120Hz 流畅滚动与防卡死 `原理动态演示` 原生 `.sheet` (`ReductionConceptMediaDrawer` / `ReductionLabView`)**：改用固定高度触发卡弹出原生 `.sheet`（顶部常驻 44×44pt `完成` 关闭按钮 + 单活卡分标签切换 + 隔离 Lottie 播放叶 + 串行 `960×540` 封面提取 + 无卡顿 `AVPlayer` 卸载，实机 `#02`/`#03`/`#04` 连续 3 次开启/切媒/播放/关闭 100% 瞬关且 `图形块`/`混合`/`纯代码` 零崩溃），同步移除右侧冗余 `LazyVStack`/`.fixedSize`/`.draggable`/`.studioTopHighlight` 并以水平主导手势护栏解除进度条抢滑（实机 A10X 右侧滚动 **`#02 mean=8.94ms, p95=8.33ms`**、**`#03 mean=9.09ms, max=18.05ms`**）；③ **Theme 光栅令牌与 Lottie 引擎优化 (`EditorialTheme` / `LottieEvaluator` / `LottiePlayerView`)**：补齐 `EditorialRasterColors` 6 项光栅色值与 `EditorialPalette` 1:1 对齐，`LottieEvaluator` 按 `opacity < 0.999` 门控 `drawLayer` 消除不透明图层离屏开销，`StaticLottieCanvas` 暂停态 0.0% 闲置 CPU（全工程 **82 份生产 Swift 文件 / 8 套件 51 测试 / 双构建 0 警告**）。 |
 
 ---
 
 ## 目录结构 / Project Layout
 
-完整 79 份生产 Swift 文件与单向依赖分层详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+完整 82 份生产 Swift 文件与单向依赖分层详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ```text
-HaskellLearning/                      # 主应用目标（75 份 Swift 源码 + 1 份 Metal 着色器）
+HaskellLearning/                      # 主应用目标（78 份 Swift 源码 + 1 份 Metal 着色器）
 ├── App/                              # 5 份：@main 多窗口入口、根级 Keep-Alive 主壳、120fps 液态 5 模式胶囊与调试基准
 ├── Shaders/
 │   └── StudioShaders.metal           # 自定义纯哑光 iOS 17+ [[ stitchable ]] Metal 着色器（纸纹、建筑平直洗染）
@@ -43,7 +44,7 @@ HaskellLearning/                      # 主应用目标（75 份 Swift 源码 + 
 ├── Theme/                            # 13 份：2+1 调色板、字体/动效、内联 Markdown、Haskell 语法高亮、液态控件、冰晶像素彩蛋与共享原语
 ├── Models/                           # 3 份：9 份离线 JSON 模型（Foundation-only）、Sugiyama DAG 布局引擎与 @Observable 全局状态
 ├── Services/                         # 3 份：并行双阶段 CurriculumRepository、HoogleTypeCanonicalizer 与 PreindexedHackageSearch
-├── Features/                         # 48 份：Reader(17)、Reduction(16)、Typeclass(9)、Hackage(4)、Mastery(2)
+├── Features/                         # 51 份：Reader(20)、Reduction(16)、Typeclass(9)、Hackage(4)、Mastery(2)
 ├── Resources/
 │   ├── Data/                         # 9 份经 GHC 9.10 全量技术审计的离线课程、图谱、模式、闪卡、动效清单与 Hackage 索引 JSON
 │   ├── Lottie/                       # 9 份矢量概念图解、章节加载动效与触控微动效 Lottie JSON（含 chapter_loading_lambda.json, redex_tap_spark.json）
@@ -68,7 +69,7 @@ HaskellLearningTests/                 # 托管模拟器 XCTest 单元测试护�
 ├── PureEnginesExpansionTests.swift
 └── StrudelSongDSPTests.swift
 
-ARCHITECTURE.md                       # 单向依赖分层、79 份生产 Swift 文件映射与硬性架构/性能不变量文档
+ARCHITECTURE.md                       # 单向依赖分层、82 份生产 Swift 文件映射与硬性架构/性能不变量文档
 
 scripts/
 ├── generate_xcodeproj.py             # 同步主应用、WidgetKit 扩展与 HaskellLearningTests Xcode 工程

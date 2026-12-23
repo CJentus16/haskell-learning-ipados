@@ -183,8 +183,8 @@ private struct ReductionConstantKeepAliveSlot<Content: View>: View {
 }
 
 /// Isolated zero-layout pre-warm timer mounted strictly until `InteractivePlaygroundsDetailView` is warm.
-/// Observes `store.activeMode` without forcing `ReductionDetailView` or `ReductionEquationalDetailPane`
-/// to re-evaluate on top-level tab switches.
+/// Defers prewarming until >= 2.5s of calm idle after mount or Reduction interaction so hidden
+/// `InteractivePlaygroundsDetailView` never spikes mid-scroll on 120Hz A10X.
 private struct ReductionPlaygroundsPrewarmTrigger: View {
     @Environment(AppStateStore.self) private var store
     @Binding var isMounted: Bool
@@ -197,10 +197,19 @@ private struct ReductionPlaygroundsPrewarmTrigger: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .onAppear {
-                scheduleIfNeeded(activeMode: store.activeMode)
+                rescheduleIdlePrewarm(activeMode: store.activeMode)
             }
             .onChange(of: store.activeMode) { _, newMode in
-                scheduleIfNeeded(activeMode: newMode)
+                rescheduleIdlePrewarm(activeMode: newMode)
+            }
+            .onChange(of: store.selectedReductionId) { _, _ in
+                rescheduleIdlePrewarm(activeMode: store.activeMode)
+            }
+            .onChange(of: store.reductFadingLevel) { _, _ in
+                rescheduleIdlePrewarm(activeMode: store.activeMode)
+            }
+            .onChange(of: store.prefersReductionPredictMode) { _, _ in
+                rescheduleIdlePrewarm(activeMode: store.activeMode)
             }
             .onDisappear {
                 prewarmTask?.cancel()
@@ -208,41 +217,37 @@ private struct ReductionPlaygroundsPrewarmTrigger: View {
             }
     }
 
-    private func scheduleIfNeeded(activeMode: AppMode) {
-        guard !isMounted else {
-            prewarmTask?.cancel()
-            prewarmTask = nil
-            return
-        }
-        if activeMode == .reduction {
+    private func rescheduleIdlePrewarm(activeMode: AppMode) {
+        prewarmTask?.cancel()
+        prewarmTask = nil
+
+        guard !isMounted, activeMode == .reduction else { return }
+
+        prewarmTask = Task {
+            // Defer >= 2.5s idle after mount/interaction so right-side Reduction scrolling stays locked at 120Hz.
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            guard !Task.isCancelled else { return }
+
             ReductionPlaygroundsMetadataPrewarmer.prewarmOnceIfNeeded()
-            guard prewarmTask == nil else { return }
-            prewarmTask = Task {
-                // Calm 1.2s idle prewarm after Reduction tab settle so `InteractivePlaygroundsDetailView`
-                // + default active lab is already warm in the hidden ZStack slot before first tap.
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
-                guard !Task.isCancelled else { return }
-                // Defer briefly if user is actively scrolling or interacting with appearance popover.
-                while !Task.isCancelled {
-                    let isBusy = await MainActor.run {
-                        store.isReaderActivelyScrolling || store.isAppearancePopoverPresented
-                    }
-                    if !isBusy { break }
-                    try? await Task.sleep(nanoseconds: 400_000_000)
+
+            // Defer further if user is actively scrolling or interacting with appearance popover.
+            while !Task.isCancelled {
+                let isBusy = await MainActor.run {
+                    store.isReaderActivelyScrolling || store.isAppearancePopoverPresented
                 }
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    guard store.activeMode == .reduction, !isMounted else { return }
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        isMounted = true
-                    }
+                if !isBusy { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run {
+                guard store.activeMode == .reduction, !isMounted else { return }
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    isMounted = true
                 }
             }
-        } else {
-            prewarmTask?.cancel()
-            prewarmTask = nil
         }
     }
 }
@@ -515,7 +520,7 @@ private struct ReductionEquationalDetailPane: View {
 
         ScrollViewReader { scrollProxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 20) {
                     ReductionStepperView(
                         scenario: scenario,
                         prepared: prepared,
@@ -539,7 +544,6 @@ private struct ReductionEquationalDetailPane: View {
                         }
                     )
                     .frame(width: containerMaxWidth, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
                     .id("reduction-detail-top")
 
                     if !conceptAnimations.isEmpty {
@@ -549,7 +553,6 @@ private struct ReductionEquationalDetailPane: View {
                             containerWidth: containerMaxWidth
                         )
                         .frame(width: containerMaxWidth, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .center)

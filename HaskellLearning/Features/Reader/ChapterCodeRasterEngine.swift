@@ -4,6 +4,14 @@ import UIKit
 
 // MARK: - Pre-Rasterized Native UIKit Code Surface Engine (Zero Nested SwiftUI ScrollView, Zero Main-Thread CoreText)
 
+/// Zero-allocation value stamp replacing interpolated `String` render keys on every code surface mount.
+struct CodeSurfaceRenderStamp: Hashable, Sendable {
+    let cacheId: String
+    let isDark: Bool
+    let isHighContrast: Bool
+    let scaleTenths: Int
+}
+
 /// Thread-safe, memory-bounded `@2x` Retina code-surface rasterizer & active-chapter prewarmer.
 /// Runs all `NSAttributedString` layout & CoreGraphics drawing on ONE dedicated serial background queue
 /// (keeping 2 of A10X's 3 cores idle for 120Hz scrolling) while on-screen cache hits bind `CALayer.contents`
@@ -17,6 +25,15 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
         let isHighContrast: Bool
         let scale: CGFloat
         let completion: @Sendable (UIImage?, UIImage?) -> Void
+    }
+
+    private struct PrefetchRequest {
+        let prefetchId: Int
+        let surface: PreparedCodeSurface
+        let isDark: Bool
+        let isHighContrast: Bool
+        let scale: CGFloat
+        let token: UInt64
     }
 
     private struct PrewarmRequest {
@@ -48,9 +65,10 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
     private let lock = NSLock()
     /// Guaranteed strong retention for ONLY the 1 currently active chapter so `NSCache` can never evict
     /// pre-rasterized plates mid-scroll (cleared immediately on chapter switch or system memory warning).
-    private var activeChapterCodeImages: [String: UIImage] = [:]
+    private var activeChapterCodeImages: [CodeSurfaceRenderStamp: UIImage] = [:]
     private var activeChapterGutterImages: [String: UIImage] = [:]
     private var urgentQueue: [UrgentRequest] = []
+    private var prefetchQueue: [PrefetchRequest] = []
     private var prewarmQueue: [PrewarmRequest] = []
     private var activeSurfaces: [PreparedCodeSurface] = []
     private var activePrewarmToken: UInt64 = 0
@@ -91,14 +109,22 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
         )
     }
 
-    private func codeCacheKey(
+    private func codeStamp(
         surface: PreparedCodeSurface,
         isDark: Bool,
         isHighContrast: Bool,
         scale: CGFloat
-    ) -> NSString {
-        let s = Int((scale * 10).rounded())
-        return "\(surface.cacheId)_\(isDark ? 1 : 0)_\(isHighContrast ? 1 : 0)_\(s)" as NSString
+    ) -> CodeSurfaceRenderStamp {
+        CodeSurfaceRenderStamp(
+            cacheId: surface.cacheId,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scaleTenths: Int((scale * 10).rounded())
+        )
+    }
+
+    private func codeCacheKey(for stamp: CodeSurfaceRenderStamp) -> NSString {
+        "\(stamp.cacheId)_\(stamp.isDark ? 1 : 0)_\(stamp.isHighContrast ? 1 : 0)_\(stamp.scaleTenths)" as NSString
     }
 
     private func gutterCacheKey(
@@ -119,19 +145,18 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
         isHighContrast: Bool,
         scale: CGFloat
     ) -> (code: UIImage, gutter: UIImage?)? {
-        let cKeyNS = codeCacheKey(surface: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale)
-        let cKey = cKeyNS as String
+        let stamp = codeStamp(surface: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale)
         let gKeyNS: NSString? = surface.showsGutter
             ? gutterCacheKey(surface: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale)
             : nil
         let gKey = gKeyNS as String?
 
         lock.lock()
-        let retainedCode = activeChapterCodeImages[cKey]
+        let retainedCode = activeChapterCodeImages[stamp]
         let retainedGutter = gKey.flatMap { activeChapterGutterImages[$0] }
         lock.unlock()
 
-        guard let codeImg = retainedCode ?? codeCache.object(forKey: cKeyNS) else { return nil }
+        guard let codeImg = retainedCode ?? codeCache.object(forKey: codeCacheKey(for: stamp)) else { return nil }
         if surface.showsGutter, let gKeyNS {
             guard let gutterImg = retainedGutter ?? gutterCache.object(forKey: gKeyNS) else { return nil }
             return (codeImg, gutterImg)
@@ -146,15 +171,15 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
         scale: CGFloat,
         retainForToken: UInt64? = nil
     ) -> (code: UIImage, gutter: UIImage?) {
+        let stamp = codeStamp(surface: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale)
         if let hit = cachedPair(for: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale) {
             if let retainForToken {
-                let cKey = codeCacheKey(surface: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale) as String
                 let gKey = surface.showsGutter
                     ? (gutterCacheKey(surface: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale) as String)
                     : nil
                 lock.lock()
                 if activePrewarmToken == retainForToken {
-                    activeChapterCodeImages[cKey] = hit.code
+                    activeChapterCodeImages[stamp] = hit.code
                     if let gKey, let gImg = hit.gutter {
                         activeChapterGutterImages[gKey] = gImg
                     }
@@ -163,8 +188,7 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
             }
             return hit
         }
-        let cKeyNS = codeCacheKey(surface: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale)
-        let cKey = cKeyNS as String
+        let cKeyNS = codeCacheKey(for: stamp)
         let codeImg: UIImage
         if let existing = codeCache.object(forKey: cKeyNS) {
             codeImg = existing
@@ -192,7 +216,7 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
 
         lock.lock()
         if retainForToken == nil || activePrewarmToken == retainForToken {
-            activeChapterCodeImages[cKey] = codeImg
+            activeChapterCodeImages[stamp] = codeImg
             if let gKeyString, let gutterImg {
                 activeChapterGutterImages[gKeyString] = gutterImg
             }
@@ -200,6 +224,56 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
         lock.unlock()
 
         return (codeImg, gutterImg)
+    }
+
+    func prefetch(
+        surfaces: [PreparedCodeSurface],
+        isDark: Bool,
+        isHighContrast: Bool,
+        scale: CGFloat,
+        prefetchId: Int
+    ) {
+        guard !surfaces.isEmpty else { return }
+        var missing: [PreparedCodeSurface] = []
+        missing.reserveCapacity(surfaces.count)
+        for surface in surfaces {
+            if cachedPair(for: surface, isDark: isDark, isHighContrast: isHighContrast, scale: scale) == nil {
+                missing.append(surface)
+            }
+        }
+        guard !missing.isEmpty else { return }
+
+        lock.lock()
+        let token = activePrewarmToken
+        for surface in missing {
+            prefetchQueue.append(
+                PrefetchRequest(
+                    prefetchId: prefetchId,
+                    surface: surface,
+                    isDark: isDark,
+                    isHighContrast: isHighContrast,
+                    scale: scale,
+                    token: token
+                )
+            )
+        }
+        let shouldStart = !isDraining
+        if shouldStart { isDraining = true }
+        lock.unlock()
+
+        if shouldStart {
+            rasterQueue.async { [weak self] in
+                self?.drainLoop()
+            }
+        }
+    }
+
+    func cancelPrefetch(prefetchId: Int) {
+        lock.lock()
+        if !prefetchQueue.isEmpty {
+            prefetchQueue.removeAll { $0.prefetchId == prefetchId }
+        }
+        lock.unlock()
     }
 
     func requestAsyncRender(
@@ -255,6 +329,7 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
         // Release previous chapter's strong retention immediately; cross-chapter LRU remains in NSCache
         activeChapterCodeImages.removeAll(keepingCapacity: true)
         activeChapterGutterImages.removeAll(keepingCapacity: true)
+        prefetchQueue.removeAll(keepingCapacity: true)
         prewarmQueue.removeAll(keepingCapacity: true)
         for surface in surfaces {
             prewarmQueue.append(
@@ -298,12 +373,16 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
     private func drainLoop() {
         while true {
             var nextUrgent: UrgentRequest? = nil
+            var nextPrefetch: PrefetchRequest? = nil
             var nextPrewarm: PrewarmRequest? = nil
             var currentToken: UInt64 = 0
 
             lock.lock()
             if !urgentQueue.isEmpty {
                 nextUrgent = urgentQueue.removeFirst()
+            } else if !prefetchQueue.isEmpty {
+                nextPrefetch = prefetchQueue.removeFirst()
+                currentToken = activePrewarmToken
             } else if !prewarmQueue.isEmpty {
                 nextPrewarm = prewarmQueue.removeFirst()
                 currentToken = activePrewarmToken
@@ -322,6 +401,15 @@ final class ReaderCodeRasterCache: @unchecked Sendable {
                     scale: req.scale
                 )
                 req.completion(pair.code, pair.gutter)
+            } else if let pf = nextPrefetch {
+                guard pf.token == currentToken else { continue }
+                _ = renderPairSync(
+                    for: pf.surface,
+                    isDark: pf.isDark,
+                    isHighContrast: pf.isHighContrast,
+                    scale: pf.scale,
+                    retainForToken: pf.token
+                )
             } else if let pre = nextPrewarm {
                 guard pre.token == currentToken else { continue }
                 _ = renderPairSync(
@@ -549,7 +637,8 @@ final class MonographCodeSurfacePool {
 /// plus lazy per-line `UIAccessibilityElement` navigation when VoiceOver is active.
 final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     private var currentSurface: PreparedCodeSurface?
-    private var lastAppliedRenderKey: String?
+    private var lastAppliedStamp: CodeSurfaceRenderStamp?
+    private var explicitContext: (isDark: Bool, isHighContrast: Bool, scale: CGFloat)?
     private var renderGeneration: UInt64 = 0
 
     private var leftRailLayer: CALayer?
@@ -826,12 +915,98 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil {
+        if window != nil && (explicitContext == nil || codeLayer.contents == nil) {
             refreshRasterizedContent(forceSyncOnMiss: false)
         }
     }
 
+    /// Single-pass fast configuration called from `UICollectionViewCell` `cellForItemAt`:
+    /// binds pre-rasterized `CGImage` directly with zero `String` key alloc and skips redundant
+    /// `didMoveToWindow` / `.unspecified -> .light/.dark` trait churn!
+    func configure(
+        surface: PreparedCodeSurface,
+        isDark: Bool,
+        isHighContrast: Bool,
+        scale: CGFloat
+    ) {
+        let surfaceChanged = (currentSurface?.cacheId != surface.cacheId)
+        currentSurface = surface
+        explicitContext = (isDark, isHighContrast, scale)
+
+        if surfaceChanged {
+            cachedLineA11yElements = nil
+            accessibilityLabel = surface.rawCode
+            accessibilityHint = (surface.isSyntaxHighlighted && !surface.tokenHitRects.isEmpty)
+                ? "轻点代码符号可查看类型定义"
+                : nil
+            symbolTapRecognizer?.isEnabled = surface.isSyntaxHighlighted && !surface.tokenHitRects.isEmpty
+            if let sv = horizontalScrollView, sv.contentOffset != .zero {
+                sv.setContentOffset(.zero, animated: false)
+            }
+            setNeedsLayout()
+        }
+
+        let stamp = CodeSurfaceRenderStamp(
+            cacheId: surface.cacheId,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scaleTenths: Int((scale * 10).rounded())
+        )
+
+        let chrome = ReaderCodeRasterCache.chromeColors(
+            usesHeaderBackground: surface.usesHeaderBackground,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backgroundColor = chrome.background
+        horizontalScrollView?.backgroundColor = chrome.background
+        if surface.showsLeftRail {
+            ensureLeftRailLayer().backgroundColor = chrome.structuralRule.cgColor
+        }
+        if surface.showsGutter {
+            ensureGutterLayers().divider.backgroundColor = chrome.hairline.cgColor
+        }
+        CATransaction.commit()
+
+        if lastAppliedStamp == stamp && codeLayer.contents != nil {
+            return
+        }
+
+        if let cached = ReaderCodeRasterCache.shared.cachedPair(
+            for: surface,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scale: scale
+        ) {
+            applyImages(code: cached.code, gutter: cached.gutter, stamp: stamp, scale: scale)
+            return
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        codeLayer.contents = nil
+        gutterLayer?.contents = nil
+        CATransaction.commit()
+
+        renderGeneration &+= 1
+        let expectedGen = renderGeneration
+        ReaderCodeRasterCache.shared.requestAsyncRender(
+            for: surface,
+            isDark: isDark,
+            isHighContrast: isHighContrast,
+            scale: scale
+        ) { [weak self] codeImg, gutterImg in
+            DispatchQueue.main.async {
+                guard let self, self.renderGeneration == expectedGen, let codeImg else { return }
+                self.applyImages(code: codeImg, gutter: gutterImg, stamp: stamp, scale: scale)
+            }
+        }
+    }
+
     func configure(surface: PreparedCodeSurface) {
+        explicitContext = nil
         let surfaceChanged = (currentSurface?.cacheId != surface.cacheId)
         if !surfaceChanged {
             refreshRasterizedContent(forceSyncOnMiss: false)
@@ -839,7 +1014,7 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
         }
 
         currentSurface = surface
-        lastAppliedRenderKey = nil
+        lastAppliedStamp = nil
         renderGeneration &+= 1
         cachedLineA11yElements = nil
         accessibilityLabel = surface.rawCode
@@ -858,7 +1033,8 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     func prepareForReuse() {
         renderGeneration &+= 1
         currentSurface = nil
-        lastAppliedRenderKey = nil
+        lastAppliedStamp = nil
+        explicitContext = nil
         cachedLineA11yElements = nil
         accessibilityLabel = nil
         accessibilityHint = nil
@@ -882,6 +1058,9 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func resolvedPolarity() -> (isDark: Bool, isHighContrast: Bool) {
+        if let ctx = explicitContext {
+            return (ctx.isDark, ctx.isHighContrast)
+        }
         let style = traitCollection.userInterfaceStyle
         let contrast = traitCollection.accessibilityContrast
         if style != .unspecified && contrast != .unspecified {
@@ -894,7 +1073,8 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func handleLiveAppearanceToggle() {
-        lastAppliedRenderKey = nil
+        explicitContext = nil
+        lastAppliedStamp = nil
         let polarity = resolvedPolarity()
         let scale = resolvedDisplayScale()
         // Synchronous redraw ONLY on the 1–2 currently visible plates during a genuine live Light <-> Dark toggle
@@ -908,6 +1088,9 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func resolvedDisplayScale() -> CGFloat {
+        if let ctx = explicitContext {
+            return ctx.scale
+        }
         if let windowScale = window?.screen.scale, windowScale >= 1.0 {
             return windowScale
         }
@@ -921,7 +1104,12 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
         let isDark = polarity.isDark
         let isHC = polarity.isHighContrast
         let scale = resolvedDisplayScale()
-        let renderKey = "\(surface.cacheId)_\(isDark ? 1 : 0)_\(isHC ? 1 : 0)_\(Int((scale * 10).rounded()))"
+        let stamp = CodeSurfaceRenderStamp(
+            cacheId: surface.cacheId,
+            isDark: isDark,
+            isHighContrast: isHC,
+            scaleTenths: Int((scale * 10).rounded())
+        )
 
         let chrome = ReaderCodeRasterCache.chromeColors(
             usesHeaderBackground: surface.usesHeaderBackground,
@@ -941,7 +1129,7 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
         }
         CATransaction.commit()
 
-        if lastAppliedRenderKey == renderKey && codeLayer.contents != nil {
+        if lastAppliedStamp == stamp && codeLayer.contents != nil {
             return
         }
 
@@ -951,7 +1139,7 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
             isHighContrast: isHC,
             scale: scale
         ) {
-            applyImages(code: cached.code, gutter: cached.gutter, renderKey: renderKey, scale: scale)
+            applyImages(code: cached.code, gutter: cached.gutter, stamp: stamp, scale: scale)
             return
         }
 
@@ -962,7 +1150,7 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
                 isHighContrast: isHC,
                 scale: scale
             )
-            applyImages(code: rendered.code, gutter: rendered.gutter, renderKey: renderKey, scale: scale)
+            applyImages(code: rendered.code, gutter: rendered.gutter, stamp: stamp, scale: scale)
             return
         }
 
@@ -983,13 +1171,13 @@ final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
         ) { [weak self] codeImg, gutterImg in
             DispatchQueue.main.async {
                 guard let self, self.renderGeneration == expectedGen, let codeImg else { return }
-                self.applyImages(code: codeImg, gutter: gutterImg, renderKey: renderKey, scale: scale)
+                self.applyImages(code: codeImg, gutter: gutterImg, stamp: stamp, scale: scale)
             }
         }
     }
 
-    private func applyImages(code: UIImage, gutter: UIImage?, renderKey: String, scale: CGFloat) {
-        lastAppliedRenderKey = renderKey
+    private func applyImages(code: UIImage, gutter: UIImage?, stamp: CodeSurfaceRenderStamp, scale: CGFloat) {
+        lastAppliedStamp = stamp
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         codeLayer.contentsScale = scale

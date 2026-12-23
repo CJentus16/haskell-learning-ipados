@@ -796,7 +796,11 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
             Button {
                 StudioHaptics.selection()
                 if reduceMotion || instantBodySwap {
-                    isExpanded.toggle()
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        isExpanded.toggle()
+                    }
                 } else {
                     withAnimation(EditorialMotion.disclosure) {
                         isExpanded.toggle()

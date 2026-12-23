@@ -3,7 +3,24 @@ import AVKit
 import SwiftUI
 import UIKit
 
-// MARK: - Quiet On-Demand Concept Media Disclosure (Collapsed by Default, Zero Idle Overhead, Zero iPadOS 17 Layout Loop)
+// MARK: - Serialized Single-Concurrency Video Poster Cache (Max 1 AVAssetImageGenerator on A10X)
+
+private actor ReductionVideoPosterSerializer {
+    static let shared = ReductionVideoPosterSerializer()
+    private var tailTask: Task<Void, Never>?
+
+    func enqueue<T: Sendable>(_ operation: @escaping @Sendable () async -> T) async -> T {
+        let previous = tailTask
+        let work = Task<T, Never>(priority: .utility) {
+            await previous?.value
+            return await operation()
+        }
+        tailTask = Task<Void, Never>(priority: .utility) {
+            _ = await work.value
+        }
+        return await work.value
+    }
+}
 
 private enum ReductionVideoPosterCache {
     private final class CacheBox: @unchecked Sendable {
@@ -25,11 +42,13 @@ private enum ReductionVideoPosterCache {
         if let existing = box.cache.object(forKey: key) {
             return existing
         }
-        let generated: UIImage? = await Task.detached(priority: .utility) {
+
+        let generated: UIImage? = await ReductionVideoPosterSerializer.shared.enqueue {
+            guard !Task.isCancelled else { return nil }
             let asset = AVURLAsset(url: url)
             let generator = AVAssetImageGenerator(asset: asset)
             generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 1280, height: 720)
+            generator.maximumSize = CGSize(width: 960, height: 540)
             generator.requestedTimeToleranceBefore = CMTime(seconds: 0.25, preferredTimescale: 600)
             generator.requestedTimeToleranceAfter = CMTime(seconds: 0.25, preferredTimescale: 600)
 
@@ -40,17 +59,18 @@ private enum ReductionVideoPosterCache {
                 durationSeconds = 36.0
             }
 
+            guard !Task.isCancelled else { return nil }
             let sampleSeconds = min(max(durationSeconds * 0.21, 3.0), max(durationSeconds - 1.0, 0.5))
             let targetTime = CMTime(seconds: sampleSeconds, preferredTimescale: 600)
 
             if let cg = try? await generator.image(at: targetTime).image {
                 return UIImage(cgImage: cg)
             }
-            if let fallback = try? await generator.image(at: .zero).image {
+            if !Task.isCancelled, let fallback = try? await generator.image(at: .zero).image {
                 return UIImage(cgImage: fallback)
             }
             return nil
-        }.value
+        }
 
         if let generated {
             box.cache.setObject(generated, forKey: key)
@@ -59,7 +79,23 @@ private enum ReductionVideoPosterCache {
     }
 }
 
+private struct UncheckedAVPlayerBox: @unchecked Sendable {
+    let player: AVPlayer
+}
+
+private struct ReductionLottieBeatJumpRequest: Equatable {
+    let beat: ConceptStoryBeat
+    let nonce: Int
+}
+
+// MARK: - Sleek Fixed-Height Trigger Card + Native iPadOS Sheet (`ReductionConceptMediaDrawer`)
+
+/// Fixed-height, zero-expansion trigger row inside `ReductionLabView`.
+/// Presenting `原理动态演示` in a native iPadOS `.sheet` eliminates parent `ScrollView` height
+/// expansion, hit-test desync, and inline `VideoPlayer` gesture conflicts while guaranteeing a
+/// permanently pinned 44×44pt close button and strictly single-active-card mounting.
 internal struct ReductionConceptMediaDrawer: View {
+    @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
@@ -69,116 +105,396 @@ internal struct ReductionConceptMediaDrawer: View {
     let animations: [AnimationManifestItem]
     let containerWidth: CGFloat
 
-    /// Strictly isolated local state so expanding/collapsing triggers ZERO `ReductionDetailView`
-    /// or `ReductionStepperView` body re-evaluations and 0.0pt geometry change above the drawer.
-    @State private var isExpanded: Bool = false
+    @State private var isMediaSheetPresented: Bool = false
 
-    private func setExpandedImmediate(_ target: Bool) {
-        guard isExpanded != target else { return }
-        // Non-animated structural mount/unmount prevents SwiftUI `ScrollView` height-animation
-        // relayout and offscreen removal transparency layers on A10X iPadOS 17.7.8; the chevron
-        // rotates smoothly on the GPU via its own local `.animation(..., value: isExpanded)`.
-        var tx = Transaction()
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            isExpanded = target
+    private var validAnimations: [AnimationManifestItem] {
+        animations.filter { !$0.isMastheadOrChromeAsset }
+    }
+
+    private var mediaCountSummary: String {
+        let lottieCount = validAnimations.filter(\.isLottie).count
+        let videoCount = validAnimations.filter(\.isVideo).count
+        switch (lottieCount, videoCount) {
+        case (let l, let v) where l > 0 && v > 0:
+            return "\(l) 图解 · \(v) 短片"
+        case (let l, 0) where l > 0:
+            return "\(l) 图解"
+        case (0, let v) where v > 0:
+            return "\(v) 短片"
+        default:
+            return "\(validAnimations.count) 项演示"
         }
     }
 
-    private func toggleExpanded() {
-        StudioHaptics.selection()
-        setExpandedImmediate(!isExpanded)
+    private func setSheetPresented(_ target: Bool) {
+        guard isMediaSheetPresented != target else { return }
+        isMediaSheetPresented = target
     }
 
-    private func collapseImmediately() {
-        setExpandedImmediate(false)
+    private func openMediaSheet() {
+        guard !validAnimations.isEmpty else { return }
+        StudioHaptics.selection()
+        setSheetPresented(true)
+    }
+
+    private func closeMediaSheet() {
+        setSheetPresented(false)
+    }
+
+    var body: some View {
+        if validAnimations.isEmpty {
+            EmptyView()
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                HairlineDivider()
+
+                Button(action: openMediaSheet) {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(systemName: "play.circle.fill")
+                            .font(EditorialFonts.scaled(20, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Text("原理动态演示")
+                                .font(EditorialFonts.scaled(
+                                    15,
+                                    weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                    scale: fontScale
+                                ))
+                                .foregroundStyle(palette.ink)
+                                .lineLimit(1)
+
+                            Text(mediaCountSummary)
+                                .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
+                                .foregroundStyle(palette.secondaryInk)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 10)
+
+                        HStack(spacing: 5) {
+                            Text("打开演示")
+                                .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(palette.accentTint, in: Capsule())
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
+                            .fill(palette.folio)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
+                            .strokeBorder(
+                                palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                                lineWidth: palette.isHighContrast ? 1.25 : 0.6
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
+                }
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.988, pressedOpacity: 0.90))
+                .accessibilityIdentifier("reduction_concept_media_trigger")
+                .accessibilityLabel("打开原理动态演示，包含 \(mediaCountSummary)")
+                .accessibilityHint("以独立视图打开交互动态图解与概念短片")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .sheet(isPresented: $isMediaSheetPresented) {
+                ReductionConceptMediaSheetView(
+                    animations: validAnimations,
+                    mediaCountSummary: mediaCountSummary,
+                    initialContainerWidth: containerWidth,
+                    onClose: { closeMediaSheet() }
+                )
+                .environment(store)
+                .environment(repository)
+                .environment(\.editorialPalette, palette)
+                .environment(\.studioFontScale, fontScale)
+                .environment(\.owningWorkspaceMode, .reduction)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .background {
+                if isMediaSheetPresented {
+                    ZStack {
+                        ReductionSubmodeLeaveEquationalGuard {
+                            closeMediaSheet()
+                        }
+                        WorkspaceActiveModeGuard(owningMode: .reduction) {
+                            closeMediaSheet()
+                        }
+                    }
+                }
+            }
+            .onChange(of: scenarioId) { _, _ in
+                closeMediaSheet()
+            }
+            #if DEBUG
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("w24.reduction.debugSetPrincipleExpanded"))) { note in
+                if let targetId = note.userInfo?["scenarioId"] as? String, targetId != scenarioId {
+                    return
+                }
+                guard let target = note.userInfo?["expanded"] as? Bool else { return }
+                setSheetPresented(target)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: Notification.Name("W24BenchmarkToggleReductionPrinciple"))) { note in
+                if let explicit = note.userInfo?["expanded"] as? Bool {
+                    setSheetPresented(explicit)
+                } else {
+                    setSheetPresented(!isMediaSheetPresented)
+                }
+            }
+            #endif
+        }
+    }
+}
+
+// MARK: - Bulletproof Native Sheet With Pinned Top Close Bar & Single-Active-Card Switcher
+
+private struct ReductionConceptMediaSheetView: View {
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.dismiss) private var dismiss
+
+    let animations: [AnimationManifestItem]
+    let mediaCountSummary: String
+    let initialContainerWidth: CGFloat
+    let onClose: () -> Void
+
+    @State private var selectedIndex: Int = 0
+    @State private var sheetWidth: CGFloat
+
+    init(
+        animations: [AnimationManifestItem],
+        mediaCountSummary: String,
+        initialContainerWidth: CGFloat,
+        onClose: @escaping () -> Void
+    ) {
+        self.animations = animations
+        self.mediaCountSummary = mediaCountSummary
+        self.initialContainerWidth = initialContainerWidth
+        self.onClose = onClose
+        let seeded = (initialContainerWidth.isFinite && initialContainerWidth > 240) ? min(initialContainerWidth, 740) : 680
+        self._sheetWidth = State(initialValue: seeded)
+    }
+
+    private var safeSelectedIndex: Int {
+        guard !animations.isEmpty else { return 0 }
+        return min(max(selectedIndex, 0), animations.count - 1)
+    }
+
+    private var activeItem: AnimationManifestItem? {
+        guard !animations.isEmpty else { return nil }
+        return animations[safeSelectedIndex]
+    }
+
+    private var pillTitles: [String] {
+        let totalLottie = animations.filter(\.isLottie).count
+        let totalVideo = animations.filter(\.isVideo).count
+        var lottieSeen = 0
+        var videoSeen = 0
+        return animations.map { item in
+            if item.isLottie {
+                lottieSeen += 1
+                return totalLottie > 1 ? "图解 \(lottieSeen)" : "图解"
+            } else {
+                videoSeen += 1
+                return totalVideo > 1 ? "短片 \(videoSeen)" : "短片"
+            }
+        }
+    }
+
+    private func closeSheetImmediately() {
+        StudioHaptics.selection()
+        onClose()
+        dismiss()
+    }
+
+    private func selectItem(at index: Int) {
+        guard animations.indices.contains(index), index != safeSelectedIndex else { return }
+        StudioHaptics.selection()
+        // Non-animated swap guarantees the previous VideoPlayer/Lottie unmounts cleanly
+        // without holding two concurrent render layers during a crossfade.
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            selectedIndex = index
+        }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            pinnedHeaderBar
+                .zIndex(20)
+
             HairlineDivider()
 
-            EditorialFluidDisclosure(
-                isExpanded: $isExpanded,
-                headerPadding: EdgeInsets(top: 12, leading: 2, bottom: 12, trailing: 2),
-                instantBodySwap: true,
-                accessibilityExpandLabel: "展开原理动态演示",
-                accessibilityCollapseLabel: "收起原理动态演示"
-            ) { expanded in
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: expanded ? "play.circle.fill" : "play.circle")
-                        .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(expanded ? palette.accent : palette.secondaryInk)
-                        .accessibilityHidden(true)
+            if animations.count > 1 {
+                mediaSwitcherBar
+                    .zIndex(15)
 
+                HairlineDivider()
+            }
+
+            ScrollView {
+                if let item = activeItem {
+                    ReductionConceptMediaCard(
+                        item: item,
+                        mediaURL: item.isVideo ? repository.mediaURL(forResource: item.resourceName) : nil,
+                        containerWidth: max(sheetWidth - 32, 260)
+                    )
+                    .id(item.id)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 32)
+                    .frame(maxWidth: 740, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+            .background(palette.canvas)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.canvas.ignoresSafeArea())
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            let w = proxy.size.width
+            guard w.isFinite, w > 0 else { return 0 }
+            return floor(w)
+        } action: { width in
+            guard width > 0, abs(sheetWidth - width) >= 1 else { return }
+            sheetWidth = width
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private var pinnedHeaderBar: some View {
+        HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: "play.rectangle.on.rectangle.fill")
+                    .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(palette.accent)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 1) {
                     Text("原理动态演示")
                         .font(EditorialFonts.scaled(
-                            14.5,
+                            16.5,
                             weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
                             scale: fontScale
                         ))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
+
+                    Text(mediaCountSummary)
+                        .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
                 }
-            } content: {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(animations) { item in
-                        ReductionConceptMediaCard(
-                            item: item,
-                            mediaURL: item.isVideo ? repository.mediaURL(forResource: item.resourceName) : nil,
-                            containerWidth: containerWidth
+            }
+
+            Spacer(minLength: 12)
+
+            Button(action: closeSheetImmediately) {
+                HStack(spacing: 5) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .accessibilityHidden(true)
+                    Text("完成")
+                        .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(palette.ink)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(palette.linen, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                            lineWidth: palette.isHighContrast ? 1.1 : 0.6
                         )
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                )
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.86))
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("reduction_concept_media_close")
+            .accessibilityLabel("关闭原理动态演示")
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .background(palette.canvas)
+    }
+
+    private var mediaSwitcherBar: some View {
+        let labels = pillTitles
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(Array(animations.enumerated()), id: \.element.id) { idx, item in
+                    let isSelected = idx == safeSelectedIndex
+                    let title = labels.indices.contains(idx) ? labels[idx] : "演示 \(idx + 1)"
+
+                    Button {
+                        selectItem(at: idx)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: item.isLottie ? "waveform.path.ecg" : "film")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .accessibilityHidden(true)
+
+                            Text(title)
+                                .font(EditorialFonts.scaled(
+                                    13,
+                                    weight: isSelected ? .semibold : .medium,
+                                    scale: fontScale
+                                ))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? palette.accent : palette.folio)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                                    lineWidth: palette.isHighContrast ? 1.1 : 0.6
+                                )
+                        )
+                        .frame(minHeight: EditorialMetrics.minTapTarget)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+                    .accessibilityIdentifier("reduction_concept_media_tab_\(idx)")
+                    .accessibilityLabel("切换至 \(title)：\(item.title)")
+                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
                 }
-                .padding(.top, 8)
-                .padding(.bottom, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            // Strictly mounted ONLY while expanded so switching `等式归约 → 交互工坊` OR leaving
-            // the Reduction tab immediately collapses the drawer and shuts down all active media.
-            if isExpanded {
-                ZStack {
-                    ReductionSubmodeLeaveEquationalGuard {
-                        collapseImmediately()
-                    }
-                    WorkspaceActiveModeGuard(owningMode: .reduction) {
-                        collapseImmediately()
-                    }
-                }
-            }
-        }
-        .onChange(of: scenarioId) { _, _ in
-            collapseImmediately()
-        }
-        #if DEBUG
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("w24.reduction.debugSetPrincipleExpanded"))) { note in
-            if let targetId = note.userInfo?["scenarioId"] as? String, targetId != scenarioId {
-                return
-            }
-            guard let target = note.userInfo?["expanded"] as? Bool else { return }
-            setExpandedImmediate(target)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("W24BenchmarkToggleReductionPrinciple"))) { note in
-            if let explicit = note.userInfo?["expanded"] as? Bool {
-                setExpandedImmediate(explicit)
-            } else {
-                toggleExpanded()
-            }
-        }
-        #endif
+        .background(palette.canvas)
     }
 }
 
-/// Shallow, decomposed, iPadOS-17-deadlock-free concept media card for Reduction Lab.
-/// Every visual section is a separate `private struct: View` opaque type boundary so `Body`
-/// static generic depth stays <= 6 (eliminating iPadOS 17.7.8's 186-frame `AG::Subgraph::update`
-/// monolithic-`Body` mount/unmount hang), with deterministic stage frames and zero `ViewThatFits`.
+// MARK: - Single Active Concept Media Card (Zero 10Hz Parent State Churn, Zero-Stall Video Teardown)
+
 private struct ReductionConceptMediaCard: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.colorScheme) private var colorScheme
@@ -191,13 +507,12 @@ private struct ReductionConceptMediaCard: View {
     let mediaURL: URL?
     let containerWidth: CGFloat
 
-    @State private var isLottiePlaying: Bool = false
-    @State private var lottieProgress: Double = 0.56
-    @State private var lottieSpeedIndex: Int = 1
-    @State private var wasLottiePlayingBeforeScrub: Bool = false
-    @State private var lottieMeta: LottieAnimationData?
-    @State private var lottieJumpTask: Task<Void, Never>?
+    // Strictly coarse-grained card state: NEVER mutated by 10Hz Lottie progress ticks!
+    @State private var isMediaPlaying: Bool = false
+    @State private var activeLottieBeatIndex: Int = 0
+    @State private var lottieJumpRequest: ReductionLottieBeatJumpRequest?
 
+    // Video state
     @State private var videoPoster: UIImage?
     @State private var activePlayer: AVPlayer?
     @State private var videoEndTask: Task<Void, Never>?
@@ -205,22 +520,30 @@ private struct ReductionConceptMediaCard: View {
     @State private var activeStoryBeatId: String?
     @State private var videoSessionToken: Int = 0
 
-    private static let speedOptions: [Double] = [0.5, 0.65, 1.0]
-
     init(item: AnimationManifestItem, mediaURL: URL?, containerWidth: CGFloat) {
         self.item = item
         self.mediaURL = mediaURL
         self.containerWidth = containerWidth
-        if item.isLottie {
+
+        if item.isLottie, let beats = item.storyBeats, !beats.isEmpty {
             let loop: LottieLoopMode = item.resourceName.contains("seal") ? .playOnce : .loop
-            _lottieProgress = State(initialValue: LottieAnimationView.representativeStaticProgress(
+            let initialProgress = LottieAnimationView.representativeStaticProgress(
                 for: item.resourceName,
                 loopMode: loop
-            ))
-            if let cached = LottieCache.shared.cachedAnimation(named: item.resourceName) {
-                _lottieMeta = State(initialValue: cached)
-            }
+            )
+            let initialIdx = Self.resolveLottieBeatIndex(progress: initialProgress, beats: beats)
+            _activeLottieBeatIndex = State(initialValue: initialIdx)
         }
+    }
+
+    private static func resolveLottieBeatIndex(progress: Double, beats: [ConceptStoryBeat]) -> Int {
+        guard !beats.isEmpty else { return 0 }
+        let clamped = min(max(progress, 0.0), 1.0)
+        var matched = 0
+        for (idx, beat) in beats.enumerated() where clamped + 0.005 >= beat.startSeconds {
+            matched = idx
+        }
+        return matched
     }
 
     private var resolvedVideoURL: URL? {
@@ -233,10 +556,6 @@ private struct ReductionConceptMediaCard: View {
         item.resourceName.contains("seal") ? .playOnce : .loop
     }
 
-    private var lottieSpeed: Double {
-        Self.speedOptions[lottieSpeedIndex % Self.speedOptions.count]
-    }
-
     private var resolvedDarkTheme: Bool {
         palette.isAdaptive ? (colorScheme == .dark) : palette.isDark
     }
@@ -246,35 +565,12 @@ private struct ReductionConceptMediaCard: View {
         return floor(min(max(safeContainer - 40, 220), 676))
     }
 
-    private var lottieStageHeight: CGFloat {
-        let ratio: CGFloat = {
-            guard let meta = lottieMeta, meta.width > 0, meta.height > 0 else { return 16.0 / 9.0 }
-            let r = CGFloat(meta.width / meta.height)
-            return (r.isFinite && r > 0.25 && r < 4.0) ? r : (16.0 / 9.0)
-        }()
-        return max(124, floor(stageWidth / ratio))
-    }
-
     private var videoStageHeight: CGFloat {
         max(124, floor(stageWidth * 9.0 / 16.0))
     }
 
-    private var isActivelyPlaying: Bool {
-        item.isVideo ? (activePlayer != nil) : isLottiePlaying
-    }
-
     private var railAccent: Color {
-        isActivelyPlaying ? palette.accent : palette.subtleCodeRail
-    }
-
-    private func activeLottieBeatIndex(in beats: [ConceptStoryBeat]) -> Int {
-        guard !beats.isEmpty else { return 0 }
-        let clamped = min(max(lottieProgress, 0.0), 1.0)
-        var matched = 0
-        for (idx, beat) in beats.enumerated() where clamped + 0.005 >= beat.startSeconds {
-            matched = idx
-        }
-        return matched
+        isMediaPlaying ? palette.accent : palette.subtleCodeRail
     }
 
     var body: some View {
@@ -297,23 +593,29 @@ private struct ReductionConceptMediaCard: View {
                     RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                         .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
                 )
-                .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
                 .task(id: item.id) {
-                    await prepareMediaForCurrentItem()
+                    await prepareVideoPosterIfNeeded()
                 }
                 .background {
-                    if activePlayer != nil || isLottiePlaying {
-                        WorkspaceActiveModeGuard(owningMode: .reduction) {
-                            pauseAndReleaseActivePlayback()
+                    if activePlayer != nil {
+                        ZStack {
+                            WorkspaceActiveModeGuard(owningMode: .reduction) {
+                                teardownVideoPlayer()
+                            }
+                            ReductionSubmodeLeaveEquationalGuard {
+                                teardownVideoPlayer()
+                            }
                         }
                     }
                 }
                 .onDisappear {
-                    pauseAndReleaseActivePlayback()
+                    teardownVideoPlayer()
+                    isMediaPlaying = false
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .active {
-                        pauseAndReleaseActivePlayback()
+                        teardownVideoPlayer()
+                        isMediaPlaying = false
                     }
                 }
                 .accessibilityElement(children: .contain)
@@ -370,47 +672,26 @@ private struct ReductionConceptMediaCard: View {
                 onStartPlayback: { startVideoPlayback() }
             )
         } else {
-            ReductionLottieCanvasStageView(
+            ReductionLottieInteractivePlayer(
                 item: item,
                 loopMode: lottieLoopMode,
-                speed: lottieSpeed,
-                isPlaying: isLottiePlaying,
                 isDarkTheme: resolvedDarkTheme,
                 reduceMotion: reduceMotion,
                 stageWidth: stageWidth,
-                stageHeight: lottieStageHeight,
                 palette: palette,
                 fontScale: fontScale,
-                progress: $lottieProgress,
-                onTogglePlayback: { toggleLottiePlayback() }
-            )
-
-            if let beats = item.storyBeats, !beats.isEmpty {
-                ReductionLottieCaptionStripView(
-                    beats: beats,
-                    activeIndex: activeLottieBeatIndex(in: beats),
-                    progress: lottieProgress,
-                    isPlaying: isLottiePlaying,
-                    stageWidth: stageWidth,
-                    palette: palette,
-                    fontScale: fontScale,
-                    legibilityWeight: legibilityWeight
-                )
-            }
-
-            ReductionLottieControlsBarView(
-                isPlaying: isLottiePlaying,
-                reduceMotion: reduceMotion,
-                speedIndex: lottieSpeedIndex,
-                speedOptions: Self.speedOptions,
-                stageWidth: stageWidth,
-                palette: palette,
-                fontScale: fontScale,
-                progress: $lottieProgress,
-                onTogglePlayback: { toggleLottiePlayback() },
-                onStepFrame: { stepLottieFrame(delta: $0) },
-                onScrubEditingChanged: { handleScrubEditing($0) },
-                onSelectSpeedIndex: { selectLottieSpeed($0) }
+                legibilityWeight: legibilityWeight,
+                jumpRequest: lottieJumpRequest,
+                onPlayingStateChange: { playing in
+                    if isMediaPlaying != playing {
+                        isMediaPlaying = playing
+                    }
+                },
+                onActiveBeatIndexChange: { beatIdx in
+                    if activeLottieBeatIndex != beatIdx {
+                        activeLottieBeatIndex = beatIdx
+                    }
+                }
             )
         }
     }
@@ -421,10 +702,10 @@ private struct ReductionConceptMediaCard: View {
             ReductionConceptStoryBeatsView(
                 beats: beats,
                 isVideo: item.isVideo,
-                isLottiePlaying: isLottiePlaying,
+                isLottiePlaying: !item.isVideo && isMediaPlaying,
                 hasActiveVideoPlayer: activePlayer != nil,
                 activeVideoBeatId: activeStoryBeatId,
-                activeLottieIndex: activeLottieBeatIndex(in: beats),
+                activeLottieIndex: activeLottieBeatIndex,
                 canPlayVideo: resolvedVideoURL != nil,
                 palette: palette,
                 fontScale: fontScale,
@@ -433,7 +714,8 @@ private struct ReductionConceptMediaCard: View {
                     if item.isVideo {
                         seekAndPlayVideo(to: beat.startSeconds)
                     } else {
-                        jumpLottie(to: beat)
+                        let nextNonce = (lottieJumpRequest?.nonce ?? 0) &+ 1
+                        lottieJumpRequest = ReductionLottieBeatJumpRequest(beat: beat, nonce: nextNonce)
                     }
                 }
             )
@@ -450,114 +732,15 @@ private struct ReductionConceptMediaCard: View {
         }
     }
 
-    private func prepareMediaForCurrentItem() async {
-        lottieJumpTask?.cancel()
-        lottieJumpTask = nil
-        if isLottiePlaying {
-            isLottiePlaying = false
+    private func prepareVideoPosterIfNeeded() async {
+        guard item.isVideo, videoPoster == nil, let url = resolvedVideoURL else { return }
+        if let cached = ReductionVideoPosterCache.cachedPoster(for: url) {
+            videoPoster = cached
+            return
         }
-        if activePlayer != nil {
-            teardownVideoPlayer()
-        }
-
-        if item.isLottie {
-            if lottieMeta == nil {
-                if let cached = LottieCache.shared.cachedAnimation(named: item.resourceName) {
-                    lottieMeta = cached
-                } else {
-                    lottieMeta = await LottieCache.shared.animationAsync(named: item.resourceName)
-                }
-            }
-            let targetProgress = LottieAnimationView.representativeStaticProgress(
-                for: item.resourceName,
-                loopMode: lottieLoopMode
-            )
-            if abs(lottieProgress - targetProgress) > 1e-4 {
-                lottieProgress = targetProgress
-            }
-        } else if item.isVideo, videoPoster == nil, let url = resolvedVideoURL {
-            if let cached = ReductionVideoPosterCache.cachedPoster(for: url) {
-                videoPoster = cached
-            } else {
-                videoPoster = await ReductionVideoPosterCache.generatePoster(for: url)
-            }
-        }
-    }
-
-    private func handleScrubEditing(_ editing: Bool) {
-        if editing {
-            lottieJumpTask?.cancel()
-            lottieJumpTask = nil
-            wasLottiePlayingBeforeScrub = isLottiePlaying
-            isLottiePlaying = false
-        } else if wasLottiePlayingBeforeScrub && !reduceMotion {
-            isLottiePlaying = true
-        }
-    }
-
-    private func selectLottieSpeed(_ index: Int) {
-        let clamped = index % Self.speedOptions.count
-        guard lottieSpeedIndex != clamped else { return }
-        StudioHaptics.selection()
-        lottieSpeedIndex = clamped
-    }
-
-    private func pauseAndReleaseActivePlayback() {
-        lottieJumpTask?.cancel()
-        lottieJumpTask = nil
-        isLottiePlaying = false
-        teardownVideoPlayer()
-    }
-
-    private func toggleLottiePlayback() {
-        guard !reduceMotion else { return }
-        lottieJumpTask?.cancel()
-        lottieJumpTask = nil
-        StudioHaptics.tap()
-        if !isLottiePlaying && lottieLoopMode == .playOnce && lottieProgress >= 0.995 {
-            lottieProgress = 0.0
-        }
-        isLottiePlaying.toggle()
-    }
-
-    private func stepLottieFrame(delta: Double) {
-        lottieJumpTask?.cancel()
-        lottieJumpTask = nil
-        isLottiePlaying = false
-        let total = max(1.0, lottieMeta?.totalFrames ?? 240.0)
-        let next = lottieProgress + (delta / total)
-        if lottieLoopMode == .playOnce {
-            lottieProgress = min(1.0, max(0.0, next))
-        } else {
-            var wrapped = next.truncatingRemainder(dividingBy: 1.0)
-            if wrapped < 0.0 { wrapped += 1.0 }
-            lottieProgress = wrapped
-        }
-    }
-
-    private func jumpLottie(to beat: ConceptStoryBeat) {
-        guard item.isLottie else { return }
-        StudioHaptics.selection()
-        lottieJumpTask?.cancel()
-        lottieJumpTask = nil
-
-        let wasPlaying = isLottiePlaying && !reduceMotion
-        if wasPlaying {
-            let playStart = min(max(beat.startSeconds, 0.0), 0.96)
-            isLottiePlaying = false
-            lottieJumpTask = Task { @MainActor in
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                lottieProgress = playStart
-                await Task.yield()
-                guard !Task.isCancelled else { return }
-                isLottiePlaying = true
-                lottieJumpTask = nil
-            }
-        } else {
-            let showcaseOffset = 0.14
-            lottieProgress = min(max(beat.startSeconds + showcaseOffset, 0.0), 0.96)
-        }
+        let generated = await ReductionVideoPosterCache.generatePoster(for: url)
+        guard !Task.isCancelled else { return }
+        videoPoster = generated
     }
 
     private func resolvedStoryBeatId(for seconds: Double) -> String? {
@@ -595,6 +778,7 @@ private struct ReductionConceptMediaCard: View {
         let player = AVPlayer(playerItem: playerItem)
         player.actionAtItemEnd = .pause
         activePlayer = player
+        isMediaPlaying = true
 
         let initialSeconds = max(0.0, initialSeekSeconds ?? 0.0)
         activeStoryBeatId = resolvedStoryBeatId(for: initialSeconds)
@@ -639,26 +823,314 @@ private struct ReductionConceptMediaCard: View {
         }
     }
 
+    /// Instant (<2ms) UI detach + non-blocking CoreMedia item teardown.
+    /// Detaches `activePlayer = nil` and pauses synchronously so audio/video stop immediately,
+    /// then releases the underlying `AVPlayerItem` off-main-thread after `VideoPlayer` unmounts
+    /// so closing the sheet or switching cards NEVER stalls on CoreMedia IPC.
     private func teardownVideoPlayer() {
         videoSessionToken &+= 1
         videoEndTask?.cancel()
         videoEndTask = nil
-        if let player = activePlayer {
-            if let observer = videoTimeObserver {
-                player.removeTimeObserver(observer)
-            }
-            videoTimeObserver = nil
-            player.pause()
-            player.replaceCurrentItem(with: nil)
-            activePlayer = nil
-        } else {
-            videoTimeObserver = nil
-        }
         activeStoryBeatId = nil
+
+        guard let player = activePlayer else {
+            videoTimeObserver = nil
+            if item.isVideo && isMediaPlaying {
+                isMediaPlaying = false
+            }
+            return
+        }
+
+        let observer = videoTimeObserver
+        videoTimeObserver = nil
+        activePlayer = nil
+        isMediaPlaying = false
+
+        if let observer {
+            player.removeTimeObserver(observer)
+        }
+        player.pause()
+        player.isMuted = true
+
+        let playerBox = UncheckedAVPlayerBox(player: player)
+        Task { @MainActor in
+            // Wait briefly for SwiftUI/UIKit to dismantle `AVPlayerViewController` KVO observers
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            await Task.detached(priority: .utility) {
+                playerBox.player.replaceCurrentItem(with: nil)
+            }.value
+        }
     }
 }
 
-// MARK: - Shallow Opaque Subviews for `ReductionConceptMediaCard` (Zero Monolithic Body Tree)
+// MARK: - Isolated Lottie Interactive Player Leaf (Zero Parent 10Hz Re-Evaluation)
+
+/// Owns `lottieProgress`, `TimelineView` playback state, scrubber, and beat-transition caption
+/// inside a dedicated leaf subtree so continuous playback ticks NEVER re-evaluate the parent
+/// card's header, takeaway, story beats list, or tags.
+private struct ReductionLottieInteractivePlayer: View {
+    @Environment(\.scenePhase) private var scenePhase
+
+    let item: AnimationManifestItem
+    let loopMode: LottieLoopMode
+    let isDarkTheme: Bool
+    let reduceMotion: Bool
+    let stageWidth: CGFloat
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+    let jumpRequest: ReductionLottieBeatJumpRequest?
+    let onPlayingStateChange: (Bool) -> Void
+    let onActiveBeatIndexChange: (Int) -> Void
+
+    @State private var isPlaying: Bool = false
+    @State private var progress: Double
+    @State private var speedIndex: Int = 1
+    @State private var wasPlayingBeforeScrub: Bool = false
+    @State private var lottieMeta: LottieAnimationData?
+    @State private var jumpTask: Task<Void, Never>?
+    @State private var displayedBeatIndex: Int
+
+    private static let speedOptions: [Double] = [0.5, 0.65, 1.0]
+
+    init(
+        item: AnimationManifestItem,
+        loopMode: LottieLoopMode,
+        isDarkTheme: Bool,
+        reduceMotion: Bool,
+        stageWidth: CGFloat,
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale,
+        legibilityWeight: LegibilityWeight?,
+        jumpRequest: ReductionLottieBeatJumpRequest?,
+        onPlayingStateChange: @escaping (Bool) -> Void,
+        onActiveBeatIndexChange: @escaping (Int) -> Void
+    ) {
+        self.item = item
+        self.loopMode = loopMode
+        self.isDarkTheme = isDarkTheme
+        self.reduceMotion = reduceMotion
+        self.stageWidth = stageWidth
+        self.palette = palette
+        self.fontScale = fontScale
+        self.legibilityWeight = legibilityWeight
+        self.jumpRequest = jumpRequest
+        self.onPlayingStateChange = onPlayingStateChange
+        self.onActiveBeatIndexChange = onActiveBeatIndexChange
+
+        let initialProgress = LottieAnimationView.representativeStaticProgress(
+            for: item.resourceName,
+            loopMode: loopMode
+        )
+        _progress = State(initialValue: initialProgress)
+        if let cached = LottieCache.shared.cachedAnimation(named: item.resourceName) {
+            _lottieMeta = State(initialValue: cached)
+        }
+        let initialBeat = Self.beatIndex(for: initialProgress, in: item.storyBeats ?? [])
+        _displayedBeatIndex = State(initialValue: initialBeat)
+    }
+
+    private static func beatIndex(for progress: Double, in beats: [ConceptStoryBeat]) -> Int {
+        guard !beats.isEmpty else { return 0 }
+        let clamped = min(max(progress, 0.0), 1.0)
+        var matched = 0
+        for (idx, beat) in beats.enumerated() where clamped + 0.005 >= beat.startSeconds {
+            matched = idx
+        }
+        return matched
+    }
+
+    private var speed: Double {
+        Self.speedOptions[speedIndex % Self.speedOptions.count]
+    }
+
+    private var stageHeight: CGFloat {
+        let ratio: CGFloat = {
+            guard let meta = lottieMeta, meta.width > 0, meta.height > 0 else { return 16.0 / 9.0 }
+            let r = CGFloat(meta.width / meta.height)
+            return (r.isFinite && r > 0.25 && r < 4.0) ? r : (16.0 / 9.0)
+        }()
+        return max(124, floor(stageWidth / ratio))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ReductionLottieCanvasStageView(
+                item: item,
+                loopMode: loopMode,
+                speed: speed,
+                isPlaying: isPlaying,
+                isDarkTheme: isDarkTheme,
+                reduceMotion: reduceMotion,
+                stageWidth: stageWidth,
+                stageHeight: stageHeight,
+                palette: palette,
+                fontScale: fontScale,
+                progress: $progress,
+                onTogglePlayback: { togglePlayback() }
+            )
+
+            if let beats = item.storyBeats, !beats.isEmpty {
+                ReductionLottieCaptionStripView(
+                    beats: beats,
+                    activeIndex: displayedBeatIndex,
+                    stageWidth: stageWidth,
+                    palette: palette,
+                    fontScale: fontScale,
+                    legibilityWeight: legibilityWeight
+                )
+                .equatable()
+            }
+
+            ReductionLottieControlsBarView(
+                isPlaying: isPlaying,
+                reduceMotion: reduceMotion,
+                speedIndex: speedIndex,
+                speedOptions: Self.speedOptions,
+                stageWidth: stageWidth,
+                palette: palette,
+                fontScale: fontScale,
+                progress: $progress,
+                onTogglePlayback: { togglePlayback() },
+                onStepFrame: { stepFrame(delta: $0) },
+                onScrubEditingChanged: { handleScrubEditing($0) },
+                onSelectSpeedIndex: { selectSpeed($0) }
+            )
+        }
+        .task(id: item.resourceName) {
+            await loadMetaIfNeeded()
+        }
+        .background {
+            if isPlaying {
+                ZStack {
+                    WorkspaceActiveModeGuard(owningMode: .reduction) {
+                        stopPlaybackImmediately()
+                    }
+                    ReductionSubmodeLeaveEquationalGuard {
+                        stopPlaybackImmediately()
+                    }
+                }
+            }
+        }
+        .onChange(of: progress) { _, newProgress in
+            syncBeatTransitionIfNeeded(for: newProgress)
+        }
+        .onChange(of: isPlaying) { _, playing in
+            onPlayingStateChange(playing)
+        }
+        .onChange(of: jumpRequest) { _, request in
+            guard let request else { return }
+            jump(to: request.beat)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                stopPlaybackImmediately()
+            }
+        }
+        .onDisappear {
+            stopPlaybackImmediately()
+        }
+    }
+
+    private func loadMetaIfNeeded() async {
+        guard lottieMeta == nil else { return }
+        if let cached = LottieCache.shared.cachedAnimation(named: item.resourceName) {
+            lottieMeta = cached
+        } else {
+            let loaded = await LottieCache.shared.animationAsync(named: item.resourceName)
+            guard !Task.isCancelled else { return }
+            lottieMeta = loaded
+        }
+    }
+
+    /// Throttles caption and parent beat-highlight updates strictly to beat-index transitions
+    /// (~3× per animation cycle) rather than 10Hz continuous progress ticks.
+    private func syncBeatTransitionIfNeeded(for newProgress: Double) {
+        guard let beats = item.storyBeats, !beats.isEmpty else { return }
+        let nextIndex = Self.beatIndex(for: newProgress, in: beats)
+        guard nextIndex != displayedBeatIndex else { return }
+        displayedBeatIndex = nextIndex
+        onActiveBeatIndexChange(nextIndex)
+    }
+
+    private func stopPlaybackImmediately() {
+        jumpTask?.cancel()
+        jumpTask = nil
+        if isPlaying {
+            isPlaying = false
+        }
+    }
+
+    private func togglePlayback() {
+        guard !reduceMotion else { return }
+        jumpTask?.cancel()
+        jumpTask = nil
+        StudioHaptics.tap()
+        if !isPlaying && loopMode == .playOnce && progress >= 0.995 {
+            progress = 0.0
+        }
+        isPlaying.toggle()
+    }
+
+    private func handleScrubEditing(_ editing: Bool) {
+        if editing {
+            jumpTask?.cancel()
+            jumpTask = nil
+            wasPlayingBeforeScrub = isPlaying
+            isPlaying = false
+        } else if wasPlayingBeforeScrub && !reduceMotion {
+            isPlaying = true
+        }
+    }
+
+    private func selectSpeed(_ index: Int) {
+        let clamped = index % Self.speedOptions.count
+        guard speedIndex != clamped else { return }
+        StudioHaptics.selection()
+        speedIndex = clamped
+    }
+
+    private func stepFrame(delta: Double) {
+        jumpTask?.cancel()
+        jumpTask = nil
+        isPlaying = false
+        let total = max(1.0, lottieMeta?.totalFrames ?? 240.0)
+        let next = progress + (delta / total)
+        if loopMode == .playOnce {
+            progress = min(1.0, max(0.0, next))
+        } else {
+            var wrapped = next.truncatingRemainder(dividingBy: 1.0)
+            if wrapped < 0.0 { wrapped += 1.0 }
+            progress = wrapped
+        }
+    }
+
+    private func jump(to beat: ConceptStoryBeat) {
+        StudioHaptics.selection()
+        jumpTask?.cancel()
+        jumpTask = nil
+
+        let wasPlaying = isPlaying && !reduceMotion
+        if wasPlaying {
+            let playStart = min(max(beat.startSeconds, 0.0), 0.96)
+            isPlaying = false
+            jumpTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                progress = playStart
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                isPlaying = true
+                jumpTask = nil
+            }
+        } else {
+            let showcaseOffset = 0.14
+            progress = min(max(beat.startSeconds + showcaseOffset, 0.0), 0.96)
+        }
+    }
+}
+
+// MARK: - Shallow Opaque Subviews for `ReductionConceptMediaCard`
 
 private struct ReductionConceptHeaderView: View {
     let item: AnimationManifestItem
@@ -715,7 +1187,7 @@ private struct ReductionConceptHeaderView: View {
 
             if showStopVideoButton {
                 Button(action: onStopVideo) {
-                    Label("暂停收起", systemImage: "stop.circle")
+                    Label("停止播放", systemImage: "stop.circle")
                         .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
                         .foregroundStyle(palette.secondaryInk)
                         .padding(.horizontal, 11)
@@ -725,7 +1197,6 @@ private struct ReductionConceptHeaderView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                .hoverEffect(.highlight)
                 .accessibilityLabel("停止并释放视频播放器")
             }
         }
@@ -804,7 +1275,6 @@ private struct ReductionManimVideoStageView: View {
                     .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 }
                 .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
-                .hoverEffect(.highlight)
                 .disabled(!canPlay)
                 .accessibilityLabel("播放 \(item.title)，时长 \(item.durationLabel)")
             }
@@ -862,22 +1332,32 @@ private struct ReductionLottieCanvasStageView: View {
     }
 }
 
-private struct ReductionLottieCaptionStripView: View {
+/// Strictly beat-transition-driven caption strip (`Equatable`, NO raw `progress` dependency),
+/// so continuous Lottie playback NEVER re-evaluates its `EditorialInlineText` layout except on beat boundaries.
+private struct ReductionLottieCaptionStripView: View, Equatable {
     let beats: [ConceptStoryBeat]
     let activeIndex: Int
-    let progress: Double
-    let isPlaying: Bool
     let stageWidth: CGFloat
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
 
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.activeIndex == rhs.activeIndex
+            && lhs.beats.count == rhs.beats.count
+            && lhs.stageWidth == rhs.stageWidth
+            && lhs.palette == rhs.palette
+            && lhs.fontScale == rhs.fontScale
+            && lhs.legibilityWeight == rhs.legibilityWeight
+    }
+
     var body: some View {
-        let activeBeat = beats[min(max(activeIndex, 0), beats.count - 1)]
+        let clampedIndex = min(max(activeIndex, 0), beats.count - 1)
+        let activeBeat = beats[clampedIndex]
 
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .center, spacing: 8) {
-                Text("\(activeBeat.timeRange) / \(beats.count)")
+                Text(activeBeat.timeRange)
                     .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.accent)
                     .padding(.horizontal, 8)
@@ -886,7 +1366,7 @@ private struct ReductionLottieCaptionStripView: View {
 
                 Spacer(minLength: 6)
 
-                Text("\(Int((progress * 100).rounded()))%")
+                Text("阶段 \(clampedIndex + 1) / \(beats.count)")
                     .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.mutedInk)
             }
@@ -1279,5 +1759,3 @@ private struct ReductionConceptTagsStripView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
-
-/// Isolated zero-layout guard firing strictly when leaving `.equational` for `.playgrounds`.

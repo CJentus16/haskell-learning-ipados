@@ -753,29 +753,33 @@ public enum LottieEvaluator {
 
         let layersByIndex = animation.layersByIndex
 
-        context.drawLayer { rootCtx in
-            rootCtx.translateBy(x: offsetX, y: offsetY)
-            rootCtx.scaleBy(x: fitScale, y: fitScale)
+        // Copy value-type GraphicsContext for viewport transform — zero offscreen transparency layer needed at root.
+        var rootCtx = context
+        rootCtx.translateBy(x: offsetX, y: offsetY)
+        rootCtx.scaleBy(x: fitScale, y: fitScale)
 
-            for layer in animation.renderableShapeLayers {
-                let isAtFinalFrame = abs(frame - animation.outPoint) < 1e-4 && layer.outPoint >= animation.outPoint
-                guard frame >= layer.inPoint && (frame < layer.outPoint || isAtFinalFrame) else { continue }
+        for layer in animation.renderableShapeLayers {
+            let isAtFinalFrame = abs(frame - animation.outPoint) < 1e-4 && layer.outPoint >= animation.outPoint
+            guard frame >= layer.inPoint && (frame < layer.outPoint || isAtFinalFrame) else { continue }
 
-                let localOpacity = max(0.0, min(1.0, evaluateScalar(layer.transform.opacity, at: frame) / 100.0))
-                guard localOpacity > 1e-4 else { continue }
+            let localOpacity = max(0.0, min(1.0, evaluateScalar(layer.transform.opacity, at: frame) / 100.0))
+            guard localOpacity > 1e-4 else { continue }
 
-                let matrix: CGAffineTransform
-                if layer.parentIndex == nil {
-                    matrix = evaluateTransformMatrix(layer.transform, at: frame)
-                } else {
-                    var visited: Set<Int> = []
-                    if let idx = layer.index { visited.insert(idx) }
-                    matrix = worldTransform(for: layer, layersByIndex: layersByIndex, at: frame, visited: &visited)
-                }
+            let matrix: CGAffineTransform
+            if layer.parentIndex == nil {
+                matrix = evaluateTransformMatrix(layer.transform, at: frame)
+            } else {
+                var visited: Set<Int> = []
+                if let idx = layer.index { visited.insert(idx) }
+                matrix = worldTransform(for: layer, layersByIndex: layersByIndex, at: frame, visited: &visited)
+            }
 
+            if localOpacity < 0.999 {
                 rootCtx.drawLayer { layerCtx in
                     layerCtx.opacity *= localOpacity
-                    layerCtx.concatenate(matrix)
+                    if !matrix.isIdentity {
+                        layerCtx.concatenate(matrix)
+                    }
                     renderShapeItems(
                         layer.shapes,
                         at: frame,
@@ -784,6 +788,18 @@ public enum LottieEvaluator {
                         isDarkTheme: isDarkTheme
                     )
                 }
+            } else {
+                var layerCtx = rootCtx
+                if !matrix.isIdentity {
+                    layerCtx.concatenate(matrix)
+                }
+                renderShapeItems(
+                    layer.shapes,
+                    at: frame,
+                    in: &layerCtx,
+                    inheritedTrims: [],
+                    isDarkTheme: isDarkTheme
+                )
             }
         }
     }
@@ -841,9 +857,26 @@ public enum LottieEvaluator {
             let groupOpacity = max(0.0, min(1.0, evaluateScalar(tr.opacity, at: frame) / 100.0))
             guard groupOpacity > 1e-4 else { return }
             let matrix = evaluateTransformMatrix(tr, at: frame)
-            context.drawLayer { groupCtx in
-                groupCtx.opacity *= groupOpacity
-                groupCtx.concatenate(matrix)
+            if groupOpacity < 0.999 {
+                context.drawLayer { groupCtx in
+                    groupCtx.opacity *= groupOpacity
+                    if !matrix.isIdentity {
+                        groupCtx.concatenate(matrix)
+                    }
+                    drawShapeItemsBody(
+                        items,
+                        geometryPaths: geometryPaths,
+                        localTrims: localTrims,
+                        at: frame,
+                        in: &groupCtx,
+                        isDarkTheme: isDarkTheme
+                    )
+                }
+            } else {
+                var groupCtx = context
+                if !matrix.isIdentity {
+                    groupCtx.concatenate(matrix)
+                }
                 drawShapeItemsBody(
                     items,
                     geometryPaths: geometryPaths,

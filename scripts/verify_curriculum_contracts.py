@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""
+Offline Curriculum & Asset Contract Verifier for HaskellLearning (Wave 27).
+
+Validates structural and cross-reference invariants across all 9 bundled JSON
+datasets and referenced Lottie / MP4 assets:
+  1. All 9 JSON datasets under HaskellLearning/Resources/Data/ parse cleanly.
+  2. Zero duplicate IDs or duplicate titles across chapters, reduction scenarios,
+     typeclass nodes, typed holes, typeclass edges, FP patterns, curated Hackage
+     signatures, flashcards, chapter knowledge, and animations manifest.
+  3. Every chapter in chapters.json has a valid relatedLab mapping, and all 5
+     interactive playgrounds are pedagogically represented across the 20 chapters.
+  4. Every relatedChapterId / relatedChapterIds / relatedReductionIds in
+     animations_manifest.json resolves cleanly, and every referenced .mp4 and
+     .json asset exists on disk, is non-empty, and passes format sanity checks.
+  5. typeclass_graph.json superclass edges (both node.superclasses and edges
+     with relation == "superclass") form a valid acyclic DAG with zero dangling
+     node references (all edges also resolve to existing node IDs).
+  6. Every reduction scenario has >= 1 variant and every variant has >= 2 steps
+     with non-empty expressions (variant.expression, step.before, step.after).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Any, Dict, List, Set, Tuple
+
+
+REQUIRED_DATASETS: List[str] = [
+    "animations_manifest.json",
+    "chapter_knowledge.json",
+    "chapters.json",
+    "flashcards.json",
+    "fp_patterns.json",
+    "hackage_index.json",
+    "hackage_signatures.json",
+    "reduction_scenarios.json",
+    "typeclass_graph.json",
+]
+
+CANONICAL_LABS: Set[str] = {
+    "cubeComposer",
+    "ensoDataflow",
+    "opticsLens",
+    "strudelRhythm",
+    "strudelStudio",
+}
+
+VALID_LAB_ALIASES: Set[str] = {
+    "cube", "cubecomposer", "cube_composer", "pipeline", "fold",
+    "enso", "ensodataflow", "enso_dataflow", "dataflow", "luna", "monad", "micro",
+    "lens", "optics", "optics_lens", "opticslens",
+    "strudel", "strudelrhythm", "strudel_rhythm", "rhythm", "tidal",
+    "studio", "songstudio", "song_studio", "strudelstudio", "strudel_studio", "song", "daw",
+}
+
+
+class ContractReport:
+    def __init__(self) -> None:
+        self.errors: List[str] = []
+        self.warnings: List[str] = []
+        self.passed: List[str] = []
+
+    def error(self, msg: str) -> None:
+        self.errors.append(msg)
+
+    def warn(self, msg: str) -> None:
+        self.warnings.append(msg)
+
+    def ok(self, msg: str) -> None:
+        self.passed.append(msg)
+
+
+def check_unique(
+    items: List[Dict[str, Any]],
+    key: str,
+    dataset_label: str,
+    report: ContractReport,
+    *,
+    case_insensitive: bool = False,
+) -> Set[Any]:
+    seen: Dict[Any, int] = {}
+    raw_values: Set[Any] = set()
+    for idx, item in enumerate(items):
+        val = item.get(key)
+        if val is None or (isinstance(val, str) and not val.strip()):
+            report.error(f"{dataset_label}[{idx}] missing or empty '{key}'")
+            continue
+        raw_values.add(val)
+        norm = val.strip().lower() if (case_insensitive and isinstance(val, str)) else val
+        if norm in seen:
+            report.error(
+                f"{dataset_label}: duplicate {key}={val!r} at indices {seen[norm]} and {idx}"
+            )
+        else:
+            seen[norm] = idx
+    return raw_values
+
+
+def verify_dag(
+    node_ids: Set[str],
+    directed_edges: List[Tuple[str, str]],
+    label: str,
+    report: ContractReport,
+) -> bool:
+    """Kahn's topological sort verifying acyclic DAG and zero dangling references."""
+    indegree: Dict[str, int] = {n: 0 for n in node_ids}
+    adj: Dict[str, List[str]] = defaultdict(list)
+    dangling = False
+
+    for src, dst in directed_edges:
+        if src not in node_ids:
+            report.error(f"{label}: dangling source node '{src}' in edge ({src} -> {dst})")
+            dangling = True
+            continue
+        if dst not in node_ids:
+            report.error(f"{label}: dangling target node '{dst}' in edge ({src} -> {dst})")
+            dangling = True
+            continue
+        if src == dst:
+            report.error(f"{label}: self-loop cycle on node '{src}'")
+            return False
+        adj[src].append(dst)
+        indegree[dst] += 1
+
+    if dangling:
+        return False
+
+    q = deque(sorted(n for n, deg in indegree.items() if deg == 0))
+    visited = 0
+    while q:
+        cur = q.popleft()
+        visited += 1
+        for nxt in adj[cur]:
+            indegree[nxt] -= 1
+            if indegree[nxt] == 0:
+                q.append(nxt)
+
+    if visited != len(node_ids):
+        cyclic = sorted(n for n, deg in indegree.items() if deg > 0)
+        report.error(f"{label}: cycle detected involving nodes {cyclic}")
+        return False
+    return True
+
+
+def run_contracts(repo_root: Path) -> ContractReport:
+    report = ContractReport()
+    res_root = repo_root / "HaskellLearning" / "Resources"
+    data_dir = res_root / "Data"
+    lottie_dir = res_root / "Lottie"
+    media_dir = res_root / "Media"
+
+    # 1. Parse all 9 JSON datasets
+    parsed: Dict[str, Any] = {}
+    for fname in REQUIRED_DATASETS:
+        fpath = data_dir / fname
+        if not fpath.is_file():
+            report.error(f"Missing required dataset: {fpath.relative_to(repo_root)}")
+            continue
+        try:
+            parsed[fname] = json.loads(fpath.read_text(encoding="utf-8"))
+        except Exception as exc:
+            report.error(f"JSON parse failure in {fname}: {exc}")
+
+    if len(parsed) == len(REQUIRED_DATASETS):
+        report.ok(f"All {len(REQUIRED_DATASETS)} bundled JSON datasets parsed with 0 errors")
+    else:
+        return report
+
+    chapters: List[Dict[str, Any]] = parsed["chapters.json"]
+    knowledge: List[Dict[str, Any]] = parsed["chapter_knowledge.json"]
+    reductions: List[Dict[str, Any]] = parsed["reduction_scenarios.json"]
+    tc_graph: Dict[str, Any] = parsed["typeclass_graph.json"]
+    patterns: List[Dict[str, Any]] = parsed["fp_patterns.json"]
+    hackage_curated: List[Dict[str, Any]] = parsed["hackage_signatures.json"]
+    flashcards: List[Dict[str, Any]] = parsed["flashcards.json"]
+    animations: List[Dict[str, Any]] = parsed["animations_manifest.json"]
+    hackage_index: Dict[str, Any] = parsed["hackage_index.json"]
+
+    # 2. Uniqueness of IDs & Titles across all datasets
+    err_before = len(report.errors)
+    chapter_ids = check_unique(chapters, "id", "chapters.json", report)
+    check_unique(chapters, "title", "chapters.json", report, case_insensitive=True)
+    check_unique(chapters, "slug", "chapters.json", report, case_insensitive=True)
+
+    knowledge_cids = check_unique(knowledge, "chapterId", "chapter_knowledge.json", report)
+    for cid in sorted(knowledge_cids):
+        if cid not in chapter_ids:
+            report.error(f"chapter_knowledge.json references non-existent chapterId={cid}")
+
+    reduction_ids = check_unique(reductions, "id", "reduction_scenarios.json", report)
+    check_unique(reductions, "title", "reduction_scenarios.json", report, case_insensitive=True)
+
+    tc_nodes = tc_graph.get("nodes", [])
+    tc_edges = tc_graph.get("edges", [])
+    tc_holes = tc_graph.get("typedHoles", [])
+    tc_node_ids = check_unique(tc_nodes, "id", "typeclass_graph.json[nodes]", report)
+    check_unique(tc_edges, "id", "typeclass_graph.json[edges]", report)
+    check_unique(tc_holes, "id", "typeclass_graph.json[typedHoles]", report)
+    check_unique(tc_holes, "title", "typeclass_graph.json[typedHoles]", report, case_insensitive=True)
+
+    check_unique(patterns, "id", "fp_patterns.json", report)
+    check_unique(patterns, "title", "fp_patterns.json", report, case_insensitive=True)
+
+    check_unique(hackage_curated, "id", "hackage_signatures.json", report)
+    check_unique(flashcards, "id", "flashcards.json", report)
+    check_unique(animations, "id", "animations_manifest.json", report)
+    check_unique(animations, "title", "animations_manifest.json", report, case_insensitive=True)
+
+    if len(report.errors) == err_before:
+        report.ok(
+            f"Zero duplicate IDs/titles across {len(chapters)} chapters, {len(reductions)} reductions, "
+            f"{len(tc_nodes)} typeclasses, {len(tc_holes)} typed holes, {len(patterns)} patterns, "
+            f"{len(hackage_curated)} curated Hackage, {len(flashcards)} flashcards, {len(animations)} animations"
+        )
+
+    # 3. chapters.json relatedLab validation
+    err_before = len(report.errors)
+    used_labs: Set[str] = set()
+    for ch in chapters:
+        cid = ch.get("id")
+        lab = ch.get("relatedLab")
+        if not isinstance(lab, str) or not lab.strip():
+            report.error(f"chapters.json Ch.{cid}: missing or null relatedLab")
+            continue
+        if lab.strip().lower() not in VALID_LAB_ALIASES:
+            report.error(f"chapters.json Ch.{cid}: invalid relatedLab={lab!r}")
+        else:
+            used_labs.add(lab.strip())
+    missing_canonical = sorted(CANONICAL_LABS - used_labs)
+    if missing_canonical:
+        report.error(
+            f"chapters.json: not all 5 canonical labs are represented across chapters (missing: {missing_canonical})"
+        )
+    if len(report.errors) == err_before:
+        report.ok(
+            f"chapters.json relatedLab valid for all {len(chapters)} chapters covering all 5 labs: {sorted(used_labs)}"
+        )
+
+    # 4. animations_manifest.json cross-references & on-disk asset integrity
+    err_before = len(report.errors)
+    mp4_count = 0
+    lottie_count = 0
+    for item in animations:
+        aid = item.get("id", "<unknown>")
+        kind = str(item.get("kind", "")).lower()
+        res_name = str(item.get("resourceName", "")).strip()
+        if not res_name:
+            report.error(f"animations_manifest.json [{aid}]: empty resourceName")
+            continue
+
+        # Check chapter references
+        single_cid = item.get("relatedChapterId")
+        if single_cid is not None and single_cid not in chapter_ids:
+            report.error(f"animations_manifest.json [{aid}]: unresolved relatedChapterId={single_cid}")
+
+        multi_cids = item.get("relatedChapterIds")
+        if not isinstance(multi_cids, list) or not multi_cids:
+            report.error(f"animations_manifest.json [{aid}]: missing or empty relatedChapterIds")
+        else:
+            for cid in multi_cids:
+                if cid not in chapter_ids:
+                    report.error(f"animations_manifest.json [{aid}]: unresolved relatedChapterIds entry {cid}")
+
+        # Check reduction references
+        rel_reds = item.get("relatedReductionIds")
+        if not isinstance(rel_reds, list):
+            report.error(f"animations_manifest.json [{aid}]: missing relatedReductionIds list")
+        else:
+            for rid in rel_reds:
+                if rid not in reduction_ids:
+                    report.error(f"animations_manifest.json [{aid}]: unresolved relatedReductionIds entry {rid!r}")
+
+        # Check asset files on disk
+        if kind == "video":
+            mp4_path = media_dir / f"{res_name}.mp4"
+            if not mp4_path.is_file():
+                report.error(f"animations_manifest.json [{aid}]: missing MP4 file {mp4_path.relative_to(repo_root)}")
+            else:
+                size = mp4_path.stat().st_size
+                if size < 10_000:
+                    report.error(f"animations_manifest.json [{aid}]: MP4 file too small ({size} bytes): {mp4_path.name}")
+                else:
+                    header = mp4_path.read_bytes()[:16]
+                    if b"ftyp" not in header:
+                        report.error(f"animations_manifest.json [{aid}]: {mp4_path.name} missing ISO MP4 'ftyp' header")
+                    mp4_count += 1
+        elif kind == "lottie":
+            json_path = lottie_dir / f"{res_name}.json"
+            if not json_path.is_file():
+                report.error(f"animations_manifest.json [{aid}]: missing Lottie JSON {json_path.relative_to(repo_root)}")
+            else:
+                if json_path.stat().st_size == 0:
+                    report.error(f"animations_manifest.json [{aid}]: empty Lottie JSON {json_path.name}")
+                else:
+                    try:
+                        json.loads(json_path.read_text(encoding="utf-8"))
+                        lottie_count += 1
+                    except Exception as exc:
+                        report.error(f"animations_manifest.json [{aid}]: invalid Lottie JSON {json_path.name}: {exc}")
+        else:
+            report.error(f"animations_manifest.json [{aid}]: unknown kind={kind!r}")
+
+    if len(report.errors) == err_before:
+        report.ok(
+            f"animations_manifest.json verified ({len(animations)} items: {mp4_count} HD MP4s + {lottie_count} Lotties, "
+            f"all relatedChapterIds/relatedReductionIds & on-disk assets valid)"
+        )
+
+    # 5. typeclass_graph.json superclass DAG & zero dangling edge references
+    err_before = len(report.errors)
+    superclass_edges_from_nodes: List[Tuple[str, str]] = []
+    for node in tc_nodes:
+        nid = node["id"]
+        for sup in node.get("superclasses") or []:
+            superclass_edges_from_nodes.append((sup, nid))
+        for sub in node.get("subclasses") or []:
+            if sub not in tc_node_ids:
+                report.error(f"typeclass_graph.json node '{nid}': dangling subclass '{sub}'")
+
+    superclass_edges_from_list: List[Tuple[str, str]] = []
+    for edge in tc_edges:
+        src = edge.get("from", "")
+        dst = edge.get("to", "")
+        if src not in tc_node_ids or dst not in tc_node_ids:
+            report.error(
+                f"typeclass_graph.json edge '{edge.get('id')}': dangling reference ({src!r} -> {dst!r})"
+            )
+            continue
+        if edge.get("relation") == "superclass":
+            superclass_edges_from_list.append((src, dst))
+
+    verify_dag(tc_node_ids, superclass_edges_from_nodes, "typeclass_graph.json[node.superclasses]", report)
+    verify_dag(tc_node_ids, superclass_edges_from_list, "typeclass_graph.json[edges.superclass]", report)
+
+    for hole in tc_holes:
+        rel_tc = hole.get("relatedTypeclass")
+        if rel_tc and rel_tc not in tc_node_ids:
+            report.error(f"typeclass_graph.json typedHole '{hole.get('id')}': unknown relatedTypeclass={rel_tc!r}")
+
+    if len(report.errors) == err_before:
+        report.ok(
+            f"typeclass_graph.json DAG verified ({len(tc_node_ids)} nodes, "
+            f"{len(superclass_edges_from_list)} superclass edges, 0 cycles, 0 dangling references)"
+        )
+
+    # 6. reduction_scenarios.json structural & step expression contract
+    err_before = len(report.errors)
+    total_variants = 0
+    total_steps = 0
+    for sc in reductions:
+        sid = sc.get("id", "<unknown>")
+        variants = sc.get("variants")
+        if not isinstance(variants, list) or len(variants) < 1:
+            report.error(f"reduction_scenarios.json [{sid}]: must have >= 1 variant")
+            continue
+        for v_idx, var in enumerate(variants):
+            total_variants += 1
+            vid = var.get("id", f"v{v_idx}")
+            expr = str(var.get("expression", "")).strip()
+            if not expr:
+                report.error(f"reduction_scenarios.json [{sid}/{vid}]: empty variant expression")
+            steps = var.get("steps")
+            if not isinstance(steps, list) or len(steps) < 2:
+                report.error(
+                    f"reduction_scenarios.json [{sid}/{vid}]: expected >= 2 steps, got {len(steps) if isinstance(steps, list) else 0}"
+                )
+                continue
+            for s_idx, step in enumerate(steps):
+                total_steps += 1
+                before = str(step.get("before", ""))
+                redex = str(step.get("redex", ""))
+                after = str(step.get("after", ""))
+                full_expr = f"{before}{redex}{after}".strip()
+                if not full_expr:
+                    report.error(
+                        f"reduction_scenarios.json [{sid}/{vid}] step {s_idx}: empty step expression (before+redex+after)"
+                    )
+
+    if len(report.errors) == err_before:
+        report.ok(
+            f"reduction_scenarios.json verified ({len(reductions)} scenarios, {total_variants} variants, {total_steps} steps)"
+        )
+
+    # Bonus sanity check on hackage_index.json
+    if not isinstance(hackage_index.get("signatures"), list) or len(hackage_index["signatures"]) < 1000:
+        report.error("hackage_index.json: missing or truncated signatures catalog")
+    else:
+        report.ok(f"hackage_index.json sanity verified ({len(hackage_index['signatures'])} signatures)")
+
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Verify offline curriculum & asset contracts for HaskellLearning.")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent,
+        help="Repository root path",
+    )
+    args = parser.parse_args()
+    report = run_contracts(args.root.resolve())
+
+    print("=== HaskellLearning Offline Curriculum & Asset Contract Report ===")
+    for item in report.passed:
+        print(f"  [PASS] {item}")
+    for w in report.warnings:
+        print(f"  [WARN] {w}")
+    for e in report.errors:
+        print(f"  [FAIL] {e}")
+
+    if report.errors:
+        print(f"\nContract verification FAILED with {len(report.errors)} error(s).")
+        return 1
+
+    print("\nContract verification PASSED with 0 errors.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

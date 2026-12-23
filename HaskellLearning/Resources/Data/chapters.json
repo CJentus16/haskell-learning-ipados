@@ -291,7 +291,8 @@
         "hint": "在命令行输入 `:t filter`，观察其中的类型变量 `a`。",
         "solution": ":t filter   -- filter :: (a -> Bool) -> [a] -> [a]，参数多态使其适用于任意元素类型"
       }
-    ]
+    ],
+    "relatedLab": "cubeComposer"
   },
   {
     "id": 2,
@@ -618,7 +619,8 @@
         "hint": "先 `zip [1..] \"Haskell\"`，再用列表推导筛选 `even i`。",
         "solution": "[c | (i, c) <- zip [1..] \"Haskell\", even i]"
       }
-    ]
+    ],
+    "relatedLab": "cubeComposer"
   },
   {
     "id": 3,
@@ -922,7 +924,8 @@
         "hint": "直接构造 `(pred 'm', succ 'm')`。",
         "solution": "(pred 'm', succ 'm')"
       }
-    ]
+    ],
+    "relatedLab": "ensoDataflow"
   },
   {
     "id": 4,
@@ -1192,7 +1195,8 @@
         "hint": "在 `|` 右侧写 `(w, h) <- ... , let area = w * h, area > 20`。",
         "solution": "[area | (w, h) <- [(3,4), (5,6), (2,5), (7,4)], let area = w * h, area > 20]"
       }
-    ]
+    ],
+    "relatedLab": "strudelRhythm"
   },
   {
     "id": 5,
@@ -1469,7 +1473,8 @@
         "hint": "把严格大于 `x` 的部分放到基准 `[x]` 左边，小于等于 `x` 的部分放到右边即可。",
         "solution": "quicksortDesc [] = []\nquicksortDesc (x:xs) = let { bigger = quicksortDesc [a | a <- xs, a > x]; smaller = quicksortDesc [a | a <- xs, a <= x] } in bigger ++ [x] ++ smaller\nquicksortDesc [3, 1, 4, 1, 5, 9, 2]"
       }
-    ]
+    ],
+    "relatedLab": "cubeComposer"
   },
   {
     "id": 6,
@@ -1496,7 +1501,7 @@
     ],
     "relatedReduction": "fold-comparison",
     "relatedAnimation": "fold-reduction",
-    "relatedLab": "fold",
+    "relatedLab": "cubeComposer",
     "hackageRefs": [
       "prelude-map",
       "prelude-filter",
@@ -2181,7 +2186,8 @@
         "hint": "从 1 开始不断 (*3)，用 takeWhile (< 1000) 截断无限流。",
         "solution": "takeWhile (< 1000) (iterate (*3) 1)"
       }
-    ]
+    ],
+    "relatedLab": "strudelRhythm"
   },
   {
     "id": 8,
@@ -2517,7 +2523,8 @@
         "hint": "either id (\\v -> \"Result: \" ++ show v) 可以分别处理 Left 和 Right 两种情况。",
         "solution": "safeDiv _ 0 = Left \"Division by zero\"; safeDiv x y = Right (x / y)"
       }
-    ]
+    ],
+    "relatedLab": "opticsLens"
   },
   {
     "id": 9,
@@ -2803,7 +2810,8 @@
         "hint": "把字符串列表 map putStrLn 得到 [IO ()]，再用 foldr (>>) (return ()) 串联。",
         "solution": "foldr (>>) (return ()) (map putStrLn [\"Step 1\", \"Step 2\", \"Step 3\"])"
       }
-    ]
+    ],
+    "relatedLab": "ensoDataflow"
   },
   {
     "id": 10,
@@ -3083,7 +3091,8 @@
         "hint": "每步直接用 costA + a 计算 forwardA，新状态同时更新 cost 与头插后的 path。",
         "solution": "foldl' roadStepFast ((0, []), (0, [])) heathrowToLondon"
       }
-    ]
+    ],
+    "relatedLab": "strudelRhythm"
   },
   {
     "id": 11,
@@ -3109,7 +3118,7 @@
       "掌握现代 base（GHC 8.4+）中 Semigroup (<>) 作为 Monoid 超类的规则，熟练运用 Sum/Product/Any/All/Ordering/First/Last 与 Foldable.foldMap 折叠自定义树"
     ],
     "relatedReduction": "applicative-lift",
-    "relatedLab": "monad",
+    "relatedLab": "ensoDataflow",
     "hackageRefs": [
       "typeclass-functor",
       "typeclass-applicative",
@@ -3556,7 +3565,7 @@
     ],
     "relatedReduction": "monad-desugar",
     "relatedAnimation": "functor-applicative-monad",
-    "relatedLab": "monad",
+    "relatedLab": "ensoDataflow",
     "hackageRefs": [
       "typeclass-monad",
       "typeclass-monadfail",
@@ -3979,7 +3988,7 @@
       "对比 Either e a 与 Maybe a 的异同：两者短路机制一致，但 Either 通过 Left e 保留首个失败现场的诊断原因",
       "熟练运用 liftM、ap、join、filterM（一行求幂集）、foldM（安全 RPN）与 Kleisli 组合 (<=<)，并理解自定义概率分布 Monad 的设计"
     ],
-    "relatedLab": "monad",
+    "relatedLab": "ensoDataflow",
     "hackageRefs": [
       "trans-writer",
       "trans-reader",
@@ -4418,7 +4427,7 @@
     ],
     "relatedReduction": "adt-zipper",
     "relatedAnimation": "zipper-navigation",
-    "relatedLab": "micro",
+    "relatedLab": "opticsLens",
     "hackageRefs": [
       "maybe-combinators",
       "typeclass-monad",
@@ -4737,7 +4746,7 @@
     ],
     "relatedReduction": "state-monad-threading",
     "relatedAnimation": null,
-    "relatedLab": "monad",
+    "relatedLab": "ensoDataflow",
     "hackageRefs": [
       "mtl-monadreader",
       "mtl-monadstate",
@@ -4961,7 +4970,7 @@
     ],
     "relatedReduction": "whnf-seq-deepseq",
     "relatedAnimation": "fold-reduction",
-    "relatedLab": "fold",
+    "relatedLab": "cubeComposer",
     "hackageRefs": [
       "foldable-foldl-strict",
       "strict-seq-bang",
@@ -5175,7 +5184,7 @@
     ],
     "relatedReduction": "lazy-sharing",
     "relatedAnimation": null,
-    "relatedLab": null,
+    "relatedLab": "strudelStudio",
     "hackageRefs": [
       "stm-core",
       "stm-tbqueue",
@@ -5378,7 +5387,7 @@
     ],
     "relatedReduction": "adt-zipper",
     "relatedAnimation": "zipper-navigation",
-    "relatedLab": null,
+    "relatedLab": "opticsLens",
     "hackageRefs": [
       "coerce-zero-cost",
       "optics-lens-core",
@@ -5579,7 +5588,7 @@
       "对比 effectful（基于 ReaderT IO 的 O(1) 动态派发）与 Bluefin（值级句柄与作用域安全），建立清晰的效应架构选型矩阵"
     ],
     "relatedReduction": "reader-env-threading",
-    "relatedLab": "monad",
+    "relatedLab": "ensoDataflow",
     "hackageRefs": [
       "effectful-core",
       "mtl-monadreader",
@@ -5858,7 +5867,7 @@
       "熟练运用 -ddump-simpl、+RTS -s（Productivity 与 Max Residency）及堆剖析定位并根治真实性能瓶颈"
     ],
     "relatedReduction": "foldr-build-fusion",
-    "relatedLab": "fold",
+    "relatedLab": "cubeComposer",
     "hackageRefs": [
       "foldable-foldr",
       "foldable-foldl-strict",

@@ -355,7 +355,8 @@
       "superclasses": [],
       "subclasses": [
         "Applicative",
-        "Traversable"
+        "Traversable",
+        "Comonad"
       ],
       "companions": [
         "Contravariant",
@@ -530,6 +531,11 @@
           "typeName": "Parser (Parsec / ReadP)",
           "behavior": "empty 表示解析失败，(<|>) 尝试备选语法分支，many/some 实现正则 * 与 +。",
           "example": "many digit  -- 解析 0 或多个数字字符"
+        },
+        {
+          "typeName": "STM",
+          "behavior": "empty = retry 阻塞重试，(<|>) = orElse 实现无死锁多路事务回退。",
+          "example": "readTQueue q1 <|> readTQueue q2"
         }
       ],
       "companions": [
@@ -553,6 +559,7 @@
       "subclasses": [
         "MonadFail",
         "MonadPlus",
+        "MonadFix",
         "MonadIO",
         "MonadReader",
         "MonadState",
@@ -561,7 +568,8 @@
       ],
       "companions": [
         "MonadTrans",
-        "Arrow"
+        "Arrow",
+        "Comonad"
       ],
       "intuition": "支持“值依赖控制流”的顺序计算抽象：通过 (>>=) 让下一步计算的上下文结构动态取决于前一步解包出的值。",
       "minimalDefinition": "{-# MINIMAL (>>=) #-}",
@@ -715,6 +723,78 @@
       ]
     },
     {
+      "id": "MonadFix",
+      "cluster": "container-effect",
+      "x": 336,
+      "y": 488,
+      "kind": "(* -> *) -> Constraint",
+      "kindShort": "* -> *",
+      "module": "Control.Monad.Fix",
+      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Control-Monad-Fix.html",
+      "chapterId": 16,
+      "chapterLabel": "第 16 章 · 惰性求值、Thunk 与空间泄漏实战",
+      "superclasses": [
+        "Monad"
+      ],
+      "subclasses": [],
+      "companions": [
+        "Monad",
+        "MonadState"
+      ],
+      "intuition": "带单子效应的值递归不动点（Value Recursion）：通过 `mfix`（以及 `RecursiveDo` 的 `mdo`/`rec` 语法）在效应上下文中“打结（Tying the Knot）”，安全构造自引用或互相引用的惰性数据结构与循环引用句柄。",
+      "minimalDefinition": "{-# MINIMAL mfix #-}",
+      "coreSignature": "class Monad m => MonadFix m where\n  mfix :: (a -> m a) -> m a\n-- 配合 {-# LANGUAGE RecursiveDo #-} 可在 do 块中直接写 rec / mdo",
+      "laws": [
+        {
+          "name": "纯度律 (Purity)",
+          "equation": "mfix (return . h) == return (fix h)",
+          "explanation": "当递归体仅为纯函数 `h` 时，`mfix` 必须退化为普通惰性不动点组合子 `Data.Function.fix`。"
+        },
+        {
+          "name": "左收缩律 (Left Shrinking / Tightening)",
+          "equation": "mfix (\\x -> a >>= \\y -> f x y) == a >>= \\y -> mfix (\\x -> f x y)",
+          "explanation": "不依赖递归结果 `x` 的前置单子动作 `a` 可以提取到 `mfix` 外部且仅执行一次，绝不随递归重复触发副作用。"
+        },
+        {
+          "name": "滑移律 (Sliding)",
+          "equation": "mfix (fmap h . f) == fmap h (mfix (f . h))  -- h 严格",
+          "explanation": "严格纯变换 `h` 可在不动点循环的内外边界之间安全滑动。"
+        },
+        {
+          "name": "嵌套律 (Nesting)",
+          "equation": "mfix (\\x -> mfix (\\y -> f x y)) == mfix (\\x -> f x x)",
+          "explanation": "双层嵌套不动点等价于把两个自引用槽位合并为单一不动点变量。"
+        }
+      ],
+      "instances": [
+        {
+          "container": "Maybe",
+          "snippet": "mfix (\\xs -> Just (1 : take 3 xs))  -- Just [1,1,1,1]",
+          "note": "仅当函数返回 `Just` 时通过惰性绑定打结构造自引用值，返回 `Nothing` 则终止。"
+        },
+        {
+          "container": "[]",
+          "snippet": "take 5 <$> mfix (\\xs -> [1 : xs])  -- [[1,1,1,1,1]]",
+          "note": "对非空列表分支按位置逐分支取不动点，空列表 `[]` 直接返回 `[]`。"
+        },
+        {
+          "container": "Either e",
+          "snippet": "mfix (\\xs -> Right (0 : take 2 xs))  -- Right [0,0,0]",
+          "note": "遇到 `Left e` 短路失败；返回 `Right` 时将结果惰性回传给自身。"
+        },
+        {
+          "container": "(->) r",
+          "snippet": "mfix (\\f r -> if r <= 0 then 1 else r * f (r - 1)) 5  -- 120",
+          "note": "函数函子的 `mfix` 在共享同一只读环境 `r` 下直接提供显式递归不动点。"
+        },
+        {
+          "container": "IO",
+          "snippet": "fixIO (\\ref -> newIORef ref)  -- 构造指向自身的 IORef",
+          "note": "底层经由 `fixIO` 与一次性 `MVar` 实现，可在 `IO` 中安全搭建双向链表或互相引用的组件句柄。"
+        }
+      ]
+    },
+    {
       "id": "MonadTrans",
       "cluster": "mtl-effects",
       "x": 674,
@@ -852,19 +932,19 @@
       ],
       "instances": [
         {
-          "typeName": "ReaderT r m",
-          "behavior": "零分配的函数包装 r -> m a；生产级 ReaderT Env IO 架构的基石。",
-          "example": "runReaderT (asks (*2)) 21  -- 42"
+          "container": "ReaderT r m",
+          "snippet": "runReaderT (asks (*2)) 21  -- 42",
+          "note": "零分配函数包装 r -> m a；生产级 ReaderT Env IO 架构的基石。"
         },
         {
-          "typeName": "((->) r) 函数函子",
-          "behavior": "任意纯函数 r -> a 天然就是一个 MonadReader r 实例，ask 即 id。",
-          "example": "let f = do a <- (*2); b <- (+10); pure (a + b) in f 5  -- 25"
+          "container": "(->) r",
+          "snippet": "(do a <- (*2); b <- (+10); pure (a + b)) 5  -- 25",
+          "note": "任意纯函数 r -> a 天然就是 MonadReader r 实例，ask 即 id，local f g = g . f。"
         },
         {
-          "typeName": "Has 模式 + 细粒度约束",
-          "behavior": "搭配 HasLogger env / HasDB env 类型类，避免业务函数直接耦合整个全局 AppEnv。",
-          "example": "fetchUser :: (MonadReader env m, HasDB env, MonadIO m) => UserId -> m User"
+          "container": "ReaderT Env IO + Has",
+          "snippet": "fetchUser :: (MonadReader env m, HasDB env, MonadIO m) => UserId -> m User",
+          "note": "搭配细粒度 HasDB / HasLogger 约束解耦全局 AppEnv，方便纯环境单测。"
         }
       ]
     },
@@ -904,19 +984,19 @@
       ],
       "instances": [
         {
-          "typeName": "Control.Monad.Trans.State.Strict.StateT",
-          "behavior": "在构造 (a, s) 对时严格求值二元组本身，搭配 modify' 强制新状态到 WHNF，避免长循环空间泄漏。",
-          "example": "execState (modify' (+1) >> modify' (*3)) 4  -- 15"
+          "container": "StateT s m (Strict)",
+          "snippet": "execState (modify' (+1) >> modify' (*3)) 4  -- 15",
+          "note": "严格求值 (a, s) 二元组并搭配 modify' 强制新状态到 WHNF，杜绝长循环 Thunk 泄漏。"
         },
         {
-          "typeName": "与 ExceptT 的堆叠语义差异",
-          "behavior": "ExceptT e (State s) 失败时保留已修改状态；StateT s (Either e) 失败时自动回滚状态。",
-          "example": "-- 堆叠顺序直接决定异常时是否回滚状态！"
+          "container": "StateT s (Either e)",
+          "snippet": "runStateT (put 99 >> lift (Left \"fail\")) 0  -- Left \"fail\"",
+          "note": "StateT 在外、Either 在内时遇错自动事务回滚；反过来 ExceptT e (State s) 则保留出错前状态。"
         },
         {
-          "typeName": "并发注意：IORef / TVar 优于 StateT",
-          "behavior": "StateT 的状态无法在多个并发线程间共享且遇异步异常会丢失，并发场景应改用 ReaderT (TVar s) IO。",
-          "example": "-- 生产服务状态优先 ReaderT (TVar AppState) IO"
+          "container": "ReaderT (TVar s) IO",
+          "snippet": "asks stateVar >>= liftIO . atomically . flip modifyTVar' (+1)",
+          "note": "并发共享或需容忍异步异常的生产状态应改用 TVar / IORef 句柄放入 ReaderT 环境。"
         }
       ]
     },
@@ -956,14 +1036,19 @@
       ],
       "instances": [
         {
-          "typeName": "Control.Monad.Trans.Writer.CPS.WriterT",
-          "behavior": "transformers 0.5.6+ 引入的 CPS 严格版本，把累加器作为严格状态参数传递，彻底消除传统 WriterT 的空间泄漏。",
-          "example": "runWriter (tell [\"start\"] >> tell [\"done\"] >> pure 42)"
+          "container": "WriterT w m (CPS)",
+          "snippet": "runWriter (tell [\"init\"] >> tell [\"ok\"] >> pure 42)",
+          "note": "transformers 0.5.6+ 的严格 CPS 版，把累加器转为严格状态参数，消除传统 WriterT 空间泄漏。"
         },
         {
-          "typeName": "DList / Seq 作为日志容器",
-          "behavior": "避免用普通列表 [Log] 反复 (++) 造成 O(n²)，改用 DList 或 Data.Sequence 实现 O(1) 尾部追加。",
-          "example": "-- tell (Seq.singleton msg) 或 tell (DList.singleton msg)"
+          "container": "(w, ) (二元组)",
+          "snippet": "(\"log:\" , 10) >>= (\\x -> (\"+1\", x + 1))  -- (\"log:+1\", 11)",
+          "note": "只要首分量 `w` 是 `Monoid`，普通二元组天然就是最轻量的纯 Writer 容器。"
+        },
+        {
+          "container": "DList / Seq 日志",
+          "snippet": "tell (Seq.singleton \"event\")  -- O(1) 尾部追加",
+          "note": "用 `DList` 或 `Data.Sequence` 替代 `[Log]`，杜绝反复 `(++)` 引发的 O(n²) 退化。"
         }
       ]
     },
@@ -1070,61 +1155,6 @@
       ]
     },
     {
-      "id": "Bifunctor",
-      "cluster": "traversal-dual",
-      "x": 1096,
-      "y": 96,
-      "kind": "(* -> * -> *) -> Constraint",
-      "kindShort": "* -> * -> *",
-      "module": "Data.Bifunctor",
-      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Bifunctor.html",
-      "chapterId": 11,
-      "chapterLabel": "第 11 章 · Functors、Applicative 与 Monoids",
-      "superclasses": [],
-      "subclasses": [],
-      "companions": [
-        "Functor",
-        "Profunctor"
-      ],
-      "intuition": "双类型参数的“协变函子”：能够同时或分别对二元容器的左、右两个类型槽位执行纯函数映射。",
-      "minimalDefinition": "{-# MINIMAL bimap | first, second #-}",
-      "coreSignature": "class Bifunctor p where\n  bimap  :: (a -> b) -> (c -> d) -> p a c -> p b d\n  first  :: (a -> b) -> p a c -> p b c\n  second :: (b -> c) -> p a b -> p a c",
-      "laws": [
-        {
-          "name": "双参数单位律 (Identity)",
-          "equation": "bimap id id == id",
-          "explanation": "对左右槽位均映射恒等函数，必须保持原数据结构不变。"
-        },
-        {
-          "name": "拆分一致 (Decomposition)",
-          "equation": "bimap f g == first f . second g == second g . first f",
-          "explanation": "同时映射两个参数等价于先后分别映射，且左右互不干扰。"
-        },
-        {
-          "name": "组合律 (Composition)",
-          "equation": "bimap (f . g) (h . i) == bimap f h . bimap g i",
-          "explanation": "两个维度各自满足函子组合律，可安全融合多次遍历。"
-        }
-      ],
-      "instances": [
-        {
-          "typeName": "(,) (二元组)",
-          "behavior": "first 改写 fst、second 改写 snd、bimap 同时变换二元组两项。",
-          "example": "bimap (+1) show (3, True)  -- (4, \"True\")"
-        },
-        {
-          "typeName": "Either",
-          "behavior": "first 专门转换左侧错误类型 Left，second 等价于 Functor 的 fmap 转换 Right。",
-          "example": "first (\"Err: \" ++) (Left \"404\")  -- Left \"Err: 404\""
-        },
-        {
-          "typeName": "Const",
-          "behavior": "只映射第一个实际存储的值，忽略第二个幽灵类型参数。",
-          "example": "bimap (+1) not (Const 5)  -- Const 6"
-        }
-      ]
-    },
-    {
       "id": "Foldable",
       "cluster": "traversal-dual",
       "x": 990,
@@ -1182,7 +1212,128 @@
         }
       ],
       "companions": [
-        "Monoid"
+        "Monoid",
+        "Bifoldable"
+      ]
+    },
+    {
+      "id": "Bifunctor",
+      "cluster": "traversal-dual",
+      "x": 1096,
+      "y": 96,
+      "kind": "(* -> * -> *) -> Constraint",
+      "kindShort": "* -> * -> *",
+      "module": "Data.Bifunctor",
+      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Bifunctor.html",
+      "chapterId": 11,
+      "chapterLabel": "第 11 章 · Functors、Applicative 与 Monoids",
+      "superclasses": [],
+      "subclasses": [
+        "Bitraversable"
+      ],
+      "companions": [
+        "Functor",
+        "Profunctor",
+        "Bifoldable"
+      ],
+      "intuition": "双类型参数的“协变函子”：能够同时或分别对二元容器的左、右两个类型槽位执行纯函数映射。",
+      "minimalDefinition": "{-# MINIMAL bimap | first, second #-}",
+      "coreSignature": "class Bifunctor p where\n  bimap  :: (a -> b) -> (c -> d) -> p a c -> p b d\n  first  :: (a -> b) -> p a c -> p b c\n  second :: (b -> c) -> p a b -> p a c",
+      "laws": [
+        {
+          "name": "双参数单位律 (Identity)",
+          "equation": "bimap id id == id",
+          "explanation": "对左右槽位均映射恒等函数，必须保持原数据结构不变。"
+        },
+        {
+          "name": "拆分一致 (Decomposition)",
+          "equation": "bimap f g == first f . second g == second g . first f",
+          "explanation": "同时映射两个参数等价于先后分别映射，且左右互不干扰。"
+        },
+        {
+          "name": "组合律 (Composition)",
+          "equation": "bimap (f . g) (h . i) == bimap f h . bimap g i",
+          "explanation": "两个维度各自满足函子组合律，可安全融合多次遍历。"
+        }
+      ],
+      "instances": [
+        {
+          "typeName": "(,) (二元组)",
+          "behavior": "first 改写 fst、second 改写 snd、bimap 同时变换二元组两项。",
+          "example": "bimap (+1) show (3, True)  -- (4, \"True\")"
+        },
+        {
+          "typeName": "Either",
+          "behavior": "first 专门转换左侧错误类型 Left，second 等价于 Functor 的 fmap 转换 Right。",
+          "example": "first (\"Err: \" ++) (Left \"404\")  -- Left \"Err: 404\""
+        },
+        {
+          "typeName": "Const",
+          "behavior": "只映射第一个实际存储的值，忽略第二个幽灵类型参数。",
+          "example": "bimap (+1) not (Const 5)  -- Const 6"
+        },
+        {
+          "container": "Arg a b",
+          "snippet": "bimap (+1) reverse (Arg 10 \"hi\")  -- Arg 11 \"ih\"",
+          "note": "同时映射用于比较的键值 a 与携带的负载值 b，保持比较结构不变。"
+        }
+      ]
+    },
+    {
+      "id": "Bifoldable",
+      "cluster": "traversal-dual",
+      "x": 1043,
+      "y": 152,
+      "kind": "(* -> * -> *) -> Constraint",
+      "kindShort": "* -> * -> *",
+      "module": "Data.Bifoldable",
+      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Bifoldable.html",
+      "chapterId": 11,
+      "chapterLabel": "第 11 章 · Functors、Applicative 与 Monoids",
+      "superclasses": [],
+      "subclasses": [
+        "Bitraversable"
+      ],
+      "companions": [
+        "Bifunctor",
+        "Foldable"
+      ],
+      "intuition": "双类型参数容器的“统一折叠”抽象：分别提供处理左、右两个类型槽位的映射函数，即可把 `Either`、二元组或带标签树中的两类数据一次压扁为同一个 `Monoid` 结果。",
+      "minimalDefinition": "{-# MINIMAL bifoldMap | bifoldr #-}",
+      "coreSignature": "class Bifoldable p where\n  bifold    :: Monoid m => p m m -> m\n  bifoldMap :: Monoid m => (a -> m) -> (b -> m) -> p a b -> m\n  bifoldr   :: (a -> c -> c) -> (b -> c -> c) -> c -> p a b -> c\n  bifoldl   :: (c -> a -> c) -> (c -> b -> c) -> c -> p a b -> c",
+      "laws": [
+        {
+          "name": "bifoldMap 与 bifoldr 一致",
+          "equation": "bifoldMap f g == bifoldr (mappend . f) (mappend . g) mempty",
+          "explanation": "使用幺半群 `bifoldMap` 归约与使用双分支右折叠 `bifoldr` 必须产出完全一致的汇总顺序与结果。"
+        },
+        {
+          "name": "与 Bifunctor 融合一致",
+          "equation": "bifoldMap f g == bifold . bimap f g",
+          "explanation": "当容器同时实现 `Bifunctor` 时，先双边映射再折叠等价于直接融合进 `bifoldMap`。"
+        }
+      ],
+      "instances": [
+        {
+          "container": "Either",
+          "snippet": "bifoldMap (\"L:\" ++) (\"R:\" ++) (Left \"err\")  -- \"L:err\"",
+          "note": "左分支调用 `f`，右分支调用 `g`，等价于带 `Monoid` 汇合的 `either`。"
+        },
+        {
+          "container": "(,)",
+          "snippet": "bifoldMap Sum Sum (3, 4)  -- Sum {getSum = 7}",
+          "note": "依次把第一分量与第二分量映射为 `Monoid` 后用 `(<>)` 合并。"
+        },
+        {
+          "container": "Const",
+          "snippet": "bifoldMap show (const \"ignored\") (Const 42)  -- \"42\"",
+          "note": "仅折叠实际存储的第一参数，第二幽灵参数不产出元素。"
+        },
+        {
+          "container": "Arg a b",
+          "snippet": "bifoldMap show show (Arg 1 \"ok\")  -- \"1\\\"ok\\\"\"",
+          "note": "对带比较键的值容器同时汇总键与负载值。"
+        }
       ]
     },
     {
@@ -1236,10 +1387,74 @@
           "typeName": "Either e / (,) e",
           "behavior": "保留左侧值不变，将右侧携带的 Applicative 效应提升到最外层。",
           "example": "sequenceA (\"tag\", Just 5)  -- Just (\"tag\", 5)"
+        },
+        {
+          "container": "Data.Tree / Map k",
+          "snippet": "traverse (\\x -> if x > 0 then Just x else Nothing) (Map.fromList [(\"a\",1)])",
+          "note": "保留键结构与树形拓扑，按确定遍历序收集所有节点的 Applicative 效应。"
         }
       ],
       "companions": [
+        "Applicative",
+        "Bitraversable"
+      ]
+    },
+    {
+      "id": "Bitraversable",
+      "cluster": "traversal-dual",
+      "x": 1096,
+      "y": 298,
+      "kind": "(* -> * -> *) -> Constraint",
+      "kindShort": "* -> * -> *",
+      "module": "Data.Bitraversable",
+      "hackageUrl": "https://hackage.haskell.org/package/base/docs/Data-Bitraversable.html",
+      "chapterId": 11,
+      "chapterLabel": "第 11 章 · Functors、Applicative 与 Monoids",
+      "superclasses": [
+        "Bifunctor",
+        "Bifoldable"
+      ],
+      "subclasses": [],
+      "companions": [
+        "Traversable",
         "Applicative"
+      ],
+      "intuition": "双类型参数维度的 `Traversable`：在保持二元容器形状的前提下，分别用两个带 `Applicative` 效应的函数同时遍历左右槽位，并把内外层上下文翻转 `t (f a) (f b) -> f (t a b)`。",
+      "minimalDefinition": "{-# MINIMAL bitraverse | bisequenceA #-}",
+      "coreSignature": "class (Bifunctor t, Bifoldable t) => Bitraversable t where\n  bitraverse  :: Applicative f => (a -> f c) -> (b -> f d) -> t a b -> f (t c d)\n  bisequenceA :: Applicative f => t (f a) (f b) -> f (t a b)",
+      "laws": [
+        {
+          "name": "自然性 (Naturality)",
+          "equation": "h . bitraverse f g == bitraverse (h . f) (h . g)",
+          "explanation": "对任意 Applicative 同态 `h`，在外层转换效应等价于在左右两个遍历函数中分别转换。"
+        },
+        {
+          "name": "单位律 (Identity)",
+          "equation": "bitraverse Identity Identity == Identity",
+          "explanation": "在无副作用的 `Identity` 上下文中双边遍历必须完整保留原容器与左右两个槽位的值。"
+        },
+        {
+          "name": "组合律 (Composition)",
+          "equation": "bitraverse (Compose . fmap g1 . f1) (Compose . fmap g2 . f2) == Compose . fmap (bitraverse g1 g2) . bitraverse f1 f2",
+          "explanation": "两次带效应的双参数遍历可无损融合为在复合 `Compose` 下的单趟遍历。"
+        }
+      ],
+      "instances": [
+        {
+          "container": "Either",
+          "snippet": "bitraverse (\\e -> Just (\"E:\" ++ e)) (\\n -> Just (n + 1)) (Right 9)  -- Just (Right 10)",
+          "note": "对 `Left` 与 `Right` 分别执行各自效应并把外层 `Applicative` 翻出。"
+        },
+        {
+          "container": "(,)",
+          "snippet": "bisequenceA (Just 1, Just \"ok\")  -- Just (1, \"ok\")",
+          "note": "用 `liftA2 (,)` 从左到右同时收集二元组两个分量的效应。"
+        },
+        {
+          "container": "Const",
+          "snippet": "bitraverse (\\x -> Just (x * 2)) pure (Const 21)  -- Just (Const 42)",
+          "note": "仅对第一实际存储槽位运行效应，第二幽灵槽位零效应透传。"
+        }
       ]
     },
     {
@@ -1405,6 +1620,68 @@
         {
           "typeName": "Star f / Forget r",
           "behavior": "现代 Profunctor Optics 库（如 optics / lens）用不同 Profunctor 实例统一编码 Lens、Prism、Traversal 与 Getter。"
+        }
+      ]
+    },
+    {
+      "id": "Comonad",
+      "cluster": "generalised-morphism",
+      "x": 990,
+      "y": 526,
+      "kind": "(* -> *) -> Constraint",
+      "kindShort": "* -> *",
+      "module": "Control.Comonad (comonad)",
+      "hackageUrl": "https://hackage.haskell.org/package/comonad/docs/Control-Comonad.html",
+      "chapterId": 14,
+      "chapterLabel": "第 14 章 · Zippers 数据结构",
+      "superclasses": [
+        "Functor"
+      ],
+      "subclasses": [],
+      "companions": [
+        "Monad",
+        "Category"
+      ],
+      "intuition": "`Monad` 的严格范畴对偶（全部箭头反转）：`Monad` 能把值装入上下文（`pure`）并把计算压平（`join`），而 `Comonad` 总能安全取出当前焦点值（`extract`），并在保留整个邻域上下文的同时向每个位置拓展计算（`extend` / `duplicate`）——正是 Zipper、元胞自动机与图像卷积的数学本质。",
+      "minimalDefinition": "{-# MINIMAL extract, (duplicate | extend) #-}",
+      "coreSignature": "class Functor w => Comonad w where\n  extract   :: w a -> a\n  duplicate :: w a -> w (w a)\n  extend    :: (w a -> b) -> w a -> w b\n(=>>) :: Comonad w => w a -> (w a -> b) -> w b",
+      "laws": [
+        {
+          "name": "左单位律 (Left Identity)",
+          "equation": "extend extract == id",
+          "explanation": "在每个位置只取出其自身焦点值，等价于什么都不做，保持原上下文不变。"
+        },
+        {
+          "name": "右单位律 (Right Identity)",
+          "equation": "extract . extend f == f",
+          "explanation": "把依赖上下文的计算 `f` 拓展到所有位置后再取当前焦点，结果必须等于直接对当前上下文求 `f`。"
+        },
+        {
+          "name": "结合律 (Associativity)",
+          "equation": "extend f . extend g == extend (f . extend g)",
+          "explanation": "连续两次局部邻域卷积（例如两次滤波）可无歧义地融合组合，与 Monad 的 `(>>=)` 结合律严格对偶。"
+        }
+      ],
+      "instances": [
+        {
+          "container": "NonEmpty",
+          "snippet": "extract (1 :| [2,3]) == 1; extend sum (1 :| [2,3])  -- 6 :| [5,3]",
+          "note": "因保证非空，总能安全 `extract` 表头；`duplicate` 生成所有后缀视图，实现后缀扫描。"
+        },
+        {
+          "container": "(e, ) (Env)",
+          "snippet": "extract (\"ctx\", 42) == 42; extend (\\(e,a) -> e ++ show a) (\"#\", 7)",
+          "note": "携带只读环境标签 `e` 与焦点值 `a`，与 `Reader` 单子形成完美伴随对偶。"
+        },
+        {
+          "container": "ListZipper",
+          "snippet": "extend (\\z -> (leftVal z + extract z + rightVal z) `div` 3) grid",
+          "note": "`extract` 读当前光标，`duplicate` 生成每个光标位置的 Zipper 视图，一行写出 1D 元胞自动机与平滑滤波。"
+        },
+        {
+          "container": "Store s",
+          "snippet": "data Store s a = Store (s -> a) s  -- extract (Store f s) = f s",
+          "note": "抽象“索引空间 + 当前位置游标”，正是 Van Laarhoven `Lens` 背后的余代数模型。"
         }
       ]
     }
@@ -1640,6 +1917,82 @@
       "labelPos": {
         "x": 556.0,
         "y": 353.0
+      }
+    },
+    {
+      "id": "monad-monadfix",
+      "from": "Monad",
+      "to": "MonadFix",
+      "relation": "superclass",
+      "path": "M 336 356 L 336 488"
+    },
+    {
+      "id": "bifunctor-bitraversable",
+      "from": "Bifunctor",
+      "to": "Bitraversable",
+      "relation": "superclass",
+      "path": "M 1096 96 L 1096 298"
+    },
+    {
+      "id": "bifoldable-bitraversable",
+      "from": "Bifoldable",
+      "to": "Bitraversable",
+      "relation": "superclass",
+      "path": "M 1043 152 L 1096 298"
+    },
+    {
+      "id": "functor-comonad",
+      "from": "Functor",
+      "to": "Comonad",
+      "relation": "superclass",
+      "path": "M 336 92 L 990 526"
+    },
+    {
+      "id": "foldable-bifoldable",
+      "from": "Foldable",
+      "to": "Bifoldable",
+      "relation": "conceptual",
+      "path": "M 990 206 L 1043 152",
+      "label": "双参折叠",
+      "labelPos": {
+        "x": 1016.5,
+        "y": 173.0
+      }
+    },
+    {
+      "id": "bifunctor-bifoldable",
+      "from": "Bifunctor",
+      "to": "Bifoldable",
+      "relation": "conceptual",
+      "path": "M 1096 96 L 1043 152",
+      "label": "双参伴生",
+      "labelPos": {
+        "x": 1069.5,
+        "y": 118.0
+      }
+    },
+    {
+      "id": "traversable-bitraversable",
+      "from": "Traversable",
+      "to": "Bitraversable",
+      "relation": "conceptual",
+      "path": "M 1096 264 L 1096 298",
+      "label": "双参遍历",
+      "labelPos": {
+        "x": 1096.0,
+        "y": 281.0
+      }
+    },
+    {
+      "id": "monad-comonad",
+      "from": "Monad",
+      "to": "Comonad",
+      "relation": "conceptual",
+      "path": "M 336 356 L 990 526",
+      "label": "范畴对偶",
+      "labelPos": {
+        "x": 663.0,
+        "y": 435.0
       }
     }
   ],

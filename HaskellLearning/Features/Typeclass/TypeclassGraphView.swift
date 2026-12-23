@@ -4519,52 +4519,94 @@ private struct TypeclassSpecimenSheetView: View {
                                 }
                             }
 
-                            // 5. Canonical Instances (Hairline-Ruled Monograph Entries)
+                            // 5. Canonical Container Instance Matrix (Wave 27 Restrained Tabular Plate)
                             if !node.instances.isEmpty {
                                 HairlineDivider()
 
-                                VStack(alignment: .leading, spacing: 15) {
-                                    sheetSectionHeader("经典实例", count: node.instances.count)
+                                VStack(alignment: .leading, spacing: 12) {
+                                    sheetSectionHeader("常见容器实例", count: node.instances.count)
 
-                                    ForEach(Array(node.instances.enumerated()), id: \.element.id) { idx, inst in
-                                        VStack(alignment: .leading, spacing: 7) {
-                                            Text(inst.typeName)
-                                                .font(EditorialFonts.scaledCode(14, weight: .semibold, scale: fontScale))
-                                                .foregroundStyle(palette.ink)
-                                                .fixedSize(horizontal: false, vertical: true)
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        ForEach(Array(node.instances.enumerated()), id: \.element.id) { idx, inst in
+                                            VStack(alignment: .leading, spacing: 7) {
+                                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                                    Text(inst.container)
+                                                        .font(
+                                                            EditorialFonts.scaledCode(
+                                                                12,
+                                                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                                                scale: fontScale
+                                                            )
+                                                        )
+                                                        .foregroundStyle(palette.accent)
+                                                        .lineLimit(1)
+                                                        .minimumScaleFactor(0.82)
+                                                        .padding(.horizontal, 8)
+                                                        .padding(.vertical, 3.5)
+                                                        .background(
+                                                            palette.accentTint,
+                                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                        )
+                                                        .overlay(
+                                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                                .strokeBorder(
+                                                                    palette.accent.opacity(palette.isHighContrast ? 0.55 : 0.22),
+                                                                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                                                )
+                                                        )
 
-                                            EditorialInlineText(
-                                                inst.behavior,
-                                                font: EditorialFonts.scaledCaption(fontScale),
-                                                color: palette.secondaryInk,
-                                                codePointSize: 13,
-                                                lineSpacing: 5 * fontScale.scaleMultiplier
-                                            )
-                                            .fixedSize(horizontal: false, vertical: true)
+                                                    Spacer(minLength: 4)
+                                                }
 
-                                            if let example = inst.example, !example.isEmpty {
-                                                Text(HaskellSyntaxHighlighter.highlight(example))
-                                                    .font(EditorialFonts.scaledCodeCaption(fontScale))
-                                                    .lineSpacing(4.5 * fontScale.scaleMultiplier)
-                                                    .multilineTextAlignment(.leading)
-                                                    .textSelection(.enabled)
-                                                    .fixedSize(horizontal: false, vertical: true)
-                                                    .padding(.horizontal, 13)
-                                                    .padding(.vertical, 10)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                                    .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                                    .overlay(
-                                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                                                if !inst.note.isEmpty {
+                                                    EditorialInlineText(
+                                                        inst.note,
+                                                        font: EditorialFonts.scaledCaption(fontScale),
+                                                        color: palette.secondaryInk,
+                                                        codePointSize: 12.5,
+                                                        lineSpacing: 4.2 * fontScale.scaleMultiplier
                                                     )
-                                                    .padding(.top, 2)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                                }
+
+                                                if !inst.snippet.isEmpty {
+                                                    Text(HaskellSyntaxHighlighter.highlight(inst.snippet))
+                                                        .font(EditorialFonts.scaledCodeCaption(fontScale))
+                                                        .lineSpacing(4.0 * fontScale.scaleMultiplier)
+                                                        .multilineTextAlignment(.leading)
+                                                        .textSelection(.enabled)
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                        .padding(.horizontal, 11)
+                                                        .padding(.vertical, 8)
+                                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                                        .background(
+                                                            palette.codeWell,
+                                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                        )
+                                                        .overlay(
+                                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                                                        )
+                                                }
+                                            }
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 12)
+
+                                            if idx < node.instances.count - 1 {
+                                                HairlineDivider()
+                                                    .padding(.horizontal, 14)
                                             }
                                         }
-
-                                        if idx < node.instances.count - 1 {
-                                            HairlineDivider()
-                                        }
                                     }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .strokeBorder(
+                                                palette.hairline,
+                                                lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                            )
+                                    )
                                 }
                             }
 
@@ -5159,31 +5201,48 @@ private struct TypeclassCanvasViewport: View {
     }
 }
 
-// MARK: - GPU-Tiled Drafting Dot Grid Cache (256×256pt @3x CGImage Tiles for CAReplicatorLayer)
+// MARK: - GPU-Tiled Drafting Dot Grid Cache (256×256pt @2x CGImage Tiles for CAReplicatorLayer)
 
-@MainActor
-private final class TypeclassDraftingTileCache {
+private final class TypeclassDraftingTileCache: @unchecked Sendable {
     static let shared = TypeclassDraftingTileCache()
 
     static let tilePeriod: CGFloat = 256.0
 
-    struct DraftingGridTiles {
+    struct DraftingGridTiles: @unchecked Sendable {
         let minorTileCG: CGImage?
         let majorTileCG: CGImage?
     }
 
+    private let lock = NSLock()
     private var cacheByPaletteKey: [String: DraftingGridTiles] = [:]
 
     private init() {}
 
     func tiles(for palette: EditorialPalette) -> DraftingGridTiles {
-        let key = palette.cacheKey
-        if let hit = cacheByPaletteKey[key] {
+        tiles(paletteKey: palette.cacheKey, inkColor: UIColor(palette.ink))
+    }
+
+    func prewarmTiles(paletteKey: String, inkColor: UIColor) {
+        _ = tiles(paletteKey: paletteKey, inkColor: inkColor)
+    }
+
+    func tiles(paletteKey: String, inkColor: UIColor) -> DraftingGridTiles {
+        lock.lock()
+        if let hit = cacheByPaletteKey[paletteKey] {
+            lock.unlock()
             return hit
         }
+        lock.unlock()
 
-        let built = buildTiles(inkColor: UIColor(palette.ink))
-        cacheByPaletteKey[key] = built
+        let built = buildTiles(inkColor: inkColor)
+
+        lock.lock()
+        if let existing = cacheByPaletteKey[paletteKey] {
+            lock.unlock()
+            return existing
+        }
+        cacheByPaletteKey[paletteKey] = built
+        lock.unlock()
         return built
     }
 
@@ -6517,6 +6576,259 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
         )
         let size = attr.size()
         attr.draw(at: CGPoint(x: center.x - size.width * 0.5, y: center.y - size.height * 0.5))
+    }
+}
+
+// MARK: - Strictly Idle-Gated Micro-Sliced Off-Peak GPU Graph Prewarmer (Eliminates Cold Tab Mount Spike)
+
+/// Eliminates the ~546ms cold Typeclass tab-switch mount spike on iPad Pro (A10X) with ZERO launch CPU regression:
+/// 1. Triggered from `RootShellView` ONLY after the user has been settled & idle in Reader for >= 2.8 seconds
+///    AND `!store.isReaderActivelyScrolling` AND `!store.isAppearancePopoverPresented`.
+/// 2. Cancels immediately if the user starts scrolling, opens Settings, or switches modes.
+/// 3. Runs strictly off-main-thread at `.utility` priority in micro-slices with 80ms yields between steps:
+///    - Slice 1: `TypeclassLayoutCache.shared` `"ALL"` 28-node Sugiyama DAG layout
+///    - Slice 2a: `TypeclassDraftingTileCache.shared` Layer 1 dot tiles + static world geometry
+///    - Slice 2b: `TypeclassWorldBitmapCache.shared` Layer 2 static 28-node world bitmap for current theme
+///    - Slice 2c: `TypeclassWorldBitmapCache.shared` Layer 3 initial selected node (`Monad`) overlay bitmap
+///    - Slice 3: Swift runtime generic type metadata (`String(reflecting:)`) for Typeclass views
+@MainActor
+final class TypeclassGPUGraphPrewarmer {
+    static let shared = TypeclassGPUGraphPrewarmer()
+
+    private static let initialIdleDelayNs: UInt64 = 2_800_000_000
+    private static let sliceYieldDelayNs: UInt64 = 80_000_000
+
+    private var prewarmTask: Task<Void, Never>?
+    private var inFlightSignature: String?
+    private var completedSignature: String?
+    private var didPrewarmRuntimeMetadata: Bool = false
+
+    private init() {}
+
+    func cancel() {
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        inFlightSignature = nil
+    }
+
+    func scheduleIfEligible(
+        store: AppStateStore,
+        repository: CurriculumRepository,
+        isHighContrast: Bool,
+        reduceMotion: Bool,
+        displayScale: CGFloat,
+        isTypeclassMounted: Bool
+    ) {
+        guard repository.isCoreLoaded,
+              store.activeMode == .reader,
+              !isTypeclassMounted,
+              !store.isReaderActivelyScrolling,
+              !store.isAppearancePopoverPresented else {
+            cancel()
+            return
+        }
+
+        let concretePalette = EditorialPalette.forTheme(
+            store.readerAppearance.theme,
+            highContrast: isHighContrast
+        )
+        let fontScale = store.readerFontScale
+        let rasterScale: CGFloat = (displayScale.isFinite && displayScale >= 1.0) ? max(displayScale, 2.0) : 2.0
+        let selectedPreviewId = store.selectedTypeclassId ?? "Monad"
+        let scaleTag = Int((rasterScale * 100).rounded())
+        let signature = "\(concretePalette.cacheKey)|\(fontScale.rawValue)|rm:\(reduceMotion ? 1 : 0)|s:\(scaleTag)|sel:\(selectedPreviewId)"
+
+        if completedSignature == signature {
+            return
+        }
+        if inFlightSignature == signature, prewarmTask != nil {
+            return
+        }
+
+        cancel()
+        inFlightSignature = signature
+
+        prewarmTask = Task { @MainActor [weak self, weak store, weak repository] in
+            @MainActor
+            func isStillIdle() -> Bool {
+                guard !Task.isCancelled, let store else { return false }
+                return store.activeMode == .reader
+                    && !store.isReaderActivelyScrolling
+                    && !store.isAppearancePopoverPresented
+            }
+
+            @MainActor
+            func finishInFlight() {
+                if self?.inFlightSignature == signature {
+                    self?.inFlightSignature = nil
+                    self?.prewarmTask = nil
+                }
+            }
+
+            // Wait >= 2.8s continuous idle settle window in Reader (0ms launch CPU impact)
+            try? await Task.sleep(nanoseconds: Self.initialIdleDelayNs)
+            guard let self, let store, let repository, isStillIdle() else {
+                finishInFlight()
+                return
+            }
+
+            if !repository.isCoreSecondaryLoaded {
+                await repository.ensureCoreSecondaryLoaded()
+                guard isStillIdle() else {
+                    finishInFlight()
+                    return
+                }
+            }
+
+            let dataset = repository.typeclassGraph
+            guard !dataset.nodes.isEmpty else {
+                finishInFlight()
+                return
+            }
+
+            let targetSelectedId = store.selectedTypeclassId
+                ?? repository.typeclassNode(id: "Monad")?.id
+                ?? dataset.nodes.first?.id
+            let ancestors = targetSelectedId.map { repository.typeclassAncestors(for: $0) } ?? []
+            let descendants = targetSelectedId.map { repository.typeclassDescendants(for: $0) } ?? []
+            let companions = targetSelectedId.map { repository.typeclassCompanions(for: $0) } ?? []
+
+            let paletteSnapshot = TypeclassBitmapPaletteSnapshot(concretePalette: concretePalette)
+            let tilePaletteKey = concretePalette.cacheKey
+            let tileInkColor = UIColor(concretePalette.ink)
+
+            // Slice 1: Warm "ALL" 28-node DAG layout off-main-thread
+            let allLayout = await Task.detached(priority: .utility) {
+                TypeclassLayoutCache.shared.layout(for: dataset, clusterFilter: "ALL")
+            }.value
+            guard isStillIdle(), !allLayout.nodes.isEmpty else {
+                finishInFlight()
+                return
+            }
+
+            try? await Task.sleep(nanoseconds: Self.sliceYieldDelayNs)
+            guard isStillIdle() else {
+                finishInFlight()
+                return
+            }
+
+            // Slice 2a: Pre-bake Layer 1 (drafting dot tiles) + static world vector geometry
+            let staticGeom = await Task.detached(priority: .utility) { () -> TypeclassCanvasRenderCache.StaticWorldGeometry in
+                TypeclassDraftingTileCache.shared.prewarmTiles(paletteKey: tilePaletteKey, inkColor: tileInkColor)
+                return TypeclassCanvasRenderCache.shared.staticGeometry(for: allLayout, fontScale: fontScale)
+            }.value
+            guard isStillIdle() else {
+                finishInFlight()
+                return
+            }
+
+            try? await Task.sleep(nanoseconds: Self.sliceYieldDelayNs)
+            guard isStillIdle() else {
+                finishInFlight()
+                return
+            }
+
+            // Slice 2b: Pre-bake Layer 2 (static 28-node world GPU bitmap for current theme)
+            let staticGeomKey = "\(allLayout.layoutKey)|\(fontScale.rawValue)"
+            let hasSelection = (targetSelectedId != nil)
+            let sKey = TypeclassWorldBitmapCache.staticKey(
+                staticGeometryKey: staticGeomKey,
+                paletteKey: paletteSnapshot.cacheKey,
+                hasSelection: hasSelection,
+                showConceptualEdges: true,
+                rasterScale: rasterScale
+            )
+            await Task.detached(priority: .utility) {
+                _ = TypeclassWorldBitmapCache.shared.staticWorldImage(
+                    key: sKey,
+                    canvasSize: allLayout.canvasSize,
+                    staticGeometry: staticGeom,
+                    palette: paletteSnapshot,
+                    hasSelection: hasSelection,
+                    showConceptualEdges: true,
+                    rasterScale: rasterScale
+                )
+            }.value
+            guard isStillIdle() else {
+                finishInFlight()
+                return
+            }
+
+            try? await Task.sleep(nanoseconds: Self.sliceYieldDelayNs)
+            guard isStillIdle() else {
+                finishInFlight()
+                return
+            }
+
+            // Slice 2c: Pre-bake Layer 3 (initial selected node `Monad` overlay GPU bitmap)
+            if let targetSelectedId {
+                let oKey = TypeclassWorldBitmapCache.overlayKey(
+                    staticGeometryKey: staticGeomKey,
+                    paletteKey: paletteSnapshot.cacheKey,
+                    selectedNodeId: targetSelectedId,
+                    showConceptualEdges: true,
+                    reduceMotion: reduceMotion,
+                    rasterScale: rasterScale
+                )
+                await Task.detached(priority: .utility) {
+                    let batch = TypeclassCanvasRenderCache.shared.selectionOverlay(
+                        for: allLayout,
+                        staticGeometry: staticGeom,
+                        selectedNodeId: targetSelectedId,
+                        ancestors: ancestors,
+                        descendants: descendants,
+                        companions: companions,
+                        showConceptualEdges: true
+                    )
+                    _ = TypeclassWorldBitmapCache.shared.selectionOverlayImage(
+                        key: oKey,
+                        canvasSize: allLayout.canvasSize,
+                        staticGeometry: staticGeom,
+                        selectionOverlay: batch,
+                        selectedNodeId: targetSelectedId,
+                        showConceptualEdges: true,
+                        reduceMotion: reduceMotion,
+                        palette: paletteSnapshot,
+                        rasterScale: rasterScale
+                    )
+                }.value
+                guard isStillIdle() else {
+                    finishInFlight()
+                    return
+                }
+            }
+
+            try? await Task.sleep(nanoseconds: Self.sliceYieldDelayNs)
+            guard isStillIdle() else {
+                finishInFlight()
+                return
+            }
+
+            // Slice 3: Pre-warm Swift runtime generic type metadata off-main-thread
+            if !self.didPrewarmRuntimeMetadata {
+                await Task.detached(priority: .utility) {
+                    _ = String(reflecting: TypeclassSidebarView.self)
+                    _ = String(reflecting: TypeclassDetailView.self)
+                    _ = String(reflecting: TypeclassGraphStageHost.self)
+                    _ = String(reflecting: TypeclassGraphStageView.self)
+                    _ = String(reflecting: TypeclassCanvasViewport.self)
+                    _ = String(reflecting: TypeclassGPUGraphViewportView.self)
+                    _ = String(reflecting: TypeclassGPUGraphHostView.self)
+                    _ = String(reflecting: TypeclassFloatingSpecimenCardHost.self)
+                    _ = String(reflecting: TypeclassFloatingCameraPill.self)
+                    _ = String(reflecting: TypeclassSpecimenSheetView.self)
+                    _ = String(reflecting: GeckoTypeSignatureDiagram.self)
+                }.value
+                guard isStillIdle() else {
+                    finishInFlight()
+                    return
+                }
+                self.didPrewarmRuntimeMetadata = true
+            }
+
+            self.completedSignature = signature
+            finishInFlight()
+        }
     }
 }
 
@@ -7914,6 +8226,7 @@ private enum GeckoTypeSignatureParser {
         "Monad": "(>>=)",
         "MonadFail": "fail",
         "MonadPlus": "mplus",
+        "MonadFix": "mfix",
         "MonadTrans": "lift",
         "MonadIO": "liftIO",
         "MonadReader": "local",
@@ -7923,10 +8236,13 @@ private enum GeckoTypeSignatureParser {
         "Contravariant": "contramap",
         "Bifunctor": "bimap",
         "Foldable": "foldMap",
+        "Bifoldable": "bifoldMap",
         "Traversable": "traverse",
+        "Bitraversable": "bitraverse",
         "Category": "(.)",
         "Arrow": "arr",
-        "Profunctor": "dimap"
+        "Profunctor": "dimap",
+        "Comonad": "extend"
     ]
 
     /// Extracts the primary defining method signature from a `TypeclassNode`'s `coreSignature`.

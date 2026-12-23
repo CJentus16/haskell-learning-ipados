@@ -144,25 +144,28 @@
   {
     "id": "tagless-final-effects",
     "num": "07",
-    "title": "Tagless Final 抽象效应分层",
-    "enTitle": "Tagless Final Pattern & Capability Classes",
+    "title": "Tagless Final 抽象效应与终态代数",
+    "enTitle": "Tagless Final: Capability Classes & Church-Encoded DSL",
     "category": "效应架构",
     "difficulty": "核心难点",
-    "summary": "用 Typeclass 定义领域能力 DSL（如日志、仓储、时钟），将“业务逻辑描述”与“具体执行解释器”彻底解耦，同时支持生产 IO 运行与纯内存确定性单测。",
-    "problemStatement": "若核心业务逻辑直接写死在 IO Monad 中调用数据库、系统时钟和 HTTP 客户端，单元测试就不得不启动外部依赖或引入脆弱的全局 Mock，且签名 IO Result 无法告诉读者该函数究竟只读了时钟还是发起了扣款。",
-    "solutionExplanation": "Tagless Final 模式将领域能力抽象为极简 Typeclass（如 class Monad m => MonadLog m 与 class Monad m => MonadRepo m）。业务函数只依赖它真正需要的能力约束，因而类型签名自带“最小权限文档”；在生产环境中为 AppM (ReaderT Env IO) 实现真实数据库与日志实例，在测试环境中则只需为纯 State / Writer 栈实现轻量内存实例，毫秒级运行全覆盖确定性测试，且无 Free Monad 构造 AST 节点的额外堆开销。",
-    "antiPatternCode": "-- 反模式：一切耦合在裸 IO 中，无法从类型看出副作用边界，也难以纯函数单测\nregisterUserIO :: String -> IO Bool\nregisterUserIO name = do\n  putStrLn (\"[LOG] registering \" ++ name)  -- 硬编码标准输出\n  -- 直接发起真实数据库写入...\n  pure True",
-    "idiomaticCode": "class Monad m => MonadLog m where\n  logInfo :: String -> m ()\n\nclass Monad m => MonadUserRepo m where\n  saveUser :: String -> m Int\n\n-- 业务核心：完全不出现 IO，类型签名精确宣告所需能力\nregisterUser :: (MonadLog m, MonadUserRepo m) => String -> m Int\nregisterUser name = do\n  logInfo (\"正在注册用户: \" ++ name)\n  uid <- saveUser name\n  logInfo (\"注册成功，ID = \" ++ show uid)\n  pure uid",
+    "summary": "用 Typeclass 表达领域能力与无标签终态代数（Church-Encoded DSL），将“业务逻辑描述”与“具体解释器/执行栈”彻底解耦：既支持生产 IO 与纯内存单测无缝切换、双向扩展语法与解释器（化解 Expression Problem），又无 Free Monad 中间 AST 堆分配开销。",
+    "problemStatement": "若业务逻辑直接写死在裸 IO 中，单元测试就必须启动外部依赖且签名无法体现最小副作用边界；而若采用封闭 ADT 或朴素 Free Monad 表达领域 DSL，每新增一条语法构造子都必须修改所有既有解释器，且每次求值都要在堆上构建整棵带标签 AST 再二次遍历。",
+    "solutionExplanation": "Tagless Final 用极简 Typeclass 同时统一“领域能力分层”与“终态语法代数”：一方面定义小而内聚的能力类（如 `MonadLog m`、`MonadUserRepo m`）或语法代数类（如 `ExprSYM repr`），业务/DSL 程序仅依赖最小多态约束；另一方面将每个解释器写成独立 `newtype` 实例——生产环境实例化为 `ReaderT Env IO`，测试环境实例化为纯 `State`/`Writer`，DSL 还可平行派生 `Eval`、`Pretty`、`Optimize` 多种解释器。新增语法只需扩展新类，新增解释器只需新增实例，且配合 `{-# INLINABLE #-}` 可让 GHC 内联特化至零中间堆分配。",
+    "antiPatternCode": "-- ❌ 反模式：耦合在裸 IO 中无法纯测；或用封闭 ADT 编码 DSL，新增语法须改遍全部解释器\nregisterUserIO :: String -> IO Int\nregisterUserIO name = do\n  putStrLn (\"[LOG] registering \" ++ name)  -- 硬编码标准输出，签名暴露完整 IO 权限\n  pure 1001                                -- 难以注入纯内存仓储单测\n\ndata Expr = Lit Int | Add Expr Expr        -- 新增 Mul 必须修改 eval / pretty 等所有函数",
+    "idiomaticCode": "-- ✅ Tagless Final：能力接口与语法代数统一由 Typeclass 表达，零中间 AST 分配\nclass Monad m => MonadLog m where\n  logInfo :: String -> m ()\n\nclass Monad m => MonadUserRepo m where\n  saveUser :: String -> m Int\n\n-- 1. 业务核心：完全不出现 IO，类型签名即“最小权限能力清单”\n{-# INLINABLE registerUser #-}\nregisterUser :: (MonadLog m, MonadUserRepo m) => String -> m Int\nregisterUser name = do\n  logInfo (\"正在注册用户: \" ++ name)\n  uid <- saveUser name\n  logInfo (\"注册成功，ID = \" ++ show uid)\n  pure uid\n\n-- 2. 终态语法代数：语法与解释器双向正交可扩展（化解 Expression Problem）\nclass ExprSYM repr where\n  lit :: Int -> repr Int\n  add :: repr Int -> repr Int -> repr Int\n\nclass MulSYM repr where\n  mul :: repr Int -> repr Int -> repr Int\n\nformula :: (ExprSYM repr, MulSYM repr) => repr Int\nformula = add (lit 10) (mul (lit 2) (lit 16))\n\nnewtype Eval a   = Eval   { runEval   :: a }\nnewtype Pretty a = Pretty { runPretty :: String }\n\ninstance ExprSYM Eval   where lit = Eval; add (Eval a) (Eval b) = Eval (a + b)\ninstance MulSYM  Eval   where mul (Eval a) (Eval b) = Eval (a * b)\ninstance ExprSYM Pretty where lit n = Pretty (show n); add (Pretty a) (Pretty b) = Pretty (\"(\" ++ a ++ \" + \" ++ b ++ \")\")\ninstance MulSYM  Pretty where mul (Pretty a) (Pretty b) = Pretty (\"(\" ++ a ++ \" * \" ++ b ++ \")\")",
     "relatedChapterIds": [
       8,
       9,
       12,
-      13
+      13,
+      18,
+      19
     ],
     "keyTakeaways": [
-      "在 Tagless Final 中，类型约束就是能力清单：看不见 MonadRepo 就绝对不可能动数据库。",
-      "相比 Free Monad，Tagless Final 不需要每次构造与解释中间 AST，GHC 可通过特化内联获得接近手写代码的零开销性能。",
-      "每个能力 Typeclass 应保持小而内聚（2–4 个方法），避免演变成无所不包的“上帝接口”。"
+      "在 Tagless Final 中，类型约束就是最小权限清单：看不见 `MonadUserRepo` 就绝对不可能触碰数据库。",
+      "本质上是 AST 的 Church 编码：直接将解释规则折叠进构造过程，省去 Free Monad 的带标签中间树分配。",
+      "完美缓解 Expression Problem：新增语法靠扩展 Typeclass，新增解释器靠编写新 `newtype` 实例。",
+      "每个能力类应保持小而内聚（2–4 个方法），并标注 `{-# INLINABLE #-}` 让 GHC 特化内联至零抽象开销。"
     ]
   },
   {
@@ -325,31 +328,8 @@
     ]
   },
   {
-    "id": "tagless-final-algebra",
-    "num": "15",
-    "title": "Tagless Final 无标签终态代数",
-    "enTitle": "Tagless Final Church-Encoded DSL Algebra",
-    "category": "代数抽象",
-    "difficulty": "核心难点",
-    "summary": "用 Typeclass 表达领域 DSL 的语法代数（无中间 AST 构造子标签），既允许无修改扩展新语法与新解释器（化解表达式问题），又能让 GHC 内联特化至零中间堆分配。",
-    "problemStatement": "使用普通 ADT（如 `data Expr = Lit Int | Add Expr Expr`）或朴素 Free Monad 编写嵌入 DSL 时，每新增一条语法构造子都必须修改全部既有解释器的模式匹配，且每次运行都必须先在堆上构建一整棵带标签的 AST 再二次遍历求值。",
-    "solutionExplanation": "Tagless Final 把 DSL 的每一条语法规则提升为 Typeclass 方法（`class ExprSYM repr`），把解释器表示为不同的 `repr` 类型（如 `Eval` 计算结果、`Pretty` 打印公式、`Optimize` 代数化简）。新增语法（如乘法 `class MulSYM repr`）只需新增扩展类，新增解释器只需编写新 `newtype` 实例，完全不破坏既有模块；且 GHC 在具体 `repr` 实例化时能彻底擦除包装实现零堆开销。",
-    "antiPatternCode": "-- ❌ 封闭 ADT 初始编码：新增 Mul 必须修改 eval、pretty 等所有既有函数\ndata Expr = Lit Int | Add Expr Expr\n\neval :: Expr -> Int\neval (Lit n)   = n\neval (Add x y) = eval x + eval y",
-    "idiomaticCode": "-- ✅ Tagless Final 无标签终态代数：语法与解释器双向正交可扩展\nclass ExprSYM repr where\n  lit :: Int -> repr Int\n  add :: repr Int -> repr Int -> repr Int\n\n-- 独立扩展新语法，零修改既有代码：\nclass MulSYM repr where\n  mul :: repr Int -> repr Int -> repr Int\n\n-- 多态 DSL 表达式：不分配任何 AST 节点！\nformula :: (ExprSYM repr, MulSYM repr) => repr Int\nformula = add (lit 10) (mul (lit 2) (lit 16))\n\nnewtype Eval a   = Eval   { runEval   :: a }\nnewtype Pretty a = Pretty { runPretty :: String }\n\ninstance ExprSYM Eval   where lit = Eval; add (Eval a) (Eval b) = Eval (a + b)\ninstance MulSYM  Eval   where mul (Eval a) (Eval b) = Eval (a * b)\ninstance ExprSYM Pretty where lit n = Pretty (show n); add (Pretty a) (Pretty b) = Pretty (\"(\" ++ a ++ \" + \" ++ b ++ \")\")\ninstance MulSYM  Pretty where mul (Pretty a) (Pretty b) = Pretty (\"(\" ++ a ++ \" * \" ++ b ++ \")\")",
-    "relatedChapterIds": [
-      8,
-      18,
-      19
-    ],
-    "keyTakeaways": [
-      "Tagless Final 本质上是 AST 的 Church 编码：直接将求值规则折叠进构造过程，省去带标签中间树。",
-      "完美缓解 Expression Problem：新增语法靠扩展 Typeclass，新增解释器靠新增 `newtype` 实例。",
-      "配合 `{-# INLINABLE #-}` 可让 GHC 将 `Eval` 解释器直接折叠为常量 `42`，达成真正零抽象开销。"
-    ]
-  },
-  {
     "id": "bracket-resource-safety",
-    "num": "16",
+    "num": "15",
     "title": "bracket 与 MonadUnliftIO 资源安全",
     "enTitle": "Exception-Safe Resource Acquisition (bracket)",
     "category": "并发与流",
@@ -373,7 +353,7 @@
   },
   {
     "id": "stream-fusion-vector",
-    "num": "17",
+    "num": "16",
     "title": "Data.Vector 流融合与拆箱零分配",
     "enTitle": "Unboxed Vector Stream Fusion & Zero Allocation",
     "category": "性能与内存",
@@ -396,7 +376,7 @@
   },
   {
     "id": "higher-kinded-data",
-    "num": "18",
+    "num": "17",
     "title": "HKD 高阶类型数据：表单校验与配置合并",
     "enTitle": "Higher-Kinded Data (HKD) for Forms & Configs",
     "category": "类型体操",
@@ -415,6 +395,77 @@
       "HKD 是“Parse, Don't Validate”在复杂记录建模上的自然延伸：草稿态与终态共享唯一真理源（Single Source of Truth）。",
       "`HKD Identity a = a` 类型族彻底消除了读取最终配置时反复调用 `runIdentity` 的噪音。",
       "在 `barbies` 等生态库配合下，还可自动派生 `bzipWith`、`btraverse` 等高阶记录遍历，彻底消灭手写校验胶水。"
+    ]
+  },
+  {
+    "id": "streaming-conduit-pipeline",
+    "num": "18",
+    "title": "Streaming / Conduit 常数内存流式管道",
+    "enTitle": "Constant-Memory Streaming Pipelines (Conduit / Streaming)",
+    "category": "并发与流",
+    "difficulty": "核心难点",
+    "summary": "用 `conduit` / `streaming` 的确定性拉取管道取代危险的 Lazy IO（`readFile`），在处理数十 GB 日志、网络流与 CSV 时严格锁定 O(1) 常数内存与确定性句柄释放。",
+    "problemStatement": "初学者常被 `Prelude.readFile` 或 `hGetContents` 的简洁所迷惑：它们在底层使用 `unsafeInterleaveIO` 延迟读取文件。一旦发生：(1) 文件句柄在 GC 前永不关闭导致耗尽 `ulimit` 文件描述符；(2) 对同一流做两次遍历或保留表头引发整文件驻留堆内存（OOM）；(3) 在纯表达式求值中途突然抛出 IO 异常，线上服务就会出现极难定位的偶发崩溃。",
+    "solutionExplanation": "现代工业级 Haskell 流处理库（`conduit`、`streaming`、`streamly`）采用“下游拉取驱动 + 显式 `ResourceT` 资源生命周期”的受控流模型。通过 `.|` 将上游数据源（`sourceFile`）、按块解码与转换（`decodeUtf8C`、`linesUnboundedC`、`filterC`）与下游汇聚（`sinkFile` / `foldlC`）串联成单趟流水线：每块 `ByteString` 用完即刻回收，驻留内存恒定为单块缓冲区大小（~32 KB），且管道结束或遇异常时 `runConduitRes` 立即同步关闭所有文件与套接字句柄。",
+    "antiPatternCode": "-- ❌ Lazy IO 反模式：句柄关闭时机不可控、多次引用整表直接 OOM、异常在纯求值点爆炸\nfilterLargeLogBad :: FilePath -> FilePath -> IO Int\nfilterLargeLogBad src dst = do\n  content <- readFile src                     -- 危险的 unsafeInterleaveIO！\n  let errs = filter (\"ERROR\" `isInfixOf`) (lines content)\n  writeFile dst (unlines errs)\n  pure (length errs)                          -- 二次引用 errs 迫使整份日志常驻内存！",
+    "idiomaticCode": "-- ✅ Conduit 常数内存流式管道：确定性 ResourceT 释放 + O(1) 堆内存占用\nimport Conduit\nimport qualified Data.Text as T\n\nfilterLargeLogSafe :: FilePath -> FilePath -> IO Int\nfilterLargeLogSafe src dst = runConduitRes $\n  sourceFile src                              -- 分块读取 ByteString（~32KB/块）\n    .| decodeUtf8C                            -- 增量 UTF-8 解码，无整文件拷贝\n    .| linesUnboundedC                        -- 流式按行切分\n    .| filterC (T.isInfixOf \"ERROR\")          -- 过滤错误行\n    .| passthroughSink                        -- 单趟同时写出文件并统计条数：\n         (unlinesC .| encodeUtf8C .| sinkFile dst)\n         lengthC                              -- 严格 O(1) 计数，10GB 日志亦恒定常数内存！",
+    "relatedChapterIds": [
+      9,
+      16,
+      17,
+      19
+    ],
+    "keyTakeaways": [
+      "生产环境严禁使用 `readFile` / `hGetContents` 处理大文件或高并发服务请求；Lazy IO 会破坏引用透明与句柄上限控制。",
+      "`Conduit` 搭配 `ResourceT` 在管道正常结束、下游提前 `takeC` 截断或抛出异常时都能确定性立即释放句柄。",
+      "若需同时落盘与统计，用 `passthroughSink` 或 `ZipSink` 单趟分流，绝不把大流物化为中间列表。"
+    ]
+  },
+  {
+    "id": "quickcheck-property-testing",
+    "num": "19",
+    "title": "QuickCheck 代数性质测试 (Property-Based Testing)",
+    "enTitle": "QuickCheck Property-Based Testing & Algebraic Laws",
+    "category": "领域建模",
+    "difficulty": "进阶",
+    "summary": "用全称量化代数不变量（往返律、结合律、幂等性、Functor/Monoid 定律）替代脆弱的手工样例断言，由 QuickCheck 自动生成数百组边界输入并将失败案例收缩为最小反例。",
+    "problemStatement": "手工编写的单元测试（如断言 `sort [3,1,2] == [1,2,3]` 或测试两条示例 JSON）往往只验证了开发者“想到的正常路径”，极易漏掉空集合、重复键、负数溢出、极端 Unicode 代理对等隐蔽边界，且重构实现细节后测试极易脆弱失效。",
+    "solutionExplanation": "QuickCheck（及现代替代 `hedgehog`）将测试从“列举输入输出对”提升为“声明数学不变量”：例如序列化必满足往返律 `decode (encode x) === Just x`，自定义 `Semigroup` 必满足结合律 `(x <> y) <> z === x <> (y <> z)`，排序必满足有序性且与原列表元素多重集一致。每次测试自动生成随机输入覆盖极端边界；一旦发现反例，Shrink 收缩引擎会自动将其简化为最小复现（如从 80 项列表缩成 `[0, -1]`），直击根因。",
+    "antiPatternCode": "-- ❌ 脆弱的手工样例单测：只覆盖作者脑中想到的 2 个快乐路径，遗漏空值/负数/特殊字符\ntestCodecBad :: IO ()\ntestCodecBad = do\n  assertEqual (decode (encode (User \"Alice\" 30))) (Just (User \"Alice\" 30))\n  assertEqual (reverse [1, 2, 3]) [3, 2, 1]   -- 甚至无法区分 reverse 与 const [3,2,1]",
+    "idiomaticCode": "-- ✅ QuickCheck 代数性质测试：声明全称不变量 + 自动边界生成与最小反例收缩\nimport Test.QuickCheck\n\n-- 1. 往返律（Round-Trip）：任意生成值编码再解码必无损还原\nprop_codecRoundTrip :: User -> Property\nprop_codecRoundTrip u = decode (encode u) === Just u\n\n-- 2. Monoid / Semigroup 代数定律直接变可执行测试\nprop_monoidAssoc :: (Eq m, Show m, Semigroup m) => m -> m -> m -> Property\nprop_monoidAssoc x y z = ((x <> y) <> z) === (x <> (y <> z))\n\n-- 3. Functor 组合律：保证自定义容器 fmap 永不破坏结构\nprop_functorComp :: [Int] -> Fun Int Int -> Fun Int Int -> Property\nprop_functorComp xs (Fn f) (Fn g) =\n  fmap (f . g) xs === (fmap f . fmap g) xs\n\n-- 运行 quickCheck prop_codecRoundTrip：自动跑 100+ 组随机样本并自动 Shrink 失败反例！",
+    "relatedChapterIds": [
+      3,
+      11,
+      18,
+      20
+    ],
+    "keyTakeaways": [
+      "优先用 `(===)` 代替 `(==)`，测试失败时 QuickCheck 会同时打印左右两侧实际求值差异与收缩后的最小反例。",
+      "常见高价值性质模板：往返律（encode/decode）、幂等性（normalize . normalize == normalize）、模型对照（快算法 == 朴素慢参考算法）与 Typeclass 定律。",
+      "对带约束的领域输入（如非空邮箱、有序区间），使用自定义 `Gen` 搭配 `forAll` 生成合法数据，避免 `(==>)` 过滤丢弃过多样本。"
+    ]
+  },
+  {
+    "id": "type-families-indexed-types",
+    "num": "20",
+    "title": "Type Families 关联类型族与类型级索引",
+    "enTitle": "Type Families & Type-Level Indexing",
+    "category": "类型体操",
+    "difficulty": "核心难点",
+    "summary": "利用关联类型族（Associated Type Families）与闭类型族（Closed Type Families）在编译期建立类型到类型的唯一函数映射，根治多参数类型类的歧义类型错误与重叠实例冲突。",
+    "problemStatement": "使用朴素 `MultiParamTypeClasses` 定义 `class Container c e where empty :: c; insert :: e -> c -> c` 时，由于编译器不知道容器类型 `c` 是否唯一决定元素类型 `e`，调用 `empty` 或组合多态函数时会频繁爆出 `Ambiguous type variable 'e0'` 编译错误，迫使调用方到处手写冗长类型标注，且容易写出彼此重叠的冲突实例。",
+    "solutionExplanation": "启用 `{-# LANGUAGE TypeFamilies #-}` 后，可将元素类型声明为容器类的关联类型 `type Elem c`（容器到元素的类型级函数）：对 `[a]` 有 `type Elem [a] = a`，对 `ByteString` 有 `type Elem ByteString = Word8`，对 `IntSet` 有 `type Elem IntSet = Int`。一旦确定 `c`，GHC 即可唯一推导出 `Elem c`，零歧义、零重叠。进一步使用闭类型族（`type family ... where`）还能在编译期按序计算类型级索引（如定长向量 `Vec n a` 拼接后的长度 `Add m n` 或类型级 `Map` 查找）。",
+    "antiPatternCode": "-- ❌ 裸多参数类型类：c 无法唯一决定 e，调用 empty / size 时频发 Ambiguous type variable！\n{-# LANGUAGE MultiParamTypeClasses #-}\nclass ContainerBad c e where\n  cEmpty  :: c\n  cInsert :: e -> c -> c\n  cSize   :: c -> Int   -- e 未出现在签名中！直接触发 GHC 歧义类型报错",
+    "idiomaticCode": "{-# LANGUAGE TypeFamilies, DataKinds, TypeOperators #-}\nimport Data.Word (Word8)\nimport qualified Data.ByteString as BS\n\n-- 1. 关联类型族：容器类型 c 唯一确定元素类型 Elem c，类型推导 100% 无歧义\nclass Container c where\n  type Elem c\n  cEmpty  :: c\n  cInsert :: Elem c -> c -> c\n  cSize   :: c -> Int\n\ninstance Container [a] where\n  type Elem [a] = a\n  cEmpty        = []\n  cInsert       = (:)\n  cSize         = length\n\ninstance Container BS.ByteString where\n  type Elem BS.ByteString = Word8\n  cEmpty                  = BS.empty\n  cInsert                 = BS.cons\n  cSize                   = BS.length\n\n-- 2. 闭类型族：在编译期按序执行类型级计算（如自然数加法驱动定长向量拼接）\ndata Nat = Z | S Nat\ntype family Add (m :: Nat) (n :: Nat) :: Nat where\n  Add 'Z     n = n\n  Add ('S m) n = 'S (Add m n)",
+    "relatedChapterIds": [
+      8,
+      18,
+      20
+    ],
+    "keyTakeaways": [
+      "当一个类型参数完全由另一个类型参数决定时，优先用关联类型族 `type Elem c` 替代无函数依赖的多参数类型类。",
+      "闭类型族（`type family ... where`）按自上而下顺序匹配且不可外部扩展，适合类型级函数计算与防止重叠实例。",
+      "关联类型族是 `mono-traversable`、`vector`、`servant` 等现代工业库统一装箱与拆箱容器接口的核心支柱。"
     ]
   }
 ]

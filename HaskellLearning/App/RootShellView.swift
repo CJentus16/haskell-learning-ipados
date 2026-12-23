@@ -63,6 +63,10 @@ private final class RootKeepAliveCoordinator {
         pendingColdTask = nil
         pendingTargetMode = nil
 
+        if targetMode == .typeclass {
+            TypeclassGPUGraphPrewarmer.shared.cancel()
+        }
+
         let currentPalette = EditorialPalette.forTheme(
             store.readerAppearance.theme,
             highContrast: isHighContrast
@@ -306,6 +310,7 @@ struct RootShellView: View {
         .onDisappear {
             keepAliveCoordinator.cancelPending()
             sidebarFontScaleHost.cancel()
+            TypeclassGPUGraphPrewarmer.shared.cancel()
         }
         .onChange(of: store.isFocusReadingMode) { _, isFocus in
             let targetVisibility: NavigationSplitViewVisibility = isFocus ? .detailOnly : .all
@@ -406,6 +411,7 @@ struct RootShellView: View {
         }
         .background {
             SidebarFontScaleDelayObserver(host: sidebarFontScaleHost)
+            TypeclassIdlePrewarmObserver(coordinator: keepAliveCoordinator)
         }
         .onAppear {
             sidebarFontScaleHost.syncImmediatelyIfUnset(store.readerFontScale)
@@ -414,6 +420,7 @@ struct RootShellView: View {
         .onDisappear {
             keepAliveCoordinator.cancelPending()
             sidebarFontScaleHost.cancel()
+            TypeclassGPUGraphPrewarmer.shared.cancel()
         }
     }
 
@@ -627,6 +634,50 @@ private struct SidebarFontScaleDelayObserver: View {
             .onChange(of: store.readerFontScale) { _, newScale in
                 host.scheduleCatchUp(to: newScale)
             }
+    }
+}
+
+/// Isolated zero-layout idle observer driving `TypeclassGPUGraphPrewarmer` off-peak in Reader
+/// (>= 2.8s idle, zero scrolling, zero Settings popover) without invalidating `RootShellView.body`.
+private struct TypeclassIdlePrewarmObserver: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
+
+    let coordinator: RootKeepAliveCoordinator
+
+    private var prewarmTriggerKey: String {
+        let isMounted = coordinator.isFullyMounted(.typeclass)
+        return "\(repository.isCoreLoaded)|\(store.activeMode.rawValue)|\(isMounted)|\(store.isReaderActivelyScrolling)|\(store.isAppearancePopoverPresented)|\(store.readerAppearance.theme.rawValue)|\(store.readerFontScale.rawValue)|\(colorSchemeContrast == .increased)|\(reduceMotion)"
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                syncPrewarmState()
+            }
+            .onChange(of: prewarmTriggerKey) { _, _ in
+                syncPrewarmState()
+            }
+            .onDisappear {
+                TypeclassGPUGraphPrewarmer.shared.cancel()
+            }
+    }
+
+    private func syncPrewarmState() {
+        TypeclassGPUGraphPrewarmer.shared.scheduleIfEligible(
+            store: store,
+            repository: repository,
+            isHighContrast: colorSchemeContrast == .increased,
+            reduceMotion: reduceMotion,
+            displayScale: displayScale,
+            isTypeclassMounted: coordinator.isFullyMounted(.typeclass)
+        )
     }
 }
 

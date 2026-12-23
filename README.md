@@ -17,7 +17,8 @@
 | **Hackage 速查 (`Hackage Explorer`)** | 纯哑光雕塑感类型签名主舞台（`StudioCanvasBackdrop`），采用 **`StudioLiquidSegmentedControl`**（`精选` \| `全量` \| `生态包`）+ **`StudioLiquidFilterChipBar`**（含 `bookmark.fill` 图标与实时计数的 `已收藏` 芯片）+ **三作用域 Keep-Alive 侧栏/详情 `ZStack` 纯 GPU 交叉淡入**（索引加载完成即缓存默认 60 行快路径并后台预热精选语法高亮，`<1ms` 切换零空白闪烁）。涵盖 **62 个**精选签名 + 去除冗余字符串副本的纯 UTF-8 字节快路径 **`PreindexedHackageSearch`**（支持箭头/符号空格归一化类型查询，如 `(a->b)->[a]->[b]`、`Monad m=>m a` 与多词组合检索，`<2ms` 检索 **13,336 签名 / 1,500 包**）。支持全端（含 Compact 宽度）跨模块跳链精准选中、`Profunctor` 等零签名命中的生态包自动兜底、搜索结果自动同步详情、**60 项增量「加载更多」分页**、签名/生态包 **`已收藏`** 书签筛选以及 **`延伸精读`** 反向章节/类型类关联。**Wave 25 左侧栏动效升级**：引入逐行 `@Observable` 选中与书签隔离 (`HackageSidebarSelectionStore`)、触控按压回弹、左侧强调轨与微脉冲环、书签微弹动效以及作用域/筛选/`+60` 分页纯 GPU 流畅落位。 |
 | **实战模式 (`FP Patterns`)** | **18 篇**生产级纯函数式架构模式速查（含 `Tagless Final`、`bracket`/`MonadUnliftIO`、`Data.Vector` 流融合与 `HKD`），配备按标题/标识优先级自动同步详情的防抖搜索、**`StudioLiquidFilterChipBar`** 120fps 液态分类筛选条（O(1) 无防抖切换）与后台预热全部 18 篇双栏语法高亮缓存（`0.0ms` 主线程词法解析 + 常驻滚动容器 `0.15s` 纯 GPU 交叉淡入），配合宽屏（`>= 980pt`）并排 / 竖屏堆叠的 **反模式 vs. 地道写法** 主题无关静谧三色语法对照板。 |
 | **Apple Pencil 独立演算板 (`PencilKit`)** | 按章节离主线程单次去重异步持久化的原生 `PKCanvasView` 独立演算板（移除冗余全屏 `.drawingGroup()` 节省 ~22 MB 显存，完善弱引用闭包与 `PKToolPicker` 生命周期），配备纸面底纹切换（`空白 / 点阵 / 方格`）、撤销重做与 PNG 导出。 |
-| **Wave 26 全应用视觉克制与「布局自明」精简** | 贯穿精读专著、设置浮层、归约步进与 4 座交互工坊、类型类图谱与 Typed Holes、Hackage 速查、实战模式及 WidgetKit 三尺寸小组件的 Dieter Rams 级减法审视：移除冗余副标题、重复分区标题与计数条、代码板重复 `Haskell` 角标及说明性提示文案，完整保留全部 Haskell 教学内容与 VoiceOver 语义标注；同时在 `EditorialComponents` 中将最后 2 处 `.matchedGeometryEffect(`（`StudioSlidingSegmentedControl` 与 `StudioSidebarFilterChip`）替换为纯 GPU `Animatable` 滑动与透明度过渡，实现全仓库 **0 `matchedGeometryEffect`**。 |
+| **Wave 26 全应用视觉克制与「布局自明」精简** | 贯穿精读专著、设置浮层、归约步进与交互工坊、类型类图谱与 Typed Holes、Hackage 速查、实战模式及 WidgetKit 小组件的 Dieter Rams 级减法审视：移除冗余副标题、重复分区标题与计数条、代码板重复 `Haskell` 角标及说明性提示文案，完整保留全部 Haskell 教学内容与 VoiceOver 语义标注；同时在 `EditorialComponents` 中将最后 2 处 `.matchedGeometryEffect(` 替换为纯 GPU `Animatable` 滑动与透明度过渡，实现全仓库 **0 `matchedGeometryEffect`**。 |
+| **Wave 27 深度教学交互、真 Hoogle α-等价检索、第 5 座工坊与可交互桌面/锁屏小组件** | ① **真 Hoogle α-等价与参数重排多态类型检索 (`HoogleTypeCanonicalizer`)**：纯 Swift 零依赖离主线程预索引全部 62 精选 + **13,336 全量签名**（解码 + 预索引合计 ~86ms，单次检索 ~1ms），剥离 `name ::` / `forall` / `Constraint =>` 后生成确定性左至右 α-骨架与参数顺序无关指纹（`(x -> y) -> [x] -> [y]` 与 `[a] -> (a -> b) -> [b]` 精准命中 `map`，`(x -> y) -> m x -> m y` 精准命中 `fmap`），并在命中侧栏行以克制微标签展示 `α-等价` / `参数重排`；② **精读代码点按速查、58 题交互练习、双窗口与无障碍**：在 `MonographCodeSurfaceUIView` 零嵌套滚动视图下支持轻点 Haskell 符号瞬时弹出 `ReaderSymbolInspectorCard` 签名/直觉/跳转浮卡，为全部 **58 道习题**新增折叠式「交互填空验证」并持久化完成勾标，底部胶囊新增 iPadOS **`分屏独立窗口阅读`**，同时补齐逐句/逐行 VoiceOver `UIAccessibilityElement` 与限幅系统 **Dynamic Type**；③ **第 5 座交互工坊 `Optics / Lens 焦点镜`、工坊升级与 3 部新 1080p 短片**：新增不可变嵌套记录焦点镜工坊（`Lens` / `Prism` / `Traversal` 与结构共享脊柱高亮）、`Cube Composer` 新增「自由沙盒」、`Strudel Studio` 新增 4 套编曲模板 + 3 槽位本地持久化与纯 Swift 离主线程 **44.1kHz 16-bit 立体声 `.wav` 渲染导出**，并补齐第 15/16/17 章 3 部 36 秒 1080p 中文三幕高清短片（`monad_transformer_stack.mp4`、`thunk_space_leak.mp4`、`stm_transaction_retry.mp4`，全 6 部短片与全部 20 章 `relatedLab` / `animations_manifest.json` 映射由 JSON 驱动）；④ **28 节点类型类图谱、容器实例矩阵、静默离峰预热与 20 篇去重实战模式**：新增 `MonadFix`、`Bifoldable`、`Bitraversable`、`Comonad` 四大代数节点（0 重叠 DAG）与全节点「常见容器实例」矩阵、`TypeclassGPUGraphPrewarmer`（精读静置 ≥2.8s 微切片预热三层 GPU 位图与泛型元数据），去重 `Tagless Final` 并扩充 `Streaming / Conduit`、`QuickCheck`、`Type Families` 至 **20 篇**无重复实战模式；⑤ **iPadOS 17 `AppIntents` 可交互翻转/切换小组件与 `.accessoryRectangular` 锁屏小组件**：主屏小/中/大组件支持 `FlipDailyCardIntent` 直接正反面翻转与 `CycleDailyCardIntent` 每日换卡，新增锁屏/待机 `.accessoryRectangular` 版式；⑥ **离线数据契约守护 (`scripts/verify_curriculum_contracts.py`)**：一键审计全部 9 份 JSON、无重 ID/标题、28 节点无环 DAG、全 20 章工坊映射与 6 部 MP4 / 10 份 Lottie 磁盘完整性。 |
 
 ---
 
@@ -46,15 +47,20 @@ HaskellLearning/
 ├── Resources/
 │   ├── Data/                         # 9 份经 GHC 9.10 全量技术审计的离线课程、图谱、模式、闪卡、动效清单与 Hackage 索引 JSON
 │   ├── Lottie/                       # 10 份矢量概念图解、章节加载动效与 Wave 25 触控微动效 Lottie JSON（含 chapter_loading_lambda.json, redex_tap_spark.json, sidebar_select_pulse.json）
-│   └── Media/                        # 3 部离线 36 秒慢节奏 1080p 中文三幕高清教学短片 MP4（Fold / Monad / Zipper，含 ①②③ 图内标注）
+│   ├── Media/                        # 6 部离线 36 秒慢节奏 1080p 中文三幕高清教学短片 MP4（Fold / Monad / Zipper / Monad Transformer / Thunk 空间泄漏 / STM 事务重试）
 ├── Assets.xcassets/                  # 1024×1024 AppIcon 与 AccentColor
 └── Info.plist                        # 多任务 Split View、Stage Manager 多窗口、全方向、指针支持与 haskelllearning:// URL Scheme
 
 HaskellLearningWidget/
 ├── HaskellLearningWidgetBundle.swift # @main WidgetBundle 入口
-├── DailyHaskellCardWidget.swift      # 小 / 中 / 大三尺寸每日概念卡片 Widget（TimelineProvider + 柔白/墨夜/Liquid Glass 适配）
-├── DailyCardStore.swift              # 确定性互质步长 64 卡每日不重复轮换引擎（本地午夜刷新 + 深度链接生成）
+├── DailyHaskellCardWidget.swift      # 小 / 中 / 大可交互翻转切换（AppIntents）+ 锁屏 .accessoryRectangular 每日概念卡片 Widget
+├── DailyCardStore.swift              # 确定性互质步长 64 卡每日不重复轮换引擎（翻转/换卡按日持久化 + 午夜刷新 + 深度链接）
 └── Info.plist                        # com.apple.widgetkit-extension 扩展声明
+
+scripts/
+├── generate_xcodeproj.py             # 同步主应用与 WidgetKit 扩展 Xcode 工程
+├── verify_swift_project.py           # Swift 语法、import 白名单、iPadOS 17 API、工程配置与资源静态审计
+└── verify_curriculum_contracts.py    # 9 份离线 JSON 契约、去重、28 节点无环 DAG 与音视频/Lottie 资产完整性校验
 ```
 
 ---

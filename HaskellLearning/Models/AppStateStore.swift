@@ -263,8 +263,12 @@ public enum ReductionSubmode: String, CaseIterable, Identifiable, Hashable, Send
 public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hashable, Sendable {
     case cubeComposer = "cube"
     case ensoDataflow = "enso"
+    case opticsLens = "optics_lens"
     case strudelRhythm = "strudel"
     case songStudio = "studio"
+
+    /// Convenience alias for `songStudio` ("Strudel Studio").
+    public static let strudelStudio: InteractivePlaygroundKind = .songStudio
 
     public var id: String { rawValue }
 
@@ -272,8 +276,9 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         switch self {
         case .cubeComposer: return "01"
         case .ensoDataflow: return "02"
-        case .strudelRhythm: return "03"
-        case .songStudio: return "04"
+        case .opticsLens: return "03"
+        case .strudelRhythm: return "04"
+        case .songStudio: return "05"
         }
     }
 
@@ -281,6 +286,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         switch self {
         case .cubeComposer: return "Cube Composer"
         case .ensoDataflow: return "Enso Dataflow"
+        case .opticsLens: return "Optics / Lens"
         case .strudelRhythm: return "Strudel Rhythm"
         case .songStudio: return "Strudel Studio"
         }
@@ -290,6 +296,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         switch self {
         case .cubeComposer: return "高阶函数流水线拼装与中间状态"
         case .ensoDataflow: return "Maybe / Either 短路数据流管道"
+        case .opticsLens: return "不可变嵌套记录焦点镜 · Lens / Prism / Traversal"
         case .strudelRhythm: return "纯函数循环变换与节奏工坊"
         case .songStudio: return "多乐器纯函数编曲台 · 自由创作整首曲目"
         }
@@ -299,6 +306,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         switch self {
         case .cubeComposer: return "流水线"
         case .ensoDataflow: return "数据流"
+        case .opticsLens: return "焦点镜"
         case .strudelRhythm: return "节拍环"
         case .songStudio: return "编曲台"
         }
@@ -308,6 +316,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         switch self {
         case .cubeComposer: return "square.grid.3x1.below.line.grid.1x2"
         case .ensoDataflow: return "point.topleft.down.to.point.bottomright.curvepath"
+        case .opticsLens: return "scope"
         case .strudelRhythm: return "metronome"
         case .songStudio: return "music.note.list"
         }
@@ -317,6 +326,7 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
         switch self {
         case .cubeComposer: return 6
         case .ensoDataflow: return 12
+        case .opticsLens: return 14
         case .strudelRhythm: return 7
         case .songStudio: return 7
         }
@@ -324,17 +334,24 @@ public enum InteractivePlaygroundKind: String, CaseIterable, Identifiable, Hasha
 
     public static func fromLaunchArgument(_ raw: String) -> InteractivePlaygroundKind? {
         switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "cube", "cubecomposer", "pipeline":
+        case "cube", "cubecomposer", "cube_composer", "pipeline", "fold":
             return .cubeComposer
-        case "enso", "ensodataflow", "dataflow", "luna":
+        case "enso", "ensodataflow", "enso_dataflow", "dataflow", "luna", "monad", "micro":
             return .ensoDataflow
-        case "strudel", "strudelrhythm", "rhythm", "tidal":
+        case "lens", "optics", "optics_lens", "opticslens":
+            return .opticsLens
+        case "strudel", "strudelrhythm", "strudel_rhythm", "rhythm", "tidal":
             return .strudelRhythm
-        case "studio", "songstudio", "strudelstudio", "song", "daw":
+        case "studio", "songstudio", "song_studio", "strudelstudio", "strudel_studio", "song", "daw":
             return .songStudio
         default:
             return nil
         }
+    }
+
+    public static func fromRelatedLab(_ raw: String?) -> InteractivePlaygroundKind? {
+        guard let raw else { return nil }
+        return fromLaunchArgument(raw)
     }
 }
 
@@ -439,6 +456,8 @@ public final class AppStateStore {
         static let solvedTypedHoleIds = "haskell.solvedTypedHoleIds"
         static let selectedTypedHoleCandidateById = "haskell.selectedTypedHoleCandidateById"
         static let strudelStudioDraftJSON = "haskell.strudelStudioDraftJSON"
+        static let strudelStudioSlotsJSON = "haskell.strudelStudioSlotsJSON"
+        static let completedExerciseIds = "haskell.completedExerciseIds"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -628,6 +647,29 @@ public final class AppStateStore {
         }
     }
 
+    public var strudelStudioSlotsJSON: [String: String] = [:] {
+        didSet {
+            if oldValue != strudelStudioSlotsJSON {
+                scheduleSaveJSON(
+                    strudelStudioSlotsJSON,
+                    forKey: StorageKey.strudelStudioSlotsJSON,
+                    debounceMs: 320
+                )
+            }
+        }
+    }
+
+    public var completedExerciseIds: Set<String> = [] {
+        didSet {
+            if oldValue != completedExerciseIds {
+                scheduleSaveJSON(
+                    Array(completedExerciseIds).sorted(),
+                    forKey: StorageKey.completedExerciseIds
+                )
+            }
+        }
+    }
+
     // MARK: Floating HUD Toast State
     public var activeHudToast: StudioHudToast? = nil
 
@@ -729,6 +771,20 @@ public final class AppStateStore {
         }
         if let draft = defaults.string(forKey: StorageKey.strudelStudioDraftJSON), !draft.isEmpty {
             self.strudelStudioDraftJSON = draft
+        }
+        if let slots: [String: String] = Self.loadJSON(
+            [String: String].self,
+            from: defaults,
+            forKey: StorageKey.strudelStudioSlotsJSON
+        ) {
+            self.strudelStudioSlotsJSON = slots
+        }
+        if let exercises: [String] = Self.loadJSON(
+            [String].self,
+            from: defaults,
+            forKey: StorageKey.completedExerciseIds
+        ) {
+            self.completedExerciseIds = Set(exercises)
         }
 
         #if DEBUG
@@ -1016,6 +1072,29 @@ public final class AppStateStore {
         if strudelStudioDraftJSON != normalized {
             strudelStudioDraftJSON = normalized
         }
+    }
+
+    public func saveStrudelStudioSlot(_ json: String?, forSlot slotId: String) {
+        let trimmedSlot = slotId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSlot.isEmpty else { return }
+        if let json, !json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if strudelStudioSlotsJSON[trimmedSlot] != json {
+                strudelStudioSlotsJSON[trimmedSlot] = json
+            }
+        } else {
+            strudelStudioSlotsJSON.removeValue(forKey: trimmedSlot)
+        }
+    }
+
+    public func markExerciseCompleted(_ id: String) {
+        guard !id.isEmpty else { return }
+        if !completedExerciseIds.contains(id) {
+            completedExerciseIds.insert(id)
+        }
+    }
+
+    public func isExerciseCompleted(_ id: String) -> Bool {
+        completedExerciseIds.contains(id)
     }
 
     // MARK: - Raycast Floating HUD Toast Trigger (1.6s Tactile Auto-Dismiss)

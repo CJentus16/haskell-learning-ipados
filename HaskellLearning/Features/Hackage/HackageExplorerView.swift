@@ -473,7 +473,9 @@ public struct HackageSidebarView: View {
 
     // Per-scope cached results & filter keys (zero cross-scope clobbering or redundant async hops)
     @State private var curatedResults: [HackageSignature] = []
+    @State private var curatedMatchTiersById: [String: HoogleMatchTier] = [:]
     @State private var indexSignatureResults: [HackageIndexSignature] = []
+    @State private var indexSignatureMatchTiersById: [String: HoogleMatchTier] = [:]
     @State private var indexSignatureTotalCount: Int = 0
     @State private var indexPackageResults: [HackageIndexPackage] = []
     @State private var indexPackageTotalCount: Int = 0
@@ -729,6 +731,7 @@ public struct HackageSidebarView: View {
                 if mountedSidebarScopes.contains(.curated) || store.hackageScope == .curated {
                     HackageCuratedScopeList(
                         results: curatedResults,
+                        matchTiersById: curatedMatchTiersById,
                         selectedCategory: selectedCuratedCategory,
                         searchText: searchText,
                         selectionStore: selectionStore,
@@ -750,6 +753,7 @@ public struct HackageSidebarView: View {
                     HackageIndexSignaturesScopeList(
                         isIndexLoaded: repository.isHackageIndexLoaded,
                         results: indexSignatureResults,
+                        matchTiersById: indexSignatureMatchTiersById,
                         totalCount: indexSignatureTotalCount,
                         selectedPackage: selectedIndexPackage,
                         searchText: searchText,
@@ -1117,6 +1121,7 @@ public struct HackageSidebarView: View {
                 tx.disablesAnimations = true
                 withTransaction(tx) {
                     indexSignatureResults = page
+                    indexSignatureMatchTiersById = [:]
                     indexSignatureTotalCount = total
                     indexSignaturePaginationRevealRanks = [:]
                     lastAppliedIndexSignatureKey = taskKey
@@ -1136,32 +1141,33 @@ public struct HackageSidebarView: View {
                 guard !Task.isCancelled else { return }
             }
 
-            let result: (items: [HackageIndexSignature], totalCount: Int)
+            let result: (items: [HackageIndexSignature], matchTiersById: [String: HoogleMatchTier], totalCount: Int)
             if selectedIndexPackage == HackageBookmarkKey.filterId {
                 let bookmarks = store.bookmarkedHackageIds
-                let allSignatures = repository.hackageIndex.signatures
-                let queryLower = trimmed.lowercased()
-                let kindFilter = selectedIndexKind == "ALL" ? nil : selectedIndexKind.lowercased()
                 let limit = indexSignatureVisibleLimit
-                result = await Task.detached(priority: .userInitiated) {
-                    var matches: [HackageIndexSignature] = []
-                    var total = 0
-                    for sig in allSignatures {
-                        guard bookmarks.contains(HackageBookmarkKey.indexSignature(sig.id)) else { continue }
-                        if let kindFilter, sig.kind.lowercased() != kindFilter { continue }
-                        if !queryLower.isEmpty {
-                            let hay = "\(sig.symbolName) \(sig.typeSignature) \(sig.moduleName) \(sig.packageName)".lowercased()
-                            if !hay.contains(queryLower) { continue }
-                        }
-                        total += 1
-                        if matches.count < limit {
-                            matches.append(sig)
+                let allHits = await repository.searchIndexSignaturesWithTiersAsync(
+                    query: searchText,
+                    package: "ALL",
+                    kind: selectedIndexKind,
+                    limit: max(repository.hackageIndex.signatures.count, 1)
+                )
+                guard !Task.isCancelled else { return }
+                var matches: [HackageIndexSignature] = []
+                var tiers: [String: HoogleMatchTier] = [:]
+                var total = 0
+                for sig in allHits.items {
+                    guard bookmarks.contains(HackageBookmarkKey.indexSignature(sig.id)) else { continue }
+                    total += 1
+                    if matches.count < limit {
+                        matches.append(sig)
+                        if let tier = allHits.matchTiersById[sig.id] {
+                            tiers[sig.id] = tier
                         }
                     }
-                    return (matches, total)
-                }.value
+                }
+                result = (matches, tiers, total)
             } else {
-                result = await repository.searchIndexSignaturesAsync(
+                result = await repository.searchIndexSignaturesWithTiersAsync(
                     query: searchText,
                     package: selectedIndexPackage,
                     kind: selectedIndexKind,
@@ -1198,6 +1204,7 @@ public struct HackageSidebarView: View {
             tx.disablesAnimations = true
             withTransaction(tx) {
                 indexSignatureResults = result.items
+                indexSignatureMatchTiersById = result.matchTiersById
                 indexSignatureTotalCount = result.totalCount
                 indexSignaturePaginationRevealRanks = nextSignatureRevealRanks
                 lastAppliedIndexSignatureKey = taskKey
@@ -1320,14 +1327,18 @@ public struct HackageSidebarView: View {
     private func refreshCuratedResults(appliedKey: String, shouldAutoSync: Bool) {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered: [HackageSignature]
+        let matchTiers: [String: HoogleMatchTier]
         if selectedCuratedCategory == HackageBookmarkKey.filterId {
-            let baseMatches = repository.searchCuratedSignatures(query: searchText, category: "ALL")
-            filtered = baseMatches.filter { store.isHackageBookmarked(HackageBookmarkKey.curated($0.id)) }
+            let baseResult = repository.searchCuratedSignaturesWithTiers(query: searchText, category: "ALL")
+            filtered = baseResult.items.filter { store.isHackageBookmarked(HackageBookmarkKey.curated($0.id)) }
+            matchTiers = baseResult.matchTiersById
         } else {
-            filtered = repository.searchCuratedSignatures(
+            let result = repository.searchCuratedSignaturesWithTiers(
                 query: searchText,
                 category: selectedCuratedCategory
             )
+            filtered = result.items
+            matchTiers = result.matchTiersById
         }
 
         let targetId: String? = {
@@ -1346,6 +1357,7 @@ public struct HackageSidebarView: View {
         tx.disablesAnimations = true
         withTransaction(tx) {
             curatedResults = filtered
+            curatedMatchTiersById = matchTiers
             lastAppliedCuratedKey = appliedKey
             lastDebouncedSearchText = trimmed
         }
@@ -1590,6 +1602,7 @@ private struct HackageRowBookmarkGlyph: View {
 
 private struct HackageCuratedScopeList: View {
     let results: [HackageSignature]
+    let matchTiersById: [String: HoogleMatchTier]
     let selectedCategory: String
     let searchText: String
     let selectionStore: HackageSidebarSelectionStore
@@ -1640,6 +1653,7 @@ private struct HackageCuratedScopeList: View {
                             title: sig.name,
                             subtitle: curatedSubtitle(for: sig),
                             trailingText: nil,
+                            matchTier: matchTiersById[sig.id] ?? .standard,
                             rowState: selectionStore.rowState(scope: .curated, id: sig.id),
                             paginationRevealRank: nil,
                             action: { onSelect(sig.id) },
@@ -1660,6 +1674,7 @@ private struct HackageIndexSignaturesScopeList: View {
 
     let isIndexLoaded: Bool
     let results: [HackageIndexSignature]
+    let matchTiersById: [String: HoogleMatchTier]
     let totalCount: Int
     let selectedPackage: String
     let searchText: String
@@ -1725,6 +1740,7 @@ private struct HackageIndexSignaturesScopeList: View {
                             title: item.symbolName,
                             subtitle: indexSignatureSubtitle(for: item),
                             trailingText: shortKindTag(item.kind),
+                            matchTier: matchTiersById[item.id] ?? .standard,
                             rowState: selectionStore.rowState(scope: .indexSignatures, id: item.id),
                             paginationRevealRank: paginationRevealRanks[item.id],
                             action: { onSelect(item) },
@@ -1926,6 +1942,7 @@ private struct HackageSidebarRowContent: View, Equatable {
     let title: String
     let subtitle: String
     let trailingText: String?
+    let matchTier: HoogleMatchTier
     let isSelected: Bool
     let isBookmarked: Bool
     let selectionPulseToken: UInt64
@@ -1934,6 +1951,14 @@ private struct HackageSidebarRowContent: View, Equatable {
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
     let reduceMotion: Bool
+
+    private static func matchTagLabel(for tier: HoogleMatchTier) -> String? {
+        switch tier {
+        case .standard: return nil
+        case .alphaEquivalent: return "α-等价"
+        case .reorderedArgs: return "参数重排"
+        }
+    }
 
     var body: some View {
         let selectionSpring: Animation? = reduceMotion
@@ -1963,6 +1988,28 @@ private struct HackageSidebarRowContent: View, Equatable {
                     .animation(selectionSpring, value: isSelected)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let matchTag = Self.matchTagLabel(for: matchTier) {
+                Text(matchTag)
+                    .font(EditorialFonts.scaled(10, weight: .medium, scale: fontScale))
+                    .foregroundStyle(matchTier == .alphaEquivalent ? palette.accent : palette.secondaryInk)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Capsule()
+                            .fill(matchTier == .alphaEquivalent ? palette.accentTint : palette.linen)
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                matchTier == .alphaEquivalent
+                                    ? palette.accent.opacity(palette.isDark ? 0.34 : 0.22)
+                                    : palette.hairline,
+                                lineWidth: 0.5
+                            )
+                    )
+                    .fixedSize()
+            }
 
             if isBookmarked {
                 HackageRowBookmarkGlyph(
@@ -2032,6 +2079,7 @@ private struct HackageSidebarRow: View {
     let title: String
     let subtitle: String
     let trailingText: String?
+    var matchTier: HoogleMatchTier = .standard
     let rowState: HackageSidebarRowState
     let paginationRevealRank: Int?
     let action: () -> Void
@@ -2046,6 +2094,7 @@ private struct HackageSidebarRow: View {
                 title: title,
                 subtitle: subtitle,
                 trailingText: trailingText,
+                matchTier: matchTier,
                 isSelected: isSelected,
                 isBookmarked: isBookmarked,
                 selectionPulseToken: rowState.selectionPulseToken,

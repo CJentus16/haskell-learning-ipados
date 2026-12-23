@@ -25,6 +25,7 @@ private final class ReaderBlockActionRouter {
     var onNavigateChapter: (Int) -> Void = { _ in }
     var onScrollToAnchor: (Int, String) -> Void = { _, _ in }
     var onLookupTypeQuery: (String) -> Void = { _ in }
+    var onInspectCodeSymbol: (String) -> Bool = { _ in false }
 
     func openScratchpad(chapterId: Int) {
         ReaderInteractiveTapGate.markHandled()
@@ -44,6 +45,40 @@ private final class ReaderBlockActionRouter {
     func lookupTypeQuery(_ query: String) {
         ReaderInteractiveTapGate.markHandled()
         onLookupTypeQuery(query)
+    }
+
+    func inspectCodeSymbol(_ rawToken: String) -> Bool {
+        onInspectCodeSymbol(rawToken)
+    }
+}
+
+/// Per-window weak router registry so `MonographCodeSurfaceUIView` taps route to the exact
+/// `ChapterReaderView` owning that `UIWindow` (100% isolated across iPadOS Split-View Dual-Window!).
+@MainActor
+private final class ReaderCodeSymbolTapRegistry {
+    static let shared = ReaderCodeSymbolTapRegistry()
+
+    private struct WeakEntry {
+        weak var router: ReaderBlockActionRouter?
+    }
+
+    private var entriesByWindow: [ObjectIdentifier: WeakEntry] = [:]
+
+    func register(router: ReaderBlockActionRouter, for window: UIWindow) {
+        entriesByWindow[ObjectIdentifier(window)] = WeakEntry(router: router)
+    }
+
+    func unregister(router: ReaderBlockActionRouter, for windowId: ObjectIdentifier) {
+        if entriesByWindow[windowId]?.router === router || entriesByWindow[windowId]?.router == nil {
+            entriesByWindow.removeValue(forKey: windowId)
+        }
+    }
+
+    func dispatch(token: String, in window: UIWindow?) -> Bool {
+        if let window, let router = entriesByWindow[ObjectIdentifier(window)]?.router {
+            return router.inspectCodeSymbol(token)
+        }
+        return false
     }
 }
 
@@ -249,6 +284,19 @@ private struct PreparedChapterCacheKey: Hashable, Sendable {
     let chapterId: Int
     let isHighContrast: Bool
     let fontScale: ReaderFontScale
+    let dynamicTypeBucket: Int
+
+    init(
+        chapterId: Int,
+        isHighContrast: Bool,
+        fontScale: ReaderFontScale,
+        dynamicTypeBucket: Int = 100
+    ) {
+        self.chapterId = chapterId
+        self.isHighContrast = isHighContrast
+        self.fontScale = fontScale
+        self.dynamicTypeBucket = dynamicTypeBucket
+    }
 }
 
 private struct PreparedChapterNavTarget: Equatable, Sendable {
@@ -314,10 +362,16 @@ private struct PreparedKeyPoints: Equatable, Sendable {
     let items: [PreparedKeyPointItem]
 }
 
+private struct CodeTokenHitRect: Equatable, Sendable {
+    let rect: CGRect
+    let token: String
+}
+
 private struct PreparedCodeSurface: Equatable, Sendable {
     let cacheId: String
     let rawCode: String
     let tokens: [HaskellSyntaxHighlighter.SyntaxToken]
+    let tokenHitRects: [CodeTokenHitRect]
     let isSyntaxHighlighted: Bool
     let fontSize: CGFloat
     let lineSpacing: CGFloat
@@ -358,6 +412,217 @@ private struct PreparedCodeSurface: Equatable, Sendable {
 
     static func == (lhs: PreparedCodeSurface, rhs: PreparedCodeSurface) -> Bool {
         lhs.cacheId == rhs.cacheId
+    }
+
+    private static let skippedSyntaxKeywords: Set<String> = [
+        "module", "where", "import", "qualified", "as", "hiding",
+        "data", "newtype", "type", "class", "instance", "deriving",
+        "stock", "anyclass", "via",
+        "let", "in", "case", "of", "if", "then", "else", "do", "forall",
+        "infix", "infixl", "infixr", "family", "default"
+    ]
+
+    private static let skippedSyntaxOperators: Set<String> = [
+        "=", "::", "->", "<-", "=>", "|", "\\", "@", "~", "..", "_", ",", ";", "!", "?", "#"
+    ]
+
+    /// Computes exact hit-test rectangles for meaningful Haskell identifiers, typeclasses, constructors,
+    /// and operators off-main-thread during `PreparedChapterBuilder.build` (zero runtime layout cost!).
+    private static func buildTokenHitRects(
+        tokens: [HaskellSyntaxHighlighter.SyntaxToken],
+        regularFont: UIFont,
+        baseLineHeight: CGFloat,
+        lineSpacing: CGFloat,
+        leadingPadding: CGFloat,
+        topPadding: CGFloat,
+        tabInterval: CGFloat
+    ) -> [CodeTokenHitRect] {
+        guard !tokens.isEmpty else { return [] }
+        let cellWidth = ("M" as NSString).size(withAttributes: [.font: regularFont]).width
+        let measureAttrs: [NSAttributedString.Key: Any] = [.font: regularFont]
+        let lineStep = baseLineHeight + lineSpacing
+
+        var rects: [CodeTokenHitRect] = []
+        rects.reserveCapacity(min(tokens.count, 48))
+
+        var lineIdx = 0
+        var cursorX: CGFloat = 0
+
+        func advanceWidth(for text: String) -> CGFloat {
+            var width: CGFloat = 0
+            var hasNonAscii = false
+            for scalar in text.unicodeScalars {
+                if scalar == "\t" {
+                    let nextTab = (floor((cursorX + width) / tabInterval) + 1.0) * tabInterval
+                    width = nextTab - cursorX
+                } else if scalar.value > 0x7F {
+                    hasNonAscii = true
+                    break
+                } else {
+                    width += cellWidth
+                }
+            }
+            if !hasNonAscii {
+                return width
+            }
+            return (text as NSString).size(withAttributes: measureAttrs).width
+        }
+
+        func appendRect(token: String, x: CGFloat, width: CGFloat, line: Int) {
+            guard width >= 2 else { return }
+            let rect = CGRect(
+                x: leadingPadding + x,
+                y: topPadding + CGFloat(line) * lineStep,
+                width: width,
+                height: baseLineHeight
+            )
+            rects.append(CodeTokenHitRect(rect: rect, token: token))
+        }
+
+        func scanPlainLineSegment(_ segment: String) {
+            let chars = Array(segment)
+            let count = chars.count
+            var i = 0
+            var segX = cursorX
+
+            while i < count {
+                let c = chars[i]
+                if c == "`" {
+                    // Backtick infix identifier like `div` or `mod`
+                    var j = i + 1
+                    while j < count && chars[j] != "`" && !chars[j].isWhitespace {
+                        j += 1
+                    }
+                    if j < count && chars[j] == "`" && j > i + 1 {
+                        let inner = String(chars[(i + 1)..<j])
+                        let full = String(chars[i...j])
+                        let w = advanceWidth(for: full)
+                        if inner.count >= 2 && !skippedSyntaxKeywords.contains(inner) {
+                            appendRect(token: inner, x: segX, width: w, line: lineIdx)
+                        }
+                        segX += w
+                        i = j + 1
+                        continue
+                    }
+                }
+
+                if c.isASCII && (c.isLetter || c == "_") {
+                    let start = i
+                    i += 1
+                    while i < count {
+                        let ch = chars[i]
+                        if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "'") {
+                            i += 1
+                        } else {
+                            break
+                        }
+                    }
+                    let word = String(chars[start..<i])
+                    let w = CGFloat(word.count) * cellWidth
+                    // Skip 1-char lowercase variables (x, y, n, f, g...) and keywords
+                    let isSingleLower = word.count == 1 && (word.first?.isLowercase == true || word == "_")
+                    if !isSingleLower && !skippedSyntaxKeywords.contains(word) {
+                        appendRect(token: word, x: segX, width: w, line: lineIdx)
+                    }
+                    segX += w
+                    continue
+                }
+
+                // Advance single character
+                if c == "\t" {
+                    segX = (floor(segX / tabInterval) + 1.0) * tabInterval
+                } else if c.isASCII {
+                    segX += cellWidth
+                } else {
+                    segX += (String(c) as NSString).size(withAttributes: measureAttrs).width
+                }
+                i += 1
+            }
+            cursorX = segX
+        }
+
+        var idx = 0
+        while idx < tokens.count {
+            let token = tokens[idx]
+
+            // Combine adjacent qualified identifier like `Map.lookup` / `T.pack` into one tap target
+            if token.kind == .typeName,
+               idx + 2 < tokens.count,
+               tokens[idx + 1].kind == .operator,
+               tokens[idx + 1].text == ".",
+               tokens[idx + 2].kind == .plain,
+               let firstChar = tokens[idx + 2].text.first,
+               firstChar.isASCII && firstChar.isLetter {
+                let plainChars = Array(tokens[idx + 2].text)
+                var wordEnd = 0
+                while wordEnd < plainChars.count {
+                    let ch = plainChars[wordEnd]
+                    if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "'") {
+                        wordEnd += 1
+                    } else {
+                        break
+                    }
+                }
+                if wordEnd >= 2 {
+                    let memberName = String(plainChars[0..<wordEnd])
+                    let combined = "\(token.text).\(memberName)"
+                    let totalW = CGFloat(combined.count) * cellWidth
+                    appendRect(token: combined, x: cursorX, width: totalW, line: lineIdx)
+                    cursorX += totalW
+                    if wordEnd < plainChars.count {
+                        let remainder = String(plainChars[wordEnd..<plainChars.count])
+                        let remLines = remainder.split(separator: "\n", omittingEmptySubsequences: false)
+                        for (rIdx, sub) in remLines.enumerated() {
+                            if rIdx > 0 {
+                                lineIdx += 1
+                                cursorX = 0
+                            }
+                            if !sub.isEmpty {
+                                scanPlainLineSegment(String(sub))
+                            }
+                        }
+                    }
+                    idx += 3
+                    continue
+                }
+            }
+
+            let lines = token.text.split(separator: "\n", omittingEmptySubsequences: false)
+            for (lIdx, sub) in lines.enumerated() {
+                if lIdx > 0 {
+                    lineIdx += 1
+                    cursorX = 0
+                }
+                let text = String(sub)
+                guard !text.isEmpty else { continue }
+
+                switch token.kind {
+                case .comment, .literal, .keyword:
+                    cursorX += advanceWidth(for: text)
+
+                case .typeName:
+                    let w = advanceWidth(for: text)
+                    if text.count >= 2 && !skippedSyntaxKeywords.contains(text) {
+                        appendRect(token: text, x: cursorX, width: w, line: lineIdx)
+                    }
+                    cursorX += w
+
+                case .operator:
+                    let w = advanceWidth(for: text)
+                    if !skippedSyntaxOperators.contains(text) {
+                        appendRect(token: text, x: cursorX, width: w, line: lineIdx)
+                    }
+                    cursorX += w
+
+                case .plain:
+                    scanPlainLineSegment(text)
+                }
+            }
+
+            idx += 1
+        }
+
+        return rects
     }
 
     static func make(
@@ -423,6 +688,18 @@ private struct PreparedCodeSurface: Equatable, Sendable {
                 + 2.0
         )
 
+        let hitRects: [CodeTokenHitRect] = isSyntaxHighlighted
+            ? buildTokenHitRects(
+                tokens: tokens,
+                regularFont: regularFont,
+                baseLineHeight: baseLineHeight,
+                lineSpacing: lineSpacing,
+                leadingPadding: leadingPadding,
+                topPadding: topPadding,
+                tabInterval: fontSize * 0.615 * 4.0
+            )
+            : []
+
         // Deterministic dual 64-bit FNV-1a fingerprint (zero Hasher random seed, O(1) Equatable)
         var h1: UInt64 = 14_695_981_039_346_656_037
         var h2: UInt64 = 10_995_116_282_11
@@ -445,6 +722,7 @@ private struct PreparedCodeSurface: Equatable, Sendable {
             cacheId: cacheId,
             rawCode: rawCode,
             tokens: tokens,
+            tokenHitRects: hitRects,
             isSyntaxHighlighted: isSyntaxHighlighted,
             fontSize: fontSize,
             lineSpacing: lineSpacing,
@@ -568,6 +846,7 @@ private struct PreparedProseSurface: Equatable, Sendable {
     let inkTone: ProseInkTone
     let background: ProseBackgroundKind
     let fontScale: ReaderFontScale
+    let dynamicTypeMultiplier: CGFloat
     let codePointSize: CGFloat
     let isHighContrast: Bool
     let isHeaderTrait: Bool
@@ -579,10 +858,22 @@ private struct PreparedProseSurface: Equatable, Sendable {
         lhs.cacheId == rhs.cacheId
     }
 
+    var effectivePointSize: CGFloat {
+        let base = style.basePointSize(for: fontScale)
+        guard dynamicTypeMultiplier != 1.0 else { return base }
+        return (base * dynamicTypeMultiplier * 2.0).rounded() / 2.0
+    }
+
+    var effectiveLineSpacing: CGFloat {
+        let base = style.lineSpacing(for: fontScale)
+        guard dynamicTypeMultiplier != 1.0 else { return base }
+        return (base * (1.0 + (dynamicTypeMultiplier - 1.0) * 0.65) * 2.0).rounded() / 2.0
+    }
+
     func estimatedHeight(forColumnWidth columnWidth: CGFloat = 700) -> CGFloat {
         let usableWidth = max(160, columnWidth - widthInset)
-        let fontSize = style.basePointSize(for: fontScale)
-        let lineSpacing = style.lineSpacing(for: fontScale)
+        let fontSize = effectivePointSize
+        let lineSpacing = effectiveLineSpacing
         let avgCharWidth: CGFloat = fontSize * 0.92
         let charsPerLine = max(8.0, Double(usableWidth / avgCharWidth))
         let visualUnits = Self.estimateVisualUnits(accessibilityText)
@@ -611,6 +902,7 @@ private struct PreparedProseSurface: Equatable, Sendable {
         inkTone: ProseInkTone,
         background: ProseBackgroundKind,
         fontScale: ReaderFontScale,
+        dynamicTypeMultiplier: CGFloat = 1.0,
         codePointSize: CGFloat,
         isHighContrast: Bool,
         isHeaderTrait: Bool = false,
@@ -645,12 +937,14 @@ private struct PreparedProseSurface: Equatable, Sendable {
             h2 = ((h2 << 5) &+ h2) ^ UInt64(byte)
         }
         let codeBucket = Int((codePointSize * 2).rounded())
+        let dtBucket = Int((dynamicTypeMultiplier * 100.0).rounded())
         let scaleIdx: UInt8 = switch fontScale {
         case .compact: 0
         case .standard: 1
         case .large: 2
         }
-        let cacheId = "p_\(rawText.utf8.count)_\(String(h1, radix: 16))_\(String(h2, radix: 16))_\(style.rawValue)_\(inkTone.rawValue)_\(background.rawValue)_\(scaleIdx)_\(codeBucket)_\(isHighContrast ? 1 : 0)"
+        let dtSuffix = dtBucket == 100 ? "" : "_dt\(dtBucket)"
+        let cacheId = "p_\(rawText.utf8.count)_\(String(h1, radix: 16))_\(String(h2, radix: 16))_\(style.rawValue)_\(inkTone.rawValue)_\(background.rawValue)_\(scaleIdx)_\(codeBucket)_\(isHighContrast ? 1 : 0)\(dtSuffix)"
 
         return PreparedProseSurface(
             cacheId: cacheId,
@@ -661,6 +955,7 @@ private struct PreparedProseSurface: Equatable, Sendable {
             inkTone: inkTone,
             background: background,
             fontScale: fontScale,
+            dynamicTypeMultiplier: dynamicTypeMultiplier,
             codePointSize: codePointSize,
             isHighContrast: isHighContrast,
             isHeaderTrait: isHeaderTrait,
@@ -1039,12 +1334,481 @@ private struct PreparedQuizHeader: Equatable, Sendable {
     let hasInlinePreCheckpoint: Bool
 }
 
+private struct PreparedExerciseBlankSegment: Identifiable, Equatable, Sendable {
+    let id: Int
+    let text: String
+    let blankIndex: Int?
+}
+
+private struct PreparedExercisePracticeLine: Identifiable, Equatable, Sendable {
+    let id: Int
+    let segments: [PreparedExerciseBlankSegment]
+}
+
+private struct PreparedExerciseTokenChoice: Identifiable, Equatable, Sendable {
+    let id: String
+    let text: String
+    let isDistractor: Bool
+}
+
+private struct PreparedExercisePractice: Equatable, Sendable {
+    let lines: [PreparedExercisePracticeLine]
+    let expectedTokens: [String]
+    let choices: [PreparedExerciseTokenChoice]
+}
+
 private struct PreparedExercise: Equatable, Sendable {
+    let exerciseId: String
     let numberLabel: String
     let prompt: AttributedString
     let promptSurface: PreparedProseSurface
     let hint: AttributedString
     let solutionPlate: PreparedCodePlate
+    let practice: PreparedExercisePractice
+}
+
+/// Deterministic off-main-thread blank-slot & distractor extractor covering all 58 chapter exercises
+/// (both pure Haskell solutions and mixed prose+code diagnostic solutions).
+private enum ExercisePracticeExtractor {
+    private struct CandidateSpan {
+        let start: Int
+        let end: Int
+        let text: String
+        let priority: Int
+    }
+
+    private static let priorityTokens: Set<String> = [
+        "foldr", "foldl", "foldl'", "foldM", "fmap", "pure", "return", "map", "filter",
+        "zip", "take", "takeWhile", "iterate", "sum", "length", "maximum", "compare",
+        "fromIntegral", "show", "pred", "succ", "even", "odd", "mod", "div", "words",
+        "lines", "unlines", "intercalate", "chr", "ord", "toUpper", "putStrLn",
+        "replicate", "guard", "break", "flip", "id", "head", "tail", "fst", "snd",
+        "Just", "Nothing", "Left", "Right", "EmptyTree", "Node", "Empty", "True", "False",
+        "Folder", "Ordering", "ExceptT", "State", "StateT", "Either", "ReaderT", "TVar",
+        "STM", "IO", "Text", "Map", "DList", "Property", "Expr", "Pair", "Fst",
+        "Concurrently", "MonadUnliftIO", "IOE", "modify'", "throwError", "readTVar",
+        "writeTVar", "check", "race", "threadDelay", "runConcurrently", "forAll",
+        "property", "bracket", "withFile", "mask", "build", "UNPACK", "StrictData",
+        "DerivingVia", "DeriveFunctor", "GeneralizedNewtypeDeriving", "moveKnight",
+        "quicksortDesc", "inorder", "treeMap", "safeDiv", "roadStepFast", "goUp",
+        "deleteCur", "safeFsTo", "takeToken", "timeoutEither", "sumAndLen", "wordFreq",
+        "emptyDL", "singletonDL", "prodLimit", "inMany", "step",
+        ">>=", "<$>", "<*>", "<>", "<=<", ">=>", ">>", "++", "&&", "||", ">=", "<=", "==", "/=", "$"
+    ]
+
+    private static let excludedKeywords: Set<String> = [
+        "module", "where", "import", "qualified", "as", "hiding", "data", "newtype",
+        "type", "class", "instance", "deriving", "stock", "anyclass", "via",
+        "let", "in", "case", "of", "if", "then", "else", "do", "forall", "infix",
+        "infixl", "infixr", "family", "default", "LANGUAGE"
+    ]
+
+    private static let relatedDistractors: [String: [String]] = [
+        "foldr": ["foldl'", "scanl", "traverse"],
+        "foldl": ["foldr", "foldl'", "zipWith"],
+        "foldl'": ["foldr", "foldl", "scanr"],
+        "foldM": ["foldr", "mapM", "traverse"],
+        "fmap": ["pure", "traverse", "bind"],
+        "map": ["filter", "foldr", "concatMap"],
+        "filter": ["takeWhile", "partition", "map"],
+        "take": ["drop", "takeWhile", "splitAt"],
+        "takeWhile": ["dropWhile", "filter", "take"],
+        "zip": ["zipWith", "unzip", "concat"],
+        "sum": ["product", "length", "foldl'"],
+        "Just": ["Nothing", "Right", "Left"],
+        "Nothing": ["Just", "Left", "Empty"],
+        "Left": ["Right", "Nothing", "Just"],
+        "Right": ["Left", "Just", "Nothing"],
+        "EmptyTree": ["Node", "Nothing", "Empty"],
+        "Node": ["EmptyTree", "Leaf", "Just"],
+        ">>=": ["<$>", "<*>", ">>"],
+        "<$>": ["<*>", ">>=", "."],
+        "<*>": ["<$>", ">>=", "<>"],
+        "<>": ["++", ">>=", "<*>"],
+        "<=<": [">=>", ">>=", "."],
+        ">>": [">>=", "<*>", "<>"],
+        "++": [":", "<>", "concat"],
+        "return": ["pure", "join", "lift"],
+        "pure": ["return", "fmap", "empty"],
+        "guard": ["when", "unless", "filter"],
+        "TVar": ["MVar", "IORef", "TMVar"],
+        "STM": ["IO", "ReaderT", "ExceptT"],
+        "readTVar": ["writeTVar", "retry", "atomically"],
+        "writeTVar": ["modifyTVar'", "readTVar", "retry"],
+        "check": ["retry", "guard", "when"],
+        "race": ["concurrently", "forkIO", "async"],
+        "ExceptT": ["StateT", "ReaderT", "MaybeT"],
+        "StateT": ["ReaderT", "ExceptT", "WriterT"],
+        "ReaderT": ["StateT", "ExceptT", "Identity"],
+        "modify'": ["put", "get", "asks"],
+        "throwError": ["catchError", "fail", "retry"],
+        "bracket": ["finally", "mask", "onException"],
+        "MonadUnliftIO": ["MonadIO", "MonadBase", "MonadFix"],
+        "fromIntegral": ["realToFrac", "truncate", "round"],
+        "compare": ["ordering", "min", "max"],
+        "even": ["odd", "null", "not"],
+        "odd": ["even", "elem", "any"],
+        "mod": ["div", "rem", "quot"],
+        "div": ["mod", "quot", "rem"],
+        "pred": ["succ", "head", "init"],
+        "succ": ["pred", "last", "tail"],
+        "words": ["lines", "unwords", "intercalate"],
+        "lines": ["unlines", "words", "splitAt"],
+        "unlines": ["unwords", "lines", "concat"],
+        "intercalate": ["intersperse", "concat", "unwords"],
+        "iterate": ["repeat", "cycle", "unfoldr"],
+        "flip": ["const", "curry", "id"],
+        "id": ["const", "flip", "fix"],
+        "build": ["augment", "foldr", "unfoldr"],
+        "StrictData": ["BangPatterns", "UnboxedTuples", "OverloadedStrings"],
+        "UNPACK": ["INLINE", "SPECIALIZE", "NOINLINE"],
+        "-O2": ["-O0", "-Wall", "-threaded"],
+        "+RTS": ["-rtsopts", "-prof", "-ddump-simpl"]
+    ]
+
+    private static let fallbackPool: [String] = [
+        "foldr", "foldl'", "fmap", "pure", "map", "filter", "Just", "Nothing",
+        "Left", "Right", ">>=", "<$>", "<*>", "return", "traverse", "mconcat"
+    ]
+
+    static func extractChapterVocabulary(from chapter: Chapter) -> [String] {
+        var vocab: [String] = []
+        var seen = Set<String>()
+        func harvest(_ code: String) {
+            for token in HaskellSyntaxHighlighter.tokenize(code) {
+                switch token.kind {
+                case .typeName:
+                    if token.text.count >= 2 && !excludedKeywords.contains(token.text) && seen.insert(token.text).inserted {
+                        vocab.append(token.text)
+                    }
+                case .operator:
+                    if priorityTokens.contains(token.text) && seen.insert(token.text).inserted {
+                        vocab.append(token.text)
+                    }
+                case .plain:
+                    for word in extractAsciiIdentifiers(from: token.text) where word.count >= 3 && !excludedKeywords.contains(word) {
+                        if seen.insert(word).inserted {
+                            vocab.append(word)
+                        }
+                    }
+                case .comment, .keyword, .literal:
+                    break
+                }
+            }
+        }
+        for section in chapter.sections {
+            if let c = section.code { harvest(c.renderedCode) }
+            if let extras = section.extraCodes {
+                for extra in extras { harvest(extra.renderedCode) }
+            }
+            if let contrast = section.imperativeContrast { harvest(contrast.haskell) }
+        }
+        return vocab
+    }
+
+    private static func extractAsciiIdentifiers(from text: String) -> [String] {
+        var result: [String] = []
+        let chars = Array(text)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c.isASCII && c.isLetter {
+                let start = i
+                i += 1
+                while i < chars.count {
+                    let ch = chars[i]
+                    if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "'") {
+                        i += 1
+                    } else {
+                        break
+                    }
+                }
+                result.append(String(chars[start..<i]))
+            } else {
+                i += 1
+            }
+        }
+        return result
+    }
+
+    static func build(
+        solution: String,
+        chapterVocabulary: [String],
+        seedKey: String
+    ) -> PreparedExercisePractice {
+        // Keep the interactive template compact (max 6 core non-empty lines) so it never scrolls or overwhelms iPad layout
+        let rawLines = solution.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var keptLines: [String] = []
+        keptLines.reserveCapacity(min(rawLines.count, 6))
+        for rawLine in rawLines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty { continue }
+            if trimmed.hasPrefix("--") && keptLines.count >= 1 { continue }
+            if trimmed.hasPrefix("import ") && rawLines.count > 5 { continue }
+            keptLines.append(rawLine)
+            if keptLines.count >= 6 { break }
+        }
+        if keptLines.isEmpty {
+            keptLines = [solution.trimmingCharacters(in: .whitespacesAndNewlines)]
+        }
+        let template = keptLines.joined(separator: "\n")
+        let chars = Array(template)
+        let n = chars.count
+
+        // Scan candidate tokens across the template (handles both Haskell source, GHCi `:t` commands, and prose+code explanations)
+        func scanCandidates(includeComments: Bool) -> [CandidateSpan] {
+            var found: [CandidateSpan] = []
+            var i = 0
+            while i < n {
+                let c = chars[i]
+
+                // Skip Haskell line comments `-- ...` unless fallback scan is requested (e.g. `:t filter -- filter :: ...`)
+                if c == "-", i + 1 < n, chars[i + 1] == "-" {
+                    if !includeComments {
+                        while i < n && chars[i] != "\n" { i += 1 }
+                        continue
+                    } else {
+                        i += 2
+                        continue
+                    }
+                }
+                // Skip string literals `"..."`
+                if c == "\"" {
+                    i += 1
+                    while i < n && chars[i] != "\"" {
+                        if chars[i] == "\\" && i + 1 < n { i += 2 } else { i += 1 }
+                    }
+                    if i < n { i += 1 }
+                    continue
+                }
+                // GHCi commands like `:t`, `:type`, `:i`, `:k` at start of line
+                if c == ":", i + 1 < n, chars[i + 1].isASCII && chars[i + 1].isLetter {
+                    let prevIsStart = (i == 0) || chars[i - 1] == "\n" || chars[i - 1].isWhitespace
+                    if prevIsStart {
+                        let start = i
+                        i += 2
+                        while i < n && chars[i].isASCII && chars[i].isLetter { i += 1 }
+                        let cmd = String(chars[start..<i])
+                        found.append(CandidateSpan(start: start, end: i, text: cmd, priority: 3))
+                        continue
+                    }
+                }
+                // CLI flags like `-O2` or `+RTS` (e.g. Ch.20.3)
+                if (c == "-" || c == "+"), i + 1 < n, chars[i + 1].isASCII && chars[i + 1].isLetter {
+                    let prevIsSpaceOrTick = (i == 0) || chars[i - 1].isWhitespace || chars[i - 1] == "`"
+                    if prevIsSpaceOrTick {
+                        let start = i
+                        i += 2
+                        while i < n && chars[i].isASCII && (chars[i].isLetter || chars[i].isNumber || chars[i] == "-") {
+                            i += 1
+                        }
+                        let flag = String(chars[start..<i])
+                        found.append(CandidateSpan(start: start, end: i, text: flag, priority: 3))
+                        continue
+                    }
+                }
+                // ASCII Haskell identifier / constructor
+                if c.isASCII && c.isLetter {
+                    let start = i
+                    i += 1
+                    while i < n {
+                        let ch = chars[i]
+                        if ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "'") {
+                            i += 1
+                        } else {
+                            break
+                        }
+                    }
+                    let word = String(chars[start..<i])
+                    if !excludedKeywords.contains(word) {
+                        if priorityTokens.contains(word) {
+                            found.append(CandidateSpan(start: start, end: i, text: word, priority: 4))
+                        } else if word.count >= 3 {
+                            let isUpper = word.first?.isUppercase == true
+                            found.append(CandidateSpan(start: start, end: i, text: word, priority: isUpper ? 3 : 2))
+                        }
+                    }
+                    continue
+                }
+                // Multi-char iconic Haskell operators (`>>=`, `<$>`, `<*>`, `<>`, `<=<`, `++`, `&&`, `||`, `>=`, `<=`, `==`)
+                let opSet: Set<Character> = [">", "<", "=", "$", "+", "&", "|", "/", ".", ":"]
+                if opSet.contains(c) {
+                    let start = i
+                    i += 1
+                    while i < n && opSet.contains(chars[i]) {
+                        i += 1
+                    }
+                    let op = String(chars[start..<i])
+                    if priorityTokens.contains(op) {
+                        found.append(CandidateSpan(start: start, end: i, text: op, priority: 4))
+                    } else if op == "." || op == ":" {
+                        // Only treat isolated `.` or `:` with surrounding whitespace as operator candidates
+                        let leftOk = start > 0 && chars[start - 1] == " "
+                        let rightOk = i < n && chars[i] == " "
+                        if leftOk && rightOk {
+                            found.append(CandidateSpan(start: start, end: i, text: op, priority: 2))
+                        }
+                    }
+                    continue
+                }
+
+                i += 1
+            }
+            return found
+        }
+
+        var candidates = scanCandidates(includeComments: false)
+        if candidates.count < 2 {
+            candidates = scanCandidates(includeComments: true)
+        }
+
+        // Choose 2..4 well-spaced distinct-preferring target blanks
+        let targetCount = min(4, max(2, candidates.count >= 6 ? 3 : candidates.count))
+        var chosen: [CandidateSpan] = []
+        var usedTexts = Set<String>()
+
+        let ranked = candidates.sorted { lhs, rhs in
+            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+            if lhs.text.count != rhs.text.count { return lhs.text.count > rhs.text.count }
+            return lhs.start < rhs.start
+        }
+
+        for cand in ranked {
+            if chosen.count >= targetCount { break }
+            if usedTexts.contains(cand.text) { continue }
+            let overlaps = chosen.contains { abs($0.start - cand.start) < 4 }
+            if overlaps { continue }
+            chosen.append(cand)
+            usedTexts.insert(cand.text)
+        }
+
+        // If fewer than 2 distinct candidates, allow distinct positions
+        if chosen.count < 2 {
+            for cand in ranked {
+                if chosen.count >= 2 { break }
+                let overlaps = chosen.contains { !($0.end <= cand.start || cand.end <= $0.start) }
+                if !overlaps {
+                    chosen.append(cand)
+                    usedTexts.insert(cand.text)
+                }
+            }
+        }
+
+        // Sort chosen blanks left-to-right so learner fills them in reading order
+        chosen.sort { $0.start < $1.start }
+
+        // Split template into line-by-line literal & blank segments
+        var lines: [PreparedExercisePracticeLine] = []
+        var expectedTokens: [String] = []
+        var segmentIdCounter = 0
+
+        var currentLineSegments: [PreparedExerciseBlankSegment] = []
+        func pushLiteral(_ slice: String) {
+            let sublines = slice.split(separator: "\n", omittingEmptySubsequences: false)
+            for (sIdx, sub) in sublines.enumerated() {
+                if sIdx > 0 {
+                    lines.append(PreparedExercisePracticeLine(id: lines.count, segments: currentLineSegments))
+                    currentLineSegments.removeAll(keepingCapacity: true)
+                }
+                let text = String(sub)
+                if !text.isEmpty {
+                    currentLineSegments.append(
+                        PreparedExerciseBlankSegment(id: segmentIdCounter, text: text, blankIndex: nil)
+                    )
+                    segmentIdCounter += 1
+                }
+            }
+        }
+
+        var cursor = 0
+        for (blankIdx, span) in chosen.enumerated() {
+            if span.start > cursor {
+                pushLiteral(String(chars[cursor..<span.start]))
+            }
+            currentLineSegments.append(
+                PreparedExerciseBlankSegment(id: segmentIdCounter, text: span.text, blankIndex: blankIdx)
+            )
+            segmentIdCounter += 1
+            expectedTokens.append(span.text)
+            cursor = span.end
+        }
+        if cursor < n {
+            pushLiteral(String(chars[cursor..<n]))
+        }
+        if !currentLineSegments.isEmpty || lines.isEmpty {
+            lines.append(PreparedExercisePracticeLine(id: lines.count, segments: currentLineSegments))
+        }
+
+        // Pick 2..3 plausible distractors (domain-related first -> chapter vocabulary -> curated fallback)
+        let expectedSet = Set(expectedTokens)
+        let distractorTarget = expectedTokens.count >= 3 ? 3 : 2
+        var distractors: [String] = []
+        var seenDistractors = expectedSet
+
+        for target in expectedTokens {
+            guard distractors.count < distractorTarget else { break }
+            if let candidatesForToken = relatedDistractors[target] {
+                for d in candidatesForToken where seenDistractors.insert(d).inserted {
+                    distractors.append(d)
+                    if distractors.count >= distractorTarget { break }
+                }
+            }
+        }
+
+        // Deterministic hash seed from seedKey
+        var rngState: UInt64 = 14_695_981_039_346_656_037
+        for byte in seedKey.utf8 {
+            rngState ^= UInt64(byte)
+            rngState = rngState &* 1_099_511_628_211
+        }
+        func nextRand() -> UInt64 {
+            rngState = rngState &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return rngState
+        }
+
+        if distractors.count < distractorTarget && !chapterVocabulary.isEmpty {
+            let offset = Int(nextRand() % UInt64(chapterVocabulary.count))
+            for step in 0..<chapterVocabulary.count {
+                let candidate = chapterVocabulary[(offset + step) % chapterVocabulary.count]
+                if seenDistractors.insert(candidate).inserted {
+                    distractors.append(candidate)
+                    if distractors.count >= distractorTarget { break }
+                }
+            }
+        }
+
+        if distractors.count < distractorTarget {
+            for candidate in fallbackPool where seenDistractors.insert(candidate).inserted {
+                distractors.append(candidate)
+                if distractors.count >= distractorTarget { break }
+            }
+        }
+
+        var choices: [PreparedExerciseTokenChoice] = []
+        choices.reserveCapacity(expectedTokens.count + distractors.count)
+        for (idx, token) in expectedTokens.enumerated() {
+            choices.append(PreparedExerciseTokenChoice(id: "e_\(idx)_\(token)", text: token, isDistractor: false))
+        }
+        for (idx, token) in distractors.enumerated() {
+            choices.append(PreparedExerciseTokenChoice(id: "d_\(idx)_\(token)", text: token, isDistractor: true))
+        }
+
+        // Deterministic Fisher-Yates shuffle
+        if choices.count > 1 {
+            for idx in stride(from: choices.count - 1, through: 1, by: -1) {
+                let swapIdx = Int(nextRand() % UInt64(idx + 1))
+                if swapIdx != idx {
+                    choices.swapAt(idx, swapIdx)
+                }
+            }
+        }
+
+        return PreparedExercisePractice(
+            lines: lines,
+            expectedTokens: expectedTokens,
+            choices: choices
+        )
+    }
 }
 
 private struct PreparedNextPreview: Equatable, Sendable {
@@ -1277,22 +2041,26 @@ private enum PreparedChapterBuilder {
         let hackageItems: [HackageSignature]
         let isHighContrast: Bool
         let fontScale: ReaderFontScale
+        let dynamicTypeSize: DynamicTypeSize
     }
 
     static func build(from snapshot: Snapshot) -> PreparedChapterContent {
         let chapter = snapshot.chapter
         let isHighContrast = snapshot.isHighContrast
         let fontScale = snapshot.fontScale
+        let dynamicTypeSize = snapshot.dynamicTypeSize
+        let dynamicTypeMultiplier = ReaderFontScale.dynamicTypeMultiplier(for: dynamicTypeSize)
+        let dynamicTypeBucket = ReaderFontScale.dynamicTypeBucket(for: dynamicTypeSize)
 
-        let bodyCodeSize = fontScale.codePointSize
+        let bodyCodeSize = fontScale.codePointSize(for: dynamicTypeSize)
         let smallCodeSize = max(12.5, bodyCodeSize - 1.0)
-        let headingCodeSize = round(18 * fontScale.scaleFactor)
-        let titleCodeSize = round(24 * fontScale.scaleFactor)
-        let cardTitleCodeSize = fontScale.scaledCodePoints(14)
-        let bridgeTitleCodeSize = fontScale.scaledCodePoints(14.5)
-        let plateTitleCodeSize = fontScale.scaledCodePoints(12)
-        let hintCodeSize = fontScale.scaledCodePoints(12.5)
-        let navTitleCodeSize = fontScale.scaledCodePoints(13)
+        let headingCodeSize = round(18 * fontScale.scaleFactor * dynamicTypeMultiplier)
+        let titleCodeSize = round(24 * fontScale.scaleFactor * dynamicTypeMultiplier)
+        let cardTitleCodeSize = fontScale.scaledCodePoints(14, dynamicTypeSize: dynamicTypeSize)
+        let bridgeTitleCodeSize = fontScale.scaledCodePoints(14.5, dynamicTypeSize: dynamicTypeSize)
+        let plateTitleCodeSize = fontScale.scaledCodePoints(12, dynamicTypeSize: dynamicTypeSize)
+        let hintCodeSize = fontScale.scaledCodePoints(12.5, dynamicTypeSize: dynamicTypeSize)
+        let navTitleCodeSize = fontScale.scaledCodePoints(13, dynamicTypeSize: dynamicTypeSize)
 
         func inline(_ text: String, codeSize: CGFloat, showBackground: Bool = true) -> AttributedString {
             EditorialInlineMarkdown.attributedString(
@@ -1307,7 +2075,7 @@ private enum PreparedChapterBuilder {
             HaskellSyntaxHighlighter.highlight(code)
         }
 
-        let outputCodeSize = fontScale.scaledCodePoints(12.5)
+        let outputCodeSize = fontScale.scaledCodePoints(12.5, dynamicTypeSize: dynamicTypeSize)
         var collectedCodeSurfaces: [PreparedCodeSurface] = []
         collectedCodeSurfaces.reserveCapacity(32)
         var collectedProseSurfaces: [PreparedProseSurface] = []
@@ -1337,6 +2105,7 @@ private enum PreparedChapterBuilder {
                 inkTone: inkTone,
                 background: background,
                 fontScale: fontScale,
+                dynamicTypeMultiplier: dynamicTypeMultiplier,
                 codePointSize: codeSize,
                 isHighContrast: isHighContrast,
                 isHeaderTrait: isHeaderTrait,
@@ -1568,6 +2337,18 @@ private enum PreparedChapterBuilder {
                     title: "Strudel · 纯函数节奏工坊",
                     description: "用 fast / rev / every 2 纯函数变换实时编排循环节拍",
                     highlightedSample: highlight("every 2 rev . fast 2 $ sound \"bd ~ sn ~\""),
+                    ctaLabel: "进入工坊",
+                    iconName: kind.iconName
+                )
+            case 14:
+                let kind: InteractivePlaygroundKind = .opticsLens
+                return PreparedPlaygroundBridge(
+                    kind: kind,
+                    badgeText: "交互工坊",
+                    subtitleTag: "",
+                    title: "Optics / Lens · 不可变嵌套焦点镜",
+                    description: "组合 Lens / Prism / Traversal 聚焦深层不可变记录并验证三条光学定律",
+                    highlightedSample: highlight("user & address . city .~ \"Kyoto\""),
                     ctaLabel: "进入工坊",
                     iconName: kind.iconName
                 )
@@ -2325,7 +3106,13 @@ private enum PreparedChapterBuilder {
                 )
             )
 
+            let chapterVocabulary = ExercisePracticeExtractor.extractChapterVocabulary(from: chapter)
             for (idx, exercise) in chapter.exercises.enumerated() {
+                let practice = ExercisePracticeExtractor.build(
+                    solution: exercise.solution,
+                    chapterVocabulary: chapterVocabulary,
+                    seedKey: "ch\(chapter.id)-ex\(idx)-\(exercise.id)"
+                )
                 blocks.append(
                     PreparedReaderBlock(
                         id: "ch\(chapter.id)-exercise-\(idx)",
@@ -2333,6 +3120,7 @@ private enum PreparedChapterBuilder {
                         topSpacing: idx == 0 ? 22 : 20,
                         kind: .exercise(
                             PreparedExercise(
+                                exerciseId: exercise.id,
                                 numberLabel: String(format: "%02d", idx + 1),
                                 prompt: inline(exercise.prompt, codeSize: bodyCodeSize),
                                 promptSurface: registerProse(
@@ -2345,7 +3133,8 @@ private enum PreparedChapterBuilder {
                                     widthInset: 76
                                 ),
                                 hint: inline(exercise.hint, codeSize: smallCodeSize),
-                                solutionPlate: buildCodePlate(title: nil, code: exercise.solution, prewarm: false)
+                                solutionPlate: buildCodePlate(title: nil, code: exercise.solution, prewarm: false),
+                                practice: practice
                             )
                         )
                     )
@@ -2419,10 +3208,11 @@ private enum PreparedChapterBuilder {
         let cacheKey = PreparedChapterCacheKey(
             chapterId: chapter.id,
             isHighContrast: isHighContrast,
-            fontScale: fontScale
+            fontScale: fontScale,
+            dynamicTypeBucket: dynamicTypeBucket
         )
 
-        let scaleFactor = fontScale.scaleFactor
+        let scaleFactor = fontScale.scaleFactor * dynamicTypeMultiplier
         var blockIndexById: [String: Int] = [:]
         blockIndexById.reserveCapacity(blocks.count)
         var cumulativeOffsets: [CGFloat] = []
@@ -2475,50 +3265,46 @@ private enum PreparedChapterBuilder {
         )
     }
 
-    /// Maps `Chapter.relatedLab` ("fold" / "monad" / "micro") to the pedagogically matching Interactive Playground.
+    /// Maps `Chapter.relatedLab` cleanly across all 5 `InteractivePlaygroundKind` workspaces via `fromRelatedLab`.
     private static func resolveRelatedLabPlaygrounds(for chapter: Chapter) -> [PreparedPlaygroundCrossLink] {
-        guard let rawLab = chapter.relatedLab?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased(),
-              !rawLab.isEmpty else {
-            return []
+        var links: [PreparedPlaygroundCrossLink] = []
+        var seen = Set<InteractivePlaygroundKind>()
+
+        func appendLink(_ kind: InteractivePlaygroundKind, idSuffix: String) {
+            guard seen.insert(kind).inserted else { return }
+            let detail: String
+            switch kind {
+            case .cubeComposer:
+                detail = "高阶流水线"
+            case .ensoDataflow:
+                detail = chapter.id == 14 ? "Maybe 安全导航流" : "Maybe / Either 数据流"
+            case .opticsLens:
+                detail = "不可变嵌套焦点镜"
+            case .strudelRhythm:
+                detail = "纯函数节奏工坊"
+            case .songStudio:
+                detail = "多乐器纯函数编曲台"
+            }
+            links.append(
+                PreparedPlaygroundCrossLink(
+                    id: "lab-\(idSuffix)-\(kind.rawValue)",
+                    kind: kind,
+                    label: "\(kind.title) · \(detail)",
+                    iconName: kind.iconName
+                )
+            )
         }
 
-        switch rawLab {
-        case "fold":
-            let primary = InteractivePlaygroundKind.cubeComposer
-            return [
-                PreparedPlaygroundCrossLink(
-                    id: "lab-\(rawLab)-\(primary.rawValue)",
-                    kind: primary,
-                    label: "\(primary.title) · 高阶流水线",
-                    iconName: primary.iconName
-                )
-            ]
-        case "monad":
-            let primary = InteractivePlaygroundKind.ensoDataflow
-            return [
-                PreparedPlaygroundCrossLink(
-                    id: "lab-\(rawLab)-\(primary.rawValue)",
-                    kind: primary,
-                    label: "\(primary.title) · Maybe / Either 数据流",
-                    iconName: primary.iconName
-                )
-            ]
-        case "micro":
-            // Ch.14 Zippers chains pure local edits with Maybe safe navigation — Enso Dataflow models the Maybe pipeline directly.
-            let primary = InteractivePlaygroundKind.ensoDataflow
-            return [
-                PreparedPlaygroundCrossLink(
-                    id: "lab-\(rawLab)-\(primary.rawValue)",
-                    kind: primary,
-                    label: "\(primary.title) · Maybe 安全导航流",
-                    iconName: primary.iconName
-                )
-            ]
-        default:
-            return []
+        if let primary = ChapterReaderView.relatedPlayground(for: chapter) {
+            appendLink(primary, idSuffix: chapter.relatedLab ?? primary.rawValue)
         }
+
+        // Ch.14 Zippers bridges directly into Optics / Lens as well
+        if chapter.id == InteractivePlaygroundKind.opticsLens.relatedChapterId {
+            appendLink(.opticsLens, idSuffix: "ch14")
+        }
+
+        return links
     }
 }
 
@@ -2532,11 +3318,13 @@ public struct ChapterReaderView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var studioFontScale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var standaloneChapterId: Int?
     @State private var showLocalScratchpad: Bool = false
+    @State private var inspectedSymbol: ReaderSymbolInspectionResult? = nil
 
     // WeChat Read-style inline doodle mode & isolated 120fps imperative bridges
     @State private var isDoodleMode: Bool = false
@@ -2590,8 +3378,14 @@ public struct ChapterReaderView: View {
         PreparedChapterCacheKey(
             chapterId: effectiveChapterId,
             isHighContrast: palette.isHighContrast,
-            fontScale: studioFontScale
+            fontScale: studioFontScale,
+            dynamicTypeBucket: ReaderFontScale.dynamicTypeBucket(for: dynamicTypeSize)
         )
+    }
+
+    /// Maps a chapter's `relatedLab` cleanly across all 5 `InteractivePlaygroundKind` cases.
+    public static func relatedPlayground(for chapter: Chapter) -> InteractivePlaygroundKind? {
+        InteractivePlaygroundKind.fromRelatedLab(chapter.relatedLab)
     }
 
     private var isRegularWidth: Bool {
@@ -2732,6 +3526,42 @@ public struct ChapterReaderView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+
+            // Floating Tap-to-Inspect Symbol Inspector Card (0 extra scroll views, 0 Copy buttons)
+            if let inspected = inspectedSymbol, !isDoodleMode {
+                ZStack(alignment: .bottom) {
+                    Color.black.opacity(0.001)
+                        .ignoresSafeArea()
+                        .onTapGesture {
+                            ReaderInteractiveTapGate.markHandled()
+                            dismissSymbolInspector()
+                        }
+                        .accessibilityHidden(true)
+
+                    ReaderSymbolInspectorCard(
+                        result: inspected,
+                        fontScale: studioFontScale,
+                        onDismiss: { dismissSymbolInspector() },
+                        onOpenHackageCurated: { curatedId in
+                            dismissSymbolInspector()
+                            store.jumpToHackageCurated(id: curatedId)
+                        },
+                        onOpenHackageQuery: { query in
+                            dismissSymbolInspector()
+                            store.jumpToHackage(query: query)
+                        },
+                        onOpenTypeclass: { typeclassId in
+                            dismissSymbolInspector()
+                            store.jumpToTypeclass(typeclassId)
+                        }
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 64)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .zIndex(25)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             (proxy.size.width / 20.0).rounded() * 20.0
@@ -2793,6 +3623,9 @@ public struct ChapterReaderView: View {
         .onChange(of: effectiveChapterId) { _, _ in
             prewarmTask?.cancel()
             syncActionRouter()
+            if inspectedSymbol != nil {
+                inspectedSymbol = nil
+            }
             if isDoodleMode {
                 exitDoodleMode()
             }
@@ -2831,7 +3664,8 @@ public struct ChapterReaderView: View {
     private func makeSnapshot(
         for chapter: Chapter,
         isHighContrast: Bool,
-        fontScale targetScale: ReaderFontScale
+        fontScale targetScale: ReaderFontScale,
+        dynamicTypeSize targetDynamicTypeSize: DynamicTypeSize
     ) -> PreparedChapterBuilder.Snapshot {
         let knowledge = repository.knowledge(forChapter: chapter.id)
         let prevChapter = repository.chapter(id: chapter.id - 1).map { ($0.id, $0.formattedNumber, $0.title) }
@@ -2878,7 +3712,8 @@ public struct ChapterReaderView: View {
             reductionsById: reductionsById,
             hackageItems: hackageItems,
             isHighContrast: isHighContrast,
-            fontScale: targetScale
+            fontScale: targetScale,
+            dynamicTypeSize: targetDynamicTypeSize
         )
     }
 
@@ -2926,7 +3761,12 @@ public struct ChapterReaderView: View {
             }
         }
 
-        let snapshot = makeSnapshot(for: chapter, isHighContrast: key.isHighContrast, fontScale: key.fontScale)
+        let snapshot = makeSnapshot(
+            for: chapter,
+            isHighContrast: key.isHighContrast,
+            fontScale: key.fontScale,
+            dynamicTypeSize: dynamicTypeSize
+        )
         let built = await Task.detached(priority: .userInitiated) {
             PreparedChapterBuilder.build(from: snapshot)
         }.value
@@ -3114,7 +3954,8 @@ public struct ChapterReaderView: View {
                 let itemKey = PreparedChapterCacheKey(
                     chapterId: item.chapterId,
                     isHighContrast: isHighContrast,
-                    fontScale: item.fontScale
+                    fontScale: item.fontScale,
+                    dynamicTypeBucket: ReaderFontScale.dynamicTypeBucket(for: dynamicTypeSize)
                 )
                 if ReaderChapterPreparationCache.shared.contains(itemKey) {
                     continue
@@ -3126,7 +3967,8 @@ public struct ChapterReaderView: View {
                 let snapshot = makeSnapshot(
                     for: targetChapter,
                     isHighContrast: isHighContrast,
-                    fontScale: item.fontScale
+                    fontScale: item.fontScale,
+                    dynamicTypeSize: dynamicTypeSize
                 )
                 let built = await Task.detached(priority: .utility) {
                     PreparedChapterBuilder.build(from: snapshot)
@@ -3156,6 +3998,22 @@ public struct ChapterReaderView: View {
         blockActionRouter.onLookupTypeQuery = { query in
             store.jumpToHackage(query: query)
         }
+        blockActionRouter.onInspectCodeSymbol = { rawToken in
+            guard !isDoodleMode else { return false }
+            guard let result = repository.lookupSymbolForTap(rawToken) else { return false }
+            ReaderInteractiveTapGate.markHandled()
+            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                inspectedSymbol = result
+            }
+            return true
+        }
+    }
+
+    private func dismissSymbolInspector() {
+        guard inspectedSymbol != nil else { return }
+        EditorialMotion.perform(EditorialMotion.quick, reduceMotion: reduceMotion) {
+            inspectedSymbol = nil
+        }
     }
 
     private func toggleDoodleMode() {
@@ -3163,6 +4021,7 @@ public struct ChapterReaderView: View {
         if isDoodleMode {
             exitDoodleMode()
         } else {
+            inspectedSymbol = nil
             dismissStudioKeyboard()
             doodleStore.load(chapterId: effectiveChapterId)
             doodleStore.isInkHidden = false
@@ -3279,6 +4138,8 @@ private enum ReaderTypeMetadataPrewarmer {
                 MonographQuizDebriefLeaf.Body.self,
                 MonographExerciseBlockView.Body.self,
                 MonographExerciseDisclosuresLeaf.Body.self,
+                MonographExercisePracticeLeaf.Body.self,
+                ReaderSymbolInspectorCard.Body.self,
                 MonographNotesSectionView.Body.self,
                 MonographChapterFooterView.Body.self,
                 MonographFooterPreviewLeaf.Body.self,
@@ -3622,6 +4483,7 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
     let progressBarController: ReaderProgressBarController
     let scrollState: ReaderScrollState
     let inkScrollBridge: ReaderInkScrollBridge
+    let actionRouter: ReaderBlockActionRouter
     let totalSections: Int
     let sectionFractions: [Double]
     let deferredBoundaryY: CGFloat
@@ -3639,7 +4501,8 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
             controller: controller,
             progressBarController: progressBarController,
             scrollState: scrollState,
-            inkScrollBridge: inkScrollBridge
+            inkScrollBridge: inkScrollBridge,
+            actionRouter: actionRouter
         )
         view.updateConfiguration(
             totalSections: totalSections,
@@ -3675,7 +4538,7 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: BridgeProbeView, coordinator: ()) {
-        uiView.detach()
+        uiView.detach(unregisterWindowRouter: true)
     }
 
     final class BridgeProbeView: UIView, UIGestureRecognizerDelegate {
@@ -3683,6 +4546,8 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
         private let progressBarController: ReaderProgressBarController
         private let scrollState: ReaderScrollState
         private let inkScrollBridge: ReaderInkScrollBridge
+        private let actionRouter: ReaderBlockActionRouter
+        private var registeredWindowId: ObjectIdentifier?
 
         private weak var observedScrollView: UIScrollView?
         private var observations: [NSKeyValueObservation] = []
@@ -3720,12 +4585,14 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
             controller: ReaderScrollBridgeController,
             progressBarController: ReaderProgressBarController,
             scrollState: ReaderScrollState,
-            inkScrollBridge: ReaderInkScrollBridge
+            inkScrollBridge: ReaderInkScrollBridge,
+            actionRouter: ReaderBlockActionRouter
         ) {
             self.controller = controller
             self.progressBarController = progressBarController
             self.scrollState = scrollState
             self.inkScrollBridge = inkScrollBridge
+            self.actionRouter = actionRouter
             super.init(frame: .zero)
             isHidden = true
             isUserInteractionEnabled = false
@@ -3746,10 +4613,27 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            syncWindowTapRouterRegistration()
             if window != nil {
                 attachToEnclosingScrollViewIfNeeded()
             } else {
                 stopActiveScrollIfNeeded()
+            }
+        }
+
+        private func syncWindowTapRouterRegistration() {
+            if let activeWindow = window {
+                let winId = ObjectIdentifier(activeWindow)
+                if registeredWindowId != winId {
+                    if let oldId = registeredWindowId {
+                        ReaderCodeSymbolTapRegistry.shared.unregister(router: actionRouter, for: oldId)
+                    }
+                    ReaderCodeSymbolTapRegistry.shared.register(router: actionRouter, for: activeWindow)
+                    registeredWindowId = winId
+                }
+            } else if let oldId = registeredWindowId {
+                ReaderCodeSymbolTapRegistry.shared.unregister(router: actionRouter, for: oldId)
+                registeredWindowId = nil
             }
         }
 
@@ -3791,6 +4675,7 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
         }
 
         func attachToEnclosingScrollViewIfNeeded() {
+            syncWindowTapRouterRegistration()
             guard let found = findEnclosingScrollView() else { return }
             if observedScrollView === found {
                 found.backgroundColor = canvasUIColor
@@ -3798,7 +4683,7 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
                 return
             }
 
-            detach()
+            detach(unregisterWindowRouter: false)
             observedScrollView = found
             found.backgroundColor = canvasUIColor
             found.isOpaque = true
@@ -3842,8 +4727,12 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
             syncMetricsNow()
         }
 
-        func detach() {
+        func detach(unregisterWindowRouter: Bool = true) {
             stopActiveScrollIfNeeded()
+            if unregisterWindowRouter, let oldId = registeredWindowId {
+                ReaderCodeSymbolTapRegistry.shared.unregister(router: actionRouter, for: oldId)
+                registeredWindowId = nil
+            }
             for obs in observations {
                 obs.invalidate()
             }
@@ -4755,7 +5644,9 @@ private final class MonographCodeSurfacePool {
 
 /// Ultra-lightweight pooled UIKit view hosting pre-rasterized `@2x` code + optional pinned gutter & left rail.
 /// Zero `UIScrollView` active when code fits horizontally; pre-warmed native `UIScrollView` shown ONLY on overflow.
-private final class MonographCodeSurfaceUIView: UIView {
+/// Supports Tap-to-Inspect on meaningful Haskell tokens via ONE non-blocking `UITapGestureRecognizer` + 0.25s GPU flash,
+/// plus lazy per-line `UIAccessibilityElement` navigation when VoiceOver is active.
+private final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDelegate {
     private var currentSurface: PreparedCodeSurface?
     private var lastAppliedRenderKey: String?
     private var renderGeneration: UInt64 = 0
@@ -4764,13 +5655,16 @@ private final class MonographCodeSurfaceUIView: UIView {
     private var gutterLayer: CALayer?
     private var dividerLayer: CALayer?
     private let codeLayer = CALayer()
+    private var tokenHighlightLayer: CALayer?
     private var horizontalScrollView: UIScrollView?
+    private var symbolTapRecognizer: UITapGestureRecognizer?
+    private var cachedLineA11yElements: [UIAccessibilityElement]?
+    private var cachedLineA11yBoundsSize: CGSize = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = true
         clipsToBounds = true
-        isAccessibilityElement = true
         accessibilityTraits = .staticText
 
         codeLayer.isOpaque = true
@@ -4778,6 +5672,15 @@ private final class MonographCodeSurfaceUIView: UIView {
         codeLayer.magnificationFilter = .nearest
         codeLayer.minificationFilter = .linear
         layer.addSublayer(codeLayer)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleCodeSymbolTap(_:)))
+        tap.numberOfTapsRequired = 1
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        addGestureRecognizer(tap)
+        symbolTapRecognizer = tap
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (self: MonographCodeSurfaceUIView, previousTraitCollection: UITraitCollection) in
             // Initial window attach transitions `.unspecified -> .light/.dark` mid-scroll:
@@ -4798,6 +5701,155 @@ private final class MonographCodeSurfaceUIView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - Granular VoiceOver Per-Line Navigation (Zero Allocation When VoiceOver Is Off)
+
+    override var isAccessibilityElement: Bool {
+        get {
+            guard UIAccessibility.isVoiceOverRunning,
+                  let surface = currentSurface,
+                  surface.lineCount >= 2 else {
+                return true
+            }
+            return false
+        }
+        set {}
+    }
+
+    override var accessibilityElements: [Any]? {
+        get {
+            guard UIAccessibility.isVoiceOverRunning,
+                  let surface = currentSurface,
+                  surface.lineCount >= 2 else {
+                return nil
+            }
+            if let cached = cachedLineA11yElements, cachedLineA11yBoundsSize == bounds.size {
+                return cached
+            }
+            let lines = surface.rawCode.split(separator: "\n", omittingEmptySubsequences: false)
+            let lineStep = surface.baseLineHeight + surface.lineSpacing
+            let hasInspectable = surface.isSyntaxHighlighted && !surface.tokenHitRects.isEmpty
+            let width = max(1, bounds.width)
+            var elements: [UIAccessibilityElement] = []
+            elements.reserveCapacity(lines.count)
+            for (idx, lineSub) in lines.enumerated() {
+                let text = String(lineSub).trimmingCharacters(in: .whitespaces)
+                let el = UIAccessibilityElement(accessibilityContainer: self)
+                el.accessibilityLabel = text.isEmpty ? "第 \(idx + 1) 行，空行" : "第 \(idx + 1) 行：\(text)"
+                el.accessibilityTraits = .staticText
+                if hasInspectable && !text.isEmpty {
+                    el.accessibilityHint = "轻点代码符号可查看类型定义"
+                }
+                el.accessibilityFrameInContainerSpace = CGRect(
+                    x: 0,
+                    y: surface.topPadding + CGFloat(idx) * lineStep,
+                    width: width,
+                    height: max(surface.baseLineHeight, lineStep)
+                )
+                elements.append(el)
+            }
+            cachedLineA11yElements = elements
+            cachedLineA11yBoundsSize = bounds.size
+            return elements
+        }
+        set {}
+    }
+
+    // MARK: - Tap-to-Inspect Code Symbol Gesture & Subtle GPU Flash
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    @objc private func handleCodeSymbolTap(_ recognizer: UITapGestureRecognizer) {
+        guard recognizer.state == .ended,
+              let surface = currentSurface,
+              surface.isSyntaxHighlighted,
+              !surface.tokenHitRects.isEmpty else {
+            return
+        }
+        if let sv = horizontalScrollView, !sv.isHidden, (sv.isDragging || sv.isDecelerating) {
+            return
+        }
+
+        let pointInCodeLayer: CGPoint
+        if let sv = horizontalScrollView, !sv.isHidden {
+            pointInCodeLayer = recognizer.location(in: sv)
+        } else {
+            let localPt = recognizer.location(in: self)
+            pointInCodeLayer = CGPoint(
+                x: localPt.x - codeLayer.frame.origin.x,
+                y: localPt.y - codeLayer.frame.origin.y
+            )
+        }
+
+        // Find the closest matching hit rect (expanded slightly for comfortable iPad finger tapping)
+        var bestHit: CodeTokenHitRect?
+        var bestDistanceSq: CGFloat = .greatestFiniteMagnitude
+        for candidate in surface.tokenHitRects {
+            let expanded = candidate.rect.insetBy(dx: -5.5, dy: -5.0)
+            guard expanded.contains(pointInCodeLayer) else { continue }
+            let dx = pointInCodeLayer.x - candidate.rect.midX
+            let dy = pointInCodeLayer.y - candidate.rect.midY
+            let distSq = dx * dx + dy * dy
+            if distSq < bestDistanceSq {
+                bestDistanceSq = distSq
+                bestHit = candidate
+            }
+        }
+
+        guard let hit = bestHit else { return }
+
+        if ReaderCodeSymbolTapRegistry.shared.dispatch(token: hit.token, in: window) {
+            ReaderInteractiveTapGate.markHandled()
+            StudioHaptics.selection()
+            flashTokenHighlight(at: hit.rect)
+        }
+    }
+
+    private func flashTokenHighlight(at rect: CGRect) {
+        let highlight: CALayer
+        if let existing = tokenHighlightLayer {
+            highlight = existing
+        } else {
+            let created = CALayer()
+            created.cornerRadius = 4.0
+            created.cornerCurve = .continuous
+            created.borderWidth = 0.75
+            created.opacity = 0
+            tokenHighlightLayer = created
+            highlight = created
+        }
+        if highlight.superlayer !== codeLayer {
+            highlight.removeFromSuperlayer()
+            codeLayer.addSublayer(highlight)
+        }
+
+        let isDark = resolvedPolarity().isDark
+        let accentUI = isDark
+            ? UIColor(red: 0x7C / 255.0, green: 0x9B / 255.0, blue: 0xFF / 255.0, alpha: 1.0)
+            : UIColor(red: 0x2B / 255.0, green: 0x4A / 255.0, blue: 0xCB / 255.0, alpha: 1.0)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        highlight.removeAllAnimations()
+        highlight.frame = rect.insetBy(dx: -3.0, dy: -1.5)
+        highlight.backgroundColor = accentUI.withAlphaComponent(isDark ? 0.28 : 0.18).cgColor
+        highlight.borderColor = accentUI.withAlphaComponent(isDark ? 0.62 : 0.45).cgColor
+        highlight.opacity = 0
+        CATransaction.commit()
+
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1.0
+        fade.toValue = 0.0
+        fade.duration = 0.25
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        fade.isRemovedOnCompletion = true
+        highlight.add(fade, forKey: "tokenTapFlash")
     }
 
     func prewarmHorizontalScrollView() {
@@ -4874,7 +5926,12 @@ private final class MonographCodeSurfaceUIView: UIView {
         currentSurface = surface
         lastAppliedRenderKey = nil
         renderGeneration &+= 1
+        cachedLineA11yElements = nil
         accessibilityLabel = surface.rawCode
+        accessibilityHint = (surface.isSyntaxHighlighted && !surface.tokenHitRects.isEmpty)
+            ? "轻点代码符号可查看类型定义"
+            : nil
+        symbolTapRecognizer?.isEnabled = surface.isSyntaxHighlighted && !surface.tokenHitRects.isEmpty
         if let sv = horizontalScrollView, sv.contentOffset != .zero {
             sv.setContentOffset(.zero, animated: false)
         }
@@ -4887,7 +5944,12 @@ private final class MonographCodeSurfaceUIView: UIView {
         renderGeneration &+= 1
         currentSurface = nil
         lastAppliedRenderKey = nil
+        cachedLineA11yElements = nil
         accessibilityLabel = nil
+        accessibilityHint = nil
+        symbolTapRecognizer?.isEnabled = false
+        tokenHighlightLayer?.removeAllAnimations()
+        tokenHighlightLayer?.opacity = 0
         if let sv = horizontalScrollView {
             sv.isHidden = true
             if sv.contentOffset != .zero {
@@ -5079,6 +6141,8 @@ private final class MonographCodeSurfaceUIView: UIView {
         let fullCodeWidth = surface.codeCanvasWidth
         let needsHorizontalScroll = fullCodeWidth > (codeViewportWidth + 1.0)
 
+        let hasInspectableTokens = surface.isSyntaxHighlighted && !surface.tokenHitRects.isEmpty
+
         if needsHorizontalScroll {
             let sv: UIScrollView
             if let existing = horizontalScrollView {
@@ -5110,7 +6174,7 @@ private final class MonographCodeSurfaceUIView: UIView {
                 layer.addSublayer(codeLayer)
             }
             codeLayer.frame = CGRect(x: cursorX, y: 0, width: fullCodeWidth, height: bounds.height)
-            isUserInteractionEnabled = false
+            isUserInteractionEnabled = hasInspectableTokens
         }
     }
 }
@@ -5605,7 +6669,7 @@ private final class ReaderProseRasterCache: @unchecked Sendable {
     }
 
     private static func resolvedFonts(for surface: PreparedProseSurface) -> (regular: UIFont, bold: UIFont, codeRegular: UIFont, codeBold: UIFont) {
-        let size = surface.style.basePointSize(for: surface.fontScale)
+        let size = surface.effectivePointSize
         let regular: UIFont
         let bold: UIFont
 
@@ -5658,7 +6722,7 @@ private final class ReaderProseRasterCache: @unchecked Sendable {
         let fonts = resolvedFonts(for: surface)
 
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = surface.style.lineSpacing(for: surface.fontScale)
+        paragraph.lineSpacing = surface.effectiveLineSpacing
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineBreakStrategy = .pushOut
 
@@ -5821,13 +6885,14 @@ private final class MonographProseSurfaceUIView: UIView {
     private var currentWidthBucket: Int = 0
     private var lastAppliedRenderKey: String?
     private var renderGeneration: UInt64 = 0
+    private var cachedSentenceA11yElements: [UIAccessibilityElement]?
+    private var cachedSentenceA11yBoundsSize: CGSize = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = true
         clipsToBounds = true
         isUserInteractionEnabled = false
-        isAccessibilityElement = true
         accessibilityTraits = .staticText
 
         layer.isOpaque = true
@@ -5854,6 +6919,91 @@ private final class MonographProseSurfaceUIView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    // MARK: - Granular VoiceOver Sentence Navigation (Zero Allocation When VoiceOver Is Off)
+
+    private static func splitVoiceOverSentences(_ text: String) -> [String] {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 24 else { return [] }
+        var sentences: [String] = []
+        var buffer = ""
+        let chars = Array(trimmed)
+        let count = chars.count
+        for i in 0..<count {
+            let c = chars[i]
+            buffer.append(c)
+            let isCJKStop = (c == "。" || c == "！" || c == "？" || c == "\n")
+            let isEnglishStop = (c == "." || c == "!" || c == "?")
+                && (i + 1 < count && chars[i + 1] == " ")
+            if isCJKStop || isEnglishStop {
+                let candidate = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !candidate.isEmpty {
+                    sentences.append(candidate)
+                }
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        let trailing = buffer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trailing.isEmpty {
+            sentences.append(trailing)
+        }
+        return sentences.count >= 2 ? sentences : []
+    }
+
+    override var isAccessibilityElement: Bool {
+        get {
+            guard UIAccessibility.isVoiceOverRunning,
+                  let surface = currentSurface,
+                  !surface.isHeaderTrait,
+                  !Self.splitVoiceOverSentences(surface.accessibilityText).isEmpty else {
+                return true
+            }
+            return false
+        }
+        set {}
+    }
+
+    override var accessibilityElements: [Any]? {
+        get {
+            guard UIAccessibility.isVoiceOverRunning,
+                  let surface = currentSurface,
+                  !surface.isHeaderTrait else {
+                return nil
+            }
+            if let cached = cachedSentenceA11yElements, cachedSentenceA11yBoundsSize == bounds.size {
+                return cached
+            }
+            let sentences = Self.splitVoiceOverSentences(surface.accessibilityText)
+            guard sentences.count >= 2 else { return nil }
+
+            let totalChars = max(1, sentences.reduce(0) { $0 + max($1.count, 1) })
+            let totalH = max(1, bounds.height)
+            let width = max(1, bounds.width)
+            var cursorY: CGFloat = 0
+            var elements: [UIAccessibilityElement] = []
+            elements.reserveCapacity(sentences.count)
+
+            for sentence in sentences {
+                let share = CGFloat(max(sentence.count, 1)) / CGFloat(totalChars)
+                let sliceH = max(16, totalH * share)
+                let el = UIAccessibilityElement(accessibilityContainer: self)
+                el.accessibilityLabel = sentence
+                el.accessibilityTraits = .staticText
+                el.accessibilityFrameInContainerSpace = CGRect(
+                    x: 0,
+                    y: min(cursorY, max(0, totalH - 16)),
+                    width: width,
+                    height: min(sliceH, max(16, totalH - cursorY))
+                )
+                cursorY += sliceH
+                elements.append(el)
+            }
+            cachedSentenceA11yElements = elements
+            cachedSentenceA11yBoundsSize = bounds.size
+            return elements
+        }
+        set {}
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil && currentWidthBucket > 0 {
@@ -5872,6 +7022,7 @@ private final class MonographProseSurfaceUIView: UIView {
         currentSurface = surface
         lastAppliedRenderKey = nil
         renderGeneration &+= 1
+        cachedSentenceA11yElements = nil
         accessibilityLabel = surface.accessibilityText
         accessibilityTraits = surface.isHeaderTrait ? [.staticText, .header] : .staticText
 
@@ -5897,6 +7048,7 @@ private final class MonographProseSurfaceUIView: UIView {
         currentSurface = nil
         currentWidthBucket = 0
         lastAppliedRenderKey = nil
+        cachedSentenceA11yElements = nil
         accessibilityLabel = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -6188,6 +7340,7 @@ private struct ReaderScrollCanvasView: View {
                         progressBarController: progressBarController,
                         scrollState: scrollState,
                         inkScrollBridge: inkScrollBridge,
+                        actionRouter: actionRouter,
                         totalSections: prepared.sectionsMeta.count,
                         sectionFractions: prepared.sectionFractions,
                         deferredBoundaryY: deferredBoundaryY,
@@ -6794,6 +7947,187 @@ private struct ReaderProgressHairlineView: View {
     }
 }
 
+// MARK: - Tap-to-Inspect Symbol Inspector Floating Card (0 Extra Scroll Views, 0 Copy Buttons)
+
+private struct ReaderSymbolInspectorCard: View {
+    let result: ReaderSymbolInspectionResult
+    let fontScale: ReaderFontScale
+    let onDismiss: () -> Void
+    let onOpenHackageCurated: (String) -> Void
+    let onOpenHackageQuery: (String) -> Void
+    let onOpenTypeclass: (String) -> Void
+
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let hasCurated = result.hackageCuratedId != nil
+        let hasTypeclass = result.typeclassId != nil
+
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(result.symbol)
+                    .font(
+                        EditorialFonts.scaledCode(
+                            16,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        )
+                    )
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+
+                Text(result.moduleName)
+                    .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
+                    .foregroundStyle(palette.mutedInk)
+                    .lineLimit(1)
+
+                Spacer(minLength: 8)
+
+                Button {
+                    ReaderInteractiveTapGate.markHandled()
+                    StudioHaptics.tap()
+                    onDismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(palette.mutedInk)
+                        .frame(width: 28, height: 28)
+                        .background(palette.linen, in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("关闭符号速查卡")
+            }
+
+            // Syntax-highlighted Haskell type signature (wraps cleanly, zero nested ScrollView)
+            Text(HaskellSyntaxHighlighter.highlight(result.signature))
+                .font(EditorialFonts.scaledCode(13, weight: .regular, scale: fontScale))
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                )
+
+            if !result.summary.isEmpty {
+                Text(result.summary)
+                    .font(EditorialFonts.scaledCaption(fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineSpacing(4)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                if let curatedId = result.hackageCuratedId {
+                    Button {
+                        ReaderInteractiveTapGate.markHandled()
+                        StudioHaptics.selection()
+                        onOpenHackageCurated(curatedId)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "books.vertical")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text("在 Hackage 查看")
+                        }
+                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .frame(minHeight: 34)
+                        .background(palette.accentTint, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.accent.opacity(0.26), lineWidth: 0.5)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                }
+
+                if let typeclassId = result.typeclassId {
+                    Button {
+                        ReaderInteractiveTapGate.markHandled()
+                        StudioHaptics.selection()
+                        onOpenTypeclass(typeclassId)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text("在图谱中定位")
+                        }
+                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.ink)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .frame(minHeight: 34)
+                        .background(palette.linen, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                }
+
+                if !hasCurated && !hasTypeclass {
+                    Button {
+                        ReaderInteractiveTapGate.markHandled()
+                        StudioHaptics.selection()
+                        onOpenHackageQuery(result.symbol)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text("在 Hackage 查看")
+                        }
+                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .frame(minHeight: 34)
+                        .background(palette.accentTint, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.accent.opacity(0.26), lineWidth: 0.5)
+                        )
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: 468, alignment: .leading)
+        .background(palette.elevatedSurface, in: cardShape)
+        .overlay(
+            cardShape.strokeBorder(
+                palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                lineWidth: palette.isHighContrast ? 1.25 : 0.6
+            )
+        )
+        .shadow(color: Color.black.opacity(palette.isDark ? 0.34 : 0.10), radius: 16, x: 0, y: 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("符号速查：\(result.symbol)，模块 \(result.moduleName)")
+    }
+}
+
 // MARK: - Apple Books Floating Bottom Reading Folio Pill (Zero Work While Hidden During Fast Scroll)
 
 private struct AppleBooksReadingFolioPill: View {
@@ -6992,6 +8326,9 @@ private struct AppleBooksReadingFolioLivePill: View, Equatable {
                     onJumpToChapterAnchor: { targetChapterId, anchorId in
                         isScrubberPresented = false
                         onJumpToChapterAnchor(targetChapterId, anchorId)
+                    },
+                    onDismissPopover: {
+                        isScrubberPresented = false
                     }
                 )
                 .environment(store)
@@ -7064,6 +8401,7 @@ private struct AppleBooksSectionScrubberPopover: View {
     let fontScale: ReaderFontScale
     let onJumpToAnchor: (String, Int?) -> Void
     let onJumpToChapterAnchor: (Int, String?) -> Void
+    let onDismissPopover: () -> Void
 
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -7071,6 +8409,7 @@ private struct AppleBooksSectionScrubberPopover: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.openWindow) private var openWindow
 
     @State private var activeTab: ReaderFolioPopoverTab = .outline
     @State private var annotationScope: ReaderAnnotationScope = .currentChapter
@@ -7353,6 +8692,33 @@ private struct AppleBooksSectionScrubberPopover: View {
                 }
                 .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                 .hoverEffect(.highlight)
+            }
+
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                Button {
+                    StudioHaptics.impact()
+                    onDismissPopover()
+                    openWindow(id: "chapter-window", value: prepared.chapterId)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "rectangle.split.2x1")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text("分屏独立窗口阅读")
+                            .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(palette.ink)
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(palette.linen)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityLabel("在独立分屏窗口中打开第 \(prepared.chapterId) 章")
             }
 
             if doodleStore.hasStrokes {
@@ -9842,16 +11208,16 @@ private struct MonographQuizOptionRow: View {
             ? palette.accentForeground
             : palette.secondaryInk
 
+        let rowShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let badgeShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
         Button(action: onTap) {
             HStack(alignment: .center, spacing: 12) {
                 Text(option.letter)
                     .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
                     .foregroundStyle(badgeFg)
                     .frame(width: 26, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(badgeBg)
-                    )
+                    .background(badgeBg, in: badgeShape)
                     .accessibilityHidden(true)
 
                 if !solved && !wasTriedWrong {
@@ -9886,18 +11252,14 @@ private struct MonographQuizOptionRow: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(fillColor)
-            )
+            .background(fillColor, in: rowShape)
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        strokeColor,
-                        lineWidth: (showAsMasteredCorrect || wasTriedWrong) ? 1.25 : 0.6
-                    )
+                rowShape.strokeBorder(
+                    strokeColor,
+                    lineWidth: (showAsMasteredCorrect || wasTriedWrong) ? 1.25 : 0.6
+                )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(rowShape)
         }
         .buttonStyle(.plain)
         .disabled(solved)
@@ -10048,6 +11410,7 @@ private struct MonographQuizBlockView: View {
         let solved = isSolved
         let solvedIndices = solvedIndicesInChapter
         let totalCheckpoints = max(quiz.chapterQuizIds.count, 1)
+        let cardShape = RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
 
         HStack(alignment: .top, spacing: 0) {
             Capsule(style: .continuous)
@@ -10057,120 +11420,118 @@ private struct MonographQuizBlockView: View {
                 .padding(.vertical, 12)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 16) {
-                    MonographQuizHeaderLeaf(
-                        quiz: quiz,
-                        solved: solved,
-                        lastAttemptWasWrong: lastAttemptWasWrong,
-                        solvedIndices: solvedIndices,
-                        totalCheckpoints: totalCheckpoints,
-                        fontScale: fontScale,
-                        palette: palette,
-                        legibilityWeight: legibilityWeight
-                    )
+            VStack(alignment: .leading, spacing: 14) {
+                MonographQuizHeaderLeaf(
+                    quiz: quiz,
+                    solved: solved,
+                    lastAttemptWasWrong: lastAttemptWasWrong,
+                    solvedIndices: solvedIndices,
+                    totalCheckpoints: totalCheckpoints,
+                    fontScale: fontScale,
+                    palette: palette,
+                    legibilityWeight: legibilityWeight
+                )
 
-                    MonographProseSurfaceRepresentable(surface: quiz.questionSurface)
-                        .equatable()
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                MonographProseSurfaceRepresentable(surface: quiz.questionSurface)
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(quiz.options) { option in
-                            MonographQuizOptionRow(
-                                option: option,
-                                solved: solved,
-                                isOptionCorrect: option.id == quiz.correctIndex,
-                                wasTriedWrong: !solved && wrongAttemptOptionIds.contains(option.id),
-                                shakeTrigger: wrongShakeTriggers[option.id] ?? 0,
-                                fontScale: fontScale,
-                                palette: palette,
-                                onTap: { handleOptionTap(option) }
-                            )
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(quiz.options) { option in
+                        MonographQuizOptionRow(
+                            option: option,
+                            solved: solved,
+                            isOptionCorrect: option.id == quiz.correctIndex,
+                            wasTriedWrong: !solved && wrongAttemptOptionIds.contains(option.id),
+                            shakeTrigger: wrongShakeTriggers[option.id] ?? 0,
+                            fontScale: fontScale,
+                            palette: palette,
+                            onTap: { handleOptionTap(option) }
+                        )
+                    }
+                }
+
+                // Flat native HStack with lightweight .plain chips (0 ButtonStyle/@Environment/UIPointerInteraction mount cost!)
+                HStack(spacing: 8) {
+                    if !solved {
+                        Button {
+                            ReaderInteractiveTapGate.markHandled()
+                            StudioHaptics.tap()
+                            toggleAnimated { showHint.toggle() }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
+                                    .font(.caption)
+                                    .accessibilityHidden(true)
+                                Text(showHint ? "收起引导" : "思路引导")
+                                Image(systemName: showHint ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
+                            .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: EditorialMetrics.minTapTarget)
+                            .contentShape(Capsule())
                         }
+                        .buttonStyle(.plain)
                     }
 
-                    // Flat native HStack with lightweight .plain chips (0 ButtonStyle/@Environment/UIPointerInteraction mount cost!)
-                    HStack(spacing: 8) {
-                        if !solved {
-                            Button {
-                                ReaderInteractiveTapGate.markHandled()
-                                StudioHaptics.tap()
-                                toggleAnimated { showHint.toggle() }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
-                                        .font(.caption)
-                                        .accessibilityHidden(true)
-                                    Text(showHint ? "收起引导" : "思路引导")
-                                    Image(systemName: showHint ? "chevron.up" : "chevron.down")
-                                        .font(.caption2.weight(.semibold))
-                                        .accessibilityHidden(true)
-                                }
-                                .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .frame(minHeight: EditorialMetrics.minTapTarget)
-                                .contentShape(Capsule())
+                    if quiz.codeCheckSurface != nil {
+                        Button {
+                            ReaderInteractiveTapGate.markHandled()
+                            StudioHaptics.tap()
+                            toggleAnimated { showCodeCheck.toggle() }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "function")
+                                    .font(.caption)
+                                    .accessibilityHidden(true)
+                                Text(showCodeCheck ? "收起推演式" : "心算表达式")
+                                Image(systemName: showCodeCheck ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.semibold))
+                                    .accessibilityHidden(true)
                             }
-                            .buttonStyle(.plain)
+                            .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: EditorialMetrics.minTapTarget)
+                            .contentShape(Capsule())
                         }
-
-                        if quiz.codeCheckSurface != nil {
-                            Button {
-                                ReaderInteractiveTapGate.markHandled()
-                                StudioHaptics.tap()
-                                toggleAnimated { showCodeCheck.toggle() }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "function")
-                                        .font(.caption)
-                                        .accessibilityHidden(true)
-                                    Text(showCodeCheck ? "收起推演式" : "心算表达式")
-                                    Image(systemName: showCodeCheck ? "chevron.up" : "chevron.down")
-                                        .font(.caption2.weight(.semibold))
-                                        .accessibilityHidden(true)
-                                }
-                                .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.accent)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .frame(minHeight: EditorialMetrics.minTapTarget)
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        if solved || !wrongAttemptOptionIds.isEmpty {
-                            Button {
-                                ReaderInteractiveTapGate.markHandled()
-                                StudioHaptics.tap()
-                                toggleAnimated {
-                                    wrongAttemptOptionIds.removeAll()
-                                    lastAttemptWasWrong = false
-                                    showHint = false
-                                    store.quizAnswers.removeValue(forKey: quiz.quizId)
-                                    store.solvedCheckpointIds.remove(quiz.quizId)
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "arrow.counterclockwise")
-                                        .font(.caption)
-                                        .accessibilityHidden(true)
-                                    Text("重新作答")
-                                }
-                                .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .frame(minHeight: EditorialMetrics.minTapTarget)
-                                .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        Spacer(minLength: 0)
+                        .buttonStyle(.plain)
                     }
+
+                    if solved || !wrongAttemptOptionIds.isEmpty {
+                        Button {
+                            ReaderInteractiveTapGate.markHandled()
+                            StudioHaptics.tap()
+                            toggleAnimated {
+                                wrongAttemptOptionIds.removeAll()
+                                lastAttemptWasWrong = false
+                                showHint = false
+                                store.quizAnswers.removeValue(forKey: quiz.quizId)
+                                store.solvedCheckpointIds.remove(quiz.quizId)
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.caption)
+                                    .accessibilityHidden(true)
+                                Text("重新作答")
+                            }
+                            .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.secondaryInk)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: EditorialMetrics.minTapTarget)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Spacer(minLength: 0)
                 }
 
                 if showHint && !solved {
@@ -10193,7 +11554,6 @@ private struct MonographQuizBlockView: View {
                             RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
-                        .padding(.top, 12)
                         .transition(.opacity)
                 }
 
@@ -10211,16 +11571,12 @@ private struct MonographQuizBlockView: View {
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
+        .background(palette.folio, in: cardShape)
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(
-                    solved ? palette.jade.opacity(palette.isHighContrast ? 0.55 : 0.28) : palette.hairline,
-                    lineWidth: palette.isHighContrast ? 1.25 : 0.6
-                )
+            cardShape.strokeBorder(
+                solved ? palette.jade.opacity(palette.isHighContrast ? 0.55 : 0.28) : palette.hairline,
+                lineWidth: palette.isHighContrast ? 1.25 : 0.6
+            )
         )
     }
 
@@ -10257,7 +11613,283 @@ private struct MonographQuizBlockView: View {
     }
 }
 
-// MARK: - 6. Isolated Exercise Block (Silky Fluid Disclosures, Zero Copy Buttons)
+// MARK: - 6. Isolated Exercise Block (Interactive Blank-Fill Practice for All 58 Exercises, Zero Copy Buttons)
+
+private struct MonographExercisePracticeLeaf: View {
+    let exercise: PreparedExercise
+    let isCompleted: Bool
+    let fontScale: ReaderFontScale
+    let palette: EditorialPalette
+    let onVerified: () -> Void
+
+    @State private var filledChoiceIds: [String?]
+    @State private var verificationState: VerificationState = .editing
+
+    private enum VerificationState: Equatable {
+        case editing
+        case verified
+        case mismatch
+    }
+
+    init(
+        exercise: PreparedExercise,
+        isCompleted: Bool,
+        fontScale: ReaderFontScale,
+        palette: EditorialPalette,
+        onVerified: @escaping () -> Void
+    ) {
+        self.exercise = exercise
+        self.isCompleted = isCompleted
+        self.fontScale = fontScale
+        self.palette = palette
+        self.onVerified = onVerified
+        self._filledChoiceIds = State(initialValue: Array(repeating: nil, count: exercise.practice.expectedTokens.count))
+    }
+
+    private var activeBlankIndex: Int? {
+        filledChoiceIds.firstIndex(where: { $0 == nil })
+    }
+
+    private var usedChoiceIds: Set<String> {
+        Set(filledChoiceIds.compactMap { $0 })
+    }
+
+    private func choiceText(for choiceId: String?) -> String? {
+        guard let choiceId else { return nil }
+        return exercise.practice.choices.first(where: { $0.id == choiceId })?.text
+    }
+
+    private func slotIsCorrect(_ index: Int) -> Bool {
+        guard index < exercise.practice.expectedTokens.count,
+              let text = choiceText(for: filledChoiceIds[index]) else {
+            return false
+        }
+        return text == exercise.practice.expectedTokens[index]
+    }
+
+    var body: some View {
+        let practice = exercise.practice
+        let isVerified = verificationState == .verified || (isCompleted && verificationState == .editing && filledChoiceIds.allSatisfy { $0 == nil })
+        let wellShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let borderTint: Color = {
+            switch verificationState {
+            case .verified:
+                return palette.jade.opacity(palette.isHighContrast ? 0.65 : 0.42)
+            case .mismatch:
+                return palette.vermilion.opacity(palette.isHighContrast ? 0.65 : 0.42)
+            case .editing:
+                return isCompleted ? palette.jade.opacity(0.28) : palette.hairline
+            }
+        }()
+
+        VStack(alignment: .leading, spacing: 12) {
+            // Interactive blank-fill code/expression template
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(practice.lines) { line in
+                    EditorialFlowLayout(horizontalSpacing: 5, verticalSpacing: 6) {
+                        ForEach(line.segments) { segment in
+                            if let blankIdx = segment.blankIndex {
+                                blankSlotButton(index: blankIdx)
+                            } else {
+                                Text(HaskellSyntaxHighlighter.highlight(segment.text))
+                                    .font(EditorialFonts.scaledCode(13.5, scale: fontScale))
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.vertical, 4)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.codeWell, in: wellShape)
+            .overlay(wellShape.strokeBorder(borderTint, lineWidth: verificationState == .editing ? 0.6 : 1.1))
+
+            // Candidate token pills tray
+            EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach(practice.choices) { choice in
+                    let isUsed = usedChoiceIds.contains(choice.id)
+                    Button {
+                        ReaderInteractiveTapGate.markHandled()
+                        handleChoiceTap(choice)
+                    } label: {
+                        Text(choice.text)
+                            .font(EditorialFonts.scaledCode(13, weight: .medium, scale: fontScale))
+                            .foregroundStyle(isUsed ? palette.mutedInk.opacity(0.55) : palette.ink)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 7)
+                            .frame(minHeight: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isUsed ? palette.linen.opacity(0.45) : palette.canvas)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(
+                                        isUsed ? palette.hairline.opacity(0.45) : palette.structuralRule.opacity(0.55),
+                                        lineWidth: 0.6
+                                    )
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isUsed || verificationState == .verified)
+                    .accessibilityLabel("候选符号 \(choice.text)\(isUsed ? "，已填入" : "")")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Instant feedback footer (quiet editorial tone, zero XP/gamification)
+            HStack(spacing: 10) {
+                if verificationState == .verified {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text("验证通过")
+                            .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                    }
+                    .foregroundStyle(palette.jade)
+                } else if verificationState == .mismatch {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text("红色空位有偏差，轻点空位可重填")
+                            .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                    }
+                    .foregroundStyle(palette.vermilion)
+                } else if isVerified {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text("已完成验证，可重新练习")
+                            .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                    }
+                    .foregroundStyle(palette.jade)
+                } else {
+                    Text("按顺序轻点下方符号填入空位（\(filledChoiceIds.compactMap { $0 }.count) / \(practice.expectedTokens.count)）")
+                        .font(EditorialFonts.scaled(12, weight: .regular, scale: fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                }
+
+                Spacer(minLength: 4)
+
+                if filledChoiceIds.contains(where: { $0 != nil }) {
+                    Button {
+                        ReaderInteractiveTapGate.markHandled()
+                        StudioHaptics.tap()
+                        resetPractice()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.caption2.weight(.semibold))
+                                .accessibilityHidden(true)
+                            Text("重置")
+                                .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
+                        }
+                        .foregroundStyle(palette.secondaryInk)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .frame(minHeight: 30)
+                        .background(palette.linen, in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.leading, 36)
+        .padding(.top, 14)
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private func blankSlotButton(index: Int) -> some View {
+        let filledText = choiceText(for: filledChoiceIds[index])
+        let isNextActive = (activeBlankIndex == index && verificationState == .editing)
+        let isCorrectSlot = (verificationState == .verified) || (verificationState == .mismatch && slotIsCorrect(index))
+        let isWrongSlot = (verificationState == .mismatch && !slotIsCorrect(index))
+
+        let bgColor: Color = {
+            if isCorrectSlot { return palette.jadeTint }
+            if isWrongSlot { return palette.vermilionTint }
+            if filledText != nil { return palette.accentTint }
+            return isNextActive ? palette.accentTint.opacity(0.65) : palette.canvas
+        }()
+
+        let fgColor: Color = {
+            if isCorrectSlot { return palette.jade }
+            if isWrongSlot { return palette.vermilion }
+            if filledText != nil { return palette.accent }
+            return isNextActive ? palette.accent : palette.mutedInk
+        }()
+
+        let borderColor: Color = {
+            if isCorrectSlot { return palette.jade.opacity(0.65) }
+            if isWrongSlot { return palette.vermilion.opacity(0.75) }
+            if isNextActive { return palette.accent }
+            return filledText != nil ? palette.accent.opacity(0.45) : palette.structuralRule.opacity(0.45)
+        }()
+
+        let slotShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+
+        Button {
+            ReaderInteractiveTapGate.markHandled()
+            guard filledChoiceIds[index] != nil else { return }
+            StudioHaptics.tap()
+            filledChoiceIds[index] = nil
+            verificationState = .editing
+        } label: {
+            Text(filledText ?? " \(index + 1) ")
+                .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale))
+                .foregroundStyle(fgColor)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .frame(minWidth: 38, minHeight: 28)
+                .background(bgColor, in: slotShape)
+                .overlay(
+                    slotShape.strokeBorder(
+                        borderColor,
+                        lineWidth: (isNextActive || isWrongSlot || isCorrectSlot) ? 1.1 : 0.7
+                    )
+                )
+                .contentShape(slotShape)
+        }
+        .buttonStyle(.plain)
+        .disabled(filledText == nil)
+        .accessibilityLabel("空位 \(index + 1)：\(filledText ?? "待填")")
+        .accessibilityHint(filledText != nil ? "轻点清除当前空位" : "")
+    }
+
+    private func handleChoiceTap(_ choice: PreparedExerciseTokenChoice) {
+        guard verificationState != .verified,
+              let nextIdx = activeBlankIndex else { return }
+        StudioHaptics.selection()
+        filledChoiceIds[nextIdx] = choice.id
+
+        // Auto-verify once all blank slots are filled
+        if !filledChoiceIds.contains(where: { $0 == nil }) {
+            let allCorrect = exercise.practice.expectedTokens.indices.allSatisfy { slotIsCorrect($0) }
+            if allCorrect {
+                verificationState = .verified
+                StudioHaptics.success()
+                onVerified()
+            } else {
+                verificationState = .mismatch
+                StudioHaptics.softError()
+            }
+        }
+    }
+
+    private func resetPractice() {
+        filledChoiceIds = Array(repeating: nil, count: exercise.practice.expectedTokens.count)
+        verificationState = .editing
+    }
+}
 
 private struct MonographExerciseDisclosuresLeaf: View {
     let exercise: PreparedExercise
@@ -10299,84 +11931,134 @@ private struct MonographExerciseBlockView: View {
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
 
+    @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var showPractice: Bool = false
     @State private var showHint: Bool = false
     @State private var showSolution: Bool = false
 
     var body: some View {
+        let isCompleted = store.isExerciseCompleted(exercise.exerciseId)
         let outlineBorder = palette.isHighContrast ? palette.structuralRule : palette.hairline
         let accentBorder = palette.isHighContrast ? palette.accent : palette.hairline
+        let cardShape = RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
 
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(spacing: 4) {
                     Text(exercise.numberLabel)
                         .font(EditorialFonts.scaledCode(12.5, weight: .bold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.accent)
-                        .frame(minWidth: 24, alignment: .leading)
-                        .padding(.top, 4)
-
-                    MonographProseSurfaceRepresentable(surface: exercise.promptSurface)
-                        .equatable()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                HStack(spacing: 10) {
-                    Button {
-                        ReaderInteractiveTapGate.markHandled()
-                        StudioHaptics.tap()
-                        toggleAnimated { showHint.toggle() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
-                                .font(.caption)
-                                .accessibilityHidden(true)
-                            Text(showHint ? "隐藏思路" : "思路提示")
-                            Image(systemName: showHint ? "chevron.up" : "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                        }
-                        .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.ink)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .frame(minHeight: 38)
-                        .background(Capsule().fill(palette.folio))
-                        .overlay(Capsule().strokeBorder(outlineBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5))
-                        .contentShape(Capsule())
+                        .foregroundStyle(isCompleted ? palette.jade : palette.accent)
+                    if isCompleted {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.jade)
+                            .accessibilityLabel("已验证完成")
                     }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        ReaderInteractiveTapGate.markHandled()
-                        StudioHaptics.tap()
-                        toggleAnimated { showSolution.toggle() }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: showSolution ? "doc.text.fill" : "doc.text.magnifyingglass")
-                                .font(.caption)
-                                .accessibilityHidden(true)
-                            Text(showSolution ? "收起解答" : "参考解答")
-                            Image(systemName: showSolution ? "chevron.up" : "chevron.down")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                        }
-                        .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
-                        .frame(minHeight: 38)
-                        .background(Capsule().fill(palette.accent.opacity(0.11)))
-                        .overlay(Capsule().strokeBorder(accentBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5))
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer(minLength: 0)
                 }
-                .padding(.leading, 36)
+                .frame(minWidth: 24, alignment: .leading)
+                .padding(.top, 4)
+
+                MonographProseSurfaceRepresentable(surface: exercise.promptSurface)
+                    .equatable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    ReaderInteractiveTapGate.markHandled()
+                    StudioHaptics.tap()
+                    toggleAnimated { showPractice.toggle() }
+                } label: {
+                    let practiceFg = isCompleted ? palette.jade : (showPractice ? palette.accentForeground : palette.accent)
+                    let practiceBg = isCompleted
+                        ? palette.jadeTint
+                        : (showPractice ? palette.accent : palette.accentTint)
+                    HStack(spacing: 5) {
+                        Image(systemName: isCompleted ? "checkmark.circle.fill" : (showPractice ? "square.and.pencil" : "pencil.and.outline"))
+                            .font(.caption)
+                            .accessibilityHidden(true)
+                        Text(showPractice ? "收起填空" : "交互填空验证")
+                            .lineLimit(1)
+                    }
+                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                    .foregroundStyle(practiceFg)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 38)
+                    .background(practiceBg, in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            isCompleted ? palette.jade.opacity(0.32) : accentBorder,
+                            lineWidth: palette.isHighContrast ? 1.25 : 0.5
+                        )
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    ReaderInteractiveTapGate.markHandled()
+                    StudioHaptics.tap()
+                    toggleAnimated { showHint.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
+                            .font(.caption)
+                            .accessibilityHidden(true)
+                        Text(showHint ? "隐藏思路" : "思路提示")
+                            .lineLimit(1)
+                    }
+                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                    .foregroundStyle(palette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 38)
+                    .background(palette.folio, in: Capsule())
+                    .overlay(Capsule().strokeBorder(outlineBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    ReaderInteractiveTapGate.markHandled()
+                    StudioHaptics.tap()
+                    toggleAnimated { showSolution.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showSolution ? "doc.text.fill" : "doc.text.magnifyingglass")
+                            .font(.caption)
+                            .accessibilityHidden(true)
+                        Text(showSolution ? "收起解答" : "参考解答")
+                            .lineLimit(1)
+                    }
+                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 38)
+                    .background(palette.linen, in: Capsule())
+                    .overlay(Capsule().strokeBorder(outlineBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 36)
+
+            if showPractice {
+                MonographExercisePracticeLeaf(
+                    exercise: exercise,
+                    isCompleted: isCompleted,
+                    fontScale: fontScale,
+                    palette: palette,
+                    onVerified: {
+                        store.markExerciseCompleted(exercise.exerciseId)
+                    }
+                )
             }
 
             if showHint || showSolution {
@@ -10391,13 +12073,12 @@ private struct MonographExerciseBlockView: View {
             }
         }
         .padding(20)
-        .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .fill(palette.folio)
-        )
+        .background(palette.folio, in: cardShape)
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
-                .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
+            cardShape.strokeBorder(
+                isCompleted ? palette.jade.opacity(palette.isHighContrast ? 0.50 : 0.25) : palette.hairline,
+                lineWidth: palette.isHighContrast ? 1.25 : 0.5
+            )
         )
     }
 

@@ -200,6 +200,84 @@ public enum ReaderFontScale: String, CaseIterable, Codable, Sendable, Identifiab
         (baseSize * codeScaleMultiplier * 2.0).rounded() / 2.0
     }
 
+    /// Clamped system Dynamic Type multiplier for prose (`0.92...1.36`, default `.large` = `1.00`).
+    /// Preserves the user's `小 / 标准 / 大` preference as primary baseline while smoothly honoring
+    /// iPadOS Accessibility Extra-Large sizes via `UIFontMetrics`.
+    public static func dynamicTypeMultiplier(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        switch dynamicTypeSize {
+        case .xSmall: return 0.92
+        case .small: return 0.95
+        case .medium: return 0.97
+        case .large: return 1.00
+        case .xLarge: return 1.06
+        case .xxLarge: return 1.12
+        case .xxxLarge: return 1.18
+        case .accessibility1: return 1.24
+        case .accessibility2: return 1.28
+        case .accessibility3: return 1.32
+        case .accessibility4: return 1.34
+        case .accessibility5: return 1.36
+        @unknown default: return 1.00
+        }
+    }
+
+    /// Clamped system Dynamic Type multiplier for monospace code plates (`0.94...1.26`, default `.large` = `1.00`).
+    public static func dynamicCodeTypeMultiplier(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let prose = dynamicTypeMultiplier(for: dynamicTypeSize)
+        if prose == 1.00 { return 1.00 }
+        let dampened = 1.0 + (prose - 1.0) * 0.72
+        return min(max((dampened * 100.0).rounded() / 100.0, 0.94), 1.26)
+    }
+
+    /// Clamped `UIFontMetrics`-backed multiplier for UIKit/rasterized surfaces (default `.large` = `1.00`).
+    public static func dynamicTypeMultiplier(
+        for contentSizeCategory: UIContentSizeCategory,
+        maxMultiplier: CGFloat = 1.36
+    ) -> CGFloat {
+        if contentSizeCategory == .large || contentSizeCategory == .unspecified {
+            return 1.00
+        }
+        let traits = UITraitCollection(preferredContentSizeCategory: contentSizeCategory)
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17.0, compatibleWith: traits)
+        let raw = scaled / 17.0
+        return min(max(raw, 0.92), maxMultiplier)
+    }
+
+    /// Stable quantized integer bucket (`100` at default `.large`) for off-main-thread layout/raster caches.
+    public static func dynamicTypeBucket(for dynamicTypeSize: DynamicTypeSize) -> Int {
+        Int((dynamicTypeMultiplier(for: dynamicTypeSize) * 100.0).rounded())
+    }
+
+    public func bodyPointSize(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let m = Self.dynamicTypeMultiplier(for: dynamicTypeSize)
+        guard m != 1.0 else { return bodyPointSize }
+        return (bodyPointSize * m * 2.0).rounded() / 2.0
+    }
+
+    public func codePointSize(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let m = Self.dynamicCodeTypeMultiplier(for: dynamicTypeSize)
+        guard m != 1.0 else { return codePointSize }
+        return (codePointSize * m * 2.0).rounded() / 2.0
+    }
+
+    public func lineSpacing(for dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let m = Self.dynamicTypeMultiplier(for: dynamicTypeSize)
+        guard m != 1.0 else { return lineSpacing }
+        return (lineSpacing * (1.0 + (m - 1.0) * 0.65) * 2.0).rounded() / 2.0
+    }
+
+    public func scaledPoints(_ baseSize: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let m = Self.dynamicTypeMultiplier(for: dynamicTypeSize)
+        guard m != 1.0 else { return scaledPoints(baseSize) }
+        return (baseSize * scaleMultiplier * m * 2.0).rounded() / 2.0
+    }
+
+    public func scaledCodePoints(_ baseSize: CGFloat, dynamicTypeSize: DynamicTypeSize) -> CGFloat {
+        let m = Self.dynamicCodeTypeMultiplier(for: dynamicTypeSize)
+        guard m != 1.0 else { return scaledCodePoints(baseSize) }
+        return (baseSize * codeScaleMultiplier * m * 2.0).rounded() / 2.0
+    }
+
     public var scaleFactor: CGFloat {
         bodyPointSize / 17.5
     }
@@ -1512,12 +1590,40 @@ public enum EditorialFonts {
         .system(size: scale.scaledPoints(baseSize), weight: weight, design: design)
     }
 
+    public static func scaled(
+        _ baseSize: CGFloat,
+        weight: Font.Weight = .regular,
+        design: Font.Design = .default,
+        scale: ReaderFontScale,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> Font {
+        .system(size: scale.scaledPoints(baseSize, dynamicTypeSize: dynamicTypeSize), weight: weight, design: design)
+    }
+
     public static func scaledCode(
         _ baseSize: CGFloat,
         weight: Font.Weight = .regular,
         scale: ReaderFontScale
     ) -> Font {
         .system(size: scale.scaledCodePoints(baseSize), weight: weight, design: .monospaced)
+    }
+
+    public static func scaledCode(
+        _ baseSize: CGFloat,
+        weight: Font.Weight = .regular,
+        scale: ReaderFontScale,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> Font {
+        .system(size: scale.scaledCodePoints(baseSize, dynamicTypeSize: dynamicTypeSize), weight: weight, design: .monospaced)
+    }
+
+    /// Clamped `UIFontMetrics` scale factor for UIKit views respecting Accessibility Dynamic Type.
+    public static func uiFontMetricMultiplier(
+        for traitCollection: UITraitCollection? = nil,
+        maxMultiplier: CGFloat = 1.36
+    ) -> CGFloat {
+        let category = traitCollection?.preferredContentSizeCategory ?? .large
+        return ReaderFontScale.dynamicTypeMultiplier(for: category, maxMultiplier: maxMultiplier)
     }
 
     public static func scaledTitle(_ scale: ReaderFontScale, design: Font.Design = .serif) -> Font {

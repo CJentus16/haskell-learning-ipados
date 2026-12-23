@@ -101,9 +101,57 @@ public struct DailyFlashcard: Codable, Hashable, Sendable, Identifiable {
         return Self.trimLines(backLines, maxLines: 4)
     }
 
-    /// Clean prose summary for `.systemMedium` and `.systemLarge` (normalized single-line whitespace).
+    /// Razor-sharp 1–2 line Haskell type signature or primary expression for `.accessoryRectangular`.
+    public var lockScreenSignature: String {
+        let backSignatures = Self.nonCommentLines(in: backCode)
+            .map(Self.stripInlineComment)
+            .filter { $0.contains("::") }
+        if !backSignatures.isEmpty {
+            return Self.trimLines(backSignatures, maxLines: 2)
+        }
+
+        let frontSignatures = Self.nonCommentLines(in: frontCode)
+            .map(Self.stripInlineComment)
+            .filter { $0.contains("::") && !$0.contains("?") }
+        if !frontSignatures.isEmpty {
+            return Self.trimLines(frontSignatures, maxLines: 2)
+        }
+
+        let backCodeLines = Self.nonCommentLines(in: backCode)
+            .map(Self.stripInlineComment)
+            .filter { !$0.isEmpty }
+        if !backCodeLines.isEmpty {
+            return Self.trimLines(backCodeLines, maxLines: 2)
+        }
+
+        let frontCodeLines = Self.nonCommentLines(in: frontCode)
+            .map(Self.stripInlineComment)
+            .filter { !$0.isEmpty && !$0.contains("?") }
+        if !frontCodeLines.isEmpty {
+            return Self.trimLines(frontCodeLines, maxLines: 2)
+        }
+
+        return compactCodePreview
+    }
+
+    /// Clean prose summary for Back Face explanations (normalized single-line whitespace).
     public var conciseAnswerSummary: String {
-        backAnswer
+        Self.normalizeProse(backAnswer)
+    }
+
+    /// Concise guiding question for Front Face Medium/Large layouts.
+    public var conciseFrontPrompt: String {
+        Self.normalizeProse(frontPrompt)
+    }
+
+    /// Crisp core intuition takeaway for Back Face layouts (falls back to `conciseAnswerSummary`).
+    public var conciseIntuitionNote: String {
+        let normalized = Self.normalizeProse(intuitionNote)
+        return normalized.isEmpty ? conciseAnswerSummary : normalized
+    }
+
+    private static func normalizeProse(_ text: String) -> String {
+        text
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "  ", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -128,8 +176,38 @@ public struct DailyFlashcard: Codable, Hashable, Sendable, Identifiable {
         return s
     }
 
+    private static func stripInlineComment(_ line: String) -> String {
+        guard let commentRange = line.range(of: "--") else {
+            return line.trimmingCharacters(in: .whitespaces)
+        }
+        return line[..<commentRange.lowerBound].trimmingCharacters(in: .whitespaces)
+    }
+
     private static func trimLines(_ lines: [String], maxLines: Int) -> String {
         lines.prefix(maxLines).joined(separator: "\n")
+    }
+}
+
+// MARK: - Interactive Daily Card Snapshot State
+
+/// Resolved display state for a widget timeline entry, combining the deterministic
+/// daily deck rotation with persisted interactive flip and daily-cycle state.
+public struct DailyCardState: Sendable, Hashable {
+    public let card: DailyFlashcard
+    public let isFlipped: Bool
+    public let cardIndex: Int
+    public let totalCards: Int
+
+    public init(
+        card: DailyFlashcard,
+        isFlipped: Bool,
+        cardIndex: Int,
+        totalCards: Int
+    ) {
+        self.card = card
+        self.isFlipped = isFlipped
+        self.cardIndex = cardIndex
+        self.totalCards = totalCards
     }
 }
 
@@ -156,15 +234,24 @@ public struct DailyCardStore: Sendable {
     public static let preferredStride: Int = 23
     private static let phaseOffset: Int = 7
 
-    public let cards: [DailyFlashcard]
+    // Interactive state keys stored in UserDefaults (standard by default; no App Group required).
+    private static let dailyOffsetDayKey = "com.michaelshu.haskelllearning.widget.dailyOffset.day"
+    private static let dailyOffsetValueKey = "com.michaelshu.haskelllearning.widget.dailyOffset.value"
+    private static let flipCompositeKey = "com.michaelshu.haskelllearning.widget.flip.compositeKey"
+    private static let flipValueKey = "com.michaelshu.haskelllearning.widget.flip.isFlipped"
 
-    public init(cards: [DailyFlashcard]) {
+    public let cards: [DailyFlashcard]
+    public let suiteName: String?
+
+    public init(cards: [DailyFlashcard], suiteName: String? = nil) {
         self.cards = cards.isEmpty ? [Self.fallbackCard] : cards
+        self.suiteName = suiteName
     }
 
-    public init(bundle: Bundle = .main) {
+    public init(bundle: Bundle = .main, suiteName: String? = nil) {
         let loaded = Self.loadBundledCards(from: bundle)
         self.cards = loaded.isEmpty ? [Self.fallbackCard] : loaded
+        self.suiteName = suiteName
     }
 
     /// Loads cards directly from a known JSON file URL (useful for standalone verification harnesses).
@@ -188,6 +275,108 @@ public struct DailyCardStore: Sendable {
             }
         }
         return [fallbackCard]
+    }
+
+    // MARK: Persistence Helpers (Safe `.standard` Default)
+
+    private func resolveDefaults() -> UserDefaults {
+        if let suiteName, !suiteName.isEmpty, let suiteDefaults = UserDefaults(suiteName: suiteName) {
+            return suiteDefaults
+        }
+        return .standard
+    }
+
+    /// Calendar day key (`YYYY-MM-DD`) used to scope flip & daily-cycle offsets cleanly per day.
+    public static func dayStorageKey(for date: Date, calendar: Calendar = .current) -> String {
+        let comps = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(
+            format: "%04d-%02d-%02d",
+            comps.year ?? 2026,
+            comps.month ?? 1,
+            comps.day ?? 1
+        )
+    }
+
+    /// Persisted same-day cycle offset; automatically resets to `0` on the next calendar day.
+    public func dailyOffset(for date: Date, calendar: Calendar = .current) -> Int {
+        guard cards.count > 1 else { return 0 }
+        let defaults = resolveDefaults()
+        let todayKey = Self.dayStorageKey(for: date, calendar: calendar)
+        guard defaults.string(forKey: Self.dailyOffsetDayKey) == todayKey else {
+            return 0
+        }
+        let stored = defaults.integer(forKey: Self.dailyOffsetValueKey)
+        return Self.positiveMod(stored, cards.count)
+    }
+
+    /// Persisted flip boolean scoped to the exact calendar day and card identifier.
+    public func isFlipped(forCardId cardId: String, on date: Date, calendar: Calendar = .current) -> Bool {
+        let defaults = resolveDefaults()
+        let expectedComposite = "\(Self.dayStorageKey(for: date, calendar: calendar))|\(cardId)"
+        guard defaults.string(forKey: Self.flipCompositeKey) == expectedComposite else {
+            return false
+        }
+        return defaults.bool(forKey: Self.flipValueKey)
+    }
+
+    /// Resolves `(card, isFlipped, cardIndex, totalCards)` for the widget timeline at `date`.
+    public func currentState(for date: Date, calendar: Calendar = .current) -> DailyCardState {
+        let offset = dailyOffset(for: date, calendar: calendar)
+        let idx = cardIndex(for: date, dailyOffset: offset, calendar: calendar)
+        let activeCard = cards[idx]
+        let flipped = isFlipped(forCardId: activeCard.id, on: date, calendar: calendar)
+        return DailyCardState(
+            card: activeCard,
+            isFlipped: flipped,
+            cardIndex: idx,
+            totalCards: cards.count
+        )
+    }
+
+    /// Toggles the front/back flip state for today's active card and persists synchronously.
+    @discardableResult
+    public func toggleFlip(for date: Date = Date(), calendar: Calendar = .current) -> DailyCardState {
+        let defaults = resolveDefaults()
+        let offset = dailyOffset(for: date, calendar: calendar)
+        let idx = cardIndex(for: date, dailyOffset: offset, calendar: calendar)
+        let activeCard = cards[idx]
+        let composite = "\(Self.dayStorageKey(for: date, calendar: calendar))|\(activeCard.id)"
+        let nextFlipped = !isFlipped(forCardId: activeCard.id, on: date, calendar: calendar)
+
+        defaults.set(composite, forKey: Self.flipCompositeKey)
+        defaults.set(nextFlipped, forKey: Self.flipValueKey)
+
+        return DailyCardState(
+            card: activeCard,
+            isFlipped: nextFlipped,
+            cardIndex: idx,
+            totalCards: cards.count
+        )
+    }
+
+    /// Advances today's card offset by one coprime step, landing cleanly on the new card's front face.
+    @discardableResult
+    public func advanceDailyCard(for date: Date = Date(), calendar: Calendar = .current) -> DailyCardState {
+        let defaults = resolveDefaults()
+        let todayKey = Self.dayStorageKey(for: date, calendar: calendar)
+        let currentOffset = dailyOffset(for: date, calendar: calendar)
+        let nextOffset = cards.count > 1 ? ((currentOffset + 1) % cards.count) : 0
+
+        defaults.set(todayKey, forKey: Self.dailyOffsetDayKey)
+        defaults.set(nextOffset, forKey: Self.dailyOffsetValueKey)
+
+        let idx = cardIndex(for: date, dailyOffset: nextOffset, calendar: calendar)
+        let nextCard = cards[idx]
+        let composite = "\(todayKey)|\(nextCard.id)"
+        defaults.set(composite, forKey: Self.flipCompositeKey)
+        defaults.set(false, forKey: Self.flipValueKey)
+
+        return DailyCardState(
+            card: nextCard,
+            isFlipped: false,
+            cardIndex: idx,
+            totalCards: cards.count
+        )
     }
 
     // MARK: Calendar Day Ordinal & Permutation
@@ -236,15 +425,23 @@ public struct DailyCardStore: Sendable {
         return (normalizedDay * stride + offset) % count
     }
 
-    /// Returns the deterministic index in `cards` for a given calendar date.
-    public func cardIndex(for date: Date, calendar: Calendar = .current) -> Int {
-        let ordinal = Self.dayOrdinal(for: date, calendar: calendar)
+    /// Returns the deterministic index in `cards` for a given calendar date and optional same-day offset.
+    public func cardIndex(
+        for date: Date,
+        dailyOffset: Int = 0,
+        calendar: Calendar = .current
+    ) -> Int {
+        let ordinal = Self.dayOrdinal(for: date, calendar: calendar) + dailyOffset
         return Self.cardIndex(forDayOrdinal: ordinal, count: cards.count)
     }
 
     /// Returns today's (or any date's) Haskell concept card.
-    public func card(for date: Date, calendar: Calendar = .current) -> DailyFlashcard {
-        let idx = cardIndex(for: date, calendar: calendar)
+    public func card(
+        for date: Date,
+        dailyOffset: Int = 0,
+        calendar: Calendar = .current
+    ) -> DailyFlashcard {
+        let idx = cardIndex(for: date, dailyOffset: dailyOffset, calendar: calendar)
         return cards[idx]
     }
 

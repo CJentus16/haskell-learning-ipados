@@ -110,7 +110,7 @@ private struct ReductionSidebarTopHeader: View {
                 text: activeSearchBinding,
                 prompt: isEquational
                     ? "搜索场景、表达式或规则"
-                    : "搜索 Cube、Enso、Strudel…"
+                    : "搜索 Cube、Enso、Optics、Strudel…"
             )
 
             StudioLiquidSegmentedControl(
@@ -434,7 +434,7 @@ private struct ReductionPlaygroundsSidebarPane: View {
             StudioSidebarEmptyState(
                 systemImage: "magnifyingglass",
                 title: "未找到匹配的交互工坊",
-                message: "尝试搜索 Cube Composer、Enso Dataflow 或 Strudel Rhythm。",
+                message: "尝试搜索 Cube Composer、Enso Dataflow、Optics / Lens 或 Strudel。",
                 resetLabel: "清空搜索"
             ) {
                 playgroundSearchQuery = ""
@@ -2963,6 +2963,7 @@ private enum ReductionScenarioClassifier {
         switch kind {
         case .cubeComposer: return "高阶函数流水线"
         case .ensoDataflow: return "类型自适应数据流"
+        case .opticsLens: return "不可变数据焦点镜"
         case .strudelRhythm: return "纯函数循环节拍"
         case .songStudio: return "多乐器编曲工作台"
         }

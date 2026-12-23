@@ -443,13 +443,61 @@ public struct TypeclassLaw: Codable, Hashable, Sendable, Identifiable {
     public var id: String { "\(name)::\(equation)" }
 }
 
-public struct TypeclassInstanceNote: Codable, Hashable, Sendable, Identifiable {
-    public let typeName: String
-    public let behavior: String
-    public let example: String?
+public struct TypeclassInstanceExample: Codable, Hashable, Sendable, Identifiable {
+    public let container: String   // e.g. "Maybe", "[]", "Either e", "(->) r", "IO"
+    public let snippet: String     // concise Haskell instance implementation/behavior
+    public let note: String        // 1-line intuition
 
-    public var id: String { typeName }
+    public var id: String { container }
+
+    // Backwards-compatible aliases matching legacy `TypeclassInstanceNote` JSON & view accessors
+    public var typeName: String { container }
+    public var behavior: String { note }
+    public var example: String? { snippet.isEmpty ? nil : snippet }
+
+    public init(container: String, snippet: String, note: String) {
+        self.container = container
+        self.snippet = snippet
+        self.note = note
+    }
+
+    public init(typeName: String, behavior: String, example: String? = nil) {
+        self.container = typeName
+        self.snippet = example ?? ""
+        self.note = behavior
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case container, snippet, note
+        case typeName, behavior, example
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let container = try c.decodeIfPresent(String.self, forKey: .container) {
+            self.container = container
+            let decodedSnippet = try c.decodeIfPresent(String.self, forKey: .snippet)
+                ?? (try c.decodeIfPresent(String.self, forKey: .example) ?? "")
+            let decodedNote = try c.decodeIfPresent(String.self, forKey: .note)
+                ?? (try c.decodeIfPresent(String.self, forKey: .behavior) ?? "")
+            self.snippet = decodedSnippet
+            self.note = decodedNote
+        } else {
+            self.container = try c.decode(String.self, forKey: .typeName)
+            self.note = try c.decodeIfPresent(String.self, forKey: .behavior) ?? ""
+            self.snippet = try c.decodeIfPresent(String.self, forKey: .example) ?? ""
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(container, forKey: .container)
+        try c.encode(snippet, forKey: .snippet)
+        try c.encode(note, forKey: .note)
+    }
 }
+
+public typealias TypeclassInstanceNote = TypeclassInstanceExample
 
 public struct TypeclassNode: Codable, Hashable, Sendable, Identifiable {
     public let id: String
@@ -469,7 +517,7 @@ public struct TypeclassNode: Codable, Hashable, Sendable, Identifiable {
     public let minimalDefinition: String
     public let coreSignature: String
     public let laws: [TypeclassLaw]
-    public let instances: [TypeclassInstanceNote]
+    public let instances: [TypeclassInstanceExample]
 
     private enum CodingKeys: String, CodingKey {
         case id, cluster, x, y, kind, kindShort, module, hackageUrl
@@ -496,7 +544,7 @@ public struct TypeclassNode: Codable, Hashable, Sendable, Identifiable {
         self.minimalDefinition = try c.decodeIfPresent(String.self, forKey: .minimalDefinition) ?? ""
         self.coreSignature = try c.decodeIfPresent(String.self, forKey: .coreSignature) ?? ""
         self.laws = try c.decodeIfPresent([TypeclassLaw].self, forKey: .laws) ?? []
-        self.instances = try c.decodeIfPresent([TypeclassInstanceNote].self, forKey: .instances) ?? []
+        self.instances = try c.decodeIfPresent([TypeclassInstanceExample].self, forKey: .instances) ?? []
     }
 }
 
@@ -1699,11 +1747,24 @@ public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
     public let durationLabel: String
     public let concepts: [String]
     public let relatedChapterId: Int?
+    public let relatedChapterIds: [Int]?
+    public let relatedReductionIds: [String]?
     public let keyTakeaway: String?
     public let storyBeats: [ConceptStoryBeat]?
 
     public var isLottie: Bool { kind.lowercased() == "lottie" }
     public var isVideo: Bool { kind.lowercased() == "video" }
+
+    /// Effective related chapter IDs prioritizing explicit `relatedChapterIds` over legacy single `relatedChapterId`.
+    public var effectiveChapterIds: [Int] {
+        if let ids = relatedChapterIds, !ids.isEmpty {
+            return ids
+        }
+        if let single = relatedChapterId {
+            return [single]
+        }
+        return []
+    }
 
     /// Excludes decorative masthead/brand pulse assets from chapter and reduction concept cards.
     public var isMastheadOrChromeAsset: Bool {
@@ -1720,6 +1781,8 @@ public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
         durationLabel: String,
         concepts: [String] = [],
         relatedChapterId: Int? = nil,
+        relatedChapterIds: [Int]? = nil,
+        relatedReductionIds: [String]? = nil,
         keyTakeaway: String? = nil,
         storyBeats: [ConceptStoryBeat]? = nil
     ) {
@@ -1732,7 +1795,42 @@ public struct AnimationManifestItem: Codable, Hashable, Sendable, Identifiable {
         self.durationLabel = durationLabel
         self.concepts = concepts
         self.relatedChapterId = relatedChapterId
+        self.relatedChapterIds = relatedChapterIds
+        self.relatedReductionIds = relatedReductionIds
         self.keyTakeaway = keyTakeaway
         self.storyBeats = storyBeats
     }
+}
+
+// MARK: - 10. Reader Tap-to-Inspect & Hoogle Match Tier Contracts
+
+public struct ReaderSymbolInspectionResult: Equatable, Sendable {
+    public let symbol: String
+    public let moduleName: String
+    public let signature: String
+    public let summary: String
+    public let hackageCuratedId: String?
+    public let typeclassId: String?
+
+    public init(
+        symbol: String,
+        moduleName: String,
+        signature: String,
+        summary: String,
+        hackageCuratedId: String? = nil,
+        typeclassId: String? = nil
+    ) {
+        self.symbol = symbol
+        self.moduleName = moduleName
+        self.signature = signature
+        self.summary = summary
+        self.hackageCuratedId = hackageCuratedId
+        self.typeclassId = typeclassId
+    }
+}
+
+public enum HoogleMatchTier: String, Equatable, Hashable, Sendable {
+    case standard
+    case alphaEquivalent
+    case reorderedArgs
 }

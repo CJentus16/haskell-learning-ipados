@@ -53,6 +53,7 @@ from typing import Dict, List, Set, Tuple
 
 
 ALLOWED_IMPORTS: Set[str] = {
+    "AppIntents",
     "AVFoundation",
     "AVKit",
     "Combine",

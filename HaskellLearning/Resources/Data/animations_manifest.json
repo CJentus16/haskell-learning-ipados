@@ -39,6 +39,15 @@
         "formula": "x = y  ⇒  f x = f y",
         "explanation": "内外轨道平稳收束回位，体现纯函数式编程的核心保障：任意位置都能用等值表达式安全替换。"
       }
+    ],
+    "relatedChapterIds": [
+      1,
+      2,
+      5
+    ],
+    "relatedReductionIds": [
+      "lazy-sharing",
+      "currying-compose"
     ]
   },
   {
@@ -81,6 +90,16 @@
         "formula": "foldl' (+) 0 [1,2,3,4] → 10  (O(1) 空间)",
         "explanation": "四个数据节点全部吸收完成，下轨直接点亮常空间结果胶囊与验证光环，全程无未求值 Thunk 堆积。"
       }
+    ],
+    "relatedChapterIds": [
+      6,
+      16,
+      20
+    ],
+    "relatedReductionIds": [
+      "fold-comparison",
+      "foldr-infinite-any",
+      "foldr-build-fusion"
     ]
   },
   {
@@ -123,6 +142,16 @@
         "formula": "Just 4 >>= safeDiv 2 → Just 2",
         "explanation": "右侧第三列激活：嵌套的外层盒壳收缩消失，内置 `join` 将双层盒子展平为单层绿色结果并亮起校验涟漪。"
       }
+    ],
+    "relatedChapterIds": [
+      11,
+      12,
+      13
+    ],
+    "relatedReductionIds": [
+      "applicative-lift",
+      "applicative-validation",
+      "monad-desugar"
     ]
   },
   {
@@ -165,6 +194,15 @@
         "formula": "x * x ──▶ 5 * 5 = 25  （只算一次 2+3）",
         "explanation": "左右双支路同步沿高亮路径把已算好的 `5` 传回根节点完成乘法，右侧引用完全无需再算一遍。"
       }
+    ],
+    "relatedChapterIds": [
+      1,
+      16
+    ],
+    "relatedReductionIds": [
+      "lazy-sharing",
+      "whnf-seq-deepseq",
+      "infinite-fibs"
     ]
   },
   {
@@ -207,6 +245,13 @@
         "formula": "goUp → goUp  |  仅新建路径脊柱",
         "explanation": "右侧栈按顺序弹出 `RightCrumb` 与 `LeftCrumb`，焦点平滑回到根节点，仅沿途新建父节点即得到完整新树。"
       }
+    ],
+    "relatedChapterIds": [
+      14,
+      8
+    ],
+    "relatedReductionIds": [
+      "adt-zipper"
     ]
   },
   {
@@ -249,6 +294,15 @@
         "formula": "Applicative m => Monad m  (>>=)",
         "explanation": "最终光环在 `Monad` 节点展开：在前序能力全部具备的前提下，解锁按上一步值动态编排下一步计算的 `(>>=)`。"
       }
+    ],
+    "relatedChapterIds": [
+      3,
+      8,
+      11
+    ],
+    "relatedReductionIds": [
+      "applicative-lift",
+      "monad-desugar"
     ]
   },
   {
@@ -264,7 +318,12 @@
       "校验通过反馈"
     ],
     "relatedChapterId": null,
-    "keyTakeaway": "章节精读与验证通过的完成印记。"
+    "keyTakeaway": "章节精读与验证通过的完成印记。",
+    "relatedChapterIds": [
+      1,
+      20
+    ],
+    "relatedReductionIds": []
   },
   {
     "id": "video-fold-reduction",
@@ -306,6 +365,16 @@
         "formula": "foldr (||) False (True : ...) → True",
         "explanation": "先展开最外层首元素 `True || <其余>`；逻辑或左侧已是 `True` 直接决定结果，右侧无限尾巴永不求值、零开销安全跳过。"
       }
+    ],
+    "relatedChapterIds": [
+      6,
+      16,
+      20
+    ],
+    "relatedReductionIds": [
+      "fold-comparison",
+      "foldr-infinite-any",
+      "foldr-build-fusion"
     ]
   },
   {
@@ -348,6 +417,17 @@
         "formula": "Just 4 >>= safeDiv 2 → Just 2  |  safeDiv 0 → Nothing",
         "explanation": "取出 `4` 喂给返回新盒子的 `safeDiv 2`，若用 `fmap` 会套成双层 `Just (Just 2)`；`(>>=)` 内置 `join` 融化内壁展平为 `Just 2`（除零则短路 `Nothing`）。"
       }
+    ],
+    "relatedChapterIds": [
+      11,
+      12,
+      13
+    ],
+    "relatedReductionIds": [
+      "applicative-lift",
+      "applicative-validation",
+      "monad-desugar",
+      "either-railway-bind"
     ]
   },
   {
@@ -389,6 +469,165 @@
         "title": "第 3 幕 · 沿面包屑逐层拉合重建最小路径",
         "formula": "goUp → goUp  |  仅新建 10' → 5' → 99",
         "explanation": "依次弹出 `RightCrumb 5` 与 `LeftCrumb 10`，挂回共享子树 `2` 与 `15` 重建 `5'`、`10'`，仅新建路径上 2 个父节点就得到全新不可变树。"
+      }
+    ],
+    "relatedChapterIds": [
+      14,
+      8
+    ],
+    "relatedReductionIds": [
+      "adt-zipper"
+    ]
+  },
+  {
+    "id": "video-monad-transformer-stack",
+    "title": "Monad Transformer 三层栈：逐层剥离与 lift 提升",
+    "subtitle": "ReaderT Config (ExceptT Err IO) a · 三幕慢速高清精讲（含画内标注）",
+    "description": "每幕 12 秒配合 ①②③ 画内标注与 3 秒小结定格，系统拆解 `ReaderT Config (ExceptT Err IO) a` 的逐层 `run*` 剥离、`lift` / `liftIO` 效应抬升，以及用 `mtl` 能力约束彻底解耦具体栈顺序的工程模式。",
+    "kind": "video",
+    "resourceName": "monad_transformer_stack",
+    "durationLabel": "0:36",
+    "concepts": [
+      "ReaderT / ExceptT 栈剥离",
+      "lift 与 liftIO 抬升",
+      "mtl 能力约束解耦"
+    ],
+    "relatedChapterId": 15,
+    "relatedChapterIds": [
+      15,
+      19
+    ],
+    "relatedReductionIds": [
+      "reader-env-threading",
+      "either-railway-bind",
+      "monad-desugar"
+    ],
+    "keyTakeaway": "组合效应由外向内用 `runReaderT` / `runExceptT` 逐层剥离；业务逻辑优先写 `mtl` 类型类约束（`MonadReader` / `MonadError` / `MonadIO`），告别脆弱的嵌套 `lift`。",
+    "storyBeats": [
+      {
+        "id": "transformer-act-1",
+        "timeRange": "0:00–0:12",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · 三层栈由外向内逐层剥离",
+        "formula": "runExceptT (runReaderT app cfg) :: IO (Either Err a)",
+        "explanation": "外层 `ReaderT Config` 注入只读配置，中层 `ExceptT Err` 承接业务错误，底层稳坐 `IO`；每次调用 `run*` 剥掉一层壳，最终化简为标准 `IO (Either Err a)`。"
+      },
+      {
+        "id": "transformer-act-2",
+        "timeRange": "0:12–0:24",
+        "startSeconds": 12.0,
+        "title": "第 2 幕 · `lift` 逐层抬升与 `liftIO` 一步直达",
+        "formula": "lift :: (MonadTrans t, Monad m) => m a -> t m a",
+        "explanation": "`do` 块内所有动作必须对齐同一顶层类型；`lift` 每次向上抬升 1 层，而 `liftIO` 自动穿透全部中间层把底层 `IO` 一步送达栈顶。"
+      },
+      {
+        "id": "transformer-act-3",
+        "timeRange": "0:24–0:36",
+        "startSeconds": 24.0,
+        "title": "第 3 幕 · `mtl` 类型类能力解耦与零改动单测",
+        "formula": "(MonadReader Config m, MonadError Err m, MonadIO m) => m User",
+        "explanation": "通过 `mtl` 能力约束直接调用 `ask` / `throwError` / `liftIO`，彻底消除手写 `lift . lift`；生产跑 `ReaderT IO`，单测可无缝切换纯 `Mock` 栈。"
+      }
+    ]
+  },
+  {
+    "id": "video-thunk-space-leak",
+    "title": "Thunk 空间泄漏实战：从 O(n) 堆链到 O(1) 严格求值",
+    "subtitle": "foldl · foldl' · StrictData · deepseq · 三幕慢速高清精讲（含画内标注）",
+    "description": "每幕 12 秒配合实时堆内存监视与 ①②③ 画内标注，看懂普通 `foldl` 制造 O(n) 延迟闭包链、`foldl'` 搭配 `seq` / `!acc` 实现恒定 O(1) 原地覆写，以及用严格数据字段 `!Field` 封堵元组内部暗藏 Thunk 的实战技巧。",
+    "kind": "video",
+    "resourceName": "thunk_space_leak",
+    "durationLabel": "0:36",
+    "concepts": [
+      "O(n) Thunk 空间泄漏",
+      "foldl' 与 !acc 严格求值",
+      "StrictData 与 deepseq"
+    ],
+    "relatedChapterId": 16,
+    "relatedChapterIds": [
+      16,
+      6,
+      20
+    ],
+    "relatedReductionIds": [
+      "whnf-seq-deepseq",
+      "fold-comparison",
+      "lazy-sharing"
+    ],
+    "keyTakeaway": "标量累加必用 `foldl'`（O(1) 堆空间），复合累加器必用严格记录字段（`!Field` / `StrictData`）堵住 WHNF 内部漏洞，跨边界用 `deepseq` 彻底求值。",
+    "storyBeats": [
+      {
+        "id": "thunk-act-1",
+        "timeRange": "0:00–0:12",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · `foldl` 构造 O(n) 未求值 Thunk 堆链",
+        "formula": "foldl (+) 0 [1..1000000]  -- ✗ O(n) Space Leak",
+        "explanation": "每次迭代仅在堆上分配延迟闭包而不算整数，百万元素导致堆内存线性暴涨且历史值无法被 GC 回收，最终拆包引发严重停顿或爆栈。"
+      },
+      {
+        "id": "thunk-act-2",
+        "timeRange": "0:12–0:24",
+        "startSeconds": 12.0,
+        "title": "第 2 幕 · `foldl'` 与 `!acc` 恒定 O(1) 原地覆写",
+        "formula": "foldl' f !acc (x:xs) = foldl' f (f acc x) xs",
+        "explanation": "每步用 `seq` / `BangPatterns` 强制化简累加器至 WHNF，立刻算出新整数并覆写唯一槽位，旧值当场回收，堆曲线压平为恒定 O(1)。"
+      },
+      {
+        "id": "thunk-act-3",
+        "timeRange": "0:24–0:36",
+        "startSeconds": 24.0,
+        "title": "第 3 幕 · 严格数据字段 (`!Field`) 根除内部暗藏 Thunk",
+        "formula": "data Mean = Mean !Double !Int",
+        "explanation": "普通二元组 `(s+x, c+1)` 的 WHNF 仅停在外层 `(,)` 构造子，内部仍会悄悄泄漏两条 Thunk 链；改用严格记录字段配合 `deepseq` 可彻底根治。"
+      }
+    ]
+  },
+  {
+    "id": "video-stm-transaction-retry",
+    "title": "STM 软件事务内存：乐观提交、冲突回滚与 retry 唤醒",
+    "subtitle": "atomically · TVar · TLog · retry · 三幕慢速高清精讲（含画内标注）",
+    "description": "每幕 12 秒配合私有事务日志 TLog 监视器与 ①②③ 画内标注，拆解 Haskell `STM` 如何无锁记录乐观读写、利用类型系统禁止 `IO` 实现零副作用自动冲突回滚，以及用 `retry` 实现 0% CPU 事件驱动唤醒。",
+    "kind": "video",
+    "resourceName": "stm_transaction_retry",
+    "durationLabel": "0:36",
+    "concepts": [
+      "atomically 乐观事务日志",
+      "无副作用冲突回滚重跑",
+      "retry 零自旋自动唤醒"
+    ],
+    "relatedChapterId": 17,
+    "relatedChapterIds": [
+      17
+    ],
+    "relatedReductionIds": [
+      "state-monad-threading",
+      "either-railway-bind"
+    ],
+    "keyTakeaway": "Haskell 在编译期禁止 `STM` 内执行 `IO`，从而让乐观事务日志、冲突回滚重跑与 `retry` / `orElse` 声明式阻塞天然安全且可任意组合。",
+    "storyBeats": [
+      {
+        "id": "stm-act-1",
+        "timeRange": "0:00–0:12",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · `atomically` 私有 TLog 无锁乐观提交",
+        "formula": "atomically $ do { a <- readTVar accA; writeTVar accA (a-50) }",
+        "explanation": "事务期间所有 `TVar` 读写均暂存于线程私有日志 `TLog`，外部完全隔离不可见；结束时校验读集合无改动后一次性原子提交主存。"
+      },
+      {
+        "id": "stm-act-2",
+        "timeRange": "0:12–0:24",
+        "startSeconds": 12.0,
+        "title": "第 2 幕 · 并发冲突检测与零副作用透明回滚",
+        "formula": "Conflict (100 → 80)  ⇒  Abort TLog & Re-run",
+        "explanation": "若其他线程中途修改了已读 `TVar`，提交校验失败并立即丢弃私有 `TLog`；由于类型系统禁止 `STM` 内执行 `IO`，透明重跑绝无副作用泄漏。"
+      },
+      {
+        "id": "stm-act-3",
+        "timeRange": "0:24–0:36",
+        "startSeconds": 24.0,
+        "title": "第 3 幕 · `retry` 声明式休眠与自动事件唤醒",
+        "formula": "when (bal < 50) retry  |  txA `orElse` txB",
+        "explanation": "条件不满足时调用 `retry`，运行时自动将线程挂到已读 `TVar` 的观察队列上以 0% CPU 休眠，一旦另一线程更新该 `TVar` 即刻唤醒重跑。"
       }
     ]
   }

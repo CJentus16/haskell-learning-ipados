@@ -1,6 +1,7 @@
 import AVFoundation
 import Observation
 import SwiftUI
+import UIKit
 import os
 
 // MARK: - Playground Viewport Width Environment
@@ -18,11 +19,12 @@ private extension EnvironmentValues {
 
 // MARK: - Interactive Playgrounds Entry & Sidebar Components
 
-/// Spacious iPadOS detail workspace hosting the 4 tactile FP Instruments:
-///   1. Cube Composer (Pure-Haskell Higher-Order Pipeline)
+/// Spacious iPadOS detail workspace hosting the 5 tactile FP Instruments:
+///   1. Cube Composer (Pure-Haskell Higher-Order Pipeline + Free Sandbox)
 ///   2. Enso Dataflow (Type-Adaptive Maybe / Either Short-Circuit Graph)
-///   3. Strudel Rhythm (Single Signature 16-Step Radial Wheel + Safe Native Percussion Synth)
-///   4. Strudel Studio (Multi-Instrument 4-Bar Pure-Functional Song Composer + Polyphonic DSP Synth)
+///   3. Optics / Lens (Immutable Nested Record Lens / Prism / Traversal Focal Inspector)
+///   4. Strudel Rhythm (Single Signature 16-Step Radial Wheel + Safe Native Percussion Synth)
+///   5. Strudel Studio (Multi-Instrument 4-Bar Pure-Functional Song Composer + Polyphonic DSP Synth + WAV Export)
 public struct InteractivePlaygroundsDetailView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
@@ -50,6 +52,8 @@ public struct InteractivePlaygroundsDetailView: View {
                             CubeComposerLabView()
                         case .ensoDataflow:
                             EnsoDataflowLabView()
+                        case .opticsLens:
+                            OpticsLensLabView()
                         case .strudelRhythm:
                             StrudelRhythmLabView()
                         case .songStudio:
@@ -160,6 +164,8 @@ public struct InteractivePlaygroundSidebarRows: View {
             return "高阶函数流水线"
         case .ensoDataflow:
             return "类型自适应数据流"
+        case .opticsLens:
+            return "不可变数据焦点镜"
         case .strudelRhythm:
             return "纯函数循环节拍"
         case .songStudio:
@@ -657,13 +663,22 @@ public struct CubeComposerLabView: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var puzzleIndex: Int = 0
+    @State private var isSandboxMode: Bool = false
+    @State private var sandboxInput: [Int] = [1, 2, 3, 4]
     @State private var stages: [CubeStageItem] = CubeComposerPuzzle.all[0].initialOperations.map { CubeStageItem(operation: $0) }
     @State private var showHint: Bool = false
     @State private var completionBloomProgress: CGFloat = 0
     @State private var pipelineFlowProgress: CGFloat = 0
 
     private let maxStages = 6
+    private let maxSandboxTokens = 8
     private static let choreographySpring: Animation = .spring(response: 0.38, dampingFraction: 0.82)
+    private static let sandboxPresets: [(label: String, values: [Int])] = [
+        ("[1..4]", [1, 2, 3, 4]),
+        ("[1..6]", [1, 2, 3, 4, 5, 6]),
+        ("偶数", [2, 4, 6, 8]),
+        ("斐波", [1, 1, 2, 3, 5, 8]),
+    ]
 
     public init() {}
 
@@ -675,8 +690,25 @@ public struct CubeComposerLabView: View {
         CubeComposerPuzzle.all[min(max(puzzleIndex, 0), CubeComposerPuzzle.all.count - 1)]
     }
 
+    private var activeInputValues: [Int] {
+        isSandboxMode ? sandboxInput : puzzle.input
+    }
+
+    private var activeInitialTokens: [CubeToken] {
+        if isSandboxMode {
+            return sandboxInput.enumerated().map { idx, val in
+                CubeToken(id: "sandbox-in-\(idx)", value: val)
+            }
+        }
+        return puzzle.initialTokens
+    }
+
+    private var activeAvailableOperations: [CubeOperation] {
+        isSandboxMode ? CubeOperation.allCases : puzzle.availableOperations
+    }
+
     private func computeIntermediateSnapshots() -> [(stage: CubeStageItem, tokens: [CubeToken])] {
-        var current = puzzle.initialTokens
+        var current = activeInitialTokens
         var result: [(CubeStageItem, [CubeToken])] = []
         result.reserveCapacity(stages.count)
         for stage in stages {
@@ -687,7 +719,7 @@ public struct CubeComposerLabView: View {
     }
 
     private var composedHaskellExpression: String {
-        let inputLiteral = "[\(puzzle.input.map(String.init).joined(separator: ", "))]"
+        let inputLiteral = "[\(activeInputValues.map(String.init).joined(separator: ", "))]"
         guard !stages.isEmpty else {
             return "id $ \(inputLiteral)"
         }
@@ -697,9 +729,9 @@ public struct CubeComposerLabView: View {
 
     public var body: some View {
         let snapshots = computeIntermediateSnapshots()
-        let finalTokens = snapshots.last?.tokens ?? puzzle.initialTokens
+        let finalTokens = snapshots.last?.tokens ?? activeInitialTokens
         let finalOutput = finalTokens.map(\.value)
-        let isMatched = finalOutput == puzzle.target
+        let isMatched = !isSandboxMode && finalOutput == puzzle.target
 
         VStack(alignment: .leading, spacing: 18) {
             puzzleSelectorStrip
@@ -716,7 +748,11 @@ public struct CubeComposerLabView: View {
                         .frame(width: 0.5)
 
                     VStack(alignment: .leading, spacing: 18) {
-                        targetComparisonSection(finalTokens: finalTokens, isMatched: isMatched)
+                        if isSandboxMode {
+                            sandboxSummarySection(finalTokens: finalTokens, finalOutput: finalOutput)
+                        } else {
+                            targetComparisonSection(finalTokens: finalTokens, isMatched: isMatched)
+                        }
                         HairlineDivider()
                         functionPaletteSection
                         HairlineDivider()
@@ -728,7 +764,11 @@ public struct CubeComposerLabView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     pipelineFlowColumn(snapshots: snapshots, isMatched: isMatched)
                     HairlineDivider()
-                    targetComparisonSection(finalTokens: finalTokens, isMatched: isMatched)
+                    if isSandboxMode {
+                        sandboxSummarySection(finalTokens: finalTokens, finalOutput: finalOutput)
+                    } else {
+                        targetComparisonSection(finalTokens: finalTokens, isMatched: isMatched)
+                    }
                     HairlineDivider()
                     functionPaletteSection
                     HairlineDivider()
@@ -737,7 +777,7 @@ public struct CubeComposerLabView: View {
             }
         }
         .onChange(of: finalOutput) { _, newValue in
-            if newValue == puzzle.target {
+            if !isSandboxMode && newValue == puzzle.target {
                 StudioHaptics.success()
                 triggerCompletionBloom()
             }
@@ -766,7 +806,7 @@ public struct CubeComposerLabView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(Array(CubeComposerPuzzle.all.enumerated()), id: \.element.id) { idx, item in
-                    let isSelected = idx == puzzleIndex
+                    let isSelected = !isSandboxMode && idx == puzzleIndex
 
                     Button {
                         selectPuzzle(at: idx)
@@ -799,6 +839,39 @@ public struct CubeComposerLabView: View {
                     .accessibilityLabel("关卡 \(item.indexLabel) \(item.title)")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
+
+                // Free Sandbox Mode toggle pill
+                Button {
+                    enterSandboxMode()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isSandboxMode ? palette.accentForeground : palette.accent)
+
+                        Text("自由沙盒")
+                            .font(EditorialFonts.scaled(13, weight: isSandboxMode ? .semibold : .medium, scale: fontScale))
+                            .foregroundStyle(isSandboxMode ? palette.accentForeground : palette.ink)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 13)
+                    .frame(minHeight: EditorialMetrics.minTapTarget)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isSandboxMode ? palette.accent : palette.accentTint)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                isSandboxMode ? palette.accent : palette.accent.opacity(0.32),
+                                lineWidth: isSandboxMode ? 1.0 : 0.75
+                            )
+                    )
+                }
+                .buttonStyle(StudioTactileButtonStyle())
+                .accessibilityIdentifier("cube_sandbox_toggle")
+                .accessibilityLabel("自由沙盒模式")
+                .accessibilityAddTraits(isSandboxMode ? .isSelected : [])
             }
             .padding(.vertical, 2)
         }
@@ -810,13 +883,15 @@ public struct CubeComposerLabView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("\(puzzle.indexLabel) · \(puzzle.title)")
+                    Text(isSandboxMode ? "自由沙盒 · 任意组合 (\(stages.count)/\(maxStages))" : "\(puzzle.indexLabel) · \(puzzle.title)")
                         .font(EditorialFonts.scaledSubhead(fontScale))
                         .foregroundStyle(palette.ink)
 
                     if isMatched {
                         EditorialBadge("序列匹配", tone: .verified, systemImage: "checkmark.seal.fill")
                             .transition(.scale(scale: 0.84).combined(with: .opacity))
+                    } else if isSandboxMode {
+                        EditorialBadge("Free Sandbox", tone: .accent)
                     }
                 }
                 .animation(
@@ -827,21 +902,23 @@ public struct CubeComposerLabView: View {
                 Spacer(minLength: 8)
 
                 HStack(spacing: 6) {
-                    Button {
-                        StudioHaptics.tap()
-                        EditorialMotion.perform(EditorialMotion.disclosure, reduceMotion: reduceMotion) {
-                            showHint.toggle()
+                    if !isSandboxMode {
+                        Button {
+                            StudioHaptics.tap()
+                            EditorialMotion.perform(EditorialMotion.disclosure, reduceMotion: reduceMotion) {
+                                showHint.toggle()
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "lightbulb")
+                                    .font(.caption.weight(.semibold))
+                                Text("提示")
+                                    .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                            }
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "lightbulb")
-                                .font(.caption.weight(.semibold))
-                            Text("提示")
-                                .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
-                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                        .accessibilityLabel("显示或隐藏解题提示")
                     }
-                    .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                    .accessibilityLabel("显示或隐藏解题提示")
 
                     Button {
                         StudioHaptics.tap()
@@ -888,18 +965,80 @@ public struct CubeComposerLabView: View {
                 .font(EditorialFonts.scaledCardTitle(fontScale))
                 .foregroundStyle(palette.ink)
 
-            // Input sequence floating cleanly on open canvas
-            HStack(alignment: .center, spacing: 12) {
-                EditorialBadge("输入序列", tone: .neutral)
-                CubeTokenStripView(
-                    tokens: puzzle.initialTokens,
-                    verified: false
-                )
-                Spacer(minLength: 4)
-                Text("[\(puzzle.input.map(String.init).joined(separator: ", "))]")
-                    .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
+            // Input sequence floating cleanly on open canvas (editable in Free Sandbox mode)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 12) {
+                    EditorialBadge("输入序列", tone: .neutral)
+                    if isSandboxMode {
+                        EditorialFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
+                            ForEach(Array(sandboxInput.enumerated()), id: \.offset) { idx, val in
+                                Button {
+                                    cycleSandboxToken(at: idx)
+                                } label: {
+                                    CubeGeometricTile(value: val, verified: false)
+                                }
+                                .buttonStyle(StudioTactileButtonStyle())
+                                .accessibilityLabel("第 \(idx + 1) 个输入方块，当前值 \(val)，轻点递增")
+                            }
+                        }
+                    } else {
+                        CubeTokenStripView(
+                            tokens: activeInitialTokens,
+                            verified: false
+                        )
+                    }
+                    Spacer(minLength: 4)
+                    Text("[\(activeInputValues.map(String.init).joined(separator: ", "))]")
+                        .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+                }
+
+                if isSandboxMode {
+                    HStack(spacing: 6) {
+                        ForEach(Self.sandboxPresets, id: \.label) { preset in
+                            let selected = sandboxInput == preset.values
+                            Button {
+                                applySandboxPreset(preset.values)
+                            } label: {
+                                Text(preset.label)
+                                    .font(EditorialFonts.scaledCode(11, weight: selected ? .semibold : .medium, scale: fontScale))
+                                    .foregroundStyle(selected ? palette.accent : palette.secondaryInk)
+                                    .padding(.horizontal, 9)
+                                    .frame(minHeight: 30)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(selected ? palette.accentTint : palette.linen)
+                                    )
+                            }
+                            .buttonStyle(StudioTactileButtonStyle())
+                        }
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            removeLastSandboxToken()
+                        } label: {
+                            Image(systemName: "minus")
+                                .font(.caption.weight(.bold))
+                                .frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                        .disabled(sandboxInput.count <= 1)
+                        .accessibilityLabel("减少输入元素")
+
+                        Button {
+                            appendSandboxToken()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.caption.weight(.bold))
+                                .frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                        .disabled(sandboxInput.count >= maxSandboxTokens)
+                        .accessibilityLabel("追加输入元素")
+                    }
+                }
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 11)
@@ -1057,6 +1196,44 @@ public struct CubeComposerLabView: View {
         .animation(EditorialMotion.resolve(Self.choreographySpring, reduceMotion: reduceMotion), value: isMatched)
     }
 
+    private func sandboxSummarySection(
+        finalTokens: [CubeToken],
+        finalOutput: [Int]
+    ) -> some View {
+        let sumVal = finalOutput.reduce(0, +)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                EditorialBadge("实时输出", tone: .accent, systemImage: "waveform.path.ecg")
+                Spacer(minLength: 4)
+                Text("len \(sandboxInput.count) → \(finalOutput.count)  ·  sum = \(sumVal)")
+                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.secondaryInk)
+                    .lineLimit(1)
+            }
+
+            if finalTokens.isEmpty {
+                Text("[]")
+                    .font(EditorialFonts.scaledCode(13, weight: .medium, scale: fontScale))
+                    .foregroundStyle(palette.mutedInk)
+            } else {
+                CubeTokenStripView(
+                    tokens: finalTokens,
+                    verified: false
+                )
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(palette.folio)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 0.7)
+        )
+    }
+
     // MARK: Right Column Mid — Open Function Block Palette (No Nested Outer Card)
 
     private var functionPaletteSection: some View {
@@ -1066,7 +1243,7 @@ public struct CubeComposerLabView: View {
                 .foregroundStyle(palette.ink)
 
             EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                ForEach(puzzle.availableOperations) { op in
+                ForEach(activeAvailableOperations) { op in
                     Button {
                         appendStage(op)
                     } label: {
@@ -1141,12 +1318,64 @@ public struct CubeComposerLabView: View {
     // MARK: Actions
 
     private func selectPuzzle(at idx: Int) {
-        guard idx != puzzleIndex, CubeComposerPuzzle.all.indices.contains(idx) else { return }
+        guard (isSandboxMode || idx != puzzleIndex), CubeComposerPuzzle.all.indices.contains(idx) else { return }
         StudioHaptics.selection()
         EditorialMotion.perform(Self.choreographySpring, reduceMotion: reduceMotion) {
+            isSandboxMode = false
             puzzleIndex = idx
             stages = CubeComposerPuzzle.all[idx].initialOperations.map { CubeStageItem(operation: $0) }
             showHint = false
+        }
+        triggerPipelineFlow()
+    }
+
+    private func enterSandboxMode() {
+        guard !isSandboxMode else { return }
+        StudioHaptics.selection()
+        EditorialMotion.perform(Self.choreographySpring, reduceMotion: reduceMotion) {
+            isSandboxMode = true
+            showHint = false
+            if stages.isEmpty {
+                stages = [CubeStageItem(operation: .mapAdd1), CubeStageItem(operation: .filterEven)]
+            }
+        }
+        triggerPipelineFlow()
+    }
+
+    private func cycleSandboxToken(at idx: Int) {
+        guard sandboxInput.indices.contains(idx) else { return }
+        StudioHaptics.selection()
+        let next = (sandboxInput[idx] % 9) + 1
+        EditorialMotion.perform(Self.choreographySpring, reduceMotion: reduceMotion) {
+            sandboxInput[idx] = next
+        }
+        triggerPipelineFlow()
+    }
+
+    private func applySandboxPreset(_ values: [Int]) {
+        guard sandboxInput != values else { return }
+        StudioHaptics.selection()
+        EditorialMotion.perform(Self.choreographySpring, reduceMotion: reduceMotion) {
+            sandboxInput = values
+        }
+        triggerPipelineFlow()
+    }
+
+    private func appendSandboxToken() {
+        guard sandboxInput.count < maxSandboxTokens else { return }
+        StudioHaptics.tap()
+        let nextVal = min(9, (sandboxInput.last ?? 0) + 1)
+        EditorialMotion.perform(Self.choreographySpring, reduceMotion: reduceMotion) {
+            sandboxInput.append(nextVal)
+        }
+        triggerPipelineFlow()
+    }
+
+    private func removeLastSandboxToken() {
+        guard sandboxInput.count > 1 else { return }
+        StudioHaptics.tap()
+        EditorialMotion.perform(Self.choreographySpring, reduceMotion: reduceMotion) {
+            _ = sandboxInput.popLast()
         }
         triggerPipelineFlow()
     }
@@ -4197,35 +4426,112 @@ private enum StudioSongTransform: String, CaseIterable, Identifiable, Hashable, 
 }
 
 private enum StudioSongStarter: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case euclideanMinimal
+    case ambientPolyphony
+    case acidBass
+    case chiptuneArp
     case preludeDMinor
-    case minimalGroove
     case blankCanvas
 
     var id: String { rawValue }
 
+    /// The 4 Wave-27 curated musical templates presented prominently in the template menu.
+    static let curatedTemplates: [StudioSongStarter] = [
+        .euclideanMinimal,
+        .ambientPolyphony,
+        .acidBass,
+        .chiptuneArp,
+    ]
+
+    /// Graceful migration from legacy `"minimalGroove"` drafts.
+    static func fromStored(_ raw: String) -> StudioSongStarter {
+        if raw == "minimalGroove" { return .euclideanMinimal }
+        return StudioSongStarter(rawValue: raw) ?? .preludeDMinor
+    }
+
     var pickerLabel: String {
         switch self {
+        case .euclideanMinimal: return "欧几里得极简"
+        case .ambientPolyphony: return "环境复调"
+        case .acidBass: return "酸性贝斯"
+        case .chiptuneArp: return "芯片琶音"
         case .preludeDMinor: return "默认示范曲"
-        case .minimalGroove: return "极简节拍模板"
         case .blankCanvas: return "空白画布"
         }
     }
 
     var songTitle: String {
         switch self {
+        case .euclideanMinimal: return "《欧几里得极简》"
+        case .ambientPolyphony: return "《环境复调》"
+        case .acidBass: return "《酸性贝斯》"
+        case .chiptuneArp: return "《芯片琶音》"
         case .preludeDMinor: return "《λ 晨光回响》"
-        case .minimalGroove: return "《极简律动草稿》"
         case .blankCanvas: return "《自由空白画布》"
         }
     }
 
     var songSubtitle: String {
         switch self {
+        case .euclideanMinimal: return "Euclidean Minimal · D Dorian"
+        case .ambientPolyphony: return "Ambient Polyphony · C Major"
+        case .acidBass: return "Acid Bassline · A Minor"
+        case .chiptuneArp: return "Chiptune Arpeggio · D Minor"
         case .preludeDMinor: return "Prelude in D Minor"
-        case .minimalGroove: return "Minimal Groove Template"
         case .blankCanvas: return "From-Scratch 4-Bar Studio"
         }
     }
+
+    var defaultScale: StudioMusicalScale {
+        switch self {
+        case .euclideanMinimal: return .dDorian
+        case .ambientPolyphony: return .cMajor
+        case .acidBass: return .aNaturalMinor
+        case .chiptuneArp: return .dMinorPentatonic
+        case .preludeDMinor: return .dMinorPentatonic
+        case .blankCanvas: return .dMinorPentatonic
+        }
+    }
+
+    var defaultBpm: Int {
+        switch self {
+        case .euclideanMinimal: return 118
+        case .ambientPolyphony: return 88
+        case .acidBass: return 132
+        case .chiptuneArp: return 132
+        case .preludeDMinor: return 104
+        case .blankCanvas: return 104
+        }
+    }
+
+    var defaultTransforms: [StudioSongTransform] {
+        switch self {
+        case .chiptuneArp: return [.arp]
+        case .ambientPolyphony: return [.halfTime]
+        default: return []
+        }
+    }
+}
+
+private enum StudioDraftSlot: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case slot1 = "slot_1"
+    case slot2 = "slot_2"
+    case slot3 = "slot_3"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .slot1: return "曲目 1"
+        case .slot2: return "曲目 2"
+        case .slot3: return "曲目 3"
+        }
+    }
+}
+
+private struct StudioExportedWAVItem: Identifiable, Equatable {
+    let id = UUID()
+    let url: URL
 }
 
 /// Pure 16-step polyphonic track pattern.
@@ -4497,35 +4803,162 @@ private enum StudioSongTemplates {
         )
     ]
 
-    /// Starter 2: Clean Minimal Groove ready for user melody & pads.
-    static let minimalGroove: [StudioSongBar] = {
-        let baseDrum = StudioTrackPattern.drums(
-            kick: [0, 8, 10],
+    /// Curated Template 1: 《欧几里得极简 · Euclidean Minimal》
+    /// Crisp E(5,16) kick & E(7,16) rim polyrhythms with sparse D-Dorian Rhodes stabs & sub-bass pulse.
+    static let euclideanMinimal: [StudioSongBar] = {
+        let drumA = StudioTrackPattern.drums(
+            kick: [0, 3, 6, 10, 12],
             snare: [4, 12],
             hat: [0, 2, 4, 6, 8, 10, 12, 14],
-            rim: [6, 14]
+            rim: [0, 2, 5, 7, 9, 12, 14]
         )
-        let turnaroundDrum = StudioTrackPattern.drums(
-            kick: [0, 8, 10, 14],
+        let drumB = StudioTrackPattern.drums(
+            kick: [0, 3, 6, 10, 13],
             snare: [4, 12],
             hat: [0, 2, 4, 6, 8, 10, 12, 14, 15],
-            rim: [6],
+            rim: [0, 2, 5, 7, 9, 12, 14],
             clap: [12, 15]
         )
-        let bassA = StudioTrackPattern.fromMap([0: [0], 6: [0], 8: [2], 12: [4]])
-        let bassB = StudioTrackPattern.fromMap([0: [0], 6: [3], 8: [4], 12: [2], 14: [4]])
-        let stabA = StudioTrackPattern.fromMap([0: [0, 2, 4], 10: [0, 2, 4]])
-        let stabB = StudioTrackPattern.fromMap([0: [0, 2, 4], 8: [2, 4, 6]])
+        let bassA = StudioTrackPattern.fromMap([0: [0], 6: [0], 10: [3], 12: [4]])
+        let bassB = StudioTrackPattern.fromMap([0: [0], 3: [2], 10: [4], 12: [3], 14: [2]])
+        let pianoA = StudioTrackPattern.fromMap([0: [0, 2, 4], 6: [0, 2, 5], 12: [2, 4, 6]])
+        let pianoB = StudioTrackPattern.fromMap([0: [0, 2, 4], 8: [1, 3, 5], 14: [2, 4, 6]])
+        let leadB = StudioTrackPattern.fromMap([0: [4], 3: [5], 6: [7], 10: [5], 12: [4], 14: [2]])
         return [
-            StudioSongBar(lead: .empty, piano: stabA, bass: bassA, pad: .empty, drums: baseDrum),
-            StudioSongBar(lead: .empty, piano: stabB, bass: bassA, pad: .empty, drums: baseDrum),
-            StudioSongBar(lead: .empty, piano: stabA, bass: bassB, pad: .empty, drums: baseDrum),
-            StudioSongBar(lead: .empty, piano: stabB, bass: bassB, pad: .empty, drums: turnaroundDrum)
+            StudioSongBar(lead: .empty, piano: pianoA, bass: bassA, pad: .empty, drums: drumA),
+            StudioSongBar(lead: .fromMap([10: [4], 12: [5], 14: [4]]), piano: pianoB, bass: bassA, pad: .fromMap([0: [0, 4]]), drums: drumA),
+            StudioSongBar(lead: leadB, piano: pianoA, bass: bassB, pad: .fromMap([0: [0, 4], 8: [2, 5]]), drums: drumA),
+            StudioSongBar(lead: leadB, piano: pianoB, bass: bassB, pad: .fromMap([0: [0, 4], 8: [3, 6]]), drums: drumB)
         ]
     }()
 
-    /// Starter 3: Completely blank 4-bar canvas for 100% from-scratch creation.
+    /// Curated Template 2: 《环境复调 · Ambient Polyphony》
+    /// Lush C-Major shimmering pad fifths, gentle Rhodes counter-melody, floating bell lead, subtle rim pulse.
+    static let ambientPolyphony: [StudioSongBar] = [
+        StudioSongBar(
+            lead: .fromMap([0: [4], 6: [6], 12: [7]]),
+            piano: .fromMap([0: [0, 2, 4], 4: [4], 8: [2, 4, 6], 12: [5]]),
+            bass: .fromMap([0: [0], 8: [3]]),
+            pad: .fromMap([0: [0, 4], 8: [2, 6]]),
+            drums: .drums(hat: [4, 12], rim: [0, 10])
+        ),
+        StudioSongBar(
+            lead: .fromMap([2: [5], 8: [4], 14: [2]]),
+            piano: .fromMap([0: [1, 3, 5], 6: [4], 10: [2, 4, 7]]),
+            bass: .fromMap([0: [1], 8: [4]]),
+            pad: .fromMap([0: [1, 5], 8: [0, 4]]),
+            drums: .drums(hat: [4, 12], rim: [6, 14])
+        ),
+        StudioSongBar(
+            lead: .fromMap([0: [7], 4: [6], 8: [4], 12: [5], 14: [7]]),
+            piano: .fromMap([0: [0, 2, 4, 6], 8: [3, 5, 7]]),
+            bass: .fromMap([0: [0], 8: [5]]),
+            pad: .fromMap([0: [0, 4, 7], 8: [3, 5]]),
+            drums: .drums(kick: [0, 8], hat: [4, 12], rim: [2, 10])
+        ),
+        StudioSongBar(
+            lead: .fromMap([0: [6], 6: [4], 10: [2], 14: [4]]),
+            piano: .fromMap([0: [2, 4, 6], 8: [0, 2, 4]]),
+            bass: .fromMap([0: [4], 8: [0]]),
+            pad: .fromMap([0: [2, 5], 8: [0, 4]]),
+            drums: .drums(kick: [0], hat: [4, 12], rim: [8, 14])
+        )
+    ]
+
+    /// Curated Template 3: 《酸性贝斯 · Acid Bassline》
+    /// Driving 16th-step syncopated A-Minor bass groove with four-on-the-floor kick, crisp claps & staccato accents.
+    static let acidBass: [StudioSongBar] = {
+        let drumMain = StudioTrackPattern.drums(
+            kick: [0, 4, 8, 12],
+            snare: [4, 12],
+            hat: [2, 6, 10, 14, 15],
+            clap: [4, 12]
+        )
+        let drumFill = StudioTrackPattern.drums(
+            kick: [0, 4, 8, 12, 14],
+            snare: [4, 12, 15],
+            hat: [2, 6, 10, 14],
+            rim: [11, 13],
+            clap: [4, 12, 14, 15]
+        )
+        let acidA = StudioTrackPattern.fromMap([
+            0: [0], 2: [0], 3: [2], 4: [0], 6: [4], 7: [3],
+            8: [0], 10: [0], 11: [5], 12: [4], 14: [2], 15: [0]
+        ])
+        let acidB = StudioTrackPattern.fromMap([
+            0: [0], 2: [2], 3: [4], 4: [5], 6: [4], 7: [2],
+            8: [3], 10: [2], 11: [0], 12: [4], 14: [6], 15: [4]
+        ])
+        let stab = StudioTrackPattern.fromMap([2: [0, 2, 4], 10: [0, 2, 4]])
+        let leadAccent = StudioTrackPattern.fromMap([0: [7], 6: [5], 10: [4], 14: [5]])
+        return [
+            StudioSongBar(lead: .empty, piano: .empty, bass: acidA, pad: .empty, drums: drumMain),
+            StudioSongBar(lead: .empty, piano: stab, bass: acidA, pad: .empty, drums: drumMain),
+            StudioSongBar(lead: leadAccent, piano: stab, bass: acidB, pad: .fromMap([0: [0, 4]]), drums: drumMain),
+            StudioSongBar(lead: .fromMap([0: [7], 3: [6], 6: [5], 8: [7], 12: [4], 14: [6]]), piano: stab, bass: acidB, pad: .fromMap([0: [0, 4]]), drums: drumFill)
+        ]
+    }()
+
+    /// Curated Template 4: 《芯片琶音 · Chiptune Arpeggio》
+    /// Bright 8-bit inspired D-Minor Pentatonic arpeggios paired with `.arp` combinator and punchy crisp drums.
+    static let chiptuneArp: [StudioSongBar] = {
+        let chipDrum = StudioTrackPattern.drums(
+            kick: [0, 6, 8, 14],
+            snare: [4, 12],
+            hat: [0, 2, 4, 6, 8, 10, 12, 14],
+            rim: [3, 11]
+        )
+        let chipFill = StudioTrackPattern.drums(
+            kick: [0, 6, 8, 10, 14],
+            snare: [4, 12, 15],
+            hat: [0, 2, 4, 6, 8, 10, 12, 14, 15],
+            clap: [12, 14]
+        )
+        return [
+            StudioSongBar(
+                lead: .fromMap([0: [0, 3, 5], 4: [1, 4, 6], 8: [2, 5, 7], 12: [1, 4, 6]]),
+                piano: .fromMap([0: [0, 3, 5], 8: [1, 4, 6]]),
+                bass: .fromMap([0: [0], 4: [0], 8: [1], 12: [2]]),
+                pad: .empty,
+                drums: chipDrum
+            ),
+            StudioSongBar(
+                lead: .fromMap([0: [3, 5, 7], 4: [2, 4, 6], 8: [1, 3, 5], 12: [0, 3, 5]]),
+                piano: .fromMap([0: [2, 4, 6], 8: [0, 3, 5]]),
+                bass: .fromMap([0: [2], 4: [2], 8: [3], 12: [0]]),
+                pad: .empty,
+                drums: chipDrum
+            ),
+            StudioSongBar(
+                lead: .fromMap([0: [5], 2: [6], 4: [7], 6: [5], 8: [6], 10: [5], 12: [4], 14: [3]]),
+                piano: .fromMap([0: [0, 3, 5], 4: [1, 4, 6], 8: [2, 5, 7], 12: [3, 5, 7]]),
+                bass: .fromMap([0: [0], 2: [0], 4: [1], 6: [1], 8: [2], 10: [2], 12: [3], 14: [3]]),
+                pad: .fromMap([0: [0, 3], 8: [2, 5]]),
+                drums: chipDrum
+            ),
+            StudioSongBar(
+                lead: .fromMap([0: [7], 2: [5], 4: [6], 6: [4], 8: [5, 7], 12: [3, 5, 7]]),
+                piano: .fromMap([0: [1, 4, 6], 8: [2, 4, 7]]),
+                bass: .fromMap([0: [1], 4: [2], 8: [3], 12: [4], 14: [3]]),
+                pad: .fromMap([0: [1, 4], 8: [3, 5]]),
+                drums: chipFill
+            )
+        ]
+    }()
+
+    /// Completely blank 4-bar canvas for 100% from-scratch creation.
     static let blankCanvas: [StudioSongBar] = Array(repeating: .empty, count: 4)
+
+    static func bars(for starter: StudioSongStarter) -> [StudioSongBar] {
+        switch starter {
+        case .euclideanMinimal: return euclideanMinimal
+        case .ambientPolyphony: return ambientPolyphony
+        case .acidBass: return acidBass
+        case .chiptuneArp: return chiptuneArp
+        case .preludeDMinor: return preludeDMinor
+        case .blankCanvas: return blankCanvas
+        }
+    }
 }
 
 /// Pure functional evaluation of `arp` unfolding (non-destructive: original chords remain intact).
@@ -4876,6 +5309,25 @@ private final class StudioSongDSPState: @unchecked Sendable {
     }
 
     func render(frameCount: Int, audioBufferList: UnsafeMutablePointer<AudioBufferList>) {
+        let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
+        guard !abl.isEmpty else { return }
+
+        let leftPtr = abl[0].mData?.assumingMemoryBound(to: Float.self)
+        let rightPtr = abl.count > 1 ? abl[1].mData?.assumingMemoryBound(to: Float.self) : nil
+        guard let outLBuf = leftPtr else { return }
+        renderCore(frameCount: frameCount, outLBuf: outLBuf, rightPtr: rightPtr)
+    }
+
+    /// Pure-Swift offline stereo Float32 render path sharing the exact synthesis core as real-time CoreAudio.
+    func renderOffline(frameCount: Int, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
+        renderCore(frameCount: frameCount, outLBuf: left, rightPtr: right)
+    }
+
+    private func renderCore(
+        frameCount: Int,
+        outLBuf: UnsafeMutablePointer<Float>,
+        rightPtr: UnsafeMutablePointer<Float>?
+    ) {
         // 1. Non-blocking drain of pending trigger queue (zero priority inversion & zero heap allocation on CoreAudio RT thread)
         scratchEvents.removeAll(keepingCapacity: true)
         let drainedClear: Bool? = queueLock.withLockIfAvailable { queue -> Bool in
@@ -4899,13 +5351,6 @@ private final class StudioSongDSPState: @unchecked Sendable {
         for idx in 0..<scratchEvents.count {
             spawnVoice(from: scratchEvents[idx])
         }
-
-        let abl = UnsafeMutableAudioBufferListPointer(audioBufferList)
-        guard !abl.isEmpty else { return }
-
-        let leftPtr = abl[0].mData?.assumingMemoryBound(to: Float.self)
-        let rightPtr = abl.count > 1 ? abl[1].mData?.assumingMemoryBound(to: Float.self) : nil
-        guard let outLBuf = leftPtr else { return }
 
         let twoPiDt = 2.0 * Double.pi * invSampleRate
         let dt = invSampleRate
@@ -5478,7 +5923,7 @@ private final class SongPlaybackClock {
         synthEngine.stopAndRelease()
     }
 
-    private static func melodicPan(for instrument: StudioInstrument, degree: Int) -> Float {
+    nonisolated private static func melodicPan(for instrument: StudioInstrument, degree: Int) -> Float {
         switch instrument {
         case .lead:
             return 0.12
@@ -5494,7 +5939,7 @@ private final class SongPlaybackClock {
         }
     }
 
-    private static func drumPan(for voice: StudioDrumVoice) -> Float {
+    nonisolated private static func drumPan(for voice: StudioDrumVoice) -> Float {
         switch voice {
         case .kick: return 0.0
         case .snare: return -0.04
@@ -5504,7 +5949,7 @@ private final class SongPlaybackClock {
         }
     }
 
-    private static func collectEvents(
+    nonisolated fileprivate static func collectEvents(
         forBar barIndex: Int,
         sourceStep: Int,
         config: StudioPlaybackSnapshot,
@@ -5607,7 +6052,11 @@ public struct StrudelSongStudioView: View {
     /// Strictly isolated 120fps clock: NEVER read in parent `body`!
     @State private var playbackClock = SongPlaybackClock()
 
-    // Draft persistence & debounced cache-safe syntax highlighting state
+    // Draft persistence, 3 persistent slots, WAV offline render & debounced syntax highlighting state
+    @State private var activeSlot: StudioDraftSlot = .slot1
+    @State private var isRenderingWAV: Bool = false
+    @State private var exportedWAVItem: StudioExportedWAVItem? = nil
+    @State private var wavExportTask: Task<Void, Never>? = nil
     @State private var didRestoreDraft: Bool = false
     @State private var lastPersistedDraftJSON: String? = nil
     @State private var draftSaveTask: Task<Void, Never>? = nil
@@ -5745,9 +6194,16 @@ public struct StrudelSongStudioView: View {
         }
         .onDisappear {
             playbackClock.stop()
+            wavExportTask?.cancel()
+            wavExportTask = nil
+            isRenderingWAV = false
             highlightDebounceTask?.cancel()
             highlightDebounceTask = nil
             flushPendingDraftSave()
+        }
+        .sheet(item: $exportedWAVItem) { item in
+            StudioWAVShareSheet(url: item.url)
+                .ignoresSafeArea()
         }
         .background(ReductionActiveModeAudioGuard {
             playbackClock.stop()
@@ -5791,7 +6247,7 @@ public struct StrudelSongStudioView: View {
                 }
             }
 
-            // Bottom row: Primary Play/Stop + Live Position Badge + Loop Mode + BPM
+            // Bottom row: Primary Play/Stop + Live Position Badge + Loop Mode + BPM + Offline WAV Export
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: 10) {
                     SongPlayTransportButton(
@@ -5807,6 +6263,7 @@ public struct StrudelSongStudioView: View {
                     Spacer(minLength: 6)
                     loopModeToggle
                     studioBpmStepper
+                    wavExportButton
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
@@ -5822,6 +6279,7 @@ public struct StrudelSongStudioView: View {
                             loopSingleBar: loopSingleBar
                         )
                         Spacer(minLength: 0)
+                        wavExportButton
                     }
                     HStack(spacing: 8) {
                         loopModeToggle
@@ -5858,30 +6316,131 @@ public struct StrudelSongStudioView: View {
     }
 
     private var starterSwitcherStrip: some View {
-        HStack(spacing: 4) {
-            ForEach(StudioSongStarter.allCases) { starter in
-                let isSelected = (activeStarter == starter && !isUserEdited)
-                Button {
-                    loadStarter(starter)
-                } label: {
-                    Text(starter.pickerLabel)
-                        .font(EditorialFonts.scaled(11.5, weight: isSelected ? .semibold : .medium, scale: fontScale))
-                        .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
-                        .padding(.horizontal, 10)
+        HStack(spacing: 8) {
+            // 3 Persistent Draft Slots (曲目 1 / 曲目 2 / 曲目 3) backed by `store.strudelStudioSlotsJSON`
+            HStack(spacing: 2) {
+                ForEach(StudioDraftSlot.allCases) { slot in
+                    let isSelected = activeSlot == slot
+                    let hasSaved = store.strudelStudioSlotsJSON[slot.rawValue] != nil
+                    Button {
+                        selectOrLoadSlot(slot)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(hasSaved ? palette.verified : palette.mutedInk.opacity(0.32))
+                                .frame(width: 5.5, height: 5.5)
+                            Text(slot.title)
+                                .font(EditorialFonts.scaled(11.5, weight: isSelected ? .semibold : .medium, scale: fontScale))
+                                .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 9)
                         .frame(minHeight: 32)
                         .background(
                             Capsule(style: .continuous)
                                 .fill(isSelected ? palette.accentTint : Color.clear)
                         )
+                    }
+                    .buttonStyle(StudioTactileButtonStyle())
+                    .contextMenu {
+                        Button {
+                            saveCurrentToSlot(slot)
+                        } label: {
+                            Label("保存当前编曲至\(slot.title)", systemImage: "square.and.arrow.down")
+                        }
+                        if hasSaved {
+                            Button(role: .destructive) {
+                                clearSlot(slot)
+                            } label: {
+                                Label("清空\(slot.title)", systemImage: "trash")
+                            }
+                        }
+                    }
+                    .accessibilityLabel("\(slot.title)\(hasSaved ? "，已保存草稿" : "，空槽位")")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+
+                Button {
+                    saveCurrentToSlot(activeSlot)
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .frame(width: 30, height: 32)
                 }
                 .buttonStyle(StudioTactileButtonStyle())
-                .accessibilityLabel("加载模板 \(starter.pickerLabel)")
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityLabel("保存当前曲目到\(activeSlot.title)")
+            }
+            .padding(3)
+            .background(Capsule(style: .continuous).fill(palette.linen))
+            .overlay(Capsule(style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.65))
+
+            // Compact Musical Template Menu (4 Curated Presets + Default & Blank)
+            Menu {
+                Section("精选音乐模板") {
+                    ForEach(StudioSongStarter.curatedTemplates) { starter in
+                        Button {
+                            loadStarter(starter)
+                        } label: {
+                            Label(
+                                starter.pickerLabel,
+                                systemImage: (activeStarter == starter && !isUserEdited) ? "checkmark" : "music.note"
+                            )
+                        }
+                    }
+                }
+                Divider()
+                Button {
+                    loadStarter(.preludeDMinor)
+                } label: {
+                    Label(StudioSongStarter.preludeDMinor.pickerLabel, systemImage: "sparkles")
+                }
+                Button {
+                    loadStarter(.blankCanvas)
+                } label: {
+                    Label(StudioSongStarter.blankCanvas.pickerLabel, systemImage: "square.dashed")
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "music.note.list")
+                        .font(.caption.weight(.semibold))
+                    Text("模板")
+                        .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.mutedInk)
+                }
+                .foregroundStyle(palette.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .background(Capsule(style: .continuous).fill(palette.elevatedSurface))
+                .overlay(Capsule(style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.75))
+            }
+            .accessibilityIdentifier("strudel_template_menu")
+            .accessibilityLabel("切换音乐模板")
+        }
+    }
+
+    private var wavExportButton: some View {
+        Button {
+            exportWAVOffline()
+        } label: {
+            HStack(spacing: 5) {
+                if isRenderingWAV {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.caption.weight(.semibold))
+                }
+                Text(isRenderingWAV ? "渲染中" : "导出 WAV")
+                    .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
             }
         }
-        .padding(3)
-        .background(Capsule(style: .continuous).fill(palette.linen))
-        .overlay(Capsule(style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.65))
+        .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+        .disabled(isRenderingWAV)
+        .accessibilityIdentifier("strudel_export_wav_button")
+        .accessibilityLabel("离线渲染并导出 4 小节 WAV 音频")
     }
 
     private var loopModeToggle: some View {
@@ -6619,30 +7178,97 @@ public struct StrudelSongStudioView: View {
             isUserEdited = false
             mutedInstruments.removeAll()
             soloedInstruments.removeAll()
-            activeTransforms.removeAll()
+            bars = StudioSongTemplates.bars(for: starter)
+            selectedScale = starter.defaultScale
+            bpm = starter.defaultBpm
+            activeTransforms = starter.defaultTransforms
             switch starter {
             case .preludeDMinor:
-                bars = StudioSongTemplates.preludeDMinor
-                selectedScale = .dMinorPentatonic
-                bpm = 104
                 editingBarIndex = 2
                 selectedInstrument = .lead
                 loopSingleBar = false
-            case .minimalGroove:
-                bars = StudioSongTemplates.minimalGroove
-                selectedScale = .dDorian
-                bpm = 118
+            case .euclideanMinimal:
+                editingBarIndex = 0
+                selectedInstrument = .drums
+            case .ambientPolyphony:
+                editingBarIndex = 0
+                selectedInstrument = .pad
+            case .acidBass:
+                editingBarIndex = 0
+                selectedInstrument = .bass
+            case .chiptuneArp:
                 editingBarIndex = 0
                 selectedInstrument = .lead
             case .blankCanvas:
-                bars = StudioSongTemplates.blankCanvas
-                selectedScale = .dMinorPentatonic
-                bpm = 104
                 editingBarIndex = 0
                 selectedInstrument = .piano
             }
         }
         store.showHud(icon: "music.note.list", message: "已加载 \(starter.songTitle)", tone: .accent)
+    }
+
+    private func selectOrLoadSlot(_ slot: StudioDraftSlot) {
+        StudioHaptics.selection()
+        activeSlot = slot
+        guard let savedJSON = store.strudelStudioSlotsJSON[slot.rawValue],
+              !savedJSON.isEmpty else {
+            store.showHud(icon: "tray", message: "\(slot.title) 为空 · 点右侧图标保存", tone: .neutral)
+            return
+        }
+        if applyDraftJSON(savedJSON) {
+            store.showHud(icon: "music.note", message: "已载入 \(slot.title)", tone: .accent)
+        }
+    }
+
+    private func saveCurrentToSlot(_ slot: StudioDraftSlot) {
+        guard let json = encodeCurrentDraftJSON() else { return }
+        StudioHaptics.success()
+        activeSlot = slot
+        store.saveStrudelStudioSlot(json, forSlot: slot.rawValue)
+        store.showHud(icon: "checkmark.circle.fill", message: "已保存至 \(slot.title)", tone: .accent)
+    }
+
+    private func clearSlot(_ slot: StudioDraftSlot) {
+        StudioHaptics.tap()
+        store.saveStrudelStudioSlot(nil, forSlot: slot.rawValue)
+        store.showHud(icon: "trash", message: "已清空 \(slot.title)", tone: .neutral)
+    }
+
+    private func exportWAVOffline() {
+        guard !isRenderingWAV else { return }
+        StudioHaptics.impact()
+        isRenderingWAV = true
+
+        let snapshot = StudioPlaybackSnapshot(
+            bars: bars,
+            scale: selectedScale,
+            bpm: bpm,
+            mutedInstruments: mutedInstruments,
+            soloedInstruments: soloedInstruments,
+            activeTransforms: activeTransforms,
+            loopSingleBar: false,
+            focusedBarIndex: 0
+        )
+        let slug = activeStarter.rawValue
+
+        wavExportTask?.cancel()
+        wavExportTask = Task {
+            do {
+                let fileURL = try await Task.detached(priority: .userInitiated) {
+                    try StrudelOfflineWAVRenderer.render4BarWAV(snapshot: snapshot, titleSlug: slug)
+                }.value
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    isRenderingWAV = false
+                    exportedWAVItem = StudioExportedWAVItem(url: fileURL)
+                }
+            } catch {
+                await MainActor.run {
+                    isRenderingWAV = false
+                    store.showHud(icon: "exclamationmark.triangle", message: "WAV 导出失败", tone: .neutral)
+                }
+            }
+        }
     }
 
     // MARK: Debounced Cache-Safe Syntax Highlighting & Local Draft Persistence
@@ -6710,12 +7336,16 @@ public struct StrudelSongStudioView: View {
     private func restoreDraftIfNeeded() {
         guard !didRestoreDraft else { return }
         didRestoreDraft = true
-        guard let json = store.strudelStudioDraftJSON,
-              !json.isEmpty,
-              let data = json.data(using: .utf8),
+        guard let json = store.strudelStudioDraftJSON, !json.isEmpty else { return }
+        _ = applyDraftJSON(json)
+    }
+
+    @discardableResult
+    private func applyDraftJSON(_ json: String) -> Bool {
+        guard let data = json.data(using: .utf8),
               let draft = try? JSONDecoder().decode(StrudelSongStudioDraft.self, from: data),
               !draft.bars.isEmpty else {
-            return
+            return false
         }
 
         // Defensively normalize bars to 4 sanitized bars so corrupt or partial JSON can never crash
@@ -6728,7 +7358,7 @@ public struct StrudelSongStudioView: View {
         let restoredSoloed = Set(draft.soloedInstruments.compactMap(StudioInstrument.init(rawValue:)))
         let restoredInstrument = StudioInstrument(rawValue: draft.selectedInstrument) ?? .lead
         let restoredScale = StudioMusicalScale(rawValue: draft.selectedScale) ?? .dMinorPentatonic
-        let restoredStarter = StudioSongStarter(rawValue: draft.activeStarter) ?? .preludeDMinor
+        let restoredStarter = StudioSongStarter.fromStored(draft.activeStarter)
         let restoredTransforms = draft.activeTransforms.compactMap(StudioSongTransform.init(rawValue:))
         let clampedBarIndex = min(max(draft.editingBarIndex, 0), 3)
 
@@ -6749,6 +7379,7 @@ public struct StrudelSongStudioView: View {
         }
         lastPersistedDraftJSON = encodeCurrentDraftJSON()
         refreshHighlightedCodeImmediately()
+        return true
     }
 
     private static func sanitizedBar(_ bar: StudioSongBar) -> StudioSongBar {
@@ -7323,6 +7954,1455 @@ private struct SongPlayheadCanvas: View {
     }
 }
 
+
+// MARK: - Pure-Swift Offline 44.1kHz 16-Bit Stereo PCM WAV Renderer & Share Sheet
+
+private enum StrudelOfflineWAVRenderer {
+    static let sampleRate: Int = 44_100
+    static let channels: Int = 2
+    static let bitsPerSample: Int = 16
+
+    /// Renders a complete 4-bar composition off-main-thread into a standard 44.1kHz 16-bit stereo PCM `.wav`
+    /// inside `NSTemporaryDirectory()`, honoring BPM, scale, mute/solo, swing, halfTime, arp, every2Rev, and transpose.
+    static func render4BarWAV(snapshot: StudioPlaybackSnapshot, titleSlug: String) throws -> URL {
+        let rate = Double(sampleRate)
+        let dsp = StudioSongDSPState(sampleRate: rate)
+
+        let baseStepSeconds = 60.0 / Double(max(snapshot.bpm, 60)) / 4.0
+        let tempoMultiplier = snapshot.hasHalfTime ? 2.0 : 1.0
+
+        // Precompute exact per-step frame counts across all 4 bars (64 steps) + 1.5s decay tail
+        var stepFrameCounts: [Int] = []
+        stepFrameCounts.reserveCapacity(64)
+        var totalFrames = 0
+        for barIdx in 0..<4 {
+            _ = barIdx
+            for stepCursor in 0..<16 {
+                let swingFactor: Double = snapshot.hasSwing
+                    ? ((stepCursor % 2 == 0) ? 1.22 : 0.78)
+                    : 1.0
+                let frames = max(1, Int((baseStepSeconds * tempoMultiplier * swingFactor * rate).rounded()))
+                stepFrameCounts.append(frames)
+                totalFrames += frames
+            }
+        }
+        let tailFrames = Int(1.5 * rate)
+        totalFrames += tailFrames
+
+        // Allocate stereo Float32 scratch chunk and interleaved Int16 PCM payload
+        let maxChunk = max(stepFrameCounts.max() ?? 4096, 4096)
+        var leftChunk = [Float](repeating: 0, count: maxChunk)
+        var rightChunk = [Float](repeating: 0, count: maxChunk)
+
+        let dataByteCount = totalFrames * channels * (bitsPerSample / 8)
+        var wavData = Data(capacity: 44 + dataByteCount)
+
+        // Write standard 44-byte RIFF / WAVE PCM header (little-endian)
+        func appendASCII(_ s: String) {
+            wavData.append(contentsOf: s.utf8)
+        }
+        func appendUInt32LE(_ value: UInt32) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { wavData.append(contentsOf: $0) }
+        }
+        func appendUInt16LE(_ value: UInt16) {
+            var le = value.littleEndian
+            withUnsafeBytes(of: &le) { wavData.append(contentsOf: $0) }
+        }
+
+        appendASCII("RIFF")
+        appendUInt32LE(UInt32(36 + dataByteCount))
+        appendASCII("WAVE")
+        appendASCII("fmt ")
+        appendUInt32LE(16) // PCM fmt chunk size
+        appendUInt16LE(1)  // AudioFormat = 1 (Linear PCM)
+        appendUInt16LE(UInt16(channels))
+        appendUInt32LE(UInt32(sampleRate))
+        appendUInt32LE(UInt32(sampleRate * channels * (bitsPerSample / 8)))
+        appendUInt16LE(UInt16(channels * (bitsPerSample / 8)))
+        appendUInt16LE(UInt16(bitsPerSample))
+        appendASCII("data")
+        appendUInt32LE(UInt32(dataByteCount))
+
+        var pcmScratch = [Int16](repeating: 0, count: maxChunk * 2)
+
+        func renderAndAppend(frames: Int) {
+            var remaining = frames
+            while remaining > 0 {
+                let count = min(remaining, maxChunk)
+                leftChunk.withUnsafeMutableBufferPointer { lBuf in
+                    rightChunk.withUnsafeMutableBufferPointer { rBuf in
+                        guard let lPtr = lBuf.baseAddress, let rPtr = rBuf.baseAddress else { return }
+                        dsp.renderOffline(frameCount: count, left: lPtr, right: rPtr)
+                    }
+                }
+                for i in 0..<count {
+                    let clL = max(-1.0, min(1.0, leftChunk[i]))
+                    let clR = max(-1.0, min(1.0, rightChunk[i]))
+                    pcmScratch[i * 2] = Int16((clL * 32767.0).rounded()).littleEndian
+                    pcmScratch[i * 2 + 1] = Int16((clR * 32767.0).rounded()).littleEndian
+                }
+                pcmScratch.withUnsafeBytes { raw in
+                    if let base = raw.baseAddress {
+                        wavData.append(base.assumingMemoryBound(to: UInt8.self), count: count * 4)
+                    }
+                }
+                remaining -= count
+            }
+        }
+
+        // Render all 4 bars (64 steps)
+        var stepCounter = 0
+        for barIdx in 0..<4 {
+            for stepCursor in 0..<16 {
+                let sourceStep = StudioPureEvaluator.sourceStepIndex(
+                    playbackStep: stepCursor,
+                    barIndex: barIdx,
+                    every2Rev: snapshot.hasEvery2Rev
+                )
+                let events = SongPlaybackClock.collectEvents(
+                    forBar: barIdx,
+                    sourceStep: sourceStep,
+                    config: snapshot,
+                    sampleRate: rate
+                )
+                if !events.isEmpty {
+                    dsp.enqueue(events)
+                }
+                renderAndAppend(frames: stepFrameCounts[stepCounter])
+                stepCounter += 1
+            }
+        }
+        // Natural decay tail
+        renderAndAppend(frames: tailFrames)
+
+        let safeSlug = titleSlug.filter { $0.isLetter || $0.isNumber || $0 == "_" }
+        let fileName = "strudel_\(safeSlug.isEmpty ? "track" : safeSlug)_\(snapshot.bpm)bpm.wav"
+        let outURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent(fileName)
+        try wavData.write(to: outURL, options: .atomic)
+        return outURL
+    }
+}
+
+private struct StudioWAVShareSheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - ====================================================================
+// MARK: - INSTRUMENT 5: OPTICS / LENS 焦点镜 (Immutable Lens / Prism / Traversal)
+// MARK: - ====================================================================
+
+private struct OpticsAddress: Equatable {
+    var city: String = "Kyoto"
+    var zip: String = "604-8006"
+}
+
+private enum OpticsBadge: Equatable {
+    case just(String)
+    case nothing
+
+    var haskellLiteral: String {
+        switch self {
+        case .just(let s): return "Just \"\(s)\""
+        case .nothing: return "Nothing"
+        }
+    }
+}
+
+private enum OpticsStatus: Equatable {
+    case right(Int)
+    case left(String)
+
+    var haskellLiteral: String {
+        switch self {
+        case .right(let code): return "Right \(code)"
+        case .left(let msg): return "Left \"\(msg)\""
+        }
+    }
+}
+
+private struct OpticsUserRecord: Equatable {
+    var name: String = "Ada"
+    var role: String = "Architect"
+    var address: OpticsAddress = OpticsAddress()
+    var scores: [Int] = [12, 7, 18, 5]
+    var badge: OpticsBadge = .just("λ")
+    var status: OpticsStatus = .right(200)
+}
+
+private enum OpticsLabMode: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case lens
+    case prism
+    case traversal
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .lens: return "Lens"
+        case .prism: return "Prism"
+        case .traversal: return "Traversal"
+        }
+    }
+}
+
+private enum OpticsLensPath: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case addressCity
+    case addressZip
+    case name
+
+    var id: String { rawValue }
+
+    var haskellPath: String {
+        switch self {
+        case .addressCity: return "address . city"
+        case .addressZip: return "address . zip"
+        case .name: return "name"
+        }
+    }
+
+    var presetSetValues: [String] {
+        switch self {
+        case .addressCity: return ["Zurich", "Tokyo", "Cambridge"]
+        case .addressZip: return ["8001", "100-0001", "CB2 1TN"]
+        case .name: return ["Grace", "Haskell", "Curry"]
+        }
+    }
+}
+
+private enum OpticsLensOp: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case view
+    case set
+    case over
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .view: return "view (^.)"
+        case .set: return "set (.~)"
+        case .over: return "over (%~)"
+        }
+    }
+}
+
+private enum OpticsStringTransform: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case toUpper
+    case reverse
+    case bang
+
+    var id: String { rawValue }
+
+    var haskellCode: String {
+        switch self {
+        case .toUpper: return "map toUpper"
+        case .reverse: return "reverse"
+        case .bang: return "(<> \"!\")"
+        }
+    }
+
+    func apply(_ value: String) -> String {
+        switch self {
+        case .toUpper: return value.uppercased()
+        case .reverse: return String(value.reversed())
+        case .bang: return value + "!"
+        }
+    }
+}
+
+private enum OpticsPrismTarget: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case badgeJust
+    case badgeNothing
+    case statusRight
+    case statusLeft
+
+    var id: String { rawValue }
+
+    var opticCode: String {
+        switch self {
+        case .badgeJust: return "badge . _Just"
+        case .badgeNothing: return "badge . _Nothing"
+        case .statusRight: return "status . _Right"
+        case .statusLeft: return "status . _Left"
+        }
+    }
+
+    var isBadge: Bool {
+        self == .badgeJust || self == .badgeNothing
+    }
+}
+
+private enum OpticsPrismOp: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case preview
+    case over
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .preview: return "preview (^?)"
+        case .over: return "over (%~)"
+        }
+    }
+}
+
+private enum OpticsTraversalTarget: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case scoresEach
+    case scoresEven
+    case scoresGt10
+
+    var id: String { rawValue }
+
+    var opticCode: String {
+        switch self {
+        case .scoresEach: return "scores . each"
+        case .scoresEven: return "scores . each . filtered even"
+        case .scoresGt10: return "scores . each . filtered (> 10)"
+        }
+    }
+
+    func matches(_ value: Int) -> Bool {
+        switch self {
+        case .scoresEach: return true
+        case .scoresEven: return value % 2 == 0
+        case .scoresGt10: return value > 10
+        }
+    }
+}
+
+private enum OpticsTraversalOp: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case toListOf
+    case over
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .toListOf: return "toListOf (^..)"
+        case .over: return "over (%~)"
+        }
+    }
+}
+
+private enum OpticsIntTransform: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case mul2
+    case add10
+    case sub1
+
+    var id: String { rawValue }
+
+    var haskellCode: String {
+        switch self {
+        case .mul2: return "(* 2)"
+        case .add10: return "(+ 10)"
+        case .sub1: return "subtract 1"
+        }
+    }
+
+    func apply(_ x: Int) -> Int {
+        switch self {
+        case .mul2: return x * 2
+        case .add10: return x + 10
+        case .sub1: return x - 1
+        }
+    }
+}
+
+private struct OpticsEvaluationResult: Equatable {
+    let haskellExpression: String
+    let beforeDisplay: String
+    let afterDisplay: String
+    let nextRecord: OpticsUserRecord
+    let didMutate: Bool
+    let isSafeNoOp: Bool
+    let sharedSiblingCount: Int
+    let totalSiblingCount: Int
+}
+
+public struct OpticsLensLabView: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.studioPlaygroundWidth) private var playgroundWidth
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var mode: OpticsLabMode = .lens
+    @State private var user: OpticsUserRecord = OpticsUserRecord()
+    @State private var revision: Int = 1
+
+    // Lens controls
+    @State private var lensPath: OpticsLensPath = .addressCity
+    @State private var lensOp: OpticsLensOp = .over
+    @State private var lensSetChoiceIndex: Int = 0
+    @State private var lensTransform: OpticsStringTransform = .toUpper
+
+    // Prism controls
+    @State private var prismTarget: OpticsPrismTarget = .badgeJust
+    @State private var prismOp: OpticsPrismOp = .over
+
+    // Traversal controls
+    @State private var traversalTarget: OpticsTraversalTarget = .scoresEven
+    @State private var traversalOp: OpticsTraversalOp = .over
+    @State private var traversalTransform: OpticsIntTransform = .mul2
+
+    // One-shot GPU focal beam sweep progress (zero idle timer)
+    @State private var beamProgress: CGFloat = 1.0
+
+    public init() {}
+
+    private var isWideLandscape: Bool {
+        playgroundWidth >= 900
+    }
+
+    private var evaluation: OpticsEvaluationResult {
+        switch mode {
+        case .lens:
+            let setChoices = lensPath.presetSetValues
+            let setVal = setChoices[min(max(lensSetChoiceIndex, 0), setChoices.count - 1)]
+            let currentVal: String
+            switch lensPath {
+            case .addressCity: currentVal = user.address.city
+            case .addressZip: currentVal = user.address.zip
+            case .name: currentVal = user.name
+            }
+
+            switch lensOp {
+            case .view:
+                return OpticsEvaluationResult(
+                    haskellExpression: "user ^. \(lensPath.haskellPath)",
+                    beforeDisplay: "\"\(currentVal)\"",
+                    afterDisplay: "\"\(currentVal)\"",
+                    nextRecord: user,
+                    didMutate: false,
+                    isSafeNoOp: false,
+                    sharedSiblingCount: 5,
+                    totalSiblingCount: 5
+                )
+            case .set:
+                var updated = user
+                switch lensPath {
+                case .addressCity: updated.address.city = setVal
+                case .addressZip: updated.address.zip = setVal
+                case .name: updated.name = setVal
+                }
+                return OpticsEvaluationResult(
+                    haskellExpression: "user & \(lensPath.haskellPath) .~ \"\(setVal)\"",
+                    beforeDisplay: "\"\(currentVal)\"",
+                    afterDisplay: "\"\(setVal)\"",
+                    nextRecord: updated,
+                    didMutate: updated != user,
+                    isSafeNoOp: false,
+                    sharedSiblingCount: 4,
+                    totalSiblingCount: 5
+                )
+            case .over:
+                let transformed = lensTransform.apply(currentVal)
+                var updated = user
+                switch lensPath {
+                case .addressCity: updated.address.city = transformed
+                case .addressZip: updated.address.zip = transformed
+                case .name: updated.name = transformed
+                }
+                return OpticsEvaluationResult(
+                    haskellExpression: "user & \(lensPath.haskellPath) %~ \(lensTransform.haskellCode)",
+                    beforeDisplay: "\"\(currentVal)\"",
+                    afterDisplay: "\"\(transformed)\"",
+                    nextRecord: updated,
+                    didMutate: updated != user,
+                    isSafeNoOp: false,
+                    sharedSiblingCount: 4,
+                    totalSiblingCount: 5
+                )
+            }
+
+        case .prism:
+            switch prismTarget {
+            case .badgeJust:
+                if case .just(let s) = user.badge {
+                    if prismOp == .preview {
+                        return OpticsEvaluationResult(
+                            haskellExpression: "user ^? badge . _Just",
+                            beforeDisplay: user.badge.haskellLiteral,
+                            afterDisplay: "Just \"\(s)\"",
+                            nextRecord: user,
+                            didMutate: false,
+                            isSafeNoOp: false,
+                            sharedSiblingCount: 5,
+                            totalSiblingCount: 5
+                        )
+                    } else {
+                        let nextStr = s == "λ" ? "Λ" : s.uppercased() + "★"
+                        var updated = user
+                        updated.badge = .just(nextStr)
+                        return OpticsEvaluationResult(
+                            haskellExpression: "user & badge . _Just %~ map toUpper",
+                            beforeDisplay: user.badge.haskellLiteral,
+                            afterDisplay: updated.badge.haskellLiteral,
+                            nextRecord: updated,
+                            didMutate: true,
+                            isSafeNoOp: false,
+                            sharedSiblingCount: 4,
+                            totalSiblingCount: 5
+                        )
+                    }
+                } else {
+                    let expr = prismOp == .preview
+                        ? "user ^? badge . _Just"
+                        : "user & badge . _Just %~ map toUpper"
+                    return OpticsEvaluationResult(
+                        haskellExpression: expr,
+                        beforeDisplay: "Nothing",
+                        afterDisplay: prismOp == .preview ? "Nothing" : "Nothing  (No-Op)",
+                        nextRecord: user,
+                        didMutate: false,
+                        isSafeNoOp: true,
+                        sharedSiblingCount: 5,
+                        totalSiblingCount: 5
+                    )
+                }
+
+            case .badgeNothing:
+                let matched = (user.badge == .nothing)
+                let expr = prismOp == .preview
+                    ? "user ^? badge . _Nothing"
+                    : "user & badge . _Nothing .~ ()"
+                return OpticsEvaluationResult(
+                    haskellExpression: expr,
+                    beforeDisplay: user.badge.haskellLiteral,
+                    afterDisplay: matched ? "Just ()" : "Nothing  (No-Op)",
+                    nextRecord: user,
+                    didMutate: false,
+                    isSafeNoOp: !matched,
+                    sharedSiblingCount: 5,
+                    totalSiblingCount: 5
+                )
+
+            case .statusRight:
+                if case .right(let code) = user.status {
+                    if prismOp == .preview {
+                        return OpticsEvaluationResult(
+                            haskellExpression: "user ^? status . _Right",
+                            beforeDisplay: user.status.haskellLiteral,
+                            afterDisplay: "Just \(code)",
+                            nextRecord: user,
+                            didMutate: false,
+                            isSafeNoOp: false,
+                            sharedSiblingCount: 5,
+                            totalSiblingCount: 5
+                        )
+                    } else {
+                        var updated = user
+                        updated.status = .right(code + 1)
+                        return OpticsEvaluationResult(
+                            haskellExpression: "user & status . _Right %~ (+ 1)",
+                            beforeDisplay: user.status.haskellLiteral,
+                            afterDisplay: updated.status.haskellLiteral,
+                            nextRecord: updated,
+                            didMutate: true,
+                            isSafeNoOp: false,
+                            sharedSiblingCount: 4,
+                            totalSiblingCount: 5
+                        )
+                    }
+                } else {
+                    let expr = prismOp == .preview
+                        ? "user ^? status . _Right"
+                        : "user & status . _Right %~ (+ 1)"
+                    return OpticsEvaluationResult(
+                        haskellExpression: expr,
+                        beforeDisplay: user.status.haskellLiteral,
+                        afterDisplay: prismOp == .preview ? "Nothing" : "\(user.status.haskellLiteral)  (No-Op)",
+                        nextRecord: user,
+                        didMutate: false,
+                        isSafeNoOp: true,
+                        sharedSiblingCount: 5,
+                        totalSiblingCount: 5
+                    )
+                }
+
+            case .statusLeft:
+                if case .left(let msg) = user.status {
+                    if prismOp == .preview {
+                        return OpticsEvaluationResult(
+                            haskellExpression: "user ^? status . _Left",
+                            beforeDisplay: user.status.haskellLiteral,
+                            afterDisplay: "Just \"\(msg)\"",
+                            nextRecord: user,
+                            didMutate: false,
+                            isSafeNoOp: false,
+                            sharedSiblingCount: 5,
+                            totalSiblingCount: 5
+                        )
+                    } else {
+                        var updated = user
+                        updated.status = .left(msg.uppercased())
+                        return OpticsEvaluationResult(
+                            haskellExpression: "user & status . _Left %~ map toUpper",
+                            beforeDisplay: user.status.haskellLiteral,
+                            afterDisplay: updated.status.haskellLiteral,
+                            nextRecord: updated,
+                            didMutate: true,
+                            isSafeNoOp: false,
+                            sharedSiblingCount: 4,
+                            totalSiblingCount: 5
+                        )
+                    }
+                } else {
+                    let expr = prismOp == .preview
+                        ? "user ^? status . _Left"
+                        : "user & status . _Left %~ map toUpper"
+                    return OpticsEvaluationResult(
+                        haskellExpression: expr,
+                        beforeDisplay: user.status.haskellLiteral,
+                        afterDisplay: prismOp == .preview ? "Nothing" : "\(user.status.haskellLiteral)  (No-Op)",
+                        nextRecord: user,
+                        didMutate: false,
+                        isSafeNoOp: true,
+                        sharedSiblingCount: 5,
+                        totalSiblingCount: 5
+                    )
+                }
+            }
+
+        case .traversal:
+            let matchedValues = user.scores.filter { traversalTarget.matches($0) }
+            let beforeList = "[\(user.scores.map(String.init).joined(separator: ", "))]"
+            if traversalOp == .toListOf {
+                let focusList = "[\(matchedValues.map(String.init).joined(separator: ", "))]"
+                return OpticsEvaluationResult(
+                    haskellExpression: "user ^.. \(traversalTarget.opticCode)",
+                    beforeDisplay: beforeList,
+                    afterDisplay: focusList,
+                    nextRecord: user,
+                    didMutate: false,
+                    isSafeNoOp: matchedValues.isEmpty,
+                    sharedSiblingCount: 5,
+                    totalSiblingCount: 5
+                )
+            } else {
+                let nextScores = user.scores.map { val in
+                    traversalTarget.matches(val) ? traversalTransform.apply(val) : val
+                }
+                var updated = user
+                updated.scores = nextScores
+                let afterList = "[\(nextScores.map(String.init).joined(separator: ", "))]"
+                return OpticsEvaluationResult(
+                    haskellExpression: "user & \(traversalTarget.opticCode) %~ \(traversalTransform.haskellCode)",
+                    beforeDisplay: beforeList,
+                    afterDisplay: afterList,
+                    nextRecord: updated,
+                    didMutate: updated != user,
+                    isSafeNoOp: matchedValues.isEmpty,
+                    sharedSiblingCount: 4,
+                    totalSiblingCount: 5
+                )
+            }
+        }
+    }
+
+    public var body: some View {
+        let eval = evaluation
+
+        VStack(alignment: .leading, spacing: 18) {
+            modeTopBar(eval: eval)
+            HairlineDivider()
+
+            if isWideLandscape {
+                HStack(alignment: .top, spacing: 24) {
+                    immutableRecordTreeColumn(eval: eval)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+
+                    Rectangle()
+                        .fill(palette.hairline)
+                        .frame(width: 0.5)
+
+                    VStack(alignment: .leading, spacing: 18) {
+                        opticControlsSection
+                        HairlineDivider()
+                        haskellReadoutAndDiffSection(eval: eval)
+                    }
+                    .frame(width: min(max(playgroundWidth * 0.40, 350), 430), alignment: .topLeading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 18) {
+                    immutableRecordTreeColumn(eval: eval)
+                    HairlineDivider()
+                    opticControlsSection
+                    HairlineDivider()
+                    haskellReadoutAndDiffSection(eval: eval)
+                }
+            }
+        }
+    }
+
+    // MARK: Mode Bar (Pure-GPU StudioLiquidSegmentedControl, ZERO matchedGeometryEffect)
+
+    private func modeTopBar(eval: OpticsEvaluationResult) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                StudioLiquidSegmentedControl(
+                    options: OpticsLabMode.allCases,
+                    selection: mode,
+                    title: \.title,
+                    accessibilityId: { "optics_mode_\($0.id)" },
+                    onSelect: { nextMode in
+                        guard mode != nextMode else { return }
+                        StudioHaptics.selection()
+                        mode = nextMode
+                        triggerBeamSweep()
+                    }
+                )
+                .frame(width: 310)
+
+                Spacer(minLength: 8)
+
+                actionButtons(eval: eval)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                StudioLiquidSegmentedControl(
+                    options: OpticsLabMode.allCases,
+                    selection: mode,
+                    title: \.title,
+                    accessibilityId: { "optics_mode_\($0.id)" },
+                    onSelect: { nextMode in
+                        guard mode != nextMode else { return }
+                        StudioHaptics.selection()
+                        mode = nextMode
+                        triggerBeamSweep()
+                    }
+                )
+
+                actionButtons(eval: eval)
+            }
+        }
+    }
+
+    private func actionButtons(eval: OpticsEvaluationResult) -> some View {
+        HStack(spacing: 8) {
+            EditorialBadge("v\(revision)", tone: .neutral)
+
+            if eval.didMutate {
+                Button {
+                    StudioHaptics.success()
+                    EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                        user = eval.nextRecord
+                        revision += 1
+                    }
+                    triggerBeamSweep()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.caption.weight(.bold))
+                        Text("提交新版本")
+                            .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                    }
+                }
+                .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+                .accessibilityLabel("提交不可变更新生成新版本")
+            }
+
+            Button {
+                StudioHaptics.tap()
+                EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                    user = OpticsUserRecord()
+                    revision = 1
+                }
+                triggerBeamSweep()
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+            .disabled(user == OpticsUserRecord() && revision == 1)
+            .accessibilityLabel("重置不可变数据结构")
+        }
+    }
+
+    // MARK: Left Column — Architectural Immutable Record Card-Tree + GPU Focal Beams
+
+    private func immutableRecordTreeColumn(eval: OpticsEvaluationResult) -> some View {
+        let isRootRebuilt = eval.didMutate
+        let isAddressFocused = (mode == .lens && (lensPath == .addressCity || lensPath == .addressZip))
+        let isNameFocused = (mode == .lens && lensPath == .name)
+        let isBadgeFocused = (mode == .prism && prismTarget.isBadge)
+        let isStatusFocused = (mode == .prism && !prismTarget.isBadge)
+        let isScoresFocused = (mode == .traversal)
+
+        let activeBranchIndex: Int = {
+            if isNameFocused { return 0 }
+            if isAddressFocused { return 1 }
+            if isScoresFocused { return 2 }
+            if isBadgeFocused { return 3 }
+            return 4
+        }()
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("不可变数据树 · User")
+                    .font(EditorialFonts.scaledCardTitle(fontScale))
+                    .foregroundStyle(palette.ink)
+
+                Spacer(minLength: 4)
+
+                if eval.isSafeNoOp {
+                    EditorialBadge("安全空操作 · No-Op", tone: .neutral, systemImage: "shield.checkmark")
+                } else if eval.didMutate {
+                    EditorialBadge(
+                        "共享 \(eval.sharedSiblingCount)/\(eval.totalSiblingCount) 节点",
+                        tone: .verified,
+                        systemImage: "link"
+                    )
+                }
+            }
+
+            // Root Record Card (`User`)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text(isRootRebuilt ? "User'" : "User")
+                        .font(EditorialFonts.scaledCode(14, weight: .bold, scale: fontScale))
+                        .foregroundStyle(isRootRebuilt ? palette.accent : palette.ink)
+
+                    Text(":: User")
+                        .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.mutedInk)
+
+                    Spacer(minLength: 4)
+
+                    if isRootRebuilt {
+                        opticsNodeTag("重建脊柱", color: palette.accent, tint: palette.accentTint)
+                    } else {
+                        opticsNodeTag("原引用 #\(revision)", color: palette.verified, tint: palette.verifiedTint)
+                    }
+                }
+
+                // Animated GPU Focus Beam spine routing into active field
+                OpticsFocusBeamCanvas(
+                    progress: beamProgress,
+                    branchIndex: activeBranchIndex,
+                    isNoOp: eval.isSafeNoOp,
+                    accentColor: palette.accent,
+                    hairlineColor: palette.structuralRule.opacity(0.45)
+                )
+                .frame(height: 22)
+                .allowsHitTesting(false)
+
+                // Top Row: _name & _role
+                HStack(spacing: 10) {
+                    opticsLeafCard(
+                        field: "_name",
+                        beforeValue: "\"\(user.name)\"",
+                        afterValue: isNameFocused && eval.didMutate ? "\"\(eval.nextRecord.name)\"" : nil,
+                        isFocused: isNameFocused,
+                        isShared: eval.didMutate && !isNameFocused,
+                        isNoOp: false
+                    )
+
+                    opticsLeafCard(
+                        field: "_role",
+                        beforeValue: "\"\(user.role)\"",
+                        afterValue: nil,
+                        isFocused: false,
+                        isShared: eval.didMutate,
+                        isNoOp: false
+                    )
+                }
+
+                // Nested Record Card: _address = Address { _city, _zip }
+                let isAddressRebuilt = isAddressFocused && eval.didMutate
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Text("_address")
+                            .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(isAddressFocused ? palette.accent : palette.secondaryInk)
+
+                        Text(isAddressRebuilt ? "= Address'" : "= Address")
+                            .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.mutedInk)
+
+                        Spacer(minLength: 4)
+
+                        if isAddressRebuilt {
+                            opticsNodeTag("重建脊柱", color: palette.accent, tint: palette.accentTint)
+                        } else if eval.didMutate && !isAddressFocused {
+                            opticsNodeTag("共享引用", color: palette.verified, tint: palette.verifiedTint)
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        let cityFocused = (mode == .lens && lensPath == .addressCity)
+                        let zipFocused = (mode == .lens && lensPath == .addressZip)
+
+                        opticsLeafCard(
+                            field: "_city",
+                            beforeValue: "\"\(user.address.city)\"",
+                            afterValue: cityFocused && eval.didMutate ? "\"\(eval.nextRecord.address.city)\"" : nil,
+                            isFocused: cityFocused,
+                            isShared: eval.didMutate && !cityFocused,
+                            isNoOp: false
+                        )
+
+                        opticsLeafCard(
+                            field: "_zip",
+                            beforeValue: "\"\(user.address.zip)\"",
+                            afterValue: zipFocused && eval.didMutate ? "\"\(eval.nextRecord.address.zip)\"" : nil,
+                            isFocused: zipFocused,
+                            isShared: eval.didMutate && !zipFocused,
+                            isNoOp: false
+                        )
+                    }
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isAddressFocused ? palette.accentTint.opacity(0.65) : palette.linen.opacity(0.55))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            isAddressFocused ? palette.accent.opacity(0.75) : palette.hairline,
+                            lineWidth: isAddressFocused ? 1.25 : 0.7
+                        )
+                )
+
+                // Traversal List Card: _scores :: [Int]
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Text("_scores")
+                            .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale))
+                            .foregroundStyle(isScoresFocused ? palette.accent : palette.secondaryInk)
+                        Text(":: [Int]")
+                            .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
+                            .foregroundStyle(palette.mutedInk)
+                        Spacer(minLength: 4)
+                        if isScoresFocused {
+                            let hitCount = user.scores.filter { traversalTarget.matches($0) }.count
+                            opticsNodeTag("聚焦 \(hitCount) 项", color: palette.accent, tint: palette.accentTint)
+                        } else if eval.didMutate {
+                            opticsNodeTag("共享引用", color: palette.verified, tint: palette.verifiedTint)
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        ForEach(Array(user.scores.enumerated()), id: \.offset) { idx, val in
+                            let hit = isScoresFocused && traversalTarget.matches(val)
+                            let nextVal = eval.nextRecord.scores[idx]
+                            let changed = hit && eval.didMutate && nextVal != val
+
+                            VStack(spacing: 3) {
+                                Text(changed ? "\(val)→\(nextVal)" : "\(val)")
+                                    .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(hit ? palette.accent : palette.ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+
+                                Text("[\(idx)]")
+                                    .font(EditorialFonts.scaledCode(10, weight: .medium, scale: fontScale).monospacedDigit())
+                                    .foregroundStyle(hit ? palette.accent.opacity(0.8) : palette.mutedInk)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(hit ? palette.accentTint : palette.elevatedSurface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(
+                                        hit ? palette.accent : palette.hairline,
+                                        lineWidth: hit ? 1.35 : 0.7
+                                    )
+                            )
+                        }
+                    }
+                }
+                .padding(12)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isScoresFocused ? palette.accentTint.opacity(0.45) : palette.linen.opacity(0.55))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            isScoresFocused ? palette.accent.opacity(0.75) : palette.hairline,
+                            lineWidth: isScoresFocused ? 1.25 : 0.7
+                        )
+                )
+
+                // Sum Types Row: _badge :: Maybe String  &  _status :: Either String Int (tappable constructor flip!)
+                HStack(spacing: 10) {
+                    prismSumTypeCard(
+                        field: "_badge",
+                        typeTag: "Maybe String",
+                        beforeValue: user.badge.haskellLiteral,
+                        afterValue: isBadgeFocused && eval.didMutate ? eval.nextRecord.badge.haskellLiteral : nil,
+                        isFocused: isBadgeFocused,
+                        isShared: eval.didMutate && !isBadgeFocused,
+                        isNoOp: isBadgeFocused && eval.isSafeNoOp,
+                        toggleLabel: user.badge == .nothing ? "切为 Just" : "切为 Nothing"
+                    ) {
+                        StudioHaptics.selection()
+                        EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                            user.badge = (user.badge == .nothing) ? .just("λ") : .nothing
+                        }
+                        triggerBeamSweep()
+                    }
+
+                    prismSumTypeCard(
+                        field: "_status",
+                        typeTag: "Either String Int",
+                        beforeValue: user.status.haskellLiteral,
+                        afterValue: isStatusFocused && eval.didMutate ? eval.nextRecord.status.haskellLiteral : nil,
+                        isFocused: isStatusFocused,
+                        isShared: eval.didMutate && !isStatusFocused,
+                        isNoOp: isStatusFocused && eval.isSafeNoOp,
+                        toggleLabel: {
+                            if case .right = user.status { return "切为 Left" }
+                            return "切为 Right"
+                        }()
+                    ) {
+                        StudioHaptics.selection()
+                        EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                            if case .right = user.status {
+                                user.status = .left("timeout")
+                            } else {
+                                user.status = .right(200)
+                            }
+                        }
+                        triggerBeamSweep()
+                    }
+                }
+            }
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(palette.folio)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(
+                        isRootRebuilt ? palette.accent.opacity(0.55) : palette.hairline,
+                        lineWidth: isRootRebuilt ? 1.2 : 0.75
+                    )
+            )
+        }
+    }
+
+    private func opticsNodeTag(_ text: String, color: Color, tint: Color) -> some View {
+        Text(text)
+            .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale))
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Capsule(style: .continuous).fill(tint))
+            .lineLimit(1)
+    }
+
+    private func opticsLeafCard(
+        field: String,
+        beforeValue: String,
+        afterValue: String?,
+        isFocused: Bool,
+        isShared: Bool,
+        isNoOp: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text(field)
+                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(isFocused ? palette.accent : palette.mutedInk)
+                Spacer(minLength: 2)
+                if isFocused {
+                    Image(systemName: "scope")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.accent)
+                } else if isShared {
+                    opticsNodeTag("共享", color: palette.verified, tint: palette.verifiedTint)
+                }
+            }
+
+            if let afterValue, afterValue != beforeValue {
+                HStack(spacing: 5) {
+                    Text(beforeValue)
+                        .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .strikethrough(true, color: palette.mutedInk.opacity(0.7))
+                        .lineLimit(1)
+                    Text("→")
+                        .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale))
+                        .foregroundStyle(palette.accent)
+                    Text(afterValue)
+                        .font(EditorialFonts.scaledCode(12.5, weight: .bold, scale: fontScale))
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                }
+                .minimumScaleFactor(0.78)
+            } else {
+                Text(beforeValue)
+                    .font(EditorialFonts.scaledCode(13, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(isFocused ? palette.accent : palette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isFocused ? palette.accentTint : palette.elevatedSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isFocused ? palette.accent : (isShared ? palette.verified.opacity(0.45) : palette.hairline),
+                    style: StrokeStyle(lineWidth: isFocused ? 1.35 : 0.75, dash: isNoOp ? [4, 3] : [])
+                )
+        )
+    }
+
+    private func prismSumTypeCard(
+        field: String,
+        typeTag: String,
+        beforeValue: String,
+        afterValue: String?,
+        isFocused: Bool,
+        isShared: Bool,
+        isNoOp: Bool,
+        toggleLabel: String,
+        onToggle: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 4) {
+                Text(field)
+                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(isFocused ? (isNoOp ? palette.mutedInk : palette.accent) : palette.mutedInk)
+                Spacer(minLength: 2)
+                if isFocused && isNoOp {
+                    opticsNodeTag("No-Op", color: palette.mutedInk, tint: palette.linen)
+                } else if isShared {
+                    opticsNodeTag("共享", color: palette.verified, tint: palette.verifiedTint)
+                }
+            }
+
+            if let afterValue, afterValue != beforeValue {
+                Text("\(beforeValue) → \(afterValue)")
+                    .font(EditorialFonts.scaledCode(12, weight: .bold, scale: fontScale))
+                    .foregroundStyle(palette.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            } else {
+                Text(beforeValue)
+                    .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(isFocused && !isNoOp ? palette.accent : palette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+
+            Button(action: onToggle) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.caption2.weight(.semibold))
+                    Text(toggleLabel)
+                        .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
+                }
+                .foregroundStyle(palette.accent)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 28)
+                .background(Capsule(style: .continuous).fill(palette.accentTint))
+            }
+            .buttonStyle(StudioTactileButtonStyle())
+            .accessibilityLabel("\(field) \(typeTag) \(toggleLabel)")
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isFocused && !isNoOp ? palette.accentTint : palette.elevatedSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isFocused ? (isNoOp ? palette.mutedInk.opacity(0.65) : palette.accent) : (isShared ? palette.verified.opacity(0.45) : palette.hairline),
+                    style: StrokeStyle(lineWidth: isFocused ? 1.35 : 0.75, dash: isNoOp ? [5, 3] : [])
+                )
+        )
+    }
+
+    // MARK: Right Column Top — Optic Path & Operation Controls
+
+    private var opticControlsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            switch mode {
+            case .lens:
+                controlGroup(title: "Lens 路径组合") {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(OpticsLensPath.allCases) { path in
+                            opticChip(path.haskellPath, isSelected: lensPath == path) {
+                                lensPath = path
+                                lensSetChoiceIndex = 0
+                                triggerBeamSweep()
+                            }
+                        }
+                    }
+                }
+
+                controlGroup(title: "算子") {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(OpticsLensOp.allCases) { op in
+                            opticChip(op.title, isSelected: lensOp == op) {
+                                lensOp = op
+                                triggerBeamSweep()
+                            }
+                        }
+                    }
+                }
+
+                if lensOp == .set {
+                    controlGroup(title: "目标新值") {
+                        EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                            ForEach(Array(lensPath.presetSetValues.enumerated()), id: \.offset) { idx, val in
+                                opticChip("\"\(val)\"", isSelected: lensSetChoiceIndex == idx) {
+                                    lensSetChoiceIndex = idx
+                                    triggerBeamSweep()
+                                }
+                            }
+                        }
+                    }
+                } else if lensOp == .over {
+                    controlGroup(title: "映射函数") {
+                        EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                            ForEach(OpticsStringTransform.allCases) { fn in
+                                opticChip(fn.haskellCode, isSelected: lensTransform == fn) {
+                                    lensTransform = fn
+                                    triggerBeamSweep()
+                                }
+                            }
+                        }
+                    }
+                }
+
+            case .prism:
+                controlGroup(title: "Prism 分支路径") {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(OpticsPrismTarget.allCases) { target in
+                            opticChip(target.opticCode, isSelected: prismTarget == target) {
+                                prismTarget = target
+                                triggerBeamSweep()
+                            }
+                        }
+                    }
+                }
+
+                controlGroup(title: "算子") {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(OpticsPrismOp.allCases) { op in
+                            opticChip(op.title, isSelected: prismOp == op) {
+                                prismOp = op
+                                triggerBeamSweep()
+                            }
+                        }
+                    }
+                }
+
+            case .traversal:
+                controlGroup(title: "Traversal 多焦点路径") {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(OpticsTraversalTarget.allCases) { target in
+                            opticChip(target.opticCode, isSelected: traversalTarget == target) {
+                                traversalTarget = target
+                                triggerBeamSweep()
+                            }
+                        }
+                    }
+                }
+
+                controlGroup(title: "算子") {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                        ForEach(OpticsTraversalOp.allCases) { op in
+                            opticChip(op.title, isSelected: traversalOp == op) {
+                                traversalOp = op
+                                triggerBeamSweep()
+                            }
+                        }
+                    }
+                }
+
+                if traversalOp == .over {
+                    controlGroup(title: "批量变换") {
+                        EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                            ForEach(OpticsIntTransform.allCases) { fn in
+                                opticChip(fn.haskellCode, isSelected: traversalTransform == fn) {
+                                    traversalTransform = fn
+                                    triggerBeamSweep()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func controlGroup<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                .foregroundStyle(palette.secondaryInk)
+            content()
+        }
+    }
+
+    private func opticChip(_ label: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            StudioHaptics.selection()
+            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                action()
+            }
+        } label: {
+            Text(label)
+                .font(EditorialFonts.scaledCode(12, weight: isSelected ? .bold : .medium, scale: fontScale))
+                .foregroundStyle(isSelected ? palette.accentForeground : palette.ink)
+                .padding(.horizontal, 11)
+                .frame(minHeight: EditorialMetrics.minTapTarget)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isSelected ? palette.accent : palette.folio)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: 0.75)
+                )
+        }
+        .buttonStyle(StudioTactileButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    // MARK: Right Column Bottom — Live Control.Lens Formula + Immutable Diff
+
+    private func haskellReadoutAndDiffSection(eval: OpticsEvaluationResult) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Control.Lens 表达式")
+                .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                .foregroundStyle(palette.secondaryInk)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(HaskellSyntaxHighlighter.highlight(eval.haskellExpression))
+                    .font(EditorialFonts.scaledCode(13, weight: .medium, scale: fontScale))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HairlineDivider()
+
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(eval.beforeDisplay)
+                        .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                        .lineLimit(1)
+
+                    Image(systemName: "arrow.right")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(eval.isSafeNoOp ? palette.mutedInk : palette.accent)
+
+                    Text(eval.afterDisplay)
+                        .font(EditorialFonts.scaledCode(12.5, weight: .bold, scale: fontScale))
+                        .foregroundStyle(eval.isSafeNoOp ? palette.mutedInk : (eval.didMutate ? palette.verified : palette.accent))
+                        .lineLimit(1)
+                }
+                .minimumScaleFactor(0.82)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(palette.codeWell)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.75)
+            )
+        }
+    }
+
+    private func triggerBeamSweep() {
+        guard !reduceMotion else {
+            beamProgress = 1.0
+            return
+        }
+        let next = floor(beamProgress) + 1.0
+        withAnimation(.easeOut(duration: 0.42)) {
+            beamProgress = next
+        }
+    }
+}
+
+/// One-shot Animatable GPU focus beam canvas linking `User` spine down into the focused field (zero idle timers).
+private struct OpticsFocusBeamCanvas: View, Animatable {
+    var progress: CGFloat
+    let branchIndex: Int
+    let isNoOp: Bool
+    let accentColor: Color
+    let hairlineColor: Color
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 40, size.height > 8 else { return }
+            let startX = size.width * 0.16
+            let anchors: [CGFloat] = [0.22, 0.36, 0.50, 0.68, 0.84]
+            let clampedIdx = min(max(branchIndex, 0), anchors.count - 1)
+            let endX = size.width * anchors[clampedIdx]
+
+            // Quiet architectural rail across all 5 field ports
+            var rail = Path()
+            rail.move(to: CGPoint(x: startX, y: 2))
+            rail.addLine(to: CGPoint(x: startX, y: size.height * 0.5))
+            rail.addLine(to: CGPoint(x: size.width * 0.84, y: size.height * 0.5))
+            context.stroke(rail, with: .color(hairlineColor), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+
+            // Illuminated GPU focal beam to active branch
+            var beam = Path()
+            beam.move(to: CGPoint(x: startX, y: 2))
+            beam.addLine(to: CGPoint(x: startX, y: size.height * 0.5))
+            beam.addLine(to: CGPoint(x: endX, y: size.height * 0.5))
+            beam.addLine(to: CGPoint(x: endX, y: size.height - 2))
+
+            let rawFrac = progress - floor(progress)
+            let trimEnd: CGFloat = (rawFrac > 0.005 && rawFrac < 0.995) ? rawFrac : 1.0
+            let trimmed = beam.trimmedPath(from: 0, to: trimEnd)
+
+            context.stroke(
+                trimmed,
+                with: .color(isNoOp ? hairlineColor : accentColor),
+                style: StrokeStyle(
+                    lineWidth: isNoOp ? 1.5 : 2.1,
+                    lineCap: .round,
+                    lineJoin: .round,
+                    dash: isNoOp ? [4, 4] : []
+                )
+            )
+
+            // Crisp focal endpoint jewel
+            if trimEnd >= 0.92 {
+                let dotR: CGFloat = 3.2
+                let rect = CGRect(x: endX - dotR, y: size.height - 2 - dotR, width: dotR * 2, height: dotR * 2)
+                context.fill(Path(ellipseIn: rect), with: .color(isNoOp ? hairlineColor : accentColor))
+            }
+        }
+    }
+}
 
 // MARK: - Isolated Active-Mode Audio Guard (Zero Playground Body Re-Evaluation on Tab Switch)
 

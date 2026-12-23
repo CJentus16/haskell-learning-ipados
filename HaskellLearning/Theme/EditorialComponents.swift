@@ -493,17 +493,19 @@ public struct EditorialInlineText: View {
 
 /// Generates and caches deterministic, seamlessly tileable **100% OPAQUE** (`noneSkipLast`,
 /// zero alpha channel) 128×128 cotton-rag paper-grain RGB textures pre-composited onto the exact
-/// `palette.canvas` colors (`#FAF9F6` Light / `#0B0D11` Dark).
+/// `EditorialRasterColors.canvas` colors (`#FAF9F6` Light / `#0B0D12` Dark).
 /// Rendering a single opaque tiled `UIImage` (`opacity = 1.0`, zero full-screen alpha blending,
 /// zero live 3.71M-pixel Metal `.colorEffect` shader) minimizes PowerVR TBDR bandwidth on A10X 120Hz.
 private enum StudioPaperGrainTileCache {
     private static let tilePixels: Int = 128
 
     static let opaqueLightCanvasTile: UIImage = makeOpaqueCanvasGrainTile(
-        baseR: 0xFA, baseG: 0xF9, baseB: 0xF6, amplitude: 2.4
+        baseColor: EditorialRasterColors.resolve(isDark: false, isHighContrast: false).canvas,
+        amplitude: 2.4
     )
     static let opaqueDarkCanvasTile: UIImage = makeOpaqueCanvasGrainTile(
-        baseR: 0x0B, baseG: 0x0D, baseB: 0x11, amplitude: 2.4
+        baseColor: EditorialRasterColors.resolve(isDark: true, isHighContrast: false).canvas,
+        amplitude: 2.4
     )
 
     static func opaqueCanvasTile(isDark: Bool) -> UIImage {
@@ -555,19 +557,23 @@ private enum StudioPaperGrainTileCache {
     }
 
     private static func makeOpaqueCanvasGrainTile(
-        baseR: Int,
-        baseG: Int,
-        baseB: Int,
+        baseColor: UIColor,
         amplitude: Float
     ) -> UIImage {
+        var rComp: CGFloat = 0
+        var gComp: CGFloat = 0
+        var bComp: CGFloat = 0
+        var aComp: CGFloat = 1
+        baseColor.getRed(&rComp, green: &gComp, blue: &bComp, alpha: &aComp)
+
         let width = tilePixels
         let height = tilePixels
         let bytesPerRow = width * 4
         var rgbx = [UInt8](repeating: 255, count: width * height * 4)
 
-        let r0 = Float(baseR)
-        let g0 = Float(baseG)
-        let b0 = Float(baseB)
+        let r0 = Float(rComp * 255.0)
+        let g0 = Float(gComp * 255.0)
+        let b0 = Float(bComp * 255.0)
 
         for y in 0..<height {
             for x in 0..<width {
@@ -738,9 +744,39 @@ public struct ConstellationShaderSurface: View {
     }
 }
 
-// MARK: - Native-Grade Pure-GPU Gliding Segmented Control (Zero matchedGeometryEffect)
+// MARK: - Dark-Mode Top Inner Specular Highlight
 
-/// Layout style for `StudioSlidingSegmentedControl`.
+public extension View {
+    /// Renders a single crisp `0.5pt` top-edge inner specular hairline in Dark Mode (and dynamic `.adaptive` Dark Mode)
+    /// to separate elevated surfaces cleanly from the obsidian canvas; strict no-op in Light Mode.
+    @ViewBuilder
+    func studioTopHighlight(cornerRadius: CGFloat = StudioRadius.md, palette: EditorialPalette) -> some View {
+        if !palette.isAdaptive && !palette.isDark {
+            self
+        } else {
+            self.overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            stops: [
+                                .init(color: palette.cardTopHighlight, location: 0.0),
+                                .init(color: palette.cardTopHighlight.opacity(0.32), location: 0.14),
+                                .init(color: .clear, location: 0.36)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+            )
+        }
+    }
+}
+
+// MARK: - Native-Grade Pure-GPU Gliding Segmented Control (Converged to StudioLiquidSegmentedControl)
+
+/// Layout style for `StudioSlidingSegmentedControl` and `StudioLiquidSegmentedControl`.
 public enum StudioSegmentedControlStyle: Sendable, Equatable {
     /// Stretches segments evenly across available width (ideal for sidebars & stacked mode bars).
     case fullWidth
@@ -748,63 +784,10 @@ public enum StudioSegmentedControlStyle: Sendable, Equatable {
     case compact
 }
 
-private struct StudioSlidingSegmentFrame: Equatable {
-    let minX: Int
-    let width: Int
-}
-
-private struct StudioSlidingSegmentThumb: View, Animatable {
-    var centerX: CGFloat
-    var width: CGFloat
-
-    let height: CGFloat
-    let fillColor: Color
-    let borderColor: Color
-    let isDark: Bool
-    let isHighContrast: Bool
-
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(centerX, width) }
-        set {
-            centerX = newValue.first
-            width = newValue.second
-        }
-    }
-
-    var body: some View {
-        let resolvedWidth = max(width, 24)
-        Capsule(style: .continuous)
-            .fill(fillColor)
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: isHighContrast ? 1.0 : 0.5)
-            )
-            .shadow(
-                color: Color.black.opacity(isDark ? 0.28 : 0.07),
-                radius: 3.5,
-                x: 0,
-                y: 1
-            )
-            .frame(width: resolvedWidth, height: height)
-            .offset(x: centerX - resolvedWidth * 0.5)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
-/// Crisp Apple-studio sliding segmented control with pure-GPU `Animatable` gliding thumb
-/// (zero `matchedGeometryEffect`), spring press physics (`EditorialMotion.tactilePress`), and `StudioHaptics.selection()`.
+/// Crisp Apple-studio sliding segmented control converged onto `StudioLiquidSegmentedControl`'s
+/// pure-GPU liquid-stretch thumb, track, specular rim, typography, and interactive scrub physics
+/// (zero `matchedGeometryEffect`, 100% backwards-compatible public API).
 public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: View {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
-    private static var trackSpaceName: String { "studioSlidingSegmentedTrack" }
-
-    @State private var segmentFrames: [Option.ID: CGRect] = [:]
-    @State private var trackWidth: CGFloat = 0
-
     public let options: [Option]
     @Binding public var selection: Option
     public var style: StudioSegmentedControlStyle
@@ -831,171 +814,18 @@ public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: Vi
         self.badgeProvider = badge
     }
 
-    private var trackFill: Color {
-        palette.segmentedTrack
-    }
-
-    private var thumbFill: Color {
-        palette.segmentedThumb
-    }
-
-    private var thumbBorder: Color {
-        palette.segmentedThumbBorder
-    }
-
-    private func resolvedThumbRect(visualHeight: CGFloat) -> CGRect {
-        if let measured = segmentFrames[selection.id], measured.width > 1 {
-            return measured
-        }
-        let count = max(options.count, 1)
-        let selectedIndex = options.firstIndex(of: selection) ?? 0
-        let spacing: CGFloat = 2
-        let available = max(trackWidth, CGFloat(count) * 64)
-        let slotWidth = max((available - spacing * CGFloat(count - 1)) / CGFloat(count), 28)
-        let x = CGFloat(selectedIndex) * (slotWidth + spacing)
-        return CGRect(x: x, y: 0, width: slotWidth, height: visualHeight)
-    }
-
     public var body: some View {
-        let visualHeight: CGFloat = style == .fullWidth ? 34 : 30
-        let horizontalPadding: CGFloat = style == .fullWidth ? 10 : 12
-        let activeRect = resolvedThumbRect(visualHeight: visualHeight)
-
-        ZStack(alignment: .leading) {
-            if !options.isEmpty {
-                StudioSlidingSegmentThumb(
-                    centerX: activeRect.midX,
-                    width: activeRect.width,
-                    height: visualHeight,
-                    fillColor: thumbFill,
-                    borderColor: thumbBorder,
-                    isDark: palette.isDark,
-                    isHighContrast: palette.isHighContrast
-                )
-                .animation(
-                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                    value: selection
-                )
-            }
-
-            HStack(spacing: 2) {
-                ForEach(options) { option in
-                    let isSelected = option == selection
-                    let labelText = titleProvider(option)
-                    let iconName = systemImageProvider?(option)
-                    let badgeText = badgeProvider?(option)
-
-                    Button {
-                        guard selection != option else { return }
-                        StudioHaptics.selection()
-                        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                            selection = option
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            if let iconName, !iconName.isEmpty {
-                                Image(systemName: iconName)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                    .symbolEffect(.bounce.up.byLayer, value: isSelected)
-                                    .symbolEffectsRemoved(reduceMotion)
-                                    .accessibilityHidden(true)
-                            }
-
-                            Text(labelText)
-                                .font(
-                                    EditorialFonts.scaled(
-                                        style == .fullWidth ? 13 : 12.5,
-                                        weight: EditorialFonts.weight(
-                                            for: legibilityWeight,
-                                            regular: isSelected ? .semibold : .medium,
-                                            bold: .bold
-                                        ),
-                                        scale: fontScale
-                                    )
-                                )
-                                .foregroundStyle(isSelected ? palette.ink : palette.secondaryInk)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.84)
-
-                            if let badgeText, !badgeText.isEmpty {
-                                Text(badgeText)
-                                    .font(EditorialFonts.monoBadge.monospacedDigit())
-                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                    .contentTransition(.numericText())
-                                    .animation(
-                                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                                        value: badgeText
-                                    )
-                            }
-                        }
-                        .padding(.horizontal, horizontalPadding)
-                        .frame(
-                            maxWidth: style == .fullWidth ? .infinity : nil,
-                            minHeight: visualHeight
-                        )
-                        .contentShape(Capsule(style: .continuous))
-                    }
-                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.92))
-                    .hoverEffect(.highlight)
-                    .onGeometryChange(for: StudioSlidingSegmentFrame.self) { proxy in
-                        let frame = proxy.frame(in: .named(Self.trackSpaceName))
-                        return StudioSlidingSegmentFrame(
-                            minX: Int(frame.minX.rounded()),
-                            width: Int(frame.width.rounded())
-                        )
-                    } action: { snapshot in
-                        guard snapshot.width >= 1 else { return }
-                        let rect = CGRect(
-                            x: CGFloat(snapshot.minX),
-                            y: 0,
-                            width: CGFloat(snapshot.width),
-                            height: visualHeight
-                        )
-                        if let existing = segmentFrames[option.id],
-                           abs(existing.minX - rect.minX) < 1,
-                           abs(existing.width - rect.width) < 1 {
-                            return
-                        }
-                        var tx = Transaction()
-                        tx.disablesAnimations = true
-                        withTransaction(tx) {
-                            segmentFrames[option.id] = rect
-                        }
-                    }
-                    .accessibilityLabel(badgeText.map { "\(labelText)，\($0)" } ?? labelText)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-            .onGeometryChange(for: Int.self) { proxy in
-                Int(proxy.size.width.rounded())
-            } action: { roundedWidth in
-                let w = CGFloat(roundedWidth)
-                guard w >= 1, abs(trackWidth - w) >= 1 else { return }
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    trackWidth = w
-                }
-            }
+        StudioLiquidSegmentedControl(
+            options: options,
+            selection: selection,
+            style: style,
+            accessibilityTitle: accessibilityTitle,
+            title: titleProvider,
+            systemImage: systemImageProvider,
+            badge: badgeProvider
+        ) { next in
+            selection = next
         }
-        .coordinateSpace(name: Self.trackSpaceName)
-        .padding(3)
-        .background(
-            Capsule(style: .continuous)
-                .fill(trackFill)
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(
-                    palette.isHighContrast ? palette.structuralRule : palette.hairline,
-                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
-                )
-        )
-        .frame(maxWidth: style == .fullWidth ? .infinity : nil, minHeight: EditorialMetrics.minTapTarget)
-        .fixedSize(horizontal: style == .compact, vertical: false)
-        .accessibilityElement(children: .contain)
-        .modifier(OptionalAccessibilityLabelModifier(label: accessibilityTitle))
     }
 }
 
@@ -1113,13 +943,19 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
 
     public let options: [Option]
     public let selection: Option
+    public let style: StudioSegmentedControlStyle
+    public let accessibilityTitle: String?
     private let titleProvider: (Option) -> String
+    private let systemImageProvider: ((Option) -> String?)?
+    private let badgeProvider: ((Option) -> String?)?
     private let accessibilityIdProvider: ((Option) -> String)?
     private let onSelect: (Option) -> Void
 
     private static var trackPadding: CGFloat { 3 }
     private static var segmentSpacing: CGFloat { 2 }
-    private static var pillHeight: CGFloat { 34 }
+    private var pillHeight: CGFloat { style == .fullWidth ? 34 : 30 }
+    private var segmentHorizontalPadding: CGFloat { style == .fullWidth ? 10 : 12 }
+    private var segmentFontBaseSize: CGFloat { style == .fullWidth ? 13 : 12.5 }
     private static var liquidSpring: Animation { .interactiveSpring(response: 0.30, dampingFraction: 0.80) }
     private static var scrubSpring: Animation { .interactiveSpring(response: 0.12, dampingFraction: 0.85) }
 
@@ -1159,7 +995,34 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
     ) {
         self.options = options
         self.selection = selection
+        self.style = .fullWidth
+        self.accessibilityTitle = nil
         self.titleProvider = title
+        self.systemImageProvider = nil
+        self.badgeProvider = nil
+        self.accessibilityIdProvider = accessibilityId
+        self.onSelect = onSelect
+        self._visualSelection = State(initialValue: selection)
+    }
+
+    public init(
+        options: [Option],
+        selection: Option,
+        style: StudioSegmentedControlStyle = .fullWidth,
+        accessibilityTitle: String? = nil,
+        title: @escaping (Option) -> String,
+        systemImage: ((Option) -> String?)? = nil,
+        badge: ((Option) -> String?)? = nil,
+        accessibilityId: ((Option) -> String)? = nil,
+        onSelect: @escaping (Option) -> Void
+    ) {
+        self.options = options
+        self.selection = selection
+        self.style = style
+        self.accessibilityTitle = accessibilityTitle
+        self.titleProvider = title
+        self.systemImageProvider = systemImage
+        self.badgeProvider = badge
         self.accessibilityIdProvider = accessibilityId
         self.onSelect = onSelect
         self._visualSelection = State(initialValue: selection)
@@ -1215,7 +1078,7 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
                         centerX: thumbCenterX,
                         width: thumbWidth,
                         stretchFactor: thumbStretch,
-                        height: Self.pillHeight,
+                        height: pillHeight,
                         travelFromX: isScrubbing ? 0 : travelFromX,
                         travelToX: isScrubbing ? 0 : travelToX,
                         fillColor: thumbFill,
@@ -1248,10 +1111,12 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
                 )
                 .allowsHitTesting(false)
         )
-        .frame(minHeight: EditorialMetrics.minTapTarget)
+        .frame(maxWidth: style == .fullWidth ? .infinity : nil, minHeight: EditorialMetrics.minTapTarget)
+        .fixedSize(horizontal: style == .compact, vertical: false)
         .contentShape(Capsule(style: .continuous))
         .gesture(liquidScrubGesture)
         .accessibilityElement(children: .contain)
+        .modifier(OptionalAccessibilityLabelModifier(label: accessibilityTitle))
         .onAppear {
             if visualSelection != selection {
                 var instant = Transaction()
@@ -1288,42 +1153,69 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
         let isHighlighted = highlightedOption == option
         let isPressed = !isScrubbing && pressedOption == option && !isHighlighted
         let labelText = titleProvider(option)
+        let iconName = systemImageProvider?(option)
+        let badgeText = badgeProvider?(option)
         let resolvedId = accessibilityIdProvider?(option)
 
-        return ZStack {
-            // Invisible semibold reference locks horizontal width so selection swaps cause 0.0pt jitter.
-            Text(labelText)
-                .font(
-                    EditorialFonts.scaled(
-                        13,
-                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                        scale: fontScale
-                    )
-                )
-                .lineLimit(1)
-                .minimumScaleFactor(0.84)
-                .opacity(0)
-                .accessibilityHidden(true)
+        return HStack(spacing: 5) {
+            if let iconName, !iconName.isEmpty {
+                Image(systemName: iconName)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.mutedInk)
+                    .symbolEffect(.bounce.up.byLayer, value: isHighlighted)
+                    .symbolEffectsRemoved(reduceMotion)
+                    .accessibilityHidden(true)
+            }
 
-            Text(labelText)
-                .font(
-                    EditorialFonts.scaled(
-                        13,
-                        weight: EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isHighlighted ? .semibold : .medium,
-                            bold: .bold
-                        ),
-                        scale: fontScale
+            ZStack {
+                // Invisible semibold reference locks horizontal width so selection swaps cause 0.0pt jitter.
+                Text(labelText)
+                    .font(
+                        EditorialFonts.scaled(
+                            segmentFontBaseSize,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        )
                     )
-                )
-                .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
-                .lineLimit(1)
-                .minimumScaleFactor(0.84)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+
+                Text(labelText)
+                    .font(
+                        EditorialFonts.scaled(
+                            segmentFontBaseSize,
+                            weight: EditorialFonts.weight(
+                                for: legibilityWeight,
+                                regular: isHighlighted ? .semibold : .medium,
+                                bold: .bold
+                            ),
+                            scale: fontScale
+                        )
+                    )
+                    .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+            }
+
+            if let badgeText, !badgeText.isEmpty {
+                Text(badgeText)
+                    .font(EditorialFonts.monoBadge.monospacedDigit())
+                    .foregroundStyle(isHighlighted ? palette.accent : palette.mutedInk)
+                    .contentTransition(.numericText())
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                        value: badgeText
+                    )
+            }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHighlighted)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, minHeight: Self.pillHeight)
+        .padding(.horizontal, segmentHorizontalPadding)
+        .frame(
+            maxWidth: style == .fullWidth ? .infinity : nil,
+            minHeight: pillHeight
+        )
         .scaleEffect(reduceMotion ? 1.0 : (isPressed ? 0.97 : 1.0))
         .animation(
             EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
@@ -1338,7 +1230,7 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
         .contentShape(Capsule(style: .continuous))
         .hoverEffect(.highlight)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(labelText)
+        .accessibilityLabel(badgeText.map { "\(labelText)，\($0)" } ?? labelText)
         .modifier(OptionalAccessibilityIdentifierModifier(identifier: resolvedId))
         .accessibilityAddTraits(visualSelection == option ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction {
@@ -1493,7 +1385,7 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
         let segmentWidth = usableWidth / CGFloat(count)
         let idx = options.firstIndex(of: option) ?? 0
         let minX = Self.trackPadding + CGFloat(idx) * (segmentWidth + Self.segmentSpacing)
-        return CGRect(x: minX, y: 0, width: segmentWidth, height: Self.pillHeight)
+        return CGRect(x: minX, y: 0, width: segmentWidth, height: pillHeight)
     }
 
     private func resolvedRect(for option: Option, trackWidth: CGFloat) -> CGRect {
@@ -1515,7 +1407,7 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
 
     private func updateMeasuredRectIfNeeded(id: Option.ID, snapshot: StudioLiquidSegmentRectSnapshot) {
         guard !isScrubbing, snapshot.width >= 1 else { return }
-        let measured = CGRect(x: snapshot.minX, y: 0, width: snapshot.width, height: Self.pillHeight)
+        let measured = CGRect(x: snapshot.minX, y: 0, width: snapshot.width, height: pillHeight)
         if let existing = segmentRects[id],
            abs(existing.minX - measured.minX) < 0.5 && abs(existing.width - measured.width) < 0.5 {
             return
@@ -2156,8 +2048,8 @@ public struct StudioAppearancePopover: View {
     public var body: some View {
         let currentAppearance = store.readerAppearance
         let currentFontScale = store.readerFontScale
-        let thumbFill = palette.isDark ? Color(hex: 0x202634) : palette.folio
-        let thumbBorder = palette.isHighContrast ? palette.accent : palette.hairline
+        let thumbFill = palette.segmentedThumb
+        let thumbBorder = palette.segmentedThumbBorder
 
         VStack(alignment: .leading, spacing: 14) {
             // 1. Two calm sculpted studio swatches (柔白 | 墨夜) — self-explanatory visual surfaces
@@ -2250,7 +2142,7 @@ public struct StudioAppearancePopover: View {
             if usesCardChrome {
                 // Opaque rounded-rect fill + shape-attached shadow: zero `.clipShape` offscreen mask
                 // and zero composite-tree shadow rasterization on A10X PowerVR GPU.
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.elevatedSurface)
                     .shadow(
                         color: Color.black.opacity(palette.isDark ? 0.34 : 0.11),
@@ -2264,7 +2156,7 @@ public struct StudioAppearancePopover: View {
         }
         .overlay {
             if usesCardChrome {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(
                         palette.isHighContrast ? palette.structuralRule : palette.hairline,
                         lineWidth: palette.isHighContrast ? 1.0 : 0.6
@@ -2272,6 +2164,10 @@ public struct StudioAppearancePopover: View {
                     .allowsHitTesting(false)
             }
         }
+        .studioTopHighlight(
+            cornerRadius: StudioRadius.md,
+            palette: usesCardChrome ? palette : .light
+        )
     }
 
     private func fontScaleSegmentButton(
@@ -2319,11 +2215,11 @@ public struct StudioAppearancePopover: View {
             VStack(spacing: 8) {
                 ZStack(alignment: .topTrailing) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .fill(spec.bg)
                             .frame(height: 54)
                             .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                     .strokeBorder(
                                         isSelected ? palette.accent : spec.border,
                                         lineWidth: isSelected ? 2 : 0.75
@@ -2379,12 +2275,8 @@ public struct StudioAppearancePopover: View {
     }
 
     private func swatchVisuals(for appearance: ReaderAppearance) -> (bg: Color, fg: Color, accent: Color, border: Color) {
-        switch appearance {
-        case .light:
-            return (Color(hex: 0xFAF9F6), Color(hex: 0x16171B), Color(hex: 0x2B4ACB), Color(hex: 0x16171B, alpha: 0.14))
-        case .dark:
-            return (Color(hex: 0x0B0D11), Color(hex: 0xECEDF0), Color(hex: 0x7C9BFF), Color(hex: 0xECEDF0, alpha: 0.18))
-        }
+        let swatchPalette = EditorialPalette.forTheme(appearance.theme)
+        return (swatchPalette.canvas, swatchPalette.ink, swatchPalette.accent, swatchPalette.structuralRule)
     }
 }
 
@@ -2613,7 +2505,7 @@ public struct StudioSidebarSearchField: View {
     }
 
     public var body: some View {
-        let fieldShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let fieldShape = RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
 
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
@@ -2841,7 +2733,7 @@ private struct StudioPixelSearchEasterEgg: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
         let running = effectiveRunning
         let activeIsDark = resolvedIsDark
 
@@ -8421,6 +8313,7 @@ public struct StudioSidebarSectionHeader: View {
 public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     public let title: String
@@ -8525,9 +8418,9 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
@@ -8630,7 +8523,7 @@ public struct StudioSidebarIndexBadge: View {
             .frame(minWidth: 26, minHeight: 24)
             .padding(.horizontal, 4)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .fill(
                         isSelected
                             ? palette.accent
@@ -8731,26 +8624,32 @@ public struct EditorialSyntaxPalette: Sendable, Equatable {
     }
 
     /// Quiet 3-Tone Monograph Syntax for Light alabaster code wells (`#F2F1EC`).
-    /// Verified WCAG contrast on `#F2F1EC`: ink 15.8:1, keyword 6.3:1, type 5.5:1, literal 5.5:1, operator 6.7:1, comment 5.0:1.
-    public static let light = EditorialSyntaxPalette(
-        ink: Color(hex: 0x16171B),
-        keyword: Color(hex: 0x2B4ACB),
-        typeName: Color(hex: 0x1F6A73),
-        literal: Color(hex: 0x7D5A38),
-        operator: Color(hex: 0x475470),
-        comment: Color(hex: 0x616773)
-    )
+    /// Routed directly through `EditorialRasterColors` single source of truth (WCAG >= 4.8:1 verified).
+    public static let light: EditorialSyntaxPalette = {
+        let r = EditorialRasterColors.resolve(isDark: false, isHighContrast: false)
+        return EditorialSyntaxPalette(
+            ink: Color(uiColor: r.codeInk),
+            keyword: Color(uiColor: r.keyword),
+            typeName: Color(uiColor: r.typeName),
+            literal: Color(uiColor: r.literal),
+            operator: Color(uiColor: r.operatorColor),
+            comment: Color(uiColor: r.comment)
+        )
+    }()
 
-    /// Quiet 3-Tone Monograph Syntax for Dark obsidian code wells (`#0E1117`).
-    /// Verified WCAG contrast on `#0E1117`: ink 15.7:1, keyword 8.3:1, type 9.6:1, literal 9.1:1, operator 7.9:1, comment 5.1:1.
-    public static let dark = EditorialSyntaxPalette(
-        ink: Color(hex: 0xE6EAF2),
-        keyword: Color(hex: 0x8FA8FF),
-        typeName: Color(hex: 0x7CC4CF),
-        literal: Color(hex: 0xCFAF82),
-        operator: Color(hex: 0x9AA8C7),
-        comment: Color(hex: 0x7D8699)
-    )
+    /// Quiet 3-Tone Monograph Syntax for Dark obsidian code wells (`#11151E`).
+    /// Routed directly through `EditorialRasterColors` single source of truth (WCAG >= 4.8:1 verified).
+    public static let dark: EditorialSyntaxPalette = {
+        let r = EditorialRasterColors.resolve(isDark: true, isHighContrast: false)
+        return EditorialSyntaxPalette(
+            ink: Color(uiColor: r.codeInk),
+            keyword: Color(uiColor: r.keyword),
+            typeName: Color(uiColor: r.typeName),
+            literal: Color(uiColor: r.literal),
+            operator: Color(uiColor: r.operatorColor),
+            comment: Color(uiColor: r.comment)
+        )
+    }()
 
     /// Dynamic Light/Dark & High-Contrast adaptive syntax palette backed by `EditorialAdaptiveColors`.
     /// Resolved natively by UIKit/CoreAnimation in < 1 frame with ZERO `AttributedString` rebuilds.
@@ -9521,12 +9420,12 @@ public struct CodePlateView: View {
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.codeWell)
         )
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(
                     LinearGradient(
                         colors: [palette.adaptiveCardTopBorder, palette.hairline],
@@ -9536,6 +9435,7 @@ public struct CodePlateView: View {
                     lineWidth: palette.isHighContrast ? 1.25 : 0.5
                 )
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         .draggable(code)
     }
 }
@@ -9619,11 +9519,12 @@ public struct PitfallCalloutView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(palette.antiPatternSurface)
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.antiPatternBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 
     private var hasContrastCode: Bool {
@@ -10104,11 +10005,12 @@ public struct EditorialConceptMediaCard: View {
                     .accessibilityHidden(true)
             }
             .background(palette.folio)
-            .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
             .task(id: item.id) {
                 lottieJumpTask?.cancel()
                 lottieJumpTask = nil
@@ -10231,7 +10133,7 @@ public struct EditorialConceptMediaCard: View {
                         startVideoPlayback()
                     } label: {
                         ZStack {
-                            Color(hex: 0x0B0E14)
+                            Color(uiColor: EditorialRasterColors.resolve(isDark: true, isHighContrast: false).canvas)
 
                             if let poster = videoPoster {
                                 Image(uiImage: poster)
@@ -10297,7 +10199,7 @@ public struct EditorialConceptMediaCard: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                     }
                     .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
                     .hoverEffect(.highlight)
@@ -10306,9 +10208,9 @@ public struct EditorialConceptMediaCard: View {
                     .accessibilityHint("轻点开始播放 Manim 高清概念短片")
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.5)
             )
             .frame(maxWidth: compact ? .infinity : 676)
@@ -10356,9 +10258,9 @@ public struct EditorialConceptMediaCard: View {
                 }
             }
             .background(palette.codeWell)
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.5)
             )
             .frame(maxWidth: compact ? .infinity : 676)
@@ -10435,11 +10337,11 @@ public struct EditorialConceptMediaCard: View {
                 .accessibilityHidden(true)
         }
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(palette.accentTint)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.75)
         )
         .frame(maxWidth: compact ? .infinity : 676)
@@ -10763,7 +10665,7 @@ public struct EditorialConceptMediaCard: View {
                                 .accessibilityHidden(true)
                         }
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                 .fill(isActive ? palette.accentTint : Color.clear)
                         )
                         .contentShape(Rectangle())
@@ -11178,6 +11080,7 @@ public struct StudioHudToastView: View {
                                 lineWidth: palette.isHighContrast ? 1.0 : 0.5
                             )
                     )
+                    .studioTopHighlight(cornerRadius: StudioRadius.pill, palette: palette)
             }
         }
         .allowsHitTesting(false)

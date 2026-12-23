@@ -1432,7 +1432,8 @@ private struct ChapterSidebarChapterBlock: View {
                 actionRouter: actionRouter,
                 palette: palette,
                 fontScale: fontScale,
-                legibilityWeight: legibilityWeight
+                legibilityWeight: legibilityWeight,
+                reduceMotion: reduceMotion
             )
             .equatable()
             .padding(.horizontal, 8)
@@ -1445,7 +1446,8 @@ private struct ChapterSidebarChapterBlock: View {
                     actionRouter: actionRouter,
                     palette: palette,
                     fontScale: fontScale,
-                    legibilityWeight: legibilityWeight
+                    legibilityWeight: legibilityWeight,
+                    reduceMotion: reduceMotion
                 )
                 .transition(
                     reduceMotion
@@ -1468,6 +1470,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.meta == rhs.meta
@@ -1478,6 +1481,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
             && lhs.palette == rhs.palette
             && lhs.fontScale == rhs.fontScale
             && lhs.legibilityWeight == rhs.legibilityWeight
+            && lhs.reduceMotion == rhs.reduceMotion
     }
 
     var body: some View {
@@ -1516,7 +1520,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                 .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
             .accessibilityHint("轻点阅读本章，长按或右键打开章节操作菜单")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -1537,7 +1541,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
         }
         .background {
             if isSelected {
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(SidebarOpaqueColors.selectedRowFill(isHighContrast: palette.isHighContrast))
             }
         }
@@ -1613,7 +1617,7 @@ private struct ChapterSidebarNumberBadge: View {
             .frame(minWidth: 26, minHeight: 24)
             .padding(.horizontal, 4)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .fill(
                         isSelected
                             ? palette.accent
@@ -1704,6 +1708,7 @@ private struct ChapterSidebarSectionList: View {
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -1718,7 +1723,8 @@ private struct ChapterSidebarSectionList: View {
                     actionRouter: actionRouter,
                     palette: palette,
                     fontScale: fontScale,
-                    legibilityWeight: legibilityWeight
+                    legibilityWeight: legibilityWeight,
+                    reduceMotion: reduceMotion
                 )
             }
         }
@@ -1737,6 +1743,7 @@ private struct ChapterSidebarSectionRow: View {
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
 
     var body: some View {
         let isActive = rowState.isActive
@@ -1753,7 +1760,7 @@ private struct ChapterSidebarSectionRow: View {
             )
             .equatable()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
         .accessibilityLabel(section.accessibilityLabel)
         .accessibilityHint("轻点跳转至正文对应小节")
         .accessibilityAddTraits(isActive ? .isSelected : [])
@@ -1777,7 +1784,7 @@ private struct ChapterSidebarSectionRowContent: View, Equatable {
 
     var body: some View {
         HStack(alignment: .center, spacing: 7) {
-            RoundedRectangle(cornerRadius: 1.25, style: .continuous)
+            Capsule(style: .continuous)
                 .fill(
                     isActive
                         ? palette.accent
@@ -1821,7 +1828,7 @@ private struct ChapterSidebarSectionRowContent: View, Equatable {
         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
         .background {
             if isActive {
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(SidebarOpaqueColors.activeSectionFill(isHighContrast: palette.isHighContrast))
             }
         }

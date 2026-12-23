@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 // MARK: - Pre-Indexed Pattern Sidebar Models
@@ -15,6 +16,143 @@ private struct PatternCategoryGroup: Identifiable, Hashable {
     var id: String { category }
 }
 
+// MARK: - Per-Row @Observable Selection Isolation (120fps O(1) Invalidation)
+
+/// Narrowly-scoped per-row `@Observable` leaf box for Patterns sidebar rows.
+/// Tapping row B while row A is selected mutates ONLY 2 leaf boxes, guaranteeing
+/// O(1) SwiftUI invalidation and locked 120fps scrolling/selection.
+@MainActor
+@Observable
+private final class PatternSidebarRowState {
+    var isSelected: Bool
+    /// Incremented strictly on live interactive selection (`false -> true`) so the one-shot
+    /// `sidebar_select_pulse` plays on tap without re-triggering on scroll cell reuse.
+    var selectionPulseToken: UInt64 = 0
+
+    init(isSelected: Bool = false) {
+        self.isSelected = isSelected
+    }
+}
+
+/// Non-observable Patterns sidebar selection coordinator pushing O(1) deltas strictly to
+/// affected `PatternSidebarRowState` leaf boxes (zero `PatternsSidebarView.body` invalidation on tap).
+@MainActor
+private final class PatternsSidebarSelectionStore {
+    private var rowStates: [String: PatternSidebarRowState] = [:]
+    private var selectedId: String?
+
+    func rowState(id: String) -> PatternSidebarRowState {
+        if let existing = rowStates[id] {
+            return existing
+        }
+        let created = PatternSidebarRowState(isSelected: selectedId == id)
+        rowStates[id] = created
+        return created
+    }
+
+    func syncSelection(id: String?, emitPulse: Bool) {
+        let prevId = selectedId
+        if prevId == id {
+            if let id, let box = rowStates[id], !box.isSelected {
+                if !emitPulse {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        box.isSelected = true
+                    }
+                } else {
+                    box.isSelected = true
+                }
+            }
+            return
+        }
+
+        selectedId = id
+
+        let applyDelta = {
+            if let prevId, let prevBox = self.rowStates[prevId], prevBox.isSelected {
+                prevBox.isSelected = false
+            }
+            if let id, let nextBox = self.rowStates[id] {
+                if !nextBox.isSelected {
+                    nextBox.isSelected = true
+                }
+                if emitPulse {
+                    nextBox.selectionPulseToken &+= 1
+                }
+            }
+        }
+
+        if emitPulse {
+            applyDelta()
+        } else {
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                applyDelta()
+            }
+        }
+    }
+}
+
+/// Zero-layout bridge observing `AppStateStore.selectedPatternId` so `PatternsSidebarView.body`
+/// and its virtualized `List` NEVER re-evaluate on row selection.
+private struct PatternsSidebarSelectionBridge: View {
+    @Environment(AppStateStore.self) private var store
+
+    let selectionStore: PatternsSidebarSelectionStore
+    let defaultPatternId: String?
+
+    var body: some View {
+        let resolvedId = store.selectedPatternId ?? defaultPatternId
+
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                selectionStore.syncSelection(id: resolvedId, emitPulse: false)
+            }
+            .onChange(of: resolvedId) { oldId, nextId in
+                selectionStore.syncSelection(id: nextId, emitPulse: oldId != nil)
+            }
+    }
+}
+
+private struct PatternFilterSettleKeyframe {
+    var opacity: Double = 1.0
+    var offsetY: CGFloat = 0.0
+}
+
+/// Pure-GPU editorial cross-fade + 4pt vertical settle triggered strictly on category switch/reset
+/// (matches Hackage & Reduction unified 5-sidebar cadence; 0% idle CPU once settled).
+private struct PatternFilterSettleModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let trigger: UInt64
+
+    func body(content: Content) -> some View {
+        content
+            .keyframeAnimator(
+                initialValue: PatternFilterSettleKeyframe(),
+                trigger: reduceMotion ? 0 : trigger
+            ) { view, frame in
+                view
+                    .opacity(frame.opacity)
+                    .offset(y: frame.offsetY)
+            } keyframes: { _ in
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(0.78, duration: 0.001)
+                    CubicKeyframe(1.0, duration: 0.20)
+                }
+                KeyframeTrack(\.offsetY) {
+                    LinearKeyframe(4.0, duration: 0.001)
+                    SpringKeyframe(0.0, duration: 0.24, spring: Spring(response: 0.24, dampingRatio: 0.88))
+                }
+            }
+    }
+}
+
 // MARK: - Patterns Sidebar View (Zero-Lag Pinned Header + Flat Virtualized List)
 
 public struct PatternsSidebarView: View {
@@ -23,8 +161,10 @@ public struct PatternsSidebarView: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
 
+    @State private var selectionStore = PatternsSidebarSelectionStore()
     @State private var searchText: String = ""
     @State private var selectedCategory: String = "ALL"
+    @State private var filterSettleToken: UInt64 = 0
     @State private var indexedEntries: [IndexedPatternEntry] = []
     @State private var unfilteredGroups: [PatternCategoryGroup] = []
     @State private var searchHaystacksById: [String: String] = [:]
@@ -39,10 +179,6 @@ public struct PatternsSidebarView: View {
 
     private var allPatterns: [FPPatternItem] {
         repository.fpPatterns
-    }
-
-    private var activePatternId: String? {
-        store.selectedPatternId ?? allPatterns.first?.id
     }
 
     private func buildCategoryOptions() -> [StudioSidebarFilterOption] {
@@ -113,6 +249,7 @@ public struct PatternsSidebarView: View {
                     onSelect: { option in
                         guard selectedCategory != option.id else { return }
                         selectedCategory = option.id
+                        filterSettleToken &+= 1
                     }
                 )
             }
@@ -128,6 +265,7 @@ public struct PatternsSidebarView: View {
                         PatternsSidebarEmptyView {
                             searchText = ""
                             selectedCategory = "ALL"
+                            filterSettleToken &+= 1
                         }
                     }
                 } else {
@@ -135,13 +273,12 @@ public struct PatternsSidebarView: View {
                         if selectedCategory == "ALL" {
                             Section {
                                 ForEach(group.entries) { entry in
-                                    let isSelected = activePatternId == entry.id
                                     PatternSidebarRow(
                                         num: entry.pattern.num,
                                         title: entry.pattern.title,
                                         category: entry.pattern.category,
                                         difficulty: entry.pattern.difficulty,
-                                        isSelected: isSelected,
+                                        rowState: selectionStore.rowState(id: entry.id),
                                         action: {
                                             selectPattern(entry.pattern)
                                         }
@@ -153,13 +290,12 @@ public struct PatternsSidebarView: View {
                         } else {
                             Section {
                                 ForEach(group.entries) { entry in
-                                    let isSelected = activePatternId == entry.id
                                     PatternSidebarRow(
                                         num: entry.pattern.num,
                                         title: entry.pattern.title,
                                         category: entry.pattern.category,
                                         difficulty: entry.pattern.difficulty,
-                                        isSelected: isSelected,
+                                        rowState: selectionStore.rowState(id: entry.id),
                                         action: {
                                             selectPattern(entry.pattern)
                                         }
@@ -171,9 +307,21 @@ public struct PatternsSidebarView: View {
                 }
             }
             .studioSidebarStyle()
+            .modifier(PatternFilterSettleModifier(trigger: filterSettleToken))
         }
         .background(palette.sidebarBackground.ignoresSafeArea())
+        .background(
+            PatternsSidebarSelectionBridge(
+                selectionStore: selectionStore,
+                defaultPatternId: allPatterns.first?.id
+            )
+        )
         .onAppear {
+            if LottieCache.shared.cachedAnimation(named: "sidebar_select_pulse") == nil {
+                Task.detached(priority: .utility) {
+                    _ = LottieCache.shared.animation(named: "sidebar_select_pulse")
+                }
+            }
             let didRebuild = rebuildIndexIfNeeded()
             if didRebuild || lastAppliedFilterKey != filterTaskKey {
                 rebuildGroups()
@@ -218,8 +366,9 @@ public struct PatternsSidebarView: View {
     }
 
     private func selectPattern(_ pattern: FPPatternItem) {
+        StudioHaptics.tap()
+        selectionStore.syncSelection(id: pattern.id, emitPulse: true)
         guard store.selectedPatternId != pattern.id else { return }
-        StudioHaptics.selection()
         store.selectedPatternId = pattern.id
     }
 
@@ -388,74 +537,194 @@ private struct PatternsSidebarEmptyView: View {
     }
 }
 
-// MARK: - Isolated Pattern Sidebar Row
+// MARK: - Isolated Fluid Tactile Pattern Sidebar Row
+
+private struct PatternSidebarRowContent: View, Equatable {
+    let num: String
+    let title: String
+    let isSelected: Bool
+    let showSelectPulse: Bool
+    let pulsePlayId: Int
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let legibilityWeight: LegibilityWeight?
+    let reduceMotion: Bool
+
+    var body: some View {
+        let selectionSpring: Animation? = reduceMotion
+            ? nil
+            : .spring(response: 0.28, dampingFraction: 0.84)
+
+        HStack(alignment: .center, spacing: 9) {
+            Text(num)
+                .font(EditorialFonts.monoNumeral)
+                .fontWeight(.semibold)
+                .foregroundStyle(isSelected ? palette.accentForeground : palette.mutedInk)
+                .frame(minWidth: 26, minHeight: 24)
+                .padding(.horizontal, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
+                        .fill(isSelected ? palette.accent : palette.linen)
+                )
+                .scaleEffect(reduceMotion ? 1.0 : (isSelected ? 1.0 : 0.965))
+                .animation(selectionSpring, value: isSelected)
+                .overlay {
+                    if showSelectPulse && !reduceMotion {
+                        LottieAnimationView(
+                            name: "sidebar_select_pulse",
+                            loopMode: .playOnce,
+                            speed: 1.0,
+                            isPlaying: true,
+                            isDarkTheme: palette.isDark,
+                            targetFPS: 60.0
+                        )
+                        .id(pulsePlayId)
+                        .frame(width: 34, height: 34)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+
+            Text(title)
+                .font(EditorialFonts.scaled(
+                    14,
+                    weight: EditorialFonts.weight(
+                        for: legibilityWeight,
+                        regular: isSelected ? .semibold : .medium,
+                        bold: .bold
+                    ),
+                    scale: fontScale
+                ))
+                .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .animation(selectionSpring, value: isSelected)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                .fill(palette.accentTint)
+                .overlay(
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                        .strokeBorder(
+                            palette.tintedSelectionBorder.opacity(palette.isHighContrast ? 1.0 : 0.55),
+                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                        )
+                )
+                .scaleEffect(x: (reduceMotion || isSelected) ? 1.0 : 0.985, y: 1.0, anchor: .leading)
+                .opacity(isSelected ? 1 : 0)
+                .animation(selectionSpring, value: isSelected)
+        )
+        .overlay(alignment: .leading) {
+            // Always mounted for invariant cell topology; pure-GPU vertical rail bloom (scaleY 0.20 -> 1.0)
+            Capsule()
+                .fill(palette.accent)
+                .frame(width: 2.5, height: 18)
+                .padding(.leading, 4)
+                .scaleEffect(x: 1.0, y: (reduceMotion || isSelected) ? 1.0 : 0.20, anchor: .center)
+                .opacity(isSelected ? 1 : 0)
+                .animation(selectionSpring, value: isSelected)
+                .accessibilityHidden(true)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
+    }
+}
 
 private struct PatternSidebarRow: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let num: String
     let title: String
     let category: String
     let difficulty: String
-    let isSelected: Bool
+    let rowState: PatternSidebarRowState
     let action: () -> Void
 
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 9) {
-                Text(num)
-                    .font(EditorialFonts.monoNumeral)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(isSelected ? palette.accentForeground : palette.mutedInk)
-                    .frame(minWidth: 26, minHeight: 24)
-                    .padding(.horizontal, 4)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isSelected ? palette.accent : palette.linen)
-                    )
+    @State private var lastPlayedPulseToken: UInt64
+    @State private var pulsePlayId: Int = 0
+    @State private var showSelectPulse: Bool = false
+    @State private var pulseDismissTask: Task<Void, Never>? = nil
 
-                Text(title)
-                    .font(EditorialFonts.scaled(
-                        14,
-                        weight: EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isSelected ? .semibold : .medium,
-                            bold: .bold
-                        ),
-                        scale: fontScale
-                    ))
-                    .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                    .fill(isSelected ? palette.accentTint : Color.clear)
+    init(
+        num: String,
+        title: String,
+        category: String,
+        difficulty: String,
+        rowState: PatternSidebarRowState,
+        action: @escaping () -> Void
+    ) {
+        self.num = num
+        self.title = title
+        self.category = category
+        self.difficulty = difficulty
+        self.rowState = rowState
+        self.action = action
+        self._lastPlayedPulseToken = State(initialValue: rowState.selectionPulseToken)
+    }
+
+    var body: some View {
+        let isSelected = rowState.isSelected
+        let pulseToken = rowState.selectionPulseToken
+
+        Button(action: action) {
+            PatternSidebarRowContent(
+                num: num,
+                title: title,
+                isSelected: isSelected,
+                showSelectPulse: showSelectPulse,
+                pulsePlayId: pulsePlayId,
+                palette: palette,
+                fontScale: fontScale,
+                legibilityWeight: legibilityWeight,
+                reduceMotion: reduceMotion
             )
-            .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(width: 2.5, height: 18)
-                        .padding(.leading, 2.5)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+            .equatable()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .accessibilityLabel("模式 \(num)，\(title)，\(category)，难度\(difficulty)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .onChange(of: pulseToken) { _, newToken in
+            guard newToken > lastPlayedPulseToken else { return }
+            lastPlayedPulseToken = newToken
+            guard isSelected, !reduceMotion else { return }
+            triggerSelectPulse()
+        }
+        .onChange(of: isSelected) { _, newValue in
+            if !newValue {
+                pulseDismissTask?.cancel()
+                pulseDismissTask = nil
+                showSelectPulse = false
+            }
+        }
+        .onDisappear {
+            pulseDismissTask?.cancel()
+            pulseDismissTask = nil
+            showSelectPulse = false
+        }
+    }
+
+    private func triggerSelectPulse() {
+        pulsePlayId &+= 1
+        showSelectPulse = true
+        pulseDismissTask?.cancel()
+        pulseDismissTask = Task { @MainActor in
+            // Auto-unmount right after 17-frame (~283ms) one-shot animation completes -> 0% idle CPU
+            try? await Task.sleep(nanoseconds: 310_000_000)
+            guard !Task.isCancelled else { return }
+            showSelectPulse = false
+            pulseDismissTask = nil
+        }
     }
 }
 
@@ -1016,18 +1285,15 @@ private struct PatternEditorialArticleView: View {
                 .frame(width: 2.5)
                 .accessibilityHidden(true)
         }
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(
-                    LinearGradient(
-                        colors: [palette.isDark ? palette.plateTopRim : border, border],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
+                    border,
                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                 )
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 
     // MARK: Sculpted Hairline-Ruled Key Takeaways
@@ -1044,11 +1310,11 @@ private struct PatternEditorialArticleView: View {
                             .foregroundStyle(palette.secondaryInk)
                             .frame(minWidth: max(26, fontScale.scaledCodePoints(26)), minHeight: 24)
                             .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                     .fill(palette.linen)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 0.9 : 0.5)
                             )
                             .padding(.top, 1)
@@ -1073,18 +1339,15 @@ private struct PatternEditorialArticleView: View {
                 }
             }
             .background(palette.folio)
-            .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(
-                        LinearGradient(
-                            colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
+                        palette.hairline,
                         lineWidth: palette.isHighContrast ? 1.25 : 0.75
                     )
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
     }
 
@@ -1221,18 +1484,15 @@ private struct PatternContrastPlate: View, Equatable {
                 .frame(width: 2.5)
                 .accessibilityHidden(true)
         }
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(
-                    LinearGradient(
-                        colors: [palette.isDark ? palette.plateTopRim : borderColor, borderColor],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
+                    borderColor,
                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                 )
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         .draggable(code)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(title)代码示例")

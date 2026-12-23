@@ -934,18 +934,25 @@ public struct HackageSidebarView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .accessibilityHidden(true)
             }
-            .foregroundStyle(selectedIndexKind == "ALL" ? palette.secondaryInk : palette.accent)
+            .foregroundStyle(selectedIndexKind == "ALL" ? palette.secondaryInk : palette.tintedSelectionInk)
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(
                 Capsule()
-                    .fill(selectedIndexKind == "ALL" ? palette.linen : palette.accentTint)
+                    .fill(selectedIndexKind == "ALL" ? palette.linen : palette.tintedSelectionFill)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        selectedIndexKind == "ALL" ? palette.hairline : palette.tintedSelectionBorder,
+                        lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                    )
             )
             .frame(minHeight: 30, alignment: .trailing)
             .contentShape(Rectangle())
         }
         .fixedSize(horizontal: true, vertical: false)
-        .buttonStyle(HackageTactileRowButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
         .hoverEffect(.highlight)
         .accessibilityLabel("按符号种类筛选")
         .accessibilityValue(kindLabel(selectedIndexKind))
@@ -1477,24 +1484,6 @@ private struct HackagePaginationEntranceModifier: ViewModifier {
     }
 }
 
-/// Pure-GPU tactile press-down detent (`scaleEffect(0.985)` spring `response: 0.18, dampingFraction: 0.82`).
-private struct HackageTactileRowButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var pressedScale: CGFloat = 0.985
-    var pressedOpacity: Double = 0.93
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
-            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
-            .animation(
-                reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.82),
-                value: configuration.isPressed
-            )
-    }
-}
-
 private struct HackagePulseKeyframe {
     var innerScale: CGFloat = 0.65
     var innerOpacity: Double = 0.0
@@ -1899,6 +1888,7 @@ private struct HackageSidebarLoadingRow: View {
 private struct HackageLoadMoreRow: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let shownCount: Int
     let totalCount: Int
@@ -1920,16 +1910,16 @@ private struct HackageLoadMoreRow: View {
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
             .padding(.horizontal, 12)
             .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(palette.linen)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
             )
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         }
-        .buttonStyle(HackageTactileRowButtonStyle())
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 8, trailing: 8))
         .listRowBackground(Color.clear)
@@ -1990,22 +1980,23 @@ private struct HackageSidebarRowContent: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if let matchTag = Self.matchTagLabel(for: matchTier) {
+                let isAlpha = matchTier == .alphaEquivalent
                 Text(matchTag)
-                    .font(EditorialFonts.scaled(10, weight: .medium, scale: fontScale))
-                    .foregroundStyle(matchTier == .alphaEquivalent ? palette.accent : palette.secondaryInk)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 1.5)
+                    .font(EditorialFonts.scaled(10, weight: isAlpha ? .semibold : .medium, scale: fontScale))
+                    .foregroundStyle(isAlpha ? palette.tintedSelectionInk : palette.tintedSelectionInk.opacity(0.88))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
                     .background(
                         Capsule()
-                            .fill(matchTier == .alphaEquivalent ? palette.accentTint : palette.linen)
+                            .fill(isAlpha ? palette.tintedSelectionFill : palette.tintedSelectionFill.opacity(0.72))
                     )
                     .overlay(
                         Capsule()
                             .strokeBorder(
-                                matchTier == .alphaEquivalent
-                                    ? palette.accent.opacity(palette.isDark ? 0.34 : 0.22)
-                                    : palette.hairline,
-                                lineWidth: 0.5
+                                isAlpha
+                                    ? palette.tintedSelectionBorder
+                                    : palette.tintedSelectionBorder.opacity(0.78),
+                                lineWidth: palette.isHighContrast ? 1.0 : 0.5
                             )
                     )
                     .fixedSize()
@@ -2031,16 +2022,17 @@ private struct HackageSidebarRowContent: View, Equatable {
             reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.56),
             value: isBookmarked
         )
-        .padding(.horizontal, 9)
-        .padding(.vertical, 8)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(palette.accentTint)
                 .overlay(
-                    RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .strokeBorder(
-                            palette.accent.opacity(palette.isDark ? 0.22 : 0.14),
+                            palette.tintedSelectionBorder.opacity(palette.isHighContrast ? 1.0 : 0.55),
                             lineWidth: palette.isHighContrast ? 1.0 : 0.5
                         )
                 )
@@ -2063,10 +2055,10 @@ private struct HackageSidebarRowContent: View, Equatable {
                     .animation(selectionSpring, value: isSelected)
             }
             .frame(width: 2.5, height: 18)
-            .padding(.leading, 2.5)
+            .padding(.leading, 4)
             .accessibilityHidden(true)
         }
-        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
     }
 }
 
@@ -2106,7 +2098,7 @@ private struct HackageSidebarRow: View {
             )
             .equatable()
         }
-        .buttonStyle(HackageTactileRowButtonStyle())
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
         .hoverEffect(.highlight)
         .modifier(HackagePaginationEntranceModifier(revealRank: paginationRevealRank))
         .contextMenu {
@@ -2684,7 +2676,7 @@ private struct HackageBookmarkButton: View {
         Button(action: action) {
             Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(isBookmarked ? palette.accent : palette.secondaryInk)
+                .foregroundStyle(isBookmarked ? palette.tintedSelectionInk : palette.secondaryInk)
                 .keyframeAnimator(
                     initialValue: HackageBookmarkBounceKeyframe(),
                     trigger: reduceMotion ? 0 : bounceToken
@@ -2708,13 +2700,13 @@ private struct HackageBookmarkButton: View {
                 .frame(width: 36, height: 36)
                 .background(
                     Circle()
-                        .fill(isBookmarked ? palette.accentTint : palette.folio)
+                        .fill(isBookmarked ? palette.tintedSelectionFill : palette.folio)
                         .animation(toggleSpring, value: isBookmarked)
                 )
                 .overlay(
                     Circle()
                         .strokeBorder(
-                            isBookmarked ? palette.accent.opacity(0.35) : palette.hairline,
+                            isBookmarked ? palette.tintedSelectionBorder : palette.hairline,
                             lineWidth: palette.isHighContrast ? 1.0 : 0.5
                         )
                         .animation(toggleSpring, value: isBookmarked)
@@ -2722,7 +2714,7 @@ private struct HackageBookmarkButton: View {
                 .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Circle())
         }
-        .buttonStyle(HackageTactileRowButtonStyle(pressedScale: 0.92, pressedOpacity: 0.86))
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.92, pressedOpacity: 0.86))
         .hoverEffect(.highlight)
         .onChange(of: isBookmarked) { oldValue, newValue in
             if !oldValue && newValue {
@@ -2891,11 +2883,12 @@ private struct CuratedSignatureDocView: View {
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
-                                .background(palette.folio, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .background(palette.folio, in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                         .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                                 )
+                                .studioTopHighlight(cornerRadius: StudioRadius.sm, palette: palette)
                                 .fixedSize(horizontal: true, vertical: false)
                             }
 
@@ -2956,11 +2949,12 @@ private struct CuratedSignatureDocView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .background(palette.antiPatternSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                                 .strokeBorder(palette.antiPatternBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
                         )
+                        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -2978,11 +2972,11 @@ private struct CuratedSignatureDocView: View {
                                         .foregroundStyle(palette.secondaryInk)
                                         .frame(minWidth: max(26, fontScale.scaledCodePoints(26)), minHeight: 24)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                                 .fill(palette.linen)
                                         )
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 0.9 : 0.5)
                                         )
                                         .padding(.top, 1)
@@ -3008,11 +3002,11 @@ private struct CuratedSignatureDocView: View {
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                         .background(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                                 .fill(palette.codeWell)
                                         )
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                                         )
 
@@ -3037,18 +3031,15 @@ private struct CuratedSignatureDocView: View {
                             }
                         }
                         .background(palette.folio)
-                        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                                 .strokeBorder(
-                                    LinearGradient(
-                                        colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
+                                    palette.hairline,
                                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                                 )
                         )
+                        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
                     }
                 }
 
@@ -3346,18 +3337,15 @@ private struct IndexPackageDocView: View {
                         specRow(label: "开源协议", value: package.license.isEmpty ? "BSD / MIT" : package.license)
                     }
                     .background(palette.folio)
-                    .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                             .strokeBorder(
-                                LinearGradient(
-                                    colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
+                                palette.hairline,
                                 lineWidth: palette.isHighContrast ? 1.25 : 0.75
                             )
                     )
+                    .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
                 }
 
                 HackageReverseLinksSection(
@@ -3445,18 +3433,15 @@ private struct HeroDeclarationPlate: View {
                 .frame(width: 2.5)
                 .accessibilityHidden(true)
         }
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(
-                    LinearGradient(
-                        colors: [palette.isDark ? palette.plateTopRim : palette.hairline, palette.hairline],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
+                    palette.hairline,
                     lineWidth: palette.isHighContrast ? 1.25 : 0.75
                 )
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         .draggable(declaration)
     }
 }

@@ -89,11 +89,11 @@ public struct InteractivePlaygroundsDetailView: View {
                 .foregroundStyle(palette.accent)
                 .frame(width: 38, height: 38)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .fill(palette.accentTint)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.75)
                 )
                 .accessibilityHidden(true)
@@ -351,17 +351,17 @@ private struct StudioPrecisionScrubber: View {
                 let thumbH: CGFloat = isDragging ? 28 : 24
                 ZStack {
                     if isDragging && !isDisabled {
-                        RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .fill(accentColor.opacity(0.16))
                             .frame(width: thumbW + 8, height: thumbH + 8)
                             .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
 
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                         .fill(palette.elevatedSurface)
                         .frame(width: thumbW, height: thumbH)
 
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                         .strokeBorder(
                             isDisabled ? palette.hairline : accentColor,
                             lineWidth: isDragging ? 1.9 : 1.35
@@ -814,23 +814,23 @@ public struct CubeComposerLabView: View {
                         HStack(spacing: 6) {
                             Text(item.indexLabel)
                                 .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                                .foregroundStyle(isSelected ? palette.accentForeground : palette.mutedInk)
+                                .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.mutedInk)
 
                             Text(item.title)
-                                .font(EditorialFonts.scaled(13, weight: isSelected ? .semibold : .medium, scale: fontScale))
-                                .foregroundStyle(isSelected ? palette.accentForeground : palette.ink)
+                                .font(EditorialFonts.scaled(13, weight: isSelected ? .bold : .medium, scale: fontScale))
+                                .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.ink)
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(isSelected ? palette.accent : palette.folio)
+                                .fill(isSelected ? palette.tintedSelectionFill : palette.elevatedSurface)
                         )
                         .overlay(
                             Capsule(style: .continuous)
                                 .strokeBorder(
-                                    isSelected ? palette.accent : palette.hairline,
+                                    isSelected ? palette.tintedSelectionBorder : palette.hairline,
                                     lineWidth: isSelected ? 1.0 : 0.75
                                 )
                         )
@@ -847,23 +847,23 @@ public struct CubeComposerLabView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "slider.horizontal.3")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSandboxMode ? palette.accentForeground : palette.accent)
+                            .foregroundStyle(isSandboxMode ? palette.tintedSelectionInk : palette.accent)
 
                         Text("自由沙盒")
-                            .font(EditorialFonts.scaled(13, weight: isSandboxMode ? .semibold : .medium, scale: fontScale))
-                            .foregroundStyle(isSandboxMode ? palette.accentForeground : palette.ink)
+                            .font(EditorialFonts.scaled(13, weight: isSandboxMode ? .bold : .medium, scale: fontScale))
+                            .foregroundStyle(isSandboxMode ? palette.tintedSelectionInk : palette.ink)
                             .lineLimit(1)
                     }
                     .padding(.horizontal, 13)
                     .frame(minHeight: EditorialMetrics.minTapTarget)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(isSandboxMode ? palette.accent : palette.accentTint)
+                            .fill(isSandboxMode ? palette.tintedSelectionFill : palette.elevatedSurface)
                     )
                     .overlay(
                         Capsule(style: .continuous)
                             .strokeBorder(
-                                isSandboxMode ? palette.accent : palette.accent.opacity(0.32),
+                                isSandboxMode ? palette.tintedSelectionBorder : palette.hairline,
                                 lineWidth: isSandboxMode ? 1.0 : 0.75
                             )
                     )
@@ -948,7 +948,7 @@ public struct CubeComposerLabView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -1002,13 +1002,20 @@ public struct CubeComposerLabView: View {
                                 applySandboxPreset(preset.values)
                             } label: {
                                 Text(preset.label)
-                                    .font(EditorialFonts.scaledCode(11, weight: selected ? .semibold : .medium, scale: fontScale))
-                                    .foregroundStyle(selected ? palette.accent : palette.secondaryInk)
+                                    .font(EditorialFonts.scaledCode(11, weight: selected ? .bold : .medium, scale: fontScale))
+                                    .foregroundStyle(selected ? palette.tintedSelectionInk : palette.secondaryInk)
                                     .padding(.horizontal, 9)
                                     .frame(minHeight: 30)
                                     .background(
                                         Capsule(style: .continuous)
-                                            .fill(selected ? palette.accentTint : palette.linen)
+                                            .fill(selected ? palette.tintedSelectionFill : palette.linen)
+                                    )
+                                    .overlay(
+                                        Capsule(style: .continuous)
+                                            .strokeBorder(
+                                                selected ? palette.tintedSelectionBorder : Color.clear,
+                                                lineWidth: 1.0
+                                            )
                                     )
                             }
                             .buttonStyle(StudioTactileButtonStyle())
@@ -1043,13 +1050,14 @@ public struct CubeComposerLabView: View {
             .padding(.horizontal, 13)
             .padding(.vertical, 11)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.folio)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.7)
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
 
             // User-composed intermediate stages
             if snapshots.isEmpty {
@@ -1065,7 +1073,7 @@ public struct CubeComposerLabView: View {
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                         .foregroundStyle(palette.hairline)
                 )
@@ -1182,16 +1190,17 @@ public struct CubeComposerLabView: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(isMatched ? palette.idiomaticSurface : palette.folio)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(
                         isMatched ? palette.verified.opacity(0.60) : palette.hairline,
                         lineWidth: isMatched ? 1.25 : 0.65
                     )
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
         .animation(EditorialMotion.resolve(Self.choreographySpring, reduceMotion: reduceMotion), value: isMatched)
     }
@@ -1225,13 +1234,14 @@ public struct CubeComposerLabView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.folio)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 0.7)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 
     // MARK: Right Column Mid — Open Function Block Palette (No Nested Outer Card)
@@ -1259,11 +1269,11 @@ public struct CubeComposerLabView: View {
                         .padding(.horizontal, 11)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
                         .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(palette.folio)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                .fill(palette.elevatedSurface)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                 .strokeBorder(palette.hairline, lineWidth: 0.75)
                         )
                     }
@@ -1305,13 +1315,14 @@ public struct CubeComposerLabView: View {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.codeWell)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.75)
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
     }
 
@@ -1448,7 +1459,7 @@ private struct CubeStageRowView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                 .fill(isVerifiedEnd ? palette.verifiedTint : palette.accentTint)
                         )
 
@@ -1517,16 +1528,17 @@ private struct CubeStageRowView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(isVerifiedEnd ? palette.idiomaticSurface : palette.folio)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(
                         isVerifiedEnd ? palette.verified.opacity(0.55) : palette.hairline,
                         lineWidth: isVerifiedEnd ? 1.15 : 0.7
                     )
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
             .animation(
                 EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
                 value: isVerifiedEnd
@@ -2034,13 +2046,19 @@ public struct EnsoDataflowLabView: View {
     private var modeHeaderBar: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
-                StudioSlidingSegmentedControl(
+                StudioLiquidSegmentedControl(
                     options: EnsoPipelineMode.allCases,
-                    selection: $mode,
-                    style: .compact,
-                    accessibilityTitle: "选择效应管道类型",
-                    title: \.title
+                    selection: mode,
+                    title: \.title,
+                    accessibilityId: { "enso_mode_\($0.id)" },
+                    onSelect: { nextMode in
+                        guard mode != nextMode else { return }
+                        StudioHaptics.selection()
+                        mode = nextMode
+                    }
                 )
+                .frame(width: 268)
+                .accessibilityLabel("选择效应管道类型")
 
                 Spacer(minLength: 8)
 
@@ -2049,13 +2067,18 @@ public struct EnsoDataflowLabView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                StudioSlidingSegmentedControl(
+                StudioLiquidSegmentedControl(
                     options: EnsoPipelineMode.allCases,
-                    selection: $mode,
-                    style: .fullWidth,
-                    accessibilityTitle: "选择效应管道类型",
-                    title: \.title
+                    selection: mode,
+                    title: \.title,
+                    accessibilityId: { "enso_mode_\($0.id)" },
+                    onSelect: { nextMode in
+                        guard mode != nextMode else { return }
+                        StudioHaptics.selection()
+                        mode = nextMode
+                    }
                 )
+                .accessibilityLabel("选择效应管道类型")
                 HStack(spacing: 8) {
                     ensoStatusBadge
                     Spacer(minLength: 4)
@@ -2242,15 +2265,18 @@ public struct EnsoDataflowLabView: View {
                     } label: {
                         Text(fn.haskellCode)
                             .font(EditorialFonts.scaledCode(12, weight: selected ? .bold : .medium, scale: fontScale))
-                            .foregroundStyle(selected ? palette.accentForeground : palette.ink)
+                            .foregroundStyle(selected ? palette.tintedSelectionInk : palette.ink)
                             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                             .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(selected ? palette.accent : palette.codeWell)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                    .fill(selected ? palette.tintedSelectionFill : palette.codeWell)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(selected ? palette.accent : palette.hairline, lineWidth: 0.75)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                    .strokeBorder(
+                                        selected ? palette.tintedSelectionBorder : palette.hairline,
+                                        lineWidth: selected ? 1.0 : 0.75
+                                    )
                             )
                     }
                     .buttonStyle(StudioTactileButtonStyle())
@@ -2396,21 +2422,22 @@ public struct EnsoDataflowLabView: View {
             .padding(13)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(cardFill)
             )
             .overlay {
                 if isSkipped {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                         .strokeBorder(
                             borderColor,
                             style: StrokeStyle(lineWidth: 1.05, dash: [5, 3.5])
                         )
                 } else {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                         .strokeBorder(borderColor, lineWidth: isFault || isSuccess ? 1.1 : 0.7)
                 }
             }
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
             .animation(
                 EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion),
                 value: visualState
@@ -2489,21 +2516,24 @@ public struct EnsoDataflowLabView: View {
         tone: EditorialBadgeTone,
         action: @escaping () -> Void
     ) -> some View {
-        let activeColor = tone == .fault ? palette.fault : palette.accent
+        let isFaultTone = (tone == .fault)
+        let activeFill = isFaultTone ? palette.faultTint : palette.tintedSelectionFill
+        let activeBorder = isFaultTone ? palette.fault.opacity(0.45) : palette.tintedSelectionBorder
+        let activeInk = isFaultTone ? palette.fault : palette.tintedSelectionInk
         return Button(action: action) {
             Text(title)
                 .font(EditorialFonts.scaledCode(11.5, weight: active ? .bold : .medium, scale: fontScale))
-                .foregroundStyle(active ? palette.accentForeground : palette.secondaryInk)
+                .foregroundStyle(active ? activeInk : palette.secondaryInk)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(active ? activeColor : palette.codeWell)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                        .fill(active ? activeFill : palette.codeWell)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(active ? activeColor : palette.hairline, lineWidth: 0.7)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                        .strokeBorder(active ? activeBorder : palette.hairline, lineWidth: active ? 1.0 : 0.7)
                 )
         }
         .buttonStyle(StudioTactileButtonStyle())
@@ -2552,13 +2582,14 @@ public struct EnsoDataflowLabView: View {
             .padding(.vertical, 13)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.codeWell)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.75)
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
     }
 }
@@ -3480,22 +3511,25 @@ public struct StrudelRhythmLabView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Circle()
-                                .fill(brushSwatchColor(for: voice, selected: isSelected))
+                                .fill(brushSwatchColor(for: voice))
                                 .frame(width: 6, height: 6)
                             Text(voice.codeLabel)
                                 .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale))
                             Text(voice.chineseName)
-                                .font(EditorialFonts.scaled(11.5, weight: isSelected ? .semibold : .medium, scale: fontScale))
+                                .font(EditorialFonts.scaled(11.5, weight: isSelected ? .bold : .medium, scale: fontScale))
                         }
-                        .foregroundStyle(isSelected ? palette.accentForeground : palette.ink)
+                        .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.ink)
                         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                         .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(isSelected ? brushActiveFill(for: voice) : palette.folio)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                .fill(isSelected ? palette.tintedSelectionFill : palette.elevatedSurface)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .strokeBorder(isSelected ? brushActiveFill(for: voice) : palette.hairline, lineWidth: 0.75)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                .strokeBorder(
+                                    isSelected ? palette.tintedSelectionBorder : palette.hairline,
+                                    lineWidth: isSelected ? 1.0 : 0.75
+                                )
                         )
                     }
                     .buttonStyle(StudioTactileButtonStyle())
@@ -3513,17 +3547,7 @@ public struct StrudelRhythmLabView: View {
         }
     }
 
-    private func brushSwatchColor(for voice: RhythmVoice, selected: Bool) -> Color {
-        if selected { return palette.accentForeground }
-        switch voice {
-        case .kick: return palette.ink
-        case .snare: return palette.accent
-        case .rim: return palette.verified
-        case .hat: return palette.secondaryInk
-        }
-    }
-
-    private func brushActiveFill(for voice: RhythmVoice) -> Color {
+    private func brushSwatchColor(for voice: RhythmVoice) -> Color {
         switch voice {
         case .kick: return palette.ink
         case .snare: return palette.accent
@@ -3542,11 +3566,15 @@ public struct StrudelRhythmLabView: View {
                 } label: {
                     Text("\(value)")
                         .font(EditorialFonts.scaledCode(11.5, weight: selected ? .bold : .medium, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(selected ? palette.accent : palette.secondaryInk)
+                        .foregroundStyle(selected ? palette.tintedSelectionInk : palette.secondaryInk)
                         .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(selected ? palette.accentTint : Color.clear)
+                                .fill(selected ? palette.tintedSelectionFill : Color.clear)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(selected ? palette.tintedSelectionBorder : Color.clear, lineWidth: 1.0)
                         )
                 }
                 .buttonStyle(StudioTactileButtonStyle())
@@ -3596,25 +3624,28 @@ public struct StrudelRhythmLabView: View {
                         HStack(spacing: 6) {
                             Image(systemName: isActive ? "checkmark.circle.fill" : "plus.circle")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(isActive ? palette.accentForeground : palette.accent)
+                                .foregroundStyle(isActive ? palette.tintedSelectionInk : palette.accent)
 
                             Text(transform.haskellCode)
-                                .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
-                                .foregroundStyle(isActive ? palette.accentForeground : palette.ink)
+                                .font(EditorialFonts.scaledCode(12.5, weight: isActive ? .bold : .semibold, scale: fontScale))
+                                .foregroundStyle(isActive ? palette.tintedSelectionInk : palette.ink)
 
                             Text(transform.shortCaption)
                                 .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                                .foregroundStyle(isActive ? palette.accentForeground.opacity(0.85) : palette.mutedInk)
+                                .foregroundStyle(isActive ? palette.tintedSelectionInk.opacity(0.82) : palette.mutedInk)
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
                         .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isActive ? palette.accent : palette.folio)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                .fill(isActive ? palette.tintedSelectionFill : palette.elevatedSurface)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(isActive ? palette.accent : palette.hairline, lineWidth: 0.75)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                .strokeBorder(
+                                    isActive ? palette.tintedSelectionBorder : palette.hairline,
+                                    lineWidth: isActive ? 1.0 : 0.75
+                                )
                         )
                     }
                     .buttonStyle(StudioTactileButtonStyle())
@@ -3640,13 +3671,14 @@ public struct StrudelRhythmLabView: View {
                 .padding(.vertical, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                         .fill(palette.codeWell)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                         .strokeBorder(palette.hairline, lineWidth: 0.75)
                 )
+                .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
     }
 
@@ -3736,18 +3768,22 @@ private struct StrudelCycleIndicatorPill: View {
             HStack(spacing: 3) {
                 if index == 1 && hasCycleVariation && isSelected {
                     Circle()
-                        .fill(palette.accentForeground)
+                        .fill(palette.tintedSelectionInk)
                         .frame(width: 4, height: 4)
                 }
                 Text(label)
                     .font(EditorialFonts.scaledCode(10.5, weight: isSelected ? .bold : .medium, scale: fontScale))
             }
-            .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+            .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.secondaryInk)
             .padding(.horizontal, 8)
             .frame(minHeight: 24)
             .background(
                 Capsule(style: .continuous)
-                    .fill(isSelected ? palette.accent : Color.clear)
+                    .fill(isSelected ? palette.tintedSelectionFill : Color.clear)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(isSelected ? palette.tintedSelectionBorder : Color.clear, lineWidth: 1.0)
             )
             .contentShape(Rectangle())
         }
@@ -4271,14 +4307,35 @@ private enum StudioInstrument: Int, CaseIterable, Identifiable, Hashable, Sendab
         }
     }
 
-    /// Strictly disciplined 2+1 architectural Studio palette mapping (WCAG verified in 柔白 & 墨夜).
+    /// Distinct, harmonious per-voice studio instrument colors (WCAG-calibrated for 柔白 & 墨夜)
+    /// so musical note data NEVER visually collides with the sole `#2B4ACB` primary transport CTA.
     func accentColor(in palette: EditorialPalette) -> Color {
         switch self {
-        case .lead: return palette.accent
-        case .piano: return palette.verified
-        case .bass: return palette.ink
-        case .pad: return palette.secondaryInk
-        case .drums: return palette.vermilion
+        case .lead:
+            // Slate-indigo (#3E5C9A Light / #7E9EE0 Dark)
+            return palette.isDark
+                ? Color(red: 0x7E / 255.0, green: 0x9E / 255.0, blue: 0xE0 / 255.0)
+                : Color(red: 0x3E / 255.0, green: 0x5C / 255.0, blue: 0x9A / 255.0)
+        case .piano:
+            // Deep teal (#1F6A73 Light / #66B8C2 Dark)
+            return palette.isDark
+                ? Color(red: 0x66 / 255.0, green: 0xB8 / 255.0, blue: 0xC2 / 255.0)
+                : Color(red: 0x1F / 255.0, green: 0x6A / 255.0, blue: 0x73 / 255.0)
+        case .bass:
+            // Warm ochre (#8E6334 Light / #D4A46A Dark)
+            return palette.isDark
+                ? Color(red: 0xD4 / 255.0, green: 0xA4 / 255.0, blue: 0x6A / 255.0)
+                : Color(red: 0x8E / 255.0, green: 0x63 / 255.0, blue: 0x34 / 255.0)
+        case .pad:
+            // Muted plum (#6A4B8A Light / #B292D6 Dark)
+            return palette.isDark
+                ? Color(red: 0xB2 / 255.0, green: 0x92 / 255.0, blue: 0xD6 / 255.0)
+                : Color(red: 0x6A / 255.0, green: 0x4B / 255.0, blue: 0x8A / 255.0)
+        case .drums:
+            // Terracotta (#B04A3A Light / #E07A68 Dark)
+            return palette.isDark
+                ? Color(red: 0xE0 / 255.0, green: 0x7A / 255.0, blue: 0x68 / 255.0)
+                : Color(red: 0xB0 / 255.0, green: 0x4A / 255.0, blue: 0x3A / 255.0)
         }
     }
 }
@@ -6292,13 +6349,14 @@ public struct StrudelSongStudioView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.folio)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 0.75)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 
     private var songTitleGroup: some View {
@@ -6330,15 +6388,19 @@ public struct StrudelSongStudioView: View {
                                 .fill(hasSaved ? palette.verified : palette.mutedInk.opacity(0.32))
                                 .frame(width: 5.5, height: 5.5)
                             Text(slot.title)
-                                .font(EditorialFonts.scaled(11.5, weight: isSelected ? .semibold : .medium, scale: fontScale))
-                                .foregroundStyle(isSelected ? palette.accent : palette.secondaryInk)
+                                .font(EditorialFonts.scaled(11.5, weight: isSelected ? .bold : .medium, scale: fontScale))
+                                .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.secondaryInk)
                                 .lineLimit(1)
                         }
                         .padding(.horizontal, 9)
                         .frame(minHeight: 32)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(isSelected ? palette.accentTint : Color.clear)
+                                .fill(isSelected ? palette.tintedSelectionFill : Color.clear)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(isSelected ? palette.tintedSelectionBorder : Color.clear, lineWidth: 1.0)
                         )
                     }
                     .buttonStyle(StudioTactileButtonStyle())
@@ -6463,13 +6525,17 @@ public struct StrudelSongStudioView: View {
             }
         } label: {
             Text(title)
-                .font(EditorialFonts.scaled(11.5, weight: selected ? .semibold : .medium, scale: fontScale))
-                .foregroundStyle(selected ? palette.accentForeground : palette.secondaryInk)
+                .font(EditorialFonts.scaled(11.5, weight: selected ? .bold : .medium, scale: fontScale))
+                .foregroundStyle(selected ? palette.tintedSelectionInk : palette.secondaryInk)
                 .padding(.horizontal, 11)
                 .frame(minHeight: 34)
                 .background(
                     Capsule(style: .continuous)
-                        .fill(selected ? palette.accent : Color.clear)
+                        .fill(selected ? palette.tintedSelectionFill : Color.clear)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(selected ? palette.tintedSelectionBorder : Color.clear, lineWidth: 1.0)
                 )
         }
         .buttonStyle(StudioTactileButtonStyle())
@@ -6487,11 +6553,15 @@ public struct StrudelSongStudioView: View {
                 } label: {
                     Text("\(value)")
                         .font(EditorialFonts.scaledCode(11.5, weight: selected ? .bold : .medium, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(selected ? palette.accent : palette.secondaryInk)
+                        .foregroundStyle(selected ? palette.tintedSelectionInk : palette.secondaryInk)
                         .frame(minWidth: 38, minHeight: 36)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(selected ? palette.accentTint : Color.clear)
+                                .fill(selected ? palette.tintedSelectionFill : Color.clear)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(selected ? palette.tintedSelectionBorder : Color.clear, lineWidth: 1.0)
                         )
                 }
                 .buttonStyle(StudioTactileButtonStyle())
@@ -6557,13 +6627,13 @@ public struct StrudelSongStudioView: View {
                 HStack(spacing: 5) {
                     Text("Bar \(barIndex + 1)")
                         .font(EditorialFonts.scaledCode(12, weight: .bold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isEditing ? palette.accent : palette.ink)
+                        .foregroundStyle(isEditing ? palette.tintedSelectionInk : palette.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
 
                     Text(isReversedBar ? "rev" : sectionTag)
                         .font(EditorialFonts.scaled(10.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(isReversedBar ? palette.accent : palette.mutedInk)
+                        .foregroundStyle(isReversedBar ? palette.tintedSelectionInk : palette.mutedInk)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
 
@@ -6587,13 +6657,17 @@ public struct StrudelSongStudioView: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isEditing ? palette.accentTint : palette.folio)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                    .fill(isEditing ? palette.tintedSelectionFill : palette.folio)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(isEditing ? palette.accent : palette.hairline, lineWidth: isEditing ? 1.25 : 0.7)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                    .strokeBorder(
+                        isEditing ? palette.tintedSelectionBorder : palette.hairline,
+                        lineWidth: isEditing ? 1.0 : 0.7
+                    )
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.sm, palette: palette)
         }
         .buttonStyle(StudioTactileButtonStyle())
         .accessibilityLabel("小节 Bar \(barIndex + 1) \(sectionTag)，共 \(bar.totalNoteCount) 个音符")
@@ -6616,18 +6690,21 @@ public struct StrudelSongStudioView: View {
                     selectedScale = scale
                 } label: {
                     Text(scale.displayName)
-                        .font(EditorialFonts.scaled(11.5, weight: isSelected ? .semibold : .medium, scale: fontScale))
-                        .foregroundStyle(isSelected ? palette.accentForeground : palette.ink)
+                        .font(EditorialFonts.scaled(11.5, weight: isSelected ? .bold : .medium, scale: fontScale))
+                        .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.ink)
                         .lineLimit(1)
                         .padding(.horizontal, 10)
                         .frame(minHeight: 34)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(isSelected ? palette.accent : palette.folio)
+                                .fill(isSelected ? palette.tintedSelectionFill : palette.elevatedSurface)
                         )
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: 0.7)
+                                .strokeBorder(
+                                    isSelected ? palette.tintedSelectionBorder : palette.hairline,
+                                    lineWidth: isSelected ? 1.0 : 0.7
+                                )
                         )
                 }
                 .buttonStyle(StudioTactileButtonStyle())
@@ -6776,7 +6853,7 @@ public struct StrudelSongStudioView: View {
                         .foregroundStyle(isMuted ? palette.accentForeground : palette.secondaryInk)
                         .frame(width: 28, height: 26)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                 .fill(isMuted ? palette.vermilion : palette.linen)
                         )
                         .contentShape(Rectangle())
@@ -6789,11 +6866,15 @@ public struct StrudelSongStudioView: View {
                 } label: {
                     Text("S")
                         .font(EditorialFonts.scaledCode(10.5, weight: .bold, scale: fontScale))
-                        .foregroundStyle(isSoloed ? palette.accentForeground : palette.secondaryInk)
+                        .foregroundStyle(isSoloed ? palette.tintedSelectionInk : palette.secondaryInk)
                         .frame(width: 28, height: 26)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isSoloed ? palette.accent : palette.linen)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
+                                .fill(isSoloed ? palette.tintedSelectionFill : palette.linen)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
+                                .strokeBorder(isSoloed ? palette.tintedSelectionBorder : Color.clear, lineWidth: 1.0)
                         )
                         .contentShape(Rectangle())
                 }
@@ -6805,13 +6886,14 @@ public struct StrudelSongStudioView: View {
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(isSelected ? toneColor.opacity(palette.isDark ? 0.14 : 0.08) : palette.folio)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                .fill(isSelected ? toneColor.opacity(palette.isDark ? 0.16 : 0.09) : palette.folio)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(isSelected ? toneColor : palette.hairline, lineWidth: isSelected ? 1.3 : 0.7)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                .strokeBorder(isSelected ? toneColor : palette.hairline, lineWidth: isSelected ? 1.25 : 0.7)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.sm, palette: palette)
         .opacity(isAudible ? 1.0 : 0.56)
     }
 
@@ -6913,25 +6995,28 @@ public struct StrudelSongStudioView: View {
                         HStack(spacing: 6) {
                             Image(systemName: isActive ? "checkmark.circle.fill" : "plus.circle")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(isActive ? palette.accentForeground : palette.accent)
+                                .foregroundStyle(isActive ? palette.tintedSelectionInk : palette.accent)
 
                             Text(transform.haskellCode)
-                                .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale))
-                                .foregroundStyle(isActive ? palette.accentForeground : palette.ink)
+                                .font(EditorialFonts.scaledCode(12, weight: isActive ? .bold : .semibold, scale: fontScale))
+                                .foregroundStyle(isActive ? palette.tintedSelectionInk : palette.ink)
 
                             Text(transform.chineseCaption)
                                 .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                                .foregroundStyle(isActive ? palette.accentForeground.opacity(0.85) : palette.mutedInk)
+                                .foregroundStyle(isActive ? palette.tintedSelectionInk.opacity(0.82) : palette.mutedInk)
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
                         .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isActive ? palette.accent : palette.folio)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                .fill(isActive ? palette.tintedSelectionFill : palette.elevatedSurface)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(isActive ? palette.accent : palette.hairline, lineWidth: 0.75)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                .strokeBorder(
+                                    isActive ? palette.tintedSelectionBorder : palette.hairline,
+                                    lineWidth: isActive ? 1.0 : 0.75
+                                )
                         )
                     }
                     .buttonStyle(StudioTactileButtonStyle())
@@ -6958,13 +7043,14 @@ public struct StrudelSongStudioView: View {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.codeWell)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.75)
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
     }
 
@@ -7633,14 +7719,15 @@ private struct SongSequencerStage: View {
         .frame(maxWidth: .infinity)
         .frame(height: stageHeight)
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.folio)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 0.75)
         )
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .contentShape(Rectangle())
         .onGeometryChange(for: CGSize.self) { proxy in
             let w = proxy.size.width.isFinite ? proxy.size.width.rounded() : 720
@@ -8861,11 +8948,11 @@ public struct OpticsLensLabView: View {
                 }
                 .padding(12)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .fill(isAddressFocused ? palette.accentTint.opacity(0.65) : palette.linen.opacity(0.55))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .strokeBorder(
                             isAddressFocused ? palette.accent.opacity(0.75) : palette.hairline,
                             lineWidth: isAddressFocused ? 1.25 : 0.7
@@ -8910,11 +8997,11 @@ public struct OpticsLensLabView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
                             .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                     .fill(hit ? palette.accentTint : palette.elevatedSurface)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                     .strokeBorder(
                                         hit ? palette.accent : palette.hairline,
                                         lineWidth: hit ? 1.35 : 0.7
@@ -8925,11 +9012,11 @@ public struct OpticsLensLabView: View {
                 }
                 .padding(12)
                 .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .fill(isScoresFocused ? palette.accentTint.opacity(0.45) : palette.linen.opacity(0.55))
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .strokeBorder(
                             isScoresFocused ? palette.accent.opacity(0.75) : palette.hairline,
                             lineWidth: isScoresFocused ? 1.25 : 0.7
@@ -8982,16 +9069,17 @@ public struct OpticsLensLabView: View {
             }
             .padding(14)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.folio)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(
                         isRootRebuilt ? palette.accent.opacity(0.55) : palette.hairline,
                         lineWidth: isRootRebuilt ? 1.2 : 0.75
                     )
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
     }
 
@@ -9056,11 +9144,11 @@ public struct OpticsLensLabView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(isFocused ? palette.accentTint : palette.elevatedSurface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(
                     isFocused ? palette.accent : (isShared ? palette.verified.opacity(0.45) : palette.hairline),
                     style: StrokeStyle(lineWidth: isFocused ? 1.35 : 0.75, dash: isNoOp ? [4, 3] : [])
@@ -9125,11 +9213,11 @@ public struct OpticsLensLabView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(isFocused && !isNoOp ? palette.accentTint : palette.elevatedSurface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(
                     isFocused ? (isNoOp ? palette.mutedInk.opacity(0.65) : palette.accent) : (isShared ? palette.verified.opacity(0.45) : palette.hairline),
                     style: StrokeStyle(lineWidth: isFocused ? 1.35 : 0.75, dash: isNoOp ? [5, 3] : [])
@@ -9270,16 +9358,19 @@ public struct OpticsLensLabView: View {
         } label: {
             Text(label)
                 .font(EditorialFonts.scaledCode(12, weight: isSelected ? .bold : .medium, scale: fontScale))
-                .foregroundStyle(isSelected ? palette.accentForeground : palette.ink)
+                .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.ink)
                 .padding(.horizontal, 11)
                 .frame(minHeight: EditorialMetrics.minTapTarget)
                 .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isSelected ? palette.accent : palette.folio)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                        .fill(isSelected ? palette.tintedSelectionFill : palette.elevatedSurface)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(isSelected ? palette.accent : palette.hairline, lineWidth: 0.75)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                        .strokeBorder(
+                            isSelected ? palette.tintedSelectionBorder : palette.hairline,
+                            lineWidth: isSelected ? 1.0 : 0.75
+                        )
                 )
         }
         .buttonStyle(StudioTactileButtonStyle())
@@ -9322,13 +9413,14 @@ public struct OpticsLensLabView: View {
             .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.codeWell)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.75)
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
     }
 

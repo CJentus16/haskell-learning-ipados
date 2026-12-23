@@ -364,6 +364,11 @@ public struct EditorialPalette: Sendable, Equatable {
         let accentTint: Color
         let accentForeground: Color
 
+        // Tinted active selection (calm secondary selection that does not compete with solid primary CTA)
+        let tintedSelectionFill: Color
+        let tintedSelectionBorder: Color
+        let tintedSelectionInk: Color
+
         // Role 2: Sculptural Vermilion / Luminous Coral-Rose
         let vermilion: Color
         let vermilionTint: Color
@@ -406,6 +411,7 @@ public struct EditorialPalette: Sendable, Equatable {
         let hairline: Color
         let structuralRule: Color
         let plateTopRim: Color
+        let cardTopHighlight: Color
         let monographNumeralTop: Color
         let monographNumeralBottom: Color
 
@@ -448,6 +454,9 @@ public struct EditorialPalette: Sendable, Equatable {
             accentDeep: Color,
             accentTint: Color,
             accentForeground: Color,
+            tintedSelectionFill: Color,
+            tintedSelectionBorder: Color,
+            tintedSelectionInk: Color,
             vermilion: Color,
             vermilionTint: Color,
             jade: Color,
@@ -477,6 +486,7 @@ public struct EditorialPalette: Sendable, Equatable {
             hairline: Color,
             structuralRule: Color,
             plateTopRim: Color,
+            cardTopHighlight: Color,
             monographNumeralTop: Color,
             monographNumeralBottom: Color,
             segmentedTrack: Color,
@@ -510,6 +520,9 @@ public struct EditorialPalette: Sendable, Equatable {
             self.accentDeep = accentDeep
             self.accentTint = accentTint
             self.accentForeground = accentForeground
+            self.tintedSelectionFill = tintedSelectionFill
+            self.tintedSelectionBorder = tintedSelectionBorder
+            self.tintedSelectionInk = tintedSelectionInk
             self.vermilion = vermilion
             self.vermilionTint = vermilionTint
             self.jade = jade
@@ -539,6 +552,7 @@ public struct EditorialPalette: Sendable, Equatable {
             self.hairline = hairline
             self.structuralRule = structuralRule
             self.plateTopRim = plateTopRim
+            self.cardTopHighlight = cardTopHighlight
             self.monographNumeralTop = monographNumeralTop
             self.monographNumeralBottom = monographNumeralBottom
             self.segmentedTrack = segmentedTrack
@@ -599,6 +613,11 @@ public struct EditorialPalette: Sendable, Equatable {
     public var accentTint: Color { storage.accentTint }
     public var accentForeground: Color { storage.accentForeground }
 
+    // Tinted active selection (calm secondary selection that does not compete with solid primary CTA)
+    public var tintedSelectionFill: Color { storage.tintedSelectionFill }
+    public var tintedSelectionBorder: Color { storage.tintedSelectionBorder }
+    public var tintedSelectionInk: Color { storage.tintedSelectionInk }
+
     // Role 2: Sculptural Vermilion / Luminous Coral-Rose (active redexes, pitfalls, anti-patterns)
     public var vermilion: Color { storage.vermilion }
     public var vermilionTint: Color { storage.vermilionTint }
@@ -641,6 +660,7 @@ public struct EditorialPalette: Sendable, Equatable {
     public var hairline: Color { storage.hairline }
     public var structuralRule: Color { storage.structuralRule }
     public var plateTopRim: Color { storage.plateTopRim }
+    public var cardTopHighlight: Color { storage.cardTopHighlight }
     public var monographNumeralTop: Color { storage.monographNumeralTop }
     public var monographNumeralBottom: Color { storage.monographNumeralBottom }
 
@@ -776,11 +796,11 @@ public struct EditorialPalette: Sendable, Equatable {
                 isHighContrast: highContrast,
                 isAdaptive: true,
                 variantId: highContrast ? "adaptive-hc" : "adaptive-std",
-                canvas: dynamicPair(light: 0xFAF9F6, dark: 0x0B0D11),
-                sidebarBackground: dynamicPair(light: 0xF3F2EE, dark: 0x0F1218),
-                folio: dynamicPair(light: 0xFFFFFF, dark: 0x13161D),
-                elevatedSurface: dynamicPair(light: 0xFFFFFF, dark: 0x161A22),
-                linen: dynamicPair(light: 0xECEBE6, dark: 0x1B1F29),
+                canvas: dynamicPair(light: 0xFAF9F6, dark: 0x0B0D12),
+                sidebarBackground: dynamicPair(light: 0xF3F2EE, dark: 0x0F131B),
+                folio: dynamicPair(light: 0xFFFFFF, dark: 0x171C28),
+                elevatedSurface: dynamicPair(light: 0xFFFFFF, dark: 0x171C28),
+                linen: dynamicPair(light: 0xECEBE6, dark: 0x1D2332),
                 ink: dynamicPair(light: 0x16171B, dark: 0xECEDF0),
                 secondaryInk: dynamicPair(
                     light: highContrast ? 0x2D303A : 0x575B66,
@@ -797,13 +817,25 @@ public struct EditorialPalette: Sendable, Equatable {
                     dark: dAccent, darkAlpha: highContrast ? 0.21 : 0.13
                 ),
                 accentForeground: dynamicPair(light: 0xFFFFFF, dark: 0x090B10),
+                tintedSelectionFill: dynamicPair(
+                    light: highContrast ? 0xE0E7FA : 0xE9EEFC,
+                    dark: highContrast ? 0x253359 : 0x1D2742
+                ),
+                tintedSelectionBorder: dynamicPair(
+                    light: 0x2B4ACB, lightAlpha: highContrast ? 0.48 : 0.28,
+                    dark: 0x8FA8FF, darkAlpha: highContrast ? 0.56 : 0.34
+                ),
+                tintedSelectionInk: dynamicPair(
+                    light: highContrast ? 0x162C8F : 0x1F3BB3,
+                    dark: highContrast ? 0xD6E2FF : 0xB8CAFF
+                ),
                 vermilion: vermilionColor,
                 vermilionTint: vermilionTintColor,
                 jade: jadeColor,
                 jadeTint: jadeTintColor,
-                codeWell: dynamicPair(light: 0xF2F1EC, dark: 0x0E1117),
-                codeHeader: dynamicPair(light: 0xEAE9E3, dark: 0x141821),
-                codeGutterBackground: dynamicPair(light: 0xECEBE6, dark: 0x0B0E14),
+                codeWell: dynamicPair(light: 0xF2F1EC, dark: 0x11151E),
+                codeHeader: dynamicPair(light: 0xEAE9E3, dark: 0x151A25),
+                codeGutterBackground: dynamicPair(light: 0xECEBE6, dark: 0x0E1118),
                 codeInk: dynamicPair(light: 0x16171B, dark: 0xE6EAF2),
                 codeMuted: dynamicPair(
                     light: highContrast ? 0x434854 : 0x616773,
@@ -821,19 +853,19 @@ public struct EditorialPalette: Sendable, Equatable {
                 faultTint: vermilionTintColor,
                 verified: jadeColor,
                 verifiedTint: jadeTintColor,
-                antiPatternHeader: dynamicPair(light: 0xF9F2F1, dark: 0x171214),
-                antiPatternSurface: dynamicPair(light: 0xFBF7F6, dark: 0x131012),
+                antiPatternHeader: dynamicPair(light: 0xF9F2F1, dark: 0x1D161A),
+                antiPatternSurface: dynamicPair(light: 0xFBF7F6, dark: 0x171316),
                 antiPatternBorder: dynamicPair(
                     light: lVermilion, lightAlpha: highContrast ? 0.40 : 0.18,
                     dark: dVermilion, darkAlpha: highContrast ? 0.44 : 0.22
                 ),
-                idiomaticHeader: dynamicPair(light: 0xF0F6F3, dark: 0x101816),
-                idiomaticSurface: dynamicPair(light: 0xF5FAF7, dark: 0x0E1514),
+                idiomaticHeader: dynamicPair(light: 0xF0F6F3, dark: 0x15201D),
+                idiomaticSurface: dynamicPair(light: 0xF5FAF7, dark: 0x111918),
                 idiomaticBorder: dynamicPair(
                     light: lJade, lightAlpha: highContrast ? 0.40 : 0.18,
                     dark: dJade, darkAlpha: highContrast ? 0.44 : 0.22
                 ),
-                solutionPaneSurface: dynamicPair(light: 0xF4F6FB, dark: 0x111520),
+                solutionPaneSurface: dynamicPair(light: 0xF4F6FB, dark: 0x141926),
                 solutionPaneBorder: dynamicPair(
                     light: lAccent, lightAlpha: highContrast ? 0.38 : 0.16,
                     dark: dAccent, darkAlpha: highContrast ? 0.44 : 0.22
@@ -844,17 +876,21 @@ public struct EditorialPalette: Sendable, Equatable {
                     dark: 0xECEDF0, darkAlpha: highContrast ? 0.42 : 0.17
                 ),
                 plateTopRim: plateTopRimColor,
+                cardTopHighlight: dynamicPair(
+                    light: 0xFFFFFF, lightAlpha: 0.0,
+                    dark: 0xFFFFFF, darkAlpha: highContrast ? 0.11 : 0.065
+                ),
                 monographNumeralTop: dynamicPair(light: lAccent, dark: 0xE4E8F0),
                 monographNumeralBottom: dynamicPair(light: 0x1E38AD, dark: 0x8C96AD),
-                segmentedTrack: dynamicPair(light: 0xECEBE6, dark: 0x11151D),
-                segmentedThumb: dynamicPair(light: 0xFFFFFF, dark: 0x222938),
+                segmentedTrack: dynamicPair(light: 0xECEBE6, dark: 0x11151E),
+                segmentedThumb: dynamicPair(light: 0xFFFFFF, dark: 0x232A3C),
                 segmentedThumbBorder: highContrast ? accentColor : adaptiveTopBorderColor,
                 subtleCodeRail: dynamicPair(
                     light: 0x16171B, lightAlpha: 0.12,
                     dark: 0xECEDF0, darkAlpha: 0.14
                 ),
                 adaptiveCardTopBorder: adaptiveTopBorderColor,
-                pitfallBackground: dynamicPair(light: 0xFCF5F4, dark: 0x1D1417),
+                pitfallBackground: dynamicPair(light: 0xFCF5F4, dark: 0x1F161A),
                 archivalHighlightWash: dynamicPair(
                     light: 0xB8915E, lightAlpha: highContrast ? 0.18 : 0.11,
                     dark: 0xC8A97E, darkAlpha: highContrast ? 0.20 : 0.12
@@ -906,6 +942,9 @@ public struct EditorialPalette: Sendable, Equatable {
                     accentDeep: Color(hex: 0x1E38AD),
                     accentTint: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.085),
                     accentForeground: Color(hex: 0xFFFFFF),
+                    tintedSelectionFill: Color(hex: highContrast ? 0xE0E7FA : 0xE9EEFC),
+                    tintedSelectionBorder: Color(hex: 0x2B4ACB, alpha: highContrast ? 0.48 : 0.28),
+                    tintedSelectionInk: Color(hex: highContrast ? 0x162C8F : 0x1F3BB3),
                     vermilion: Color(hex: vermilionHex),
                     vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
                     jade: Color(hex: jadeHex),
@@ -936,6 +975,7 @@ public struct EditorialPalette: Sendable, Equatable {
                     hairline: hairlineColor,
                     structuralRule: Color(hex: 0x16171B, alpha: highContrast ? 0.42 : 0.18),
                     plateTopRim: Color(hex: 0xFFFFFF, alpha: 0.72),
+                    cardTopHighlight: Color.clear,
                     monographNumeralTop: accentColor,
                     monographNumeralBottom: Color(hex: 0x1E38AD),
                     segmentedTrack: Color(hex: 0xECEBE6),
@@ -957,14 +997,15 @@ public struct EditorialPalette: Sendable, Equatable {
 
         case .dark:
             // Dieter Rams / Linear / Apple Studio Dark:
-            // 92% Deep Obsidian/Graphite (#0B0D11 canvas, #0E1117 codeWell, #ECEDF0 ink, #98A0B0 secondaryInk)
+            // Calibrated multi-tier obsidian luminance progression for clear card separation at low iPad brightness:
+            //   #0B0D12 canvas -> #11151E codeWell -> #171C28 card/elevatedSurface -> #1D2332 hover/elevated
             // + 1 Signature Studio Indigo (#7C9BFF)
             // + Restrained Muted Sage (#3DC295) & Muted Rose-Terracotta (#E37079) strictly for functional semantics.
             // Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.8:1 WCAG AA.
             let accentHex: UInt32 = highContrast ? 0xA4BCFF : 0x7C9BFF
             let vermilionHex: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
             let jadeHex: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
-            let canvasHex: UInt32 = 0x0B0D11
+            let canvasHex: UInt32 = 0x0B0D12
             let accentColor = Color(hex: accentHex)
             let plateTopRimColor = Color(hex: 0xFFFFFF, alpha: highContrast ? 0.15 : 0.068)
 
@@ -975,10 +1016,10 @@ public struct EditorialPalette: Sendable, Equatable {
                     isAdaptive: false,
                     variantId: "",
                     canvas: Color(hex: canvasHex),
-                    sidebarBackground: Color(hex: 0x0F1218),
-                    folio: Color(hex: 0x13161D),
-                    elevatedSurface: Color(hex: 0x161A22),
-                    linen: Color(hex: 0x1B1F29),
+                    sidebarBackground: Color(hex: 0x0F131B),
+                    folio: Color(hex: 0x171C28),
+                    elevatedSurface: Color(hex: 0x171C28),
+                    linen: Color(hex: 0x1D2332),
                     ink: Color(hex: 0xECEDF0),
                     secondaryInk: highContrast ? Color(hex: 0xD2D8E3) : Color(hex: 0x98A0B0),
                     mutedInk: highContrast ? Color(hex: 0xB0B8C9) : Color(hex: 0x848C9E),
@@ -986,13 +1027,16 @@ public struct EditorialPalette: Sendable, Equatable {
                     accentDeep: Color(hex: 0x6182F2),
                     accentTint: Color(hex: accentHex, alpha: highContrast ? 0.21 : 0.13),
                     accentForeground: Color(hex: 0x090B10),
+                    tintedSelectionFill: Color(hex: highContrast ? 0x253359 : 0x1D2742),
+                    tintedSelectionBorder: Color(hex: 0x8FA8FF, alpha: highContrast ? 0.56 : 0.34),
+                    tintedSelectionInk: Color(hex: highContrast ? 0xD6E2FF : 0xB8CAFF),
                     vermilion: Color(hex: vermilionHex),
                     vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
                     jade: Color(hex: jadeHex),
                     jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.20 : 0.12),
-                    codeWell: Color(hex: 0x0E1117),
-                    codeHeader: Color(hex: 0x141821),
-                    codeGutterBackground: Color(hex: 0x0B0E14),
+                    codeWell: Color(hex: 0x11151E),
+                    codeHeader: Color(hex: 0x151A25),
+                    codeGutterBackground: Color(hex: 0x0E1118),
                     codeInk: Color(hex: 0xE6EAF2),
                     codeMuted: highContrast ? Color(hex: 0xA7B0C2) : Color(hex: 0x7D8699),
                     codeAccent: accentColor,
@@ -1005,25 +1049,26 @@ public struct EditorialPalette: Sendable, Equatable {
                     faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
                     verified: Color(hex: jadeHex),
                     verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.20 : 0.12),
-                    antiPatternHeader: Color(hex: 0x171214),
-                    antiPatternSurface: Color(hex: 0x131012),
+                    antiPatternHeader: Color(hex: 0x1D161A),
+                    antiPatternSurface: Color(hex: 0x171316),
                     antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.44 : 0.22),
-                    idiomaticHeader: Color(hex: 0x101816),
-                    idiomaticSurface: Color(hex: 0x0E1514),
+                    idiomaticHeader: Color(hex: 0x15201D),
+                    idiomaticSurface: Color(hex: 0x111918),
                     idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.44 : 0.22),
-                    solutionPaneSurface: Color(hex: 0x111520),
+                    solutionPaneSurface: Color(hex: 0x141926),
                     solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.44 : 0.22),
                     hairline: Color(hex: 0xECEDF0, alpha: highContrast ? 0.26 : 0.09),
                     structuralRule: Color(hex: 0xECEDF0, alpha: highContrast ? 0.42 : 0.17),
                     plateTopRim: plateTopRimColor,
+                    cardTopHighlight: Color.white.opacity(highContrast ? 0.11 : 0.065),
                     monographNumeralTop: Color(hex: 0xE4E8F0),
                     monographNumeralBottom: Color(hex: 0x8C96AD),
-                    segmentedTrack: Color(hex: 0x11151D),
-                    segmentedThumb: Color(hex: 0x222938),
+                    segmentedTrack: Color(hex: 0x11151E),
+                    segmentedThumb: Color(hex: 0x232A3C),
                     segmentedThumbBorder: highContrast ? accentColor : plateTopRimColor,
                     subtleCodeRail: Color(hex: 0xECEDF0, alpha: 0.14),
                     adaptiveCardTopBorder: plateTopRimColor,
-                    pitfallBackground: Color(hex: 0x1D1417),
+                    pitfallBackground: Color(hex: 0x1F161A),
                     archivalHighlightWash: Color(hex: 0xC8A97E, alpha: highContrast ? 0.20 : 0.12),
                     archivalHighlightRail: Color(hex: 0xCFAF82),
                     archivalHighlightBorder: Color(hex: 0xCFAF82, alpha: highContrast ? 0.45 : 0.24),
@@ -1080,7 +1125,7 @@ public enum EditorialAdaptiveColors {
     }
 
     // Core canvas & prose typography
-    public static let canvas: Color = dynamic(light: 0xFAF9F6, dark: 0x0B0D11)
+    public static let canvas: Color = dynamic(light: 0xFAF9F6, dark: 0x0B0D12)
     public static let proseInk: Color = dynamic(light: 0x16171B, dark: 0xECEDF0)
     public static let secondaryInk: Color = dynamic(
         light: 0x575B66, lightHC: 0x2D303A,
@@ -1141,6 +1186,187 @@ public enum EditorialAdaptiveColors {
         light: 0x616773, lightHC: 0x434854,
         dark: 0x7D8699, darkHC: 0xA7B0C2
     )
+}
+
+// MARK: - Single-Source-of-Truth UIKit Raster Palette (1-to-1 with EditorialPalette)
+
+/// Canonical precomputed UIKit `UIColor` palette for CoreGraphics/TextKit raster surfaces
+/// (e.g. `ChapterReaderView` off-main-thread code & prose plates, `StudioPaperGrainTileCache`).
+/// Strictly 1-to-1 with `EditorialPalette` & `EditorialAdaptiveColors` — zero duplicated hex literals.
+public struct EditorialRasterColors: Sendable {
+    public let canvas: UIColor
+    public let surface: UIColor
+    public let elevatedSurface: UIColor
+    public let sidebarBackground: UIColor
+    public let codeWell: UIColor
+    public let codeHeader: UIColor
+    public let ink: UIColor
+    public let secondaryInk: UIColor
+    public let mutedInk: UIColor
+    public let codeInk: UIColor
+    public let codeMuted: UIColor
+    public let inlineCodeInk: UIColor
+    public let accent: UIColor
+    public let keyword: UIColor
+    public let typeName: UIColor
+    public let literal: UIColor
+    public let operatorColor: UIColor
+    public let comment: UIColor
+    public let hairline: UIColor
+    public let structuralRule: UIColor
+    public let pitfallBackground: UIColor
+    public let pitfallAccent: UIColor
+    public let jade: UIColor
+    public let tintedSelectionFill: UIColor
+    public let tintedSelectionBorder: UIColor
+    public let tintedSelectionInk: UIColor
+    public let cardTopHighlight: UIColor
+    public let hoverSurface: UIColor
+
+    /// Alias matching `EditorialPalette.folio` card surface.
+    public var folio: UIColor { surface }
+
+    private static func uiColor(hex: UInt32, alpha: CGFloat = 1.0) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(hex & 0xFF) / 255.0,
+            alpha: alpha
+        )
+    }
+
+    private static let lightStandard = EditorialRasterColors(
+        canvas: uiColor(hex: 0xFAF9F6),
+        surface: uiColor(hex: 0xFFFFFF),
+        elevatedSurface: uiColor(hex: 0xFFFFFF),
+        sidebarBackground: uiColor(hex: 0xF3F2EE),
+        codeWell: uiColor(hex: 0xF2F1EC),
+        codeHeader: uiColor(hex: 0xEAE9E3),
+        ink: uiColor(hex: 0x16171B),
+        secondaryInk: uiColor(hex: 0x575B66),
+        mutedInk: uiColor(hex: 0x616672),
+        codeInk: uiColor(hex: 0x16171B),
+        codeMuted: uiColor(hex: 0x616773),
+        inlineCodeInk: uiColor(hex: 0x1E3578),
+        accent: uiColor(hex: 0x2B4ACB),
+        keyword: uiColor(hex: 0x2B4ACB),
+        typeName: uiColor(hex: 0x1F6A73),
+        literal: uiColor(hex: 0x7D5A38),
+        operatorColor: uiColor(hex: 0x475470),
+        comment: uiColor(hex: 0x616773),
+        hairline: uiColor(hex: 0x16171B, alpha: 0.09),
+        structuralRule: uiColor(hex: 0x16171B, alpha: 0.18),
+        pitfallBackground: uiColor(hex: 0xFCF5F4),
+        pitfallAccent: uiColor(hex: 0xBE443D),
+        jade: uiColor(hex: 0x1B7A5E),
+        tintedSelectionFill: uiColor(hex: 0xE9EEFC),
+        tintedSelectionBorder: uiColor(hex: 0x2B4ACB, alpha: 0.28),
+        tintedSelectionInk: uiColor(hex: 0x1F3BB3),
+        cardTopHighlight: .clear,
+        hoverSurface: uiColor(hex: 0xECEBE6)
+    )
+
+    private static let lightHighContrast = EditorialRasterColors(
+        canvas: uiColor(hex: 0xFAF9F6),
+        surface: uiColor(hex: 0xFFFFFF),
+        elevatedSurface: uiColor(hex: 0xFFFFFF),
+        sidebarBackground: uiColor(hex: 0xF3F2EE),
+        codeWell: uiColor(hex: 0xF2F1EC),
+        codeHeader: uiColor(hex: 0xEAE9E3),
+        ink: uiColor(hex: 0x16171B),
+        secondaryInk: uiColor(hex: 0x2D303A),
+        mutedInk: uiColor(hex: 0x454954),
+        codeInk: uiColor(hex: 0x16171B),
+        codeMuted: uiColor(hex: 0x434854),
+        inlineCodeInk: uiColor(hex: 0x15275E),
+        accent: uiColor(hex: 0x1E38AD),
+        keyword: uiColor(hex: 0x1E38AD),
+        typeName: uiColor(hex: 0x155259),
+        literal: uiColor(hex: 0x5F4226),
+        operatorColor: uiColor(hex: 0x333E54),
+        comment: uiColor(hex: 0x434854),
+        hairline: uiColor(hex: 0x16171B, alpha: 0.25),
+        structuralRule: uiColor(hex: 0x16171B, alpha: 0.42),
+        pitfallBackground: uiColor(hex: 0xFCF5F4),
+        pitfallAccent: uiColor(hex: 0x9B302A),
+        jade: uiColor(hex: 0x115E47),
+        tintedSelectionFill: uiColor(hex: 0xE0E7FA),
+        tintedSelectionBorder: uiColor(hex: 0x2B4ACB, alpha: 0.48),
+        tintedSelectionInk: uiColor(hex: 0x162C8F),
+        cardTopHighlight: .clear,
+        hoverSurface: uiColor(hex: 0xECEBE6)
+    )
+
+    private static let darkStandard = EditorialRasterColors(
+        canvas: uiColor(hex: 0x0B0D12),
+        surface: uiColor(hex: 0x171C28),
+        elevatedSurface: uiColor(hex: 0x171C28),
+        sidebarBackground: uiColor(hex: 0x0F131B),
+        codeWell: uiColor(hex: 0x11151E),
+        codeHeader: uiColor(hex: 0x151A25),
+        ink: uiColor(hex: 0xECEDF0),
+        secondaryInk: uiColor(hex: 0x98A0B0),
+        mutedInk: uiColor(hex: 0x848C9E),
+        codeInk: uiColor(hex: 0xE6EAF2),
+        codeMuted: uiColor(hex: 0x7D8699),
+        inlineCodeInk: uiColor(hex: 0xB8CCF8),
+        accent: uiColor(hex: 0x7C9BFF),
+        keyword: uiColor(hex: 0x8FA8FF),
+        typeName: uiColor(hex: 0x7CC4CF),
+        literal: uiColor(hex: 0xCFAF82),
+        operatorColor: uiColor(hex: 0x9AA8C7),
+        comment: uiColor(hex: 0x7D8699),
+        hairline: uiColor(hex: 0xECEDF0, alpha: 0.09),
+        structuralRule: uiColor(hex: 0xECEDF0, alpha: 0.17),
+        pitfallBackground: uiColor(hex: 0x1F161A),
+        pitfallAccent: uiColor(hex: 0xE37079),
+        jade: uiColor(hex: 0x3DC295),
+        tintedSelectionFill: uiColor(hex: 0x1D2742),
+        tintedSelectionBorder: uiColor(hex: 0x8FA8FF, alpha: 0.34),
+        tintedSelectionInk: uiColor(hex: 0xB8CAFF),
+        cardTopHighlight: UIColor.white.withAlphaComponent(0.065),
+        hoverSurface: uiColor(hex: 0x1D2332)
+    )
+
+    private static let darkHighContrast = EditorialRasterColors(
+        canvas: uiColor(hex: 0x0B0D12),
+        surface: uiColor(hex: 0x171C28),
+        elevatedSurface: uiColor(hex: 0x171C28),
+        sidebarBackground: uiColor(hex: 0x0F131B),
+        codeWell: uiColor(hex: 0x11151E),
+        codeHeader: uiColor(hex: 0x151A25),
+        ink: uiColor(hex: 0xECEDF0),
+        secondaryInk: uiColor(hex: 0xD2D8E3),
+        mutedInk: uiColor(hex: 0xB0B8C9),
+        codeInk: uiColor(hex: 0xE6EAF2),
+        codeMuted: uiColor(hex: 0xA7B0C2),
+        inlineCodeInk: uiColor(hex: 0xD4E2FF),
+        accent: uiColor(hex: 0xA4BCFF),
+        keyword: uiColor(hex: 0xA8BEFF),
+        typeName: uiColor(hex: 0x9CD7E0),
+        literal: uiColor(hex: 0xE3C79E),
+        operatorColor: uiColor(hex: 0xBAC7E0),
+        comment: uiColor(hex: 0xA7B0C2),
+        hairline: uiColor(hex: 0xECEDF0, alpha: 0.26),
+        structuralRule: uiColor(hex: 0xECEDF0, alpha: 0.42),
+        pitfallBackground: uiColor(hex: 0x1F161A),
+        pitfallAccent: uiColor(hex: 0xF59CA3),
+        jade: uiColor(hex: 0x69DCB4),
+        tintedSelectionFill: uiColor(hex: 0x253359),
+        tintedSelectionBorder: uiColor(hex: 0x8FA8FF, alpha: 0.56),
+        tintedSelectionInk: uiColor(hex: 0xD6E2FF),
+        cardTopHighlight: UIColor.white.withAlphaComponent(0.11),
+        hoverSurface: uiColor(hex: 0x1D2332)
+    )
+
+    public static func resolve(isDark: Bool, isHighContrast: Bool) -> EditorialRasterColors {
+        switch (isDark, isHighContrast) {
+        case (false, false): return lightStandard
+        case (false, true): return lightHighContrast
+        case (true, false): return darkStandard
+        case (true, true): return darkHighContrast
+        }
+    }
 }
 
 // MARK: - Color Hex & RGBA Helpers
@@ -1712,6 +1938,16 @@ public enum EditorialFonts {
     }
 }
 
+// MARK: - Concentric Studio Radius Scale (Strictly 5 Canonical Tokens)
+
+public enum StudioRadius {
+    public static let xs: CGFloat = 6      // inline badges, code pills, micro chips
+    public static let sm: CGFloat = 10     // sidebar rows, nested buttons, input wells (14 - 4 concentric)
+    public static let md: CGFloat = 14     // cards, code plates, callouts, popovers
+    public static let lg: CGFloat = 18     // hero stages, modal sheets, major panels
+    public static let pill: CGFloat = 999  // full-capsule actions & filter chips
+}
+
 // MARK: - Studio Layout Metrics
 
 public enum EditorialMetrics {
@@ -1744,19 +1980,38 @@ public enum EditorialMetrics {
     public static let sidebarMaxWidth: CGFloat = 340
 
     /// Corner radius for sculptural plates and code wells.
-    public static let plateCornerRadius: CGFloat = 14
+    public static let plateCornerRadius: CGFloat = StudioRadius.md
 
     /// Corner radius for unified sidebar rows.
-    public static let sidebarRowCornerRadius: CGFloat = 10
+    public static let sidebarRowCornerRadius: CGFloat = StudioRadius.sm
 
     /// Corner radius for badges and tactile chips.
-    public static let chipCornerRadius: CGFloat = 8
+    public static let chipCornerRadius: CGFloat = StudioRadius.xs
 
     /// Minimum HIG touch target size.
     public static let minTapTarget: CGFloat = 44
 }
 
 // MARK: - Native Apple Studio Button Styles
+
+/// Zero-`@Environment` 120fps sidebar row press style shared across all 5 studio sidebars (including Reader).
+public struct StudioSidebarRowButtonStyle: ButtonStyle {
+    public let reduceMotion: Bool
+
+    public init(reduceMotion: Bool = false) {
+        self.reduceMotion = reduceMotion
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.82),
+                value: configuration.isPressed
+            )
+    }
+}
 
 /// Reusable GPU-composited tactile spring press style (zero layout shift, Reduce-Motion aware).
 public struct StudioTactileButtonStyle: ButtonStyle {

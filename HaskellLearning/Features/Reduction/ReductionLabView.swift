@@ -537,29 +537,6 @@ private struct ReductionPlaygroundSidebarRowCell: View {
     }
 }
 
-/// Fluid 120fps tactile press detent button style for Reduction sidebar rows.
-private struct ReductionSidebarRowButtonStyle: ButtonStyle {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let isSelected: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        let isPressed = configuration.isPressed
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                    .fill(isSelected ? palette.accentTint.opacity(isPressed ? 0.55 : 0.0) : palette.linen.opacity(isPressed ? 0.72 : 0.0))
-            )
-            .scaleEffect(reduceMotion ? 1.0 : (isPressed ? 0.985 : 1.0))
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
-            .animation(
-                reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.82),
-                value: isPressed
-            )
-    }
-}
-
 /// Studio-grade pure-GPU Reduction sidebar row matching `StudioSidebarRow` metrics 1:1 while adding:
 /// - Smooth press-down detent (`scaleEffect(0.985)`, spring `response: 0.18, dampingFraction: 0.82`)
 /// - Fluid GPU selection highlight fill & leading accent rail bloom (`scaleY` + `opacity`, spring `response: 0.28, dampingFraction: 0.84`)
@@ -634,7 +611,7 @@ private struct ReductionFluidSidebarRow: View, Equatable {
                     .frame(minWidth: 26, minHeight: 24)
                     .padding(.horizontal, 4)
                     .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                             .fill(visualSelected ? palette.accent : palette.linen)
                     )
                     .scaleEffect(reduceMotion ? 1.0 : (visualSelected ? 1.0 : 0.965))
@@ -715,9 +692,9 @@ private struct ReductionFluidSidebarRow: View, Equatable {
                     .opacity(visualSelected ? 1.0 : 0.0)
                     .accessibilityHidden(true)
             }
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         }
-        .buttonStyle(ReductionSidebarRowButtonStyle(isSelected: visualSelected))
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
@@ -1995,11 +1972,12 @@ private struct ReductionConceptMediaCard: View {
                     .accessibilityHidden(true)
             }
             .background(palette.folio)
-            .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
             .task(id: item.id) {
                 lottieJumpTask?.cancel()
                 lottieJumpTask = nil
@@ -2319,7 +2297,7 @@ private struct ReductionManimVideoStageView: View {
             } else {
                 Button(action: onStartPlayback) {
                     ZStack {
-                        Color(hex: 0x0B0E14)
+                        EditorialPalette.dark.canvas
 
                         if let poster = videoPoster {
                             Image(uiImage: poster)
@@ -2369,7 +2347,7 @@ private struct ReductionManimVideoStageView: View {
                         }
                     }
                     .frame(width: stageWidth, height: stageHeight)
-                    .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 }
                 .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
                 .hoverEffect(.highlight)
@@ -2378,9 +2356,9 @@ private struct ReductionManimVideoStageView: View {
             }
         }
         .frame(width: stageWidth, height: stageHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 0.5)
         )
         .frame(maxWidth: .infinity, alignment: .center)
@@ -2421,9 +2399,9 @@ private struct ReductionLottieCanvasStageView: View {
         }
         .frame(width: stageWidth, height: stageHeight)
         .background(palette.codeWell)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 0.5)
         )
         .frame(maxWidth: .infinity, alignment: .center)
@@ -2490,11 +2468,11 @@ private struct ReductionLottieCaptionStripView: View {
         .padding(.vertical, 10)
         .frame(width: stageWidth, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(palette.accentTint)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(palette.accent.opacity(0.24), lineWidth: 0.75)
         )
         .frame(maxWidth: .infinity, alignment: .center)
@@ -2812,7 +2790,7 @@ private struct ReductionConceptStoryBeatRowView: View {
             .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(isActive ? palette.accentTint : Color.clear)
             )
             .contentShape(Rectangle())

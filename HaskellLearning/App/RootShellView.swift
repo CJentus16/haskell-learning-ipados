@@ -1333,7 +1333,7 @@ private struct CompactReferenceHubView: View {
                                 .font(.body.weight(.semibold))
                                 .foregroundStyle(palette.accent)
                                 .frame(width: 34, height: 34)
-                                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .background(palette.accentTint, in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                                 .accessibilityHidden(true)
 
                             VStack(alignment: .leading, spacing: 2) {
@@ -1358,7 +1358,7 @@ private struct CompactReferenceHubView: View {
                         .font(.body.weight(.semibold))
                         .foregroundStyle(palette.accent)
                         .frame(width: 34, height: 34)
-                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(palette.accentTint, in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                         .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -1597,7 +1597,7 @@ private struct StudioModeSwitcherCapsule: View {
         } else {
             // Opaque sculpted studio capsule on iPadOS 17: preserves the crisp Apple Design Award
             // floating bar without forcing a live CABackdropLayer blur over scrolling content on A10X.
-            let capsuleFill = palette.isDark ? Color(hex: 0x151922) : Color(hex: 0xF3F2ED)
+            let capsuleFill = palette.isDark ? palette.codeHeader : palette.sidebarBackground
             strip
                 .background(
                     Capsule()
@@ -1610,6 +1610,7 @@ private struct StudioModeSwitcherCapsule: View {
                             lineWidth: palette.isHighContrast ? 1.0 : 0.5
                         )
                 )
+                .studioTopHighlight(cornerRadius: StudioRadius.pill, palette: palette)
         }
     }
 

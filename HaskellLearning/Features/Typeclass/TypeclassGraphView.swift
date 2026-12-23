@@ -521,23 +521,7 @@ private enum TypeclassSidebarMotion {
     static let pulseEase: Animation = .easeOut(duration: 0.30)
 }
 
-/// Lightweight pure-GPU tactile press-down detent for Typeclass & Typed Holes sidebar rows.
-/// Zero bounds shift and zero layout diffing: animates strictly GPU `scaleEffect` + `opacity`.
-private struct TypeclassSidebarRowButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(
-                reduceMotion ? nil : TypeclassSidebarMotion.pressSpring,
-                value: configuration.isPressed
-            )
-    }
-}
-
-/// Pure-GPU one-shot concentric expanding ring wave mounted only during the ~300ms pulse
+/// Lightweight pure-GPU one-shot concentric expanding ring wave mounted only during the ~300ms pulse
 /// so settled rows retain zero running animations and 0% idle CPU.
 private struct TypeclassOneShotRingWave: View {
     let color: Color
@@ -643,7 +627,7 @@ private struct TypedHoleOneShotHaloWave: View {
     @State private var expanded: Bool = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
+        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
             .strokeBorder(color, lineWidth: expanded ? 0.5 : 1.4)
             .scaleEffect(expanded ? 1.26 : 0.96)
             .opacity(expanded ? 0.0 : 0.56)
@@ -715,44 +699,6 @@ private struct TypedHoleSelectionPulseHalo: View {
             }
             cleanupTask = nil
         }
-    }
-}
-
-// MARK: - Layout-Stable Tactile Button Styles (Zero Bounds Shift)
-
-private struct ConstellationTactileButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var pressedScale: CGFloat = 0.955
-    var pressedOpacity: Double = 0.80
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
-            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
-    }
-}
-
-/// Weighted Apple-native tactile spring press style (GPU-only scale + opacity, zero layout shift)
-/// calibrated for primary floating specimen actions.
-private struct ConstellationWeightedButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var pressedScale: CGFloat = 0.965
-    var pressedOpacity: Double = 0.88
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
-            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
     }
 }
 
@@ -1442,7 +1388,6 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
         let relationLabel = relation.label
         let hasRelation = relationLabel != nil
         let selectionAnimation: Animation? = reduceMotion ? nil : TypeclassSidebarMotion.selectionSpring
-        let selectedBorderColor = palette.accent.opacity(palette.isDark ? 0.28 : 0.22)
 
         HStack(alignment: .center, spacing: 9) {
             // Fixed-frame architectural node dot + one-shot concentric pulse ring (pure GPU, zero relayout)
@@ -1479,7 +1424,7 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                         ),
                         scale: fontScale
                     ))
-                    .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                    .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.80)
                     .allowsTightening(true)
@@ -1521,19 +1466,19 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 8)
-        .padding(.vertical, 8)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                .fill(isSelected ? palette.accentTint : Color.clear)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                .fill(isSelected ? palette.tintedSelectionFill : Color.clear)
                 .animation(selectionAnimation, value: isSelected)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(
-                    isSelected ? selectedBorderColor : Color.clear,
+                    isSelected ? palette.tintedSelectionBorder : Color.clear,
                     lineWidth: palette.isHighContrast ? 1.0 : 0.75
                 )
                 .animation(selectionAnimation, value: isSelected)
@@ -1543,13 +1488,13 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
             Capsule()
                 .fill(palette.accent)
                 .frame(width: 2.5, height: 18)
-                .padding(.leading, 2.5)
+                .padding(.leading, 4)
                 .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
                 .opacity(isSelected ? 1 : 0)
                 .animation(selectionAnimation, value: isSelected)
                 .accessibilityHidden(true)
         }
-        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
     }
 }
 
@@ -1603,7 +1548,7 @@ private struct TypeclassGraphSidebarRow: View {
             )
             .equatable()
         }
-        .buttonStyle(TypeclassSidebarRowButtonStyle())
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
@@ -1626,7 +1571,6 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
 
     var body: some View {
         let selectionAnimation: Animation? = reduceMotion ? nil : TypeclassSidebarMotion.selectionSpring
-        let selectedBorderColor = palette.accent.opacity(palette.isDark ? 0.28 : 0.22)
 
         HStack(alignment: .center, spacing: 8) {
             StudioSidebarIndexBadge(
@@ -1654,7 +1598,7 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
                     ),
                     scale: fontScale
                 ))
-                .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.76)
                 .allowsTightening(true)
@@ -1664,7 +1608,7 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
             // Always mounted constant-slot completion checkmark for smooth pure-GPU pop without row reflow
             Image(systemName: "checkmark")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isSelected ? palette.accent : palette.verified)
+                .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.verified)
                 .frame(width: 14, alignment: .trailing)
                 .scaleEffect(reduceMotion ? 1.0 : (isSolved ? 1.0 : 0.45))
                 .opacity(isSolved ? 1.0 : 0.0)
@@ -1672,19 +1616,19 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
                 .animation(selectionAnimation, value: isSelected)
                 .accessibilityHidden(true)
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 8)
-        .padding(.vertical, 8)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
-                .fill(isSelected ? palette.accentTint : Color.clear)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                .fill(isSelected ? palette.tintedSelectionFill : Color.clear)
                 .animation(selectionAnimation, value: isSelected)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(
-                    isSelected ? selectedBorderColor : Color.clear,
+                    isSelected ? palette.tintedSelectionBorder : Color.clear,
                     lineWidth: palette.isHighContrast ? 1.0 : 0.75
                 )
                 .animation(selectionAnimation, value: isSelected)
@@ -1694,13 +1638,13 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
             Capsule()
                 .fill(palette.accent)
                 .frame(width: 2.5, height: 18)
-                .padding(.leading, 2.5)
+                .padding(.leading, 4)
                 .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
                 .opacity(isSelected ? 1 : 0)
                 .animation(selectionAnimation, value: isSelected)
                 .accessibilityHidden(true)
         }
-        .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
     }
 }
 
@@ -1747,7 +1691,7 @@ private struct TypedHoleSidebarRow: View {
             )
             .equatable()
         }
-        .buttonStyle(TypeclassSidebarRowButtonStyle())
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
         .hoverEffect(.highlight)
         .listRowInsets(EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8))
         .listRowBackground(Color.clear)
@@ -2135,7 +2079,7 @@ private struct TypeclassGraphStageHost: View {
                 .presentationDetents([Self.sheetMediumDetent, .large], selection: $sheetDetent)
                 .presentationBackgroundInteraction(.enabled(upThrough: Self.sheetMediumDetent))
                 .presentationDragIndicator(.visible)
-                .presentationCornerRadius(24)
+                .presentationCornerRadius(StudioRadius.lg)
                 .presentationBackground(palette.folio)
             }
             .onAppear {
@@ -2624,7 +2568,7 @@ private struct TypeclassFloatingSpecimenCardHost: View {
 
     var body: some View {
         if let node = selectedNode {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: StudioRadius.lg, style: .continuous)
             let lineageText = specimenLineageReadout(for: node)
             let summaryText = Self.conciseSpecimenSummary(for: node)
             let hasInlineMarkdown = summaryText.contains("`") || summaryText.contains("**")
@@ -2633,7 +2577,7 @@ private struct TypeclassFloatingSpecimenCardHost: View {
                 VStack(alignment: .leading, spacing: 5) {
                     if compact {
                         HStack(alignment: .center, spacing: 7) {
-                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            Capsule()
                                 .fill(palette.accent)
                                 .frame(width: 3, height: 14)
                                 .accessibilityHidden(true)
@@ -2653,7 +2597,7 @@ private struct TypeclassFloatingSpecimenCardHost: View {
                         // fit untruncated, cleanly falling back without ever clipping `超类...` at tighter widths.
                         ViewThatFits(in: .horizontal) {
                             HStack(alignment: .center, spacing: 7) {
-                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                Capsule()
                                     .fill(palette.accent)
                                     .frame(width: 3, height: 14)
                                     .accessibilityHidden(true)
@@ -2674,7 +2618,7 @@ private struct TypeclassFloatingSpecimenCardHost: View {
                             }
 
                             HStack(alignment: .center, spacing: 7) {
-                                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                Capsule()
                                     .fill(palette.accent)
                                     .frame(width: 3, height: 14)
                                     .accessibilityHidden(true)
@@ -2749,7 +2693,7 @@ private struct TypeclassFloatingSpecimenCardHost: View {
                     )
                     .contentShape(Capsule())
                 }
-                .buttonStyle(ConstellationWeightedButtonStyle())
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.965, pressedOpacity: 0.88))
                 .hoverEffect(.highlight)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel("查看 \(node.id) 的定律与定义")
@@ -2778,6 +2722,7 @@ private struct TypeclassFloatingSpecimenCardHost: View {
                         )
                 }
             }
+            .studioTopHighlight(cornerRadius: StudioRadius.lg, palette: palette)
             .accessibilityElement(children: .contain)
         }
     }
@@ -2845,7 +2790,7 @@ private struct TypeclassFloatingCameraPill: View {
                 HStack(spacing: 5) {
                     Image(systemName: "link")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(showConceptualEdges ? palette.ink : palette.mutedInk)
+                        .foregroundStyle(showConceptualEdges ? palette.tintedSelectionInk : palette.mutedInk)
                         .symbolEffect(.bounce, value: showConceptualEdges)
                         .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(true)
@@ -2853,7 +2798,7 @@ private struct TypeclassFloatingCameraPill: View {
                     if !iconOnlyConceptual {
                         Text("概念边")
                             .font(showConceptualEdges ? activeLabelFont : controlLabelFont)
-                            .foregroundStyle(showConceptualEdges ? palette.ink : palette.mutedInk)
+                            .foregroundStyle(showConceptualEdges ? palette.tintedSelectionInk : palette.mutedInk)
                             .lineLimit(1)
                             .minimumScaleFactor(0.86)
                             .fixedSize(horizontal: true, vertical: false)
@@ -2863,11 +2808,11 @@ private struct TypeclassFloatingCameraPill: View {
                 .frame(height: 34)
                 .background(
                     Capsule()
-                        .fill(showConceptualEdges ? palette.linen : Color.clear)
+                        .fill(showConceptualEdges ? palette.tintedSelectionFill : Color.clear)
                 )
                 .overlay(
                     Capsule()
-                        .strokeBorder(showConceptualEdges ? palette.hairline : Color.clear, lineWidth: 0.5)
+                        .strokeBorder(showConceptualEdges ? palette.tintedSelectionBorder : Color.clear, lineWidth: 0.5)
                 )
                 .animation(
                     EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
@@ -2876,7 +2821,7 @@ private struct TypeclassFloatingCameraPill: View {
                 .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Capsule())
             }
-            .buttonStyle(ConstellationTactileButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
             .hoverEffect(.highlight)
             .accessibilityLabel(showConceptualEdges ? "隐藏概念关联连线" : "显示概念关联连线")
             .accessibilityAddTraits(showConceptualEdges ? .isSelected : [])
@@ -2897,7 +2842,7 @@ private struct TypeclassFloatingCameraPill: View {
                     .frame(width: EditorialMetrics.minTapTarget, height: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ConstellationTactileButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
             .hoverEffect(.highlight)
             .accessibilityLabel("缩小图谱")
 
@@ -2918,7 +2863,7 @@ private struct TypeclassFloatingCameraPill: View {
                     .frame(width: EditorialMetrics.minTapTarget, height: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(ConstellationTactileButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
             .hoverEffect(.highlight)
             .accessibilityLabel("放大图谱")
 
@@ -2955,7 +2900,7 @@ private struct TypeclassFloatingCameraPill: View {
                 .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Capsule())
             }
-            .buttonStyle(ConstellationTactileButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
             .hoverEffect(.highlight)
             .accessibilityLabel("将视图聚焦到当前选中类型类")
 
@@ -2984,7 +2929,7 @@ private struct TypeclassFloatingCameraPill: View {
                 .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Capsule())
             }
-            .buttonStyle(ConstellationTactileButtonStyle())
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
             .hoverEffect(.highlight)
             .accessibilityLabel("缩放图谱以完整显示全景")
         }
@@ -3010,6 +2955,24 @@ private struct TypeclassFloatingCameraPill: View {
                         Capsule()
                             .strokeBorder(palette.hairline, lineWidth: 0.5)
                     )
+            }
+        }
+        .overlay {
+            if palette.isAdaptive || palette.isDark {
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            stops: [
+                                .init(color: palette.cardTopHighlight, location: 0.0),
+                                .init(color: palette.cardTopHighlight.opacity(0.32), location: 0.18),
+                                .init(color: .clear, location: 0.42)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -3605,7 +3568,20 @@ private struct TypedHolesWorkbenchView: View {
         let hole = prepared.hole
         return VStack(alignment: .leading, spacing: 10) {
             TypeclassChipFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
-                EditorialBadge(hole.conceptTag, tone: .accent, systemImage: "questionmark.square.dashed")
+                HStack(spacing: 5) {
+                    Image(systemName: "questionmark.square.dashed")
+                        .font(EditorialFonts.scaled(11.5, weight: .semibold, scale: fontScale))
+                        .accessibilityHidden(true)
+                    Text(hole.conceptTag)
+                        .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(palette.tintedSelectionInk)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(palette.tintedSelectionFill))
+                .overlay(Capsule().strokeBorder(palette.tintedSelectionBorder, lineWidth: 0.5))
+
                 EditorialBadge("_ :: \(hole.inferredHoleType)", tone: .neutral)
             }
 
@@ -3626,12 +3602,16 @@ private struct TypedHolesWorkbenchView: View {
         let candidate = selectedCandidate?.candidate
         let holeText = candidate?.code ?? hole.holeDisplay
         let holeAccent: Color = {
-            guard let candidate else { return palette.accent }
+            guard let candidate else { return palette.tintedSelectionInk }
             return candidate.isValid ? palette.jade : palette.vermilion
         }()
         let holeFillTint: Color = {
-            guard let candidate else { return palette.accentTint }
+            guard let candidate else { return palette.tintedSelectionFill }
             return candidate.isValid ? palette.jadeTint : palette.vermilionTint
+        }()
+        let holeBorderColor: Color = {
+            guard let candidate else { return palette.tintedSelectionBorder }
+            return (candidate.isValid ? palette.jade : palette.vermilion).opacity(0.75)
         }()
         let filledExpression = "\(hole.exprBefore)\(holeText)\(hole.exprAfter)"
 
@@ -3642,6 +3622,7 @@ private struct TypedHolesWorkbenchView: View {
                     holeText: holeText,
                     holeAccent: holeAccent,
                     holeFillTint: holeFillTint,
+                    holeBorderColor: holeBorderColor,
                     pointSize: 19.5
                 )
 
@@ -3650,6 +3631,7 @@ private struct TypedHolesWorkbenchView: View {
                     holeText: holeText,
                     holeAccent: holeAccent,
                     holeFillTint: holeFillTint,
+                    holeBorderColor: holeBorderColor,
                     pointSize: 16.0
                 )
 
@@ -3658,6 +3640,7 @@ private struct TypedHolesWorkbenchView: View {
                     holeText: holeText,
                     holeAccent: holeAccent,
                     holeFillTint: holeFillTint,
+                    holeBorderColor: holeBorderColor,
                     pointSize: 15.0
                 )
             }
@@ -3678,7 +3661,7 @@ private struct TypedHolesWorkbenchView: View {
                         .frame(minHeight: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(ConstellationTactileButtonStyle())
+                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
                 .hoverEffect(.highlight)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel("重置表达式为空洞占位符")
@@ -3688,17 +3671,18 @@ private struct TypedHolesWorkbenchView: View {
         .padding(.vertical, candidate != nil ? 12 : 20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.codeWell)
         )
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(
                     candidate != nil ? holeAccent.opacity(0.45) : palette.hairline,
                     lineWidth: candidate != nil ? 1.25 : 0.5
                 )
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         .draggable(filledExpression)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Typed Hole 表达式：\(filledExpression)，空洞推断类型 \(hole.inferredHoleType)")
@@ -3708,6 +3692,7 @@ private struct TypedHolesWorkbenchView: View {
         holeText: String,
         holeAccent: Color,
         holeFillTint: Color,
+        holeBorderColor: Color,
         pointSize: CGFloat
     ) -> some View {
         Text(holeText)
@@ -3716,12 +3701,12 @@ private struct TypedHolesWorkbenchView: View {
             .padding(.horizontal, pointSize >= 18 ? 10 : 8)
             .padding(.vertical, pointSize >= 18 ? 4 : 3)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .fill(holeFillTint)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(holeAccent.opacity(0.75), lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
+                    .strokeBorder(holeBorderColor, lineWidth: 1.25)
             )
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 4)
@@ -3733,6 +3718,7 @@ private struct TypedHolesWorkbenchView: View {
         holeText: String,
         holeAccent: Color,
         holeFillTint: Color,
+        holeBorderColor: Color,
         pointSize: CGFloat
     ) -> some View {
         let hole = prepared.hole
@@ -3749,6 +3735,7 @@ private struct TypedHolesWorkbenchView: View {
                 holeText: holeText,
                 holeAccent: holeAccent,
                 holeFillTint: holeFillTint,
+                holeBorderColor: holeBorderColor,
                 pointSize: pointSize
             )
 
@@ -3767,6 +3754,7 @@ private struct TypedHolesWorkbenchView: View {
         holeText: String,
         holeAccent: Color,
         holeFillTint: Color,
+        holeBorderColor: Color,
         pointSize: CGFloat
     ) -> some View {
         let hole = prepared.hole
@@ -3783,6 +3771,7 @@ private struct TypedHolesWorkbenchView: View {
                 holeText: holeText,
                 holeAccent: holeAccent,
                 holeFillTint: holeFillTint,
+                holeBorderColor: holeBorderColor,
                 pointSize: pointSize
             )
 
@@ -3849,16 +3838,17 @@ private struct TypedHolesWorkbenchView: View {
                         .padding(.vertical, 12)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
                         .background(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                 .fill(surfaceColor)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                 .strokeBorder(
                                     isChosen ? statusColor.opacity(0.55) : palette.hairline,
                                     lineWidth: isChosen ? 1.25 : 0.5
                                 )
                         )
+                        .studioTopHighlight(cornerRadius: StudioRadius.sm, palette: palette)
                     }
                     .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.88))
                     .editorialShake(trigger: shakeTrigger, amplitude: 7)
@@ -4036,7 +4026,13 @@ private struct TypedHolesWorkbenchView: View {
         let progressRatio = CGFloat(clampedRevealed) / CGFloat(total)
         let badgeDiameter = max(26, ceil(26 * fontScale.scaleMultiplier))
         let activeColor: Color = isComplete ? palette.jade : palette.accent
-        let activeTint: Color = isComplete ? palette.jadeTint : palette.accentTint
+        let activeInk: Color = isComplete ? palette.jade : palette.tintedSelectionInk
+        let activeCardFill: Color = isComplete
+            ? palette.jadeTint.opacity(palette.isDark ? 0.22 : 0.36)
+            : palette.tintedSelectionFill.opacity(palette.isDark ? 0.72 : 0.65)
+        let activeCardBorder: Color = isComplete
+            ? palette.jade.opacity(palette.isDark ? 0.44 : 0.34)
+            : palette.tintedSelectionBorder
 
         return VStack(alignment: .leading, spacing: 14) {
             Color.clear
@@ -4060,7 +4056,7 @@ private struct TypedHolesWorkbenchView: View {
                                 systemImage: isComplete ? "arrow.counterclockwise" : "list.bullet.indent"
                             )
                         }
-                        .buttonStyle(EditorialGhostButtonStyle(tint: activeColor))
+                        .buttonStyle(EditorialGhostButtonStyle(tint: activeInk))
                     }
                 }
             }
@@ -4090,47 +4086,68 @@ private struct TypedHolesWorkbenchView: View {
                 ForEach(Array(prepared.unificationSteps.prefix(clampedRevealed).enumerated()), id: \.element.id) { idx, item in
                     let step = item.step
                     let isLatestStep = idx == clampedRevealed - 1
-                    let stepTintColor: Color = isLatestStep ? activeColor : palette.secondaryInk
+                    let stepTintColor: Color = isLatestStep ? activeInk : palette.secondaryInk
 
                     HStack(alignment: .top, spacing: 14) {
-                        // Left timeline badge + outer halo on active step
+                        // Left timeline badge + outer halo on active step (restrained tinted selection while in progress)
                         ZStack {
                             if isLatestStep {
                                 Circle()
-                                    .strokeBorder(activeColor.opacity(palette.isDark ? 0.36 : 0.28), lineWidth: 2)
+                                    .strokeBorder(activeCardBorder, lineWidth: 1.5)
                                     .frame(width: badgeDiameter + 6, height: badgeDiameter + 6)
                             }
 
                             Circle()
-                                .fill(isLatestStep ? activeColor : palette.linen)
+                                .fill(
+                                    isLatestStep
+                                        ? (isComplete ? palette.jade : palette.tintedSelectionFill)
+                                        : palette.linen
+                                )
                                 .frame(width: badgeDiameter, height: badgeDiameter)
                                 .overlay(
                                     Circle()
                                         .strokeBorder(
-                                            isLatestStep ? Color.clear : palette.structuralRule,
+                                            isLatestStep
+                                                ? (isComplete ? Color.clear : palette.tintedSelectionBorder)
+                                                : palette.structuralRule,
                                             lineWidth: 0.85
                                         )
                                 )
 
                             Text("\(step.step)")
                                 .font(EditorialFonts.scaledCode(11.5, weight: .bold, scale: fontScale).monospacedDigit())
-                                .foregroundStyle(isLatestStep ? palette.accentForeground : palette.secondaryInk)
+                                .foregroundStyle(
+                                    isLatestStep
+                                        ? (isComplete ? palette.accentForeground : palette.tintedSelectionInk)
+                                        : palette.secondaryInk
+                                )
                         }
                         .frame(width: badgeDiameter + 6, height: badgeDiameter + 6)
                         .padding(.top, isLatestStep ? 6 : 2)
 
-                        // Step derivation card (latest step framed in subtle accent tint; earlier steps calm & scannable)
+                        // Step derivation card (latest step framed in restrained tinted selection; earlier steps calm & scannable)
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(alignment: .center, spacing: 8) {
-                                EditorialBadge(
-                                    step.source,
-                                    tone: isLatestStep ? (isComplete ? .verified : .accent) : .neutral
-                                )
+                                if isLatestStep && !isComplete {
+                                    Text(step.source)
+                                        .font(EditorialFonts.scaled(11.5, weight: .semibold, scale: fontScale))
+                                        .foregroundStyle(palette.tintedSelectionInk)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3)
+                                        .background(Capsule().fill(palette.tintedSelectionFill))
+                                        .overlay(Capsule().strokeBorder(palette.tintedSelectionBorder, lineWidth: 0.5))
+                                } else {
+                                    EditorialBadge(
+                                        step.source,
+                                        tone: isLatestStep ? .verified : .neutral
+                                    )
+                                }
 
                                 Spacer(minLength: 0)
                             }
 
-                            // Explicit Hindley-Milner constraint turnstile equation plate
+                            // Explicit Hindley-Milner constraint turnstile equation plate (concentric sm inside md)
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Text("⊢")
                                     .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale))
@@ -4147,14 +4164,14 @@ private struct TypedHolesWorkbenchView: View {
                             .padding(.horizontal, 11)
                             .padding(.vertical, 8)
                             .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                     .fill(isLatestStep ? palette.codeWell : palette.folio.opacity(palette.isDark ? 0.65 : 0.82))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                     .strokeBorder(
-                                        isLatestStep ? activeColor.opacity(0.32) : palette.hairline,
-                                        lineWidth: isLatestStep ? 0.9 : 0.5
+                                        isLatestStep ? activeCardBorder : palette.hairline,
+                                        lineWidth: isLatestStep ? 0.85 : 0.5
                                     )
                             )
 
@@ -4169,12 +4186,13 @@ private struct TypedHolesWorkbenchView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background {
                             if isLatestStep {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(activeTint.opacity(palette.isDark ? 0.20 : 0.34))
+                                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
+                                    .fill(activeCardFill)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .strokeBorder(activeColor.opacity(palette.isDark ? 0.42 : 0.34), lineWidth: 1.0)
+                                        RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
+                                            .strokeBorder(activeCardBorder, lineWidth: 0.9)
                                     )
+                                    .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
                                     .overlay(alignment: .leading) {
                                         Capsule()
                                             .fill(activeColor)
@@ -4191,7 +4209,7 @@ private struct TypedHolesWorkbenchView: View {
                         Rectangle()
                             .fill(
                                 isLatestStep
-                                    ? activeColor.opacity(palette.isDark ? 0.45 : 0.35)
+                                    ? activeCardBorder
                                     : palette.hairline
                             )
                             .frame(width: isLatestStep ? 1.5 : 1.0)
@@ -4211,19 +4229,19 @@ private struct TypedHolesWorkbenchView: View {
                 HStack(alignment: .top, spacing: 14) {
                     ZStack {
                         Circle()
-                            .fill(isComplete ? palette.jade : palette.accentTint)
+                            .fill(isComplete ? palette.jade : palette.tintedSelectionFill)
                             .frame(width: badgeDiameter, height: badgeDiameter)
                             .overlay(
                                 Circle()
                                     .strokeBorder(
-                                        isComplete ? Color.clear : palette.accent.opacity(0.55),
+                                        isComplete ? Color.clear : palette.tintedSelectionBorder,
                                         lineWidth: 1.0
                                     )
                             )
 
                         Image(systemName: isComplete ? "checkmark" : "arrow.down")
                             .font(.system(size: 11.5, weight: .bold))
-                            .foregroundStyle(isComplete ? palette.accentForeground : palette.accent)
+                            .foregroundStyle(isComplete ? palette.accentForeground : palette.tintedSelectionInk)
                             .accessibilityHidden(true)
                     }
                     .frame(width: badgeDiameter + 6, height: badgeDiameter + 6)
@@ -4263,13 +4281,14 @@ private struct TypedHolesWorkbenchView: View {
                         .padding(.vertical, 11)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                                 .fill(palette.jadeTint.opacity(palette.isDark ? 0.24 : 0.45))
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                                 .strokeBorder(palette.jade.opacity(palette.isDark ? 0.48 : 0.40), lineWidth: 1.0)
                         )
+                        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
                         .transition(.opacity.combined(with: .offset(y: 6)))
                     }
                 }
@@ -4358,7 +4377,7 @@ private struct TypeclassSpecimenSheetView: View {
                                             .frame(width: EditorialMetrics.minTapTarget, height: EditorialMetrics.minTapTarget)
                                             .contentShape(Circle())
                                     }
-                                    .buttonStyle(ConstellationTactileButtonStyle())
+                                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
                                     .hoverEffect(.highlight)
                                     .accessibilityLabel("关闭类型类详情")
                                 }
@@ -4445,11 +4464,12 @@ private struct TypeclassSpecimenSheetView: View {
                                 }
                                 .padding(14)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(palette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .background(palette.canvas, in: RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                                 )
+                                .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
                             }
 
                             if !node.minimalDefinition.isEmpty {
@@ -4496,11 +4516,12 @@ private struct TypeclassSpecimenSheetView: View {
                                                     .frame(maxWidth: .infinity, alignment: .leading)
                                             }
                                             .background(palette.codeWell)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                            .clipShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                                     .strokeBorder(palette.hairline, lineWidth: 0.5)
                                             )
+                                            .studioTopHighlight(cornerRadius: StudioRadius.sm, palette: palette)
 
                                             EditorialInlineText(
                                                 law.explanation,
@@ -4538,19 +4559,19 @@ private struct TypeclassSpecimenSheetView: View {
                                                                 scale: fontScale
                                                             )
                                                         )
-                                                        .foregroundStyle(palette.accent)
+                                                        .foregroundStyle(palette.tintedSelectionInk)
                                                         .lineLimit(1)
                                                         .minimumScaleFactor(0.82)
                                                         .padding(.horizontal, 8)
                                                         .padding(.vertical, 3.5)
                                                         .background(
-                                                            palette.accentTint,
-                                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                            palette.tintedSelectionFill,
+                                                            in: RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                                         )
                                                         .overlay(
-                                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                                                 .strokeBorder(
-                                                                    palette.accent.opacity(palette.isHighContrast ? 0.55 : 0.22),
+                                                                    palette.tintedSelectionBorder,
                                                                     lineWidth: palette.isHighContrast ? 1.0 : 0.5
                                                                 )
                                                         )
@@ -4581,10 +4602,10 @@ private struct TypeclassSpecimenSheetView: View {
                                                         .frame(maxWidth: .infinity, alignment: .leading)
                                                         .background(
                                                             palette.codeWell,
-                                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                            in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                                         )
                                                         .overlay(
-                                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                                                         )
                                                 }
@@ -4599,14 +4620,15 @@ private struct TypeclassSpecimenSheetView: View {
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .background(palette.canvas, in: RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                                             .strokeBorder(
                                                 palette.hairline,
                                                 lineWidth: palette.isHighContrast ? 1.0 : 0.5
                                             )
                                     )
+                                    .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
                                 }
                             }
 
@@ -4670,7 +4692,7 @@ private struct TypeclassSpecimenSheetView: View {
                                                 )
                                                 .padding(.vertical, 3)
                                             }
-                                            .buttonStyle(ConstellationTactileButtonStyle())
+                                            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
                                             .hoverEffect(.highlight)
                                         }
                                     }
@@ -4771,14 +4793,15 @@ private struct TypeclassSpecimenSheetView: View {
             }
         }
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.codeWell)
         )
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         .draggable(code)
     }
 
@@ -4802,7 +4825,7 @@ private struct TypeclassSpecimenSheetView: View {
                     } label: {
                         lineageChipPill(targetId, tone: tone)
                     }
-                    .buttonStyle(ConstellationTactileButtonStyle())
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
                     .hoverEffect(.highlight)
                     .accessibilityLabel("切换焦点至\(title)节点 \(targetId)")
                 }
@@ -4938,9 +4961,9 @@ private enum TypeclassCameraGeometry {
 
     static func dockMetrics(for viewport: CGSize) -> (topInset: CGFloat, bottomInset: CGFloat, sideInset: CGFloat) {
         if viewport.width >= 660 {
-            return (topInset: 18, bottomInset: 122, sideInset: 22)
+            return (topInset: 12, bottomInset: 108, sideInset: 12)
         } else {
-            return (topInset: 18, bottomInset: 184, sideInset: 16)
+            return (topInset: 12, bottomInset: 168, sideInset: 10)
         }
     }
 
@@ -5331,6 +5354,19 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
         let framePath: Path
         let tickPath: Path
         let titlePoint: CGPoint
+        let headerHaloRect: CGRect
+        let headerHaloPath: Path
+    }
+
+    struct RoutedEdgeGeometry: Sendable {
+        let start: CGPoint
+        let control1: CGPoint
+        let control2: CGPoint
+        let end: CGPoint
+        let arrowTip: CGPoint
+        let arrowLeft: CGPoint
+        let arrowRight: CGPoint
+        let labelCenter: CGPoint?
     }
 
     struct NodeTextLayoutSpec: Sendable {
@@ -5365,6 +5401,7 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
         let clusters: [PrecomputedClusterSpec]
         let nodes: [PrecomputedNodeSpec]
         let nodesById: [String: PrecomputedNodeSpec]
+        let routedEdgesById: [String: RoutedEdgeGeometry]
         let allSuperCurves: Path
         let allSuperArrows: Path
         let allSuperLabels: [EdgeLabelSpec]
@@ -5522,9 +5559,9 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
 
     private static func baseKindFontSize(for fontScale: ReaderFontScale) -> CGFloat {
         switch fontScale {
-        case .compact: return 9.5
-        case .standard: return 10.0
-        case .large: return 10.8
+        case .compact: return 10.8
+        case .standard: return 11.5
+        case .large: return 12.2
         }
     }
 
@@ -5566,16 +5603,361 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
         )
     }
 
-    private static func appendWorldCurve(of item: PrecomputedTypeclassEdge, to path: inout Path) {
-        path.move(to: item.start)
-        path.addCurve(to: item.end, control1: item.control1, control2: item.control2)
+    private static func appendRoutedCurve(of geom: RoutedEdgeGeometry, to path: inout Path) {
+        path.move(to: geom.start)
+        path.addCurve(to: geom.end, control1: geom.control1, control2: geom.control2)
     }
 
-    private static func appendWorldArrow(of item: PrecomputedTypeclassEdge, to path: inout Path) {
-        path.move(to: item.arrowTip)
-        path.addLine(to: item.arrowLeft)
-        path.addLine(to: item.arrowRight)
+    private static func appendRoutedArrow(of geom: RoutedEdgeGeometry, to path: inout Path) {
+        path.move(to: geom.arrowTip)
+        path.addLine(to: geom.arrowLeft)
+        path.addLine(to: geom.arrowRight)
         path.closeSubpath()
+    }
+
+    private static func cubicPoint(start: CGPoint, c1: CGPoint, c2: CGPoint, end: CGPoint, t: CGFloat) -> CGPoint {
+        let u = 1.0 - t
+        let uu = u * u
+        let tt = t * t
+        let uuu = uu * u
+        let ttt = tt * t
+        return CGPoint(
+            x: uuu * start.x + 3.0 * uu * t * c1.x + 3.0 * u * tt * c2.x + ttt * end.x,
+            y: uuu * start.y + 3.0 * uu * t * c1.y + 3.0 * u * tt * c2.y + ttt * end.y
+        )
+    }
+
+    private static func makeArrowVertices(
+        at tip: CGPoint,
+        direction: CGVector,
+        size: CGFloat
+    ) -> (tip: CGPoint, left: CGPoint, right: CGPoint) {
+        let length = hypot(direction.dx, direction.dy)
+        guard length > 0.001 else { return (tip, tip, tip) }
+        let ux = direction.dx / length
+        let uy = direction.dy / length
+        let px = -uy
+        let py = ux
+        let base = CGPoint(x: tip.x - ux * size, y: tip.y - uy * size)
+        let left = CGPoint(x: base.x + px * size * 0.44, y: base.y + py * size * 0.44)
+        let right = CGPoint(x: base.x - px * size * 0.44, y: base.y - py * size * 0.44)
+        return (tip, left, right)
+    }
+
+    /// Corridor-aware conceptual edge router:
+    /// Detects whenever a cross-cluster conceptual cubic Bézier curve (such as `Monad -> Comonad`)
+    /// intersects the top `34pt` header band of any intermediate cluster box (e.g. `traversal-dual`)
+    /// or any cluster title halo, and smoothly biases the curve & label pill through the open
+    /// inter-cluster corridor with zero text or card collisions.
+    private static func buildRoutedEdges(
+        layout: PrecomputedTypeclassLayout,
+        clusters: [PrecomputedClusterSpec]
+    ) -> [String: RoutedEdgeGeometry] {
+        let clusterById = Dictionary(uniqueKeysWithValues: clusters.map { ($0.clusterId, $0) })
+        let headerBandById: [String: CGRect] = Dictionary(uniqueKeysWithValues: clusters.map { spec in
+            (spec.clusterId, CGRect(x: spec.rect.minX, y: spec.rect.minY, width: spec.rect.width, height: 34.0))
+        })
+
+        var placedLabels: [CGRect] = []
+        for item in layout.edges where item.isSuperclass {
+            if let text = item.labelText, let pt = item.labelCenter {
+                let w = max(56, CGFloat(text.count) * 11.0 + 16)
+                placedLabels.append(CGRect(x: pt.x - w * 0.5, y: pt.y - 10.5, width: w, height: 21.0))
+            }
+        }
+
+        func defaultGeometry(for item: PrecomputedTypeclassEdge) -> RoutedEdgeGeometry {
+            RoutedEdgeGeometry(
+                start: item.start,
+                control1: item.control1,
+                control2: item.control2,
+                end: item.end,
+                arrowTip: item.arrowTip,
+                arrowLeft: item.arrowLeft,
+                arrowRight: item.arrowRight,
+                labelCenter: item.labelCenter
+            )
+        }
+
+        func evaluateCurve(
+            start: CGPoint,
+            c1: CGPoint,
+            c2: CGPoint,
+            end: CGPoint,
+            srcId: String,
+            dstId: String,
+            srcClusterId: String,
+            dstClusterId: String
+        ) -> (score: CGFloat, interHeaderHits: Int, titleHaloHits: Int, nodeHits: Int) {
+            var interHeaderHits = 0
+            var titleHaloHits = 0
+            var nodeHits = 0
+            var oobHits = 0
+            var curveLength: CGFloat = 0
+            var prev = start
+            let canvasBounds = CGRect(origin: .zero, size: layout.canvasSize).insetBy(dx: 10, dy: 10)
+
+            for step in 1...27 {
+                let t = CGFloat(step) / 28.0
+                let pt = cubicPoint(start: start, c1: c1, c2: c2, end: end, t: t)
+                curveLength += hypot(pt.x - prev.x, pt.y - prev.y)
+                prev = pt
+
+                if !canvasBounds.contains(pt) {
+                    oobHits += 1
+                }
+                for node in layout.nodes where node.id != srcId && node.id != dstId {
+                    if node.rect.insetBy(dx: -7, dy: -7).contains(pt) {
+                        nodeHits += 1
+                        break
+                    }
+                }
+                for cluster in clusters {
+                    if cluster.clusterId != srcClusterId && cluster.clusterId != dstClusterId,
+                       let band = headerBandById[cluster.clusterId],
+                       band.insetBy(dx: -3, dy: -3).contains(pt) {
+                        interHeaderHits += 1
+                        break
+                    }
+                }
+                for cluster in clusters {
+                    if cluster.headerHaloRect.insetBy(dx: -5, dy: -5).contains(pt) {
+                        titleHaloHits += 1
+                        break
+                    }
+                }
+            }
+
+            let score = CGFloat(interHeaderHits) * 1200.0
+                + CGFloat(titleHaloHits) * 800.0
+                + CGFloat(nodeHits) * 240.0
+                + CGFloat(oobHits) * 600.0
+                + curveLength * 0.02
+            return (score, interHeaderHits, titleHaloHits, nodeHits)
+        }
+
+        func chooseOpenLabelPoint(
+            text: String,
+            start: CGPoint,
+            c1: CGPoint,
+            c2: CGPoint,
+            end: CGPoint
+        ) -> CGPoint {
+            let estW = max(58, CGFloat(text.count) * 11.5 + 18)
+            let estH: CGFloat = 22
+            let candidateTs: [CGFloat] = [0.52, 0.48, 0.58, 0.42, 0.64, 0.36, 0.70]
+            let normalOffsets: [CGFloat] = [0, -14, 14, -26, 26]
+            let dx = end.x - start.x
+            let dy = end.y - start.y
+            let len = max(hypot(dx, dy), 1)
+            let nx = -dy / len
+            let ny = dx / len
+
+            for t in candidateTs {
+                let base = cubicPoint(start: start, c1: c1, c2: c2, end: end, t: t)
+                for off in normalOffsets {
+                    let pt = CGPoint(x: base.x + nx * off, y: base.y + ny * off)
+                    let rect = CGRect(x: pt.x - estW * 0.5, y: pt.y - estH * 0.5, width: estW, height: estH)
+                    let hitsNode = layout.nodes.contains { $0.rect.insetBy(dx: -6, dy: -6).intersects(rect) }
+                    let hitsHeader = clusters.contains {
+                        $0.headerHaloRect.insetBy(dx: -6, dy: -6).intersects(rect)
+                            || (headerBandById[$0.clusterId]?.insetBy(dx: -2, dy: -2).intersects(rect) ?? false)
+                    }
+                    let hitsLabel = placedLabels.contains { $0.insetBy(dx: -4, dy: -4).intersects(rect) }
+                    if !hitsNode && !hitsHeader && !hitsLabel {
+                        placedLabels.append(rect)
+                        return pt
+                    }
+                }
+            }
+
+            let fallback = cubicPoint(start: start, c1: c1, c2: c2, end: end, t: 0.52)
+            placedLabels.append(CGRect(x: fallback.x - estW * 0.5, y: fallback.y - estH * 0.5, width: estW, height: estH))
+            return fallback
+        }
+
+        var result: [String: RoutedEdgeGeometry] = [:]
+        result.reserveCapacity(layout.edges.count)
+
+        for item in layout.edges {
+            guard !item.isSuperclass,
+                  let src = layout.nodesById[item.edge.from],
+                  let dst = layout.nodesById[item.edge.to],
+                  src.node.cluster != dst.node.cluster,
+                  let srcCluster = clusterById[src.node.cluster],
+                  let dstCluster = clusterById[dst.node.cluster] else {
+                result[item.id] = defaultGeometry(for: item)
+                continue
+            }
+
+            let baseEval = evaluateCurve(
+                start: item.start,
+                c1: item.control1,
+                c2: item.control2,
+                end: item.end,
+                srcId: src.id,
+                dstId: dst.id,
+                srcClusterId: srcCluster.clusterId,
+                dstClusterId: dstCluster.clusterId
+            )
+
+            let labelHitsHeader: Bool = {
+                guard let label = item.labelText, let pt = item.labelCenter else { return false }
+                let estW = max(58, CGFloat(label.count) * 11.5 + 18)
+                let rect = CGRect(x: pt.x - estW * 0.5, y: pt.y - 11, width: estW, height: 22)
+                return clusters.contains {
+                    $0.headerHaloRect.insetBy(dx: -4, dy: -4).intersects(rect)
+                        || (($0.clusterId != srcCluster.clusterId && $0.clusterId != dstCluster.clusterId)
+                            && (headerBandById[$0.clusterId]?.intersects(rect) ?? false))
+                }
+            }()
+
+            guard baseEval.interHeaderHits > 0 || baseEval.titleHaloHits > 0 || labelHitsHeader else {
+                if let label = item.labelText, let pt = item.labelCenter {
+                    let estW = max(58, CGFloat(label.count) * 11.5 + 18)
+                    placedLabels.append(CGRect(x: pt.x - estW * 0.5, y: pt.y - 11, width: estW, height: 22))
+                }
+                result[item.id] = defaultGeometry(for: item)
+                continue
+            }
+
+            // Identify offending intermediate clusters whose top 34pt header band was crossed
+            var offendingClusters: [PrecomputedClusterSpec] = []
+            for cluster in clusters where cluster.clusterId != srcCluster.clusterId && cluster.clusterId != dstCluster.clusterId {
+                guard let band = headerBandById[cluster.clusterId] else { continue }
+                for step in 1...23 {
+                    let pt = cubicPoint(start: item.start, c1: item.control1, c2: item.control2, end: item.end, t: CGFloat(step) / 24.0)
+                    if band.insetBy(dx: -4, dy: -4).contains(pt) {
+                        offendingClusters.append(cluster)
+                        break
+                    }
+                }
+            }
+
+            var endOptions: [CGPoint] = [item.end]
+            if dst.rect.minY - dstCluster.rect.minY < 64.0 {
+                endOptions.append(CGPoint(x: dst.rect.minX + dst.rect.width * 0.22, y: dst.rect.minY))
+                endOptions.append(CGPoint(x: dst.rect.minX + dst.rect.width * 0.78, y: dst.rect.minY))
+            }
+
+            var candidates: [(start: CGPoint, c1: CGPoint, c2: CGPoint, end: CGPoint)] = [
+                (item.start, item.control1, item.control2, item.end)
+            ]
+
+            for candEnd in endOptions {
+                for offending in offendingClusters {
+                    let corridorX: CGFloat = srcCluster.rect.maxX < offending.rect.minX
+                        ? (srcCluster.rect.maxX + offending.rect.minX) * 0.5
+                        : (offending.rect.minX - 19.0)
+                    let corridorYBelow: CGFloat = offending.rect.maxY < dstCluster.rect.minY
+                        ? (offending.rect.maxY + dstCluster.rect.minY) * 0.5
+                        : (offending.rect.maxY + 19.0)
+                    let corridorYAbove: CGFloat = offending.rect.minY - 19.0
+
+                    // Below/left inter-cluster channel (primary clean corridor for Monad -> Comonad around traversal-dual)
+                    for biasY in [CGFloat(24), 48, 70] {
+                        candidates.append((
+                            item.start,
+                            CGPoint(x: corridorX, y: corridorYBelow + biasY),
+                            CGPoint(x: candEnd.x - 38.0, y: corridorYBelow - 13.0),
+                            candEnd
+                        ))
+                        candidates.append((
+                            item.start,
+                            CGPoint(x: corridorX, y: corridorYBelow + biasY),
+                            CGPoint(x: corridorX + 120.0, y: corridorYBelow),
+                            candEnd
+                        ))
+                    }
+
+                    // Upper inter-cluster corridor arcing cleanly above offending header band
+                    candidates.append((
+                        item.start,
+                        CGPoint(x: item.start.x - 90.0, y: corridorYAbove),
+                        CGPoint(x: corridorX, y: corridorYAbove),
+                        candEnd
+                    ))
+                    candidates.append((
+                        item.start,
+                        CGPoint(x: corridorX, y: corridorYAbove),
+                        CGPoint(x: corridorX, y: candEnd.y - 40.0),
+                        candEnd
+                    ))
+                }
+
+                // Above-destination-cluster channel clearing destination title halo
+                let dstAboveY = dstCluster.rect.minY - 19.0
+                for dxBias in [CGFloat(0), 70, 140] {
+                    candidates.append((
+                        item.start,
+                        CGPoint(x: item.start.x + dxBias, y: dstAboveY),
+                        CGPoint(x: candEnd.x, y: dstAboveY - 12.0),
+                        candEnd
+                    ))
+                }
+
+                // Normal-offset sweeps
+                let dx = candEnd.x - item.start.x
+                let dy = candEnd.y - item.start.y
+                let len = max(hypot(dx, dy), 1)
+                let nx = -dy / len
+                let ny = dx / len
+                for mag in [CGFloat(70), 120, 175] {
+                    for sign in [CGFloat(1), -1] {
+                        candidates.append((
+                            item.start,
+                            CGPoint(x: item.control1.x + nx * mag * sign, y: item.control1.y + ny * mag * sign),
+                            CGPoint(x: item.control2.x + nx * mag * sign, y: item.control2.y + ny * mag * sign),
+                            candEnd
+                        ))
+                    }
+                }
+            }
+
+            var bestCand = candidates[0]
+            var bestScore = baseEval.score
+            for cand in candidates.dropFirst() {
+                let eval = evaluateCurve(
+                    start: cand.start,
+                    c1: cand.c1,
+                    c2: cand.c2,
+                    end: cand.end,
+                    srcId: src.id,
+                    dstId: dst.id,
+                    srcClusterId: srcCluster.clusterId,
+                    dstClusterId: dstCluster.clusterId
+                )
+                if eval.score < bestScore {
+                    bestScore = eval.score
+                    bestCand = cand
+                }
+            }
+
+            let tangent = CGVector(dx: bestCand.end.x - bestCand.c2.x, dy: bestCand.end.y - bestCand.c2.y)
+            let arrow = makeArrowVertices(at: bestCand.end, direction: tangent, size: 8.0)
+            let newLabelCenter: CGPoint? = item.labelText.map { text in
+                chooseOpenLabelPoint(
+                    text: text,
+                    start: bestCand.start,
+                    c1: bestCand.c1,
+                    c2: bestCand.c2,
+                    end: bestCand.end
+                )
+            }
+
+            result[item.id] = RoutedEdgeGeometry(
+                start: bestCand.start,
+                control1: bestCand.c1,
+                control2: bestCand.c2,
+                end: bestCand.end,
+                arrowTip: arrow.tip,
+                arrowLeft: arrow.left,
+                arrowRight: arrow.right,
+                labelCenter: newLabelCenter
+            )
+        }
+
+        return result
     }
 
     private static func buildStaticGeometry(
@@ -5583,24 +5965,44 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
         layout: PrecomputedTypeclassLayout,
         fontScale: ReaderFontScale
     ) -> StaticWorldGeometry {
-        // 1. Precompute cluster frame & tick world paths
+        // 1. Precompute cluster frame, tick & 4pt-padded opaque header halo pill world paths
+        let clusterTitleFont = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
         let clusters: [PrecomputedClusterSpec] = layout.clusters.map { clusterItem in
             let rect = clusterItem.rect
-            let corner = min(18.0, min(rect.width, rect.height) * 0.5)
+            let corner = min(StudioRadius.lg, min(rect.width, rect.height) * 0.5)
             let framePath = Path(roundedRect: rect, cornerRadius: corner, style: .continuous)
             let tickRect = CGRect(x: rect.minX + 16.0, y: rect.minY + 15.5, width: 2.5, height: 12.0)
             let tickPath = Path(roundedRect: tickRect, cornerRadius: 1.25)
+            let titlePoint = CGPoint(x: rect.minX + 25.0, y: rect.minY + 21.5)
+
+            let measuredTitle = (clusterItem.cluster.labelZh as NSString).size(withAttributes: [.font: clusterTitleFont])
+            let haloMinX = rect.minX + 12.0 // 4pt left of tick at minX + 16
+            let haloMaxX = min(rect.maxX - 10.0, titlePoint.x + ceil(measuredTitle.width) + 6.0)
+            let haloHeight = max(22.0, ceil(measuredTitle.height) + 8.0) // 4pt vertical padding top & bottom
+            let haloMinY = max(rect.minY + 4.0, titlePoint.y - haloHeight * 0.5)
+            let headerHaloRect = CGRect(
+                x: haloMinX,
+                y: haloMinY,
+                width: max(28.0, haloMaxX - haloMinX),
+                height: haloHeight
+            )
+            let headerHaloPath = Path(roundedRect: headerHaloRect, cornerRadius: StudioRadius.xs, style: .continuous)
+
             return PrecomputedClusterSpec(
                 clusterId: clusterItem.cluster.id,
                 labelZh: clusterItem.cluster.labelZh,
                 rect: rect,
                 framePath: framePath,
                 tickPath: tickPath,
-                titlePoint: CGPoint(x: rect.minX + 25.0, y: rect.minY + 21.5)
+                titlePoint: titlePoint,
+                headerHaloRect: headerHaloRect,
+                headerHaloPath: headerHaloPath
             )
         }
 
-        // 2. Precompute static world edges (all superclass curves/arrows + all conceptual curves/arrows)
+        // 2. Corridor-aware conceptual edge routing + static world edge batches
+        let routedEdgesById = buildRoutedEdges(layout: layout, clusters: clusters)
+
         var allSuperCurves = Path()
         var allSuperArrows = Path()
         var allSuperLabels: [EdgeLabelSpec] = []
@@ -5609,22 +6011,32 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
         var allConceptLabels: [EdgeLabelSpec] = []
 
         for item in layout.edges {
+            let geom = routedEdgesById[item.id] ?? RoutedEdgeGeometry(
+                start: item.start,
+                control1: item.control1,
+                control2: item.control2,
+                end: item.end,
+                arrowTip: item.arrowTip,
+                arrowLeft: item.arrowLeft,
+                arrowRight: item.arrowRight,
+                labelCenter: item.labelCenter
+            )
             if item.isSuperclass {
-                appendWorldCurve(of: item, to: &allSuperCurves)
-                appendWorldArrow(of: item, to: &allSuperArrows)
-                if let label = item.labelText, let pt = item.labelCenter {
+                appendRoutedCurve(of: geom, to: &allSuperCurves)
+                appendRoutedArrow(of: geom, to: &allSuperArrows)
+                if let label = item.labelText, let pt = geom.labelCenter {
                     allSuperLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: false))
                 }
             } else {
-                appendWorldCurve(of: item, to: &allConceptCurves)
-                appendWorldArrow(of: item, to: &allConceptArrows)
-                if let label = item.labelText, let pt = item.labelCenter {
+                appendRoutedCurve(of: geom, to: &allConceptCurves)
+                appendRoutedArrow(of: geom, to: &allConceptArrows)
+                if let label = item.labelText, let pt = geom.labelCenter {
                     allConceptLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: false))
                 }
             }
         }
 
-        // 3. Precompute all 24 node cards, halo rings, left notches & constant world-space text layouts
+        // 3. Precompute all 28 node cards, halo rings, left notches & constant world-space text layouts
         let desiredTitleSize = baseTitleFontSize(for: fontScale)
         let desiredKindSize = baseKindFontSize(for: fontScale)
         let tagFontSize: CGFloat = 8.4
@@ -5641,10 +6053,10 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
 
         for item in layout.nodes {
             let rect = item.rect
-            let cornerRadius = min(11.5, min(rect.width, rect.height) * 0.5)
+            let cornerRadius = min(StudioRadius.sm, min(rect.width, rect.height) * 0.5)
             let cardPath = Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous)
             let haloRect = rect.insetBy(dx: -3.6, dy: -3.6)
-            let haloPath = Path(roundedRect: haloRect, cornerRadius: cornerRadius + 3.2, style: .continuous)
+            let haloPath = Path(roundedRect: haloRect, cornerRadius: cornerRadius + 3.6, style: .continuous)
 
             let notchW: CGFloat = 3.0
             let notchH = min(rect.height * 0.52, 28.0)
@@ -5658,7 +6070,7 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
 
             let titleSemiUnit = measureMonospacedUnit(text: item.node.id, weight: .semibold)
             let titleBoldUnit = measureMonospacedUnit(text: item.node.id, weight: .bold)
-            let kindUnit = measureMonospacedUnit(text: item.node.kindShort, weight: .regular)
+            let kindUnit = measureMonospacedUnit(text: item.node.kindShort, weight: .medium)
 
             func makeTextLayout(
                 hasNotch: Bool,
@@ -5745,6 +6157,7 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
             clusters: clusters,
             nodes: nodes,
             nodesById: nodesById,
+            routedEdgesById: routedEdgesById,
             allSuperCurves: allSuperCurves,
             allSuperArrows: allSuperArrows,
             allSuperLabels: allSuperLabels,
@@ -5780,32 +6193,42 @@ private final class TypeclassCanvasRenderCache: @unchecked Sendable {
 
         if let selectedId = selectedNodeId {
             for item in layout.edges {
+                let geom = staticGeometry.routedEdgesById[item.id] ?? RoutedEdgeGeometry(
+                    start: item.start,
+                    control1: item.control1,
+                    control2: item.control2,
+                    end: item.end,
+                    arrowTip: item.arrowTip,
+                    arrowLeft: item.arrowLeft,
+                    arrowRight: item.arrowRight,
+                    labelCenter: item.labelCenter
+                )
                 let from = item.edge.from
                 let to = item.edge.to
                 if item.isSuperclass {
                     if (from == selectedId || ancestors.contains(from)) && (to == selectedId || ancestors.contains(to)) {
-                        appendWorldCurve(of: item, to: &ancestorCurves)
-                        appendWorldArrow(of: item, to: &ancestorArrows)
-                        if let label = item.labelText, let pt = item.labelCenter {
+                        appendRoutedCurve(of: geom, to: &ancestorCurves)
+                        appendRoutedArrow(of: geom, to: &ancestorArrows)
+                        if let label = item.labelText, let pt = geom.labelCenter {
                             ancestorLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: true))
                         }
                     } else if (from == selectedId || descendants.contains(from)) && (to == selectedId || descendants.contains(to)) {
-                        appendWorldCurve(of: item, to: &descendantCurves)
-                        appendWorldArrow(of: item, to: &descendantArrows)
-                        if let label = item.labelText, let pt = item.labelCenter {
+                        appendRoutedCurve(of: geom, to: &descendantCurves)
+                        appendRoutedArrow(of: geom, to: &descendantArrows)
+                        if let label = item.labelText, let pt = geom.labelCenter {
                             descendantLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: true))
                         }
                     }
                 } else if showConceptualEdges {
                     if from == selectedId || to == selectedId {
-                        appendWorldCurve(of: item, to: &conceptualActiveCurves)
-                        appendWorldArrow(of: item, to: &conceptualActiveArrows)
-                        if let label = item.labelText, let pt = item.labelCenter {
+                        appendRoutedCurve(of: geom, to: &conceptualActiveCurves)
+                        appendRoutedArrow(of: geom, to: &conceptualActiveArrows)
+                        if let label = item.labelText, let pt = geom.labelCenter {
                             conceptualActiveLabels.append(buildEdgeLabelSpec(text: label, at: pt, isHighlighted: true))
                         }
                     } else {
-                        appendWorldCurve(of: item, to: &dimmedConceptCurves)
-                        appendWorldArrow(of: item, to: &dimmedConceptArrows)
+                        appendRoutedCurve(of: geom, to: &dimmedConceptCurves)
+                        appendRoutedArrow(of: geom, to: &dimmedConceptArrows)
                     }
                 }
             }
@@ -5887,12 +6310,24 @@ private struct TypeclassBitmapPaletteSnapshot: Sendable {
         func cgColor(alphaMultiplier: CGFloat = 1.0) -> CGColor {
             uiColor(alphaMultiplier: alphaMultiplier).cgColor
         }
+
+        func blendedOpaque(over background: RGBA, alpha: CGFloat) -> CGColor {
+            let aClamped = min(max(alpha * a, 0.0), 1.0)
+            let inv = 1.0 - aClamped
+            return UIColor(
+                red: r * aClamped + background.r * inv,
+                green: g * aClamped + background.g * inv,
+                blue: b * aClamped + background.b * inv,
+                alpha: 1.0
+            ).cgColor
+        }
     }
 
     let cacheKey: String
     let isDark: Bool
     let isHighContrast: Bool
 
+    let canvas: RGBA
     let folio: RGBA
     let elevatedSurface: RGBA
     let linen: RGBA
@@ -5912,6 +6347,7 @@ private struct TypeclassBitmapPaletteSnapshot: Sendable {
         self.cacheKey = p.cacheKey
         self.isDark = p.isDark
         self.isHighContrast = p.isHighContrast
+        self.canvas = RGBA(p.canvas)
         self.folio = RGBA(p.folio)
         self.elevatedSurface = RGBA(p.elevatedSurface)
         self.linen = RGBA(p.linen)
@@ -6078,15 +6514,16 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
             cg.setShouldAntialias(true)
             cg.setShouldSmoothFonts(false)
 
-            // 1. Neutral architectural cluster frames, ticks & labels
+            // 1. Neutral architectural cluster frames (headers painted AFTER base edges with opaque halo mask!)
             let clusterFillAlpha: CGFloat = palette.isDark
                 ? (hasSelection ? 0.34 : 0.44)
                 : (hasSelection ? 0.54 : 0.66)
             let clusterStrokeColor = palette.hairline.cgColor(
                 alphaMultiplier: palette.isHighContrast ? 0.95 : (palette.isDark ? 0.75 : 0.88)
             )
-            let tickColor = palette.mutedInk.cgColor(alphaMultiplier: 0.42)
-            let clusterTitleColor = palette.secondaryInk.uiColor(alphaMultiplier: palette.isDark ? 0.72 : 0.78)
+            let clusterHeaderHaloFill = palette.folio.blendedOpaque(over: palette.canvas, alpha: clusterFillAlpha)
+            let tickColor = palette.mutedInk.cgColor(alphaMultiplier: 0.46)
+            let clusterTitleColor = palette.secondaryInk.uiColor(alphaMultiplier: palette.isDark ? 0.78 : 0.84)
             let clusterTitleFont = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
 
             for cluster in staticGeometry.clusters {
@@ -6099,18 +6536,7 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
                 cg.setStrokeColor(clusterStrokeColor)
                 cg.setLineWidth(0.75)
                 cg.strokePath()
-
-                cg.addPath(cluster.tickPath.cgPath)
-                cg.setFillColor(tickColor)
-                cg.fillPath()
                 cg.restoreGState()
-
-                drawTextLeading(
-                    cluster.labelZh,
-                    font: clusterTitleFont,
-                    color: clusterTitleColor,
-                    at: cluster.titlePoint
-                )
             }
 
             // 2. Dimmed static superclass spine
@@ -6152,7 +6578,27 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
                 cg.restoreGState()
             }
 
-            // 4. All 24 node cards in calm neutral state
+            // 3.5 Cluster Header Canvas Halo Mask (AFTER base edges / BEFORE header text — guarantees ZERO edge strikethrough!)
+            for cluster in staticGeometry.clusters {
+                cg.saveGState()
+                cg.addPath(cluster.headerHaloPath.cgPath)
+                cg.setFillColor(clusterHeaderHaloFill)
+                cg.fillPath()
+
+                cg.addPath(cluster.tickPath.cgPath)
+                cg.setFillColor(tickColor)
+                cg.fillPath()
+                cg.restoreGState()
+
+                drawTextLeading(
+                    cluster.labelZh,
+                    font: clusterTitleFont,
+                    color: clusterTitleColor,
+                    at: cluster.titlePoint
+                )
+            }
+
+            // 4. All 28 node cards in calm neutral state (panoramic 62% legibility boosted kind-signatures)
             let neutralFill: CGColor = hasSelection
                 ? (palette.isDark
                     ? palette.folio.cgColor(alphaMultiplier: 0.94)
@@ -6160,15 +6606,15 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
                 : palette.elevatedSurface.cgColor()
             let neutralStroke: CGColor = palette.structuralRule.cgColor(
                 alphaMultiplier: hasSelection
-                    ? (palette.isHighContrast ? 0.62 : (palette.isDark ? 0.44 : 0.54))
-                    : (palette.isHighContrast ? 0.88 : 0.72)
+                    ? (palette.isHighContrast ? 0.68 : (palette.isDark ? 0.48 : 0.58))
+                    : (palette.isHighContrast ? 0.88 : 0.74)
             )
             let neutralTitleColor: UIColor = hasSelection
-                ? palette.ink.uiColor(alphaMultiplier: palette.isHighContrast ? 0.74 : (palette.isDark ? 0.56 : 0.58))
+                ? palette.ink.uiColor(alphaMultiplier: palette.isHighContrast ? 0.82 : (palette.isDark ? 0.68 : 0.70))
                 : palette.ink.uiColor()
             let neutralKindColor: UIColor = hasSelection
-                ? palette.mutedInk.uiColor(alphaMultiplier: palette.isHighContrast ? 0.68 : (palette.isDark ? 0.50 : 0.54))
-                : palette.mutedInk.uiColor()
+                ? palette.secondaryInk.uiColor(alphaMultiplier: palette.isHighContrast ? 0.78 : (palette.isDark ? 0.66 : 0.68))
+                : palette.secondaryInk.uiColor(alphaMultiplier: palette.isHighContrast ? 0.96 : (palette.isDark ? 0.86 : 0.84))
 
             for spec in staticGeometry.nodes {
                 cg.saveGState()
@@ -6191,7 +6637,7 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
                 )
                 drawTextLeading(
                     spec.kindShort,
-                    font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .regular),
+                    font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .medium),
                     color: neutralKindColor,
                     at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY)
                 )
@@ -6275,35 +6721,14 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
             cg.setShouldSmoothFonts(false)
             cg.translateBy(x: -overlayRect.minX, y: -overlayRect.minY)
 
-            // 1. Active cluster accent border, tick & crisp title
+            // 1. Active cluster accent border (header halo + title painted AFTER active edges!)
             if let cluster = activeCluster {
                 cg.saveGState()
                 cg.addPath(cluster.framePath.cgPath)
                 cg.setStrokeColor(palette.structuralRule.cgColor(alphaMultiplier: palette.isDark ? 0.78 : 0.90))
                 cg.setLineWidth(1.1)
                 cg.strokePath()
-
-                // Crisp title backing strip strictly in top header band (never touches node cards below)
-                let titleHeaderBand = CGRect(
-                    x: cluster.rect.minX + 10,
-                    y: cluster.rect.minY + 10,
-                    width: min(cluster.rect.width - 20, 220),
-                    height: 24
-                )
-                cg.setFillColor(palette.folio.cgColor(alphaMultiplier: palette.isDark ? 0.90 : 0.94))
-                cg.fill(titleHeaderBand)
-
-                cg.addPath(cluster.tickPath.cgPath)
-                cg.setFillColor(palette.accent.cgColor(alphaMultiplier: 0.85))
-                cg.fillPath()
                 cg.restoreGState()
-
-                drawTextLeading(
-                    cluster.labelZh,
-                    font: UIFont.systemFont(ofSize: 12.5, weight: .semibold),
-                    color: palette.ink.uiColor(),
-                    at: cluster.titlePoint
-                )
             }
 
             // 2. Active lineage beams, curves, arrows & edge label pills
@@ -6358,6 +6783,33 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
                 )
             }
 
+            // 2.5 Cluster Header Canvas Halo Mask (AFTER active edges / BEFORE header text — mathematically zero strikethrough!)
+            let clusterFillAlpha: CGFloat = palette.isDark ? 0.34 : 0.54
+            let headerHaloFill = palette.folio.blendedOpaque(over: palette.canvas, alpha: clusterFillAlpha)
+            let clusterTitleFont = UIFont.systemFont(ofSize: 12.5, weight: .semibold)
+            let neutralTickColor = palette.mutedInk.cgColor(alphaMultiplier: 0.46)
+            let neutralTitleColor = palette.secondaryInk.uiColor(alphaMultiplier: palette.isDark ? 0.78 : 0.84)
+
+            for cluster in staticGeometry.clusters where cluster.headerHaloRect.intersects(overlayRect) {
+                let isActive = (cluster.clusterId == activeCluster?.clusterId)
+                cg.saveGState()
+                cg.addPath(cluster.headerHaloPath.cgPath)
+                cg.setFillColor(headerHaloFill)
+                cg.fillPath()
+
+                cg.addPath(cluster.tickPath.cgPath)
+                cg.setFillColor(isActive ? palette.accent.cgColor(alphaMultiplier: 0.88) : neutralTickColor)
+                cg.fillPath()
+                cg.restoreGState()
+
+                drawTextLeading(
+                    cluster.labelZh,
+                    font: clusterTitleFont,
+                    color: isActive ? palette.ink.uiColor() : neutralTitleColor,
+                    at: cluster.titlePoint
+                )
+            }
+
             // 3. Active companion, descendant, ancestor & selected node cards (painted opaquely over static cards)
             let tagFont = UIFont.monospacedSystemFont(ofSize: 8.4, weight: .semibold)
             for entry in activeNodes {
@@ -6402,8 +6854,8 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
                     )
                     drawTextLeading(
                         spec.kindShort,
-                        font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .regular),
-                        color: palette.accentForeground.uiColor(alphaMultiplier: 0.86),
+                        font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .medium),
+                        color: palette.accentForeground.uiColor(alphaMultiplier: 0.90),
                         at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY)
                     )
                     cg.restoreGState()
@@ -6488,11 +6940,11 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
                 }
 
                 let kindColor: UIColor = (role == .companion)
-                    ? palette.mutedInk.uiColor()
+                    ? palette.secondaryInk.uiColor(alphaMultiplier: 0.88)
                     : palette.secondaryInk.uiColor()
                 drawTextLeading(
                     spec.kindShort,
-                    font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .regular),
+                    font: UIFont.monospacedSystemFont(ofSize: layoutSpec.kindFontSize, weight: .medium),
                     color: kindColor,
                     at: CGPoint(x: layoutSpec.textLeft, y: layoutSpec.kindCenterY)
                 )
@@ -9011,11 +9463,11 @@ private struct GeckoTypeSignatureDiagram: View {
                     .padding(.horizontal, 13)
                     .padding(.vertical, 12)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .fill(stageBackground)
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .strokeBorder(
                                 holeState.isUnified
                                     ? palette.jade.opacity(0.40)
@@ -9043,12 +9495,12 @@ private struct GeckoTypeSignatureDiagram: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(plateBackground)
         )
-        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(
                     holeState.isUnified
                         ? palette.jade.opacity(0.45)
@@ -9056,6 +9508,7 @@ private struct GeckoTypeSignatureDiagram: View {
                     lineWidth: palette.isHighContrast ? 1.25 : (holeState.isUnified ? 1.0 : 0.5)
                 )
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilitySummary(parsed: parsedSig))
     }
@@ -9128,11 +9581,11 @@ private struct GeckoTypeSignatureDiagram: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .fill(palette.elevatedSurface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .strokeBorder(palette.structuralRule, lineWidth: 0.75)
             )
     }
@@ -9142,12 +9595,12 @@ private struct GeckoTypeSignatureDiagram: View {
         isMismatch: Bool,
         label: String
     ) -> some View {
-        let fg: Color = isUnified ? palette.jade : (isMismatch ? palette.vermilion : palette.accent)
-        let bg: Color = isUnified ? palette.jadeTint : (isMismatch ? palette.vermilionTint : palette.accentTint)
+        let fg: Color = isUnified ? palette.jade : (isMismatch ? palette.vermilion : palette.tintedSelectionInk)
+        let bg: Color = isUnified ? palette.jadeTint : (isMismatch ? palette.vermilionTint : palette.tintedSelectionFill)
         let iconName: String = isUnified
             ? "checkmark.circle.fill"
             : (isMismatch ? "exclamationmark.circle" : "square.dashed")
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
 
         return HStack(spacing: 5) {
             Image(systemName: iconName)
@@ -9264,9 +9717,9 @@ private struct GeckoTypeSignatureDiagram: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.canvas.opacity(palette.isDark ? 0.55 : 0.72), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(palette.canvas.opacity(palette.isDark ? 0.55 : 0.72), in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 0.5)
         )
     }
@@ -9337,9 +9790,9 @@ private struct GeckoTypeSignatureDiagram: View {
         .padding(.horizontal, 11)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(statusBg.opacity(0.65), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(statusBg.opacity(0.65), in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(statusColor.opacity(0.32), lineWidth: 0.75)
         )
         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -9408,11 +9861,11 @@ private struct GeckoTypeNodeView: View {
             .padding(.horizontal, depth > 0 ? 7 : 8.5)
             .padding(.vertical, depth > 0 ? 3.5 : 4.5)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .fill(palette.elevatedSurface)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .strokeBorder(
                         palette.structuralRule.opacity(palette.isHighContrast ? 0.95 : 0.78),
                         lineWidth: palette.isHighContrast ? 1.0 : 0.65
@@ -9428,11 +9881,11 @@ private struct GeckoTypeNodeView: View {
                 .padding(.horizontal, depth > 0 ? 7 : 8.5)
                 .padding(.vertical, depth > 0 ? 3.5 : 4.5)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                         .fill(palette.linen)
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                         .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                 )
 
@@ -9440,23 +9893,23 @@ private struct GeckoTypeNodeView: View {
             HStack(spacing: 4) {
                 Image(systemName: "square.dashed")
                     .font(.system(size: max(10.5, round(11 * fontScale.scaleMultiplier)), weight: .semibold))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.tintedSelectionInk)
                     .accessibilityHidden(true)
                 Text("_")
                     .font(EditorialFonts.scaledCode(tokenFontSize, weight: .bold, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.tintedSelectionInk)
                     .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(palette.accentTint)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
+                    .fill(palette.tintedSelectionFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .strokeBorder(
-                        palette.accent,
+                        palette.tintedSelectionBorder,
                         style: StrokeStyle(lineWidth: 1.35, lineCap: .round, dash: [4, 3])
                     )
             )
@@ -9492,11 +9945,11 @@ private struct GeckoTypeNodeView: View {
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(depth.isMultiple(of: 2) ? palette.folio : palette.canvas)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .strokeBorder(palette.structuralRule.opacity(0.70), lineWidth: 0.65)
             )
 
@@ -9506,12 +9959,12 @@ private struct GeckoTypeNodeView: View {
             HStack(spacing: 5) {
                 Text("λ")
                     .font(EditorialFonts.scaledCode(10.5, weight: .bold, scale: fontScale))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.tintedSelectionInk)
                     .padding(.horizontal, 4.5)
                     .padding(.vertical, 2)
                     .background(
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(palette.accentTint)
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
+                            .fill(palette.tintedSelectionFill)
                     )
                     .accessibilityHidden(true)
 
@@ -9524,7 +9977,7 @@ private struct GeckoTypeNodeView: View {
                     )
                     Image(systemName: "arrow.right")
                         .font(.system(size: max(9, round(9.5 * fontScale.scaleMultiplier)), weight: .semibold))
-                        .foregroundStyle(palette.accent.opacity(0.85))
+                        .foregroundStyle(palette.tintedSelectionInk.opacity(0.85))
                         .accessibilityHidden(true)
                 }
 
@@ -9538,17 +9991,17 @@ private struct GeckoTypeNodeView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(palette.codeWell)
             )
             .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(palette.accentTint.opacity(palette.isDark ? 0.36 : 0.42))
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                    .fill(palette.tintedSelectionFill.opacity(palette.isDark ? 0.55 : 0.65))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .strokeBorder(
-                        palette.accent.opacity(palette.isHighContrast ? 0.85 : (palette.isDark ? 0.55 : 0.44)),
+                        palette.tintedSelectionBorder,
                         lineWidth: palette.isHighContrast ? 1.25 : 0.9
                     )
             )
@@ -9588,22 +10041,22 @@ private struct GeckoTypeNodeView: View {
             .padding(.horizontal, 5.5)
             .padding(.vertical, 3.5)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .fill(chamberFill)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: 0.5)
             )
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(outerFill)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(
                     palette.structuralRule.opacity(palette.isHighContrast ? 0.95 : 0.80),
                     lineWidth: palette.isHighContrast ? 1.1 : 0.75

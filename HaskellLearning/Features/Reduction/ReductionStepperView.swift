@@ -857,7 +857,7 @@ public struct ReductionStepperView: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .buttonStyle(ReductionQuietPillButtonStyle())
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                 .accessibilityLabel("延伸精读：\(relatedChapterTitle ?? scenario.relatedChapterLabel)")
             }
 
@@ -886,7 +886,7 @@ public struct ReductionStepperView: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .buttonStyle(ReductionQuietPillButtonStyle())
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                 .accessibilityLabel("在类型类图谱中查看 \(typeclassId)")
             }
 
@@ -2119,7 +2119,7 @@ private struct ReductionHeroStage: View, Equatable {
             if style.badgeTone == .warn { return palette.vermilion }
             return palette.accent.opacity(palette.isDark ? 0.68 : 0.56)
         }()
-        let cornerRadius = EditorialMetrics.plateCornerRadius + 4
+        let cornerRadius = StudioRadius.lg
         let canTapRedex = onTapRedex != nil && !isPredictMode && !step.isFinalStep && !step.redex.isEmpty
 
         VStack(alignment: .leading, spacing: 0) {
@@ -2431,6 +2431,7 @@ private struct ReductionHeroStage: View, Equatable {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         )
+        .studioTopHighlight(cornerRadius: cornerRadius, palette: palette)
         .draggable(step.fullExpression)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
@@ -2510,11 +2511,11 @@ private struct ReductionHeroStage: View, Equatable {
                     .padding(.horizontal, compact ? 7 : 9)
                     .padding(.vertical, compact ? 3.5 : 5)
                     .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                             .fill(redexAccent.opacity(palette.isDark ? 0.19 : 0.11))
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                             .strokeBorder(
                                 redexAccent.opacity(canTapRedex ? (palette.isDark ? 0.38 : 0.26) : 0.0),
                                 lineWidth: 0.75
@@ -2535,7 +2536,7 @@ private struct ReductionHeroStage: View, Equatable {
                     .buttonStyle(
                         RedexTactileButtonStyle(
                             accentColor: redexAccent,
-                            cornerRadius: 7,
+                            cornerRadius: StudioRadius.xs,
                             pressedScale: 0.96
                         )
                     )
@@ -4151,7 +4152,7 @@ private struct ReductLetScopeNodeView: View {
                 .padding(.horizontal, isHybrid ? 4 : 7)
                 .padding(.vertical, isHybrid ? 1.5 : 3)
                 .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                         .fill(isHybrid ? Color.clear : palette.accentTint.opacity(0.75))
                 )
             }
@@ -4227,7 +4228,7 @@ private struct ReductLambdaScopeNodeView: View {
             .padding(.vertical, isHybrid ? 1 : 3)
             .background {
                 if !isHybrid {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                         .fill(palette.accentTint.opacity(palette.isDark ? 0.55 : 0.62))
                 }
             }
@@ -4280,11 +4281,11 @@ private struct ReductThunkCapsuleNodeView: View {
         .padding(.horizontal, isHybrid ? 8 : 10)
         .padding(.vertical, isHybrid ? 4.5 : 6)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(isHybrid ? Color.clear : palette.vermilionTint.opacity(palette.isDark ? 0.48 : 0.40))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(
                     palette.vermilion.opacity(isHybrid ? 0.55 : 0.70),
                     style: StrokeStyle(lineWidth: isHybrid ? 0.8 : 1.0, dash: [4.5, 3.0])
@@ -4392,7 +4393,7 @@ private struct ReductListLiteralNodeView: View {
         .padding(.vertical, isHybrid ? 1 : 3.5)
         .background {
             if !isHybrid {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                     .fill(palette.linen.opacity(palette.isDark ? 0.55 : 0.65))
             }
         }
@@ -4441,7 +4442,7 @@ private struct ReductGroupNodeView: View {
                 .padding(.vertical, isHybrid ? 0 : 2.5)
                 .background {
                     if !isHybrid {
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                             .fill(palette.linen.opacity(palette.isDark ? 0.55 : 0.72))
                     }
                 }
@@ -4475,7 +4476,7 @@ private struct ReductGroupNodeView: View {
             .padding(.vertical, useSoftWell ? 4 : 1)
             .background {
                 if useSoftWell {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .fill(palette.linen.opacity(palette.isDark ? 0.45 : 0.62))
                 }
             }
@@ -4552,11 +4553,11 @@ private struct ReductTappableRedexWrapperView<Content: View>: View {
         .padding(.horizontal, isHybrid ? 11 : 13)
         .padding(.vertical, isHybrid ? 7.5 : 9.5)
         .background(
-            RoundedRectangle(cornerRadius: isHybrid ? 10 : 12, style: .continuous)
+            RoundedRectangle(cornerRadius: isHybrid ? StudioRadius.sm : StudioRadius.md, style: .continuous)
                 .fill(fillColor)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: isHybrid ? 10 : 12, style: .continuous)
+            RoundedRectangle(cornerRadius: isHybrid ? StudioRadius.sm : StudioRadius.md, style: .continuous)
                 .strokeBorder(
                     accentColor.opacity(isHybrid ? 0.72 : 0.85),
                     lineWidth: palette.isHighContrast ? 1.65 : (isHybrid ? 1.15 : 1.35)
@@ -4570,7 +4571,7 @@ private struct ReductTappableRedexWrapperView<Content: View>: View {
             .buttonStyle(
                 RedexTactileButtonStyle(
                     accentColor: accentColor,
-                    cornerRadius: isHybrid ? 10 : 12,
+                    cornerRadius: isHybrid ? StudioRadius.sm : StudioRadius.md,
                     pressedScale: 0.96
                 )
             )
@@ -4612,7 +4613,7 @@ private struct ReductBoundVariableChipView: View {
         .padding(.horizontal, isHybrid ? 4.5 : 6.5)
         .padding(.vertical, isHybrid ? 1.5 : 2.5)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                 .fill(isHybrid ? palette.accentTint.opacity(0.38) : palette.accentTint.opacity(isDefinition ? 0.92 : 0.65))
         )
         .fixedSize()
@@ -4648,7 +4649,7 @@ private struct ReductTokenLeafView: View {
                     .padding(.vertical, isHybrid ? 0 : 1.5)
                     .background {
                         if !isHybrid {
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                 .fill(palette.linen.opacity(palette.isDark ? 0.50 : 0.65))
                         }
                     }
@@ -4783,7 +4784,7 @@ private struct ReductionPredictionDeck: View, Equatable {
                             .foregroundStyle(badgeFg)
                             .frame(width: max(26, round(26 * fontScale.scaleMultiplier)), height: max(26, round(26 * fontScale.scaleMultiplier)))
                             .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                     .fill(badgeBg)
                             )
                             .accessibilityHidden(true)
@@ -4815,16 +4816,18 @@ private struct ReductionPredictionDeck: View, Equatable {
                         .padding(.vertical, 12)
                         .frame(minHeight: 52, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                                 .fill(fillSurface)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                                 .strokeBorder(
                                     borderColor,
                                     lineWidth: (isCorrectRevealed || isWrong || palette.isHighContrast) ? 1.25 : 0.6
                                 )
                         )
+                        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
+                        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
                         .animation(
                             EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
                             value: isCorrectRevealed
@@ -4834,7 +4837,8 @@ private struct ReductionPredictionDeck: View, Equatable {
                             value: isWrong
                         )
                     }
-                    .buttonStyle(ReductionPredictionCardButtonStyle())
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.978, pressedOpacity: 0.88))
+                    .hoverEffect(.highlight)
                     .disabled(isSolved)
                     .opacity(isSolved && !isCorrectRevealed ? 0.52 : 1.0)
                     .editorialShake(trigger: shakeTrigger, amplitude: 7)
@@ -4876,7 +4880,7 @@ private struct ReductionPredictionDeck: View, Equatable {
                         .accessibilityHidden(true)
                 }
                 .background(palette.accentTint)
-                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
             }
 
             // Celebratory Jade Bar on Correct Guess (open left-rail architectural callout)
@@ -4917,7 +4921,7 @@ private struct ReductionPredictionDeck: View, Equatable {
                         .accessibilityHidden(true)
                 }
                 .background(palette.jadeTint.opacity(0.75))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
             }
         }
         .padding(.top, 2)
@@ -4984,8 +4988,8 @@ private struct ReductionPredictCompletionBanner: View {
                 .frame(width: 3)
                 .accessibilityHidden(true)
         }
-        .background(palette.jadeTint.opacity(0.65), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(palette.jadeTint.opacity(0.65), in: RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
     }
 }
 
@@ -5399,7 +5403,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
                                 .accessibilityHidden(true)
                         }
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                 .fill(tint.opacity(palette.isDark ? 0.36 : 0.45))
                         )
                         .accessibilityElement(children: .combine)
@@ -5497,6 +5501,16 @@ private struct ReductionProofLedger: View, Equatable {
                     }
                 }
             }
+            .padding(4)
+            .background(
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
+                    .fill(palette.folio)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.1 : 0.5)
+            )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -5582,14 +5596,16 @@ private struct ReductionLedgerRow: View, Equatable {
             .padding(.vertical, 9)
             .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(palette.accentTint)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                    .fill(palette.tintedSelectionFill)
                     .scaleEffect(x: (!reduceMotion && !isCurrent) ? 0.985 : 1.0, y: 1.0, anchor: .leading)
                     .opacity(isCurrent ? 1.0 : 0.0)
                     .animation(EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion), value: isCurrent)
             }
+            .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         }
-        .buttonStyle(ReductionLedgerRowButtonStyle(isCurrent: isCurrent))
+        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
+        .hoverEffect(.highlight)
         .disabled(isMasked)
         .opacity(isMasked ? 0.65 : 1.0)
         .accessibilityLabel(
@@ -5717,65 +5733,6 @@ private struct RuleKindPresentation: Equatable, Sendable {
         case .accent: return palette.accentTint
         case .neutral: return palette.linen
         }
-    }
-}
-
-// MARK: - Layout-Stable Tactile Button Styles (>= 44pt Touch Targets, Zero Jitter)
-
-private struct ReductionQuietPillButtonStyle: ButtonStyle {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .padding(.horizontal, 13)
-            .padding(.vertical, 8)
-            .frame(minHeight: 36)
-            .background(
-                Capsule()
-                    .fill(configuration.isPressed ? palette.linen : palette.folio)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
-            )
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
-            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-            .contentShape(Rectangle())
-            .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
-}
-
-private struct ReductionPredictionCardButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.978 : 1.0))
-            .opacity(configuration.isPressed ? 0.88 : 1.0)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
-}
-
-private struct ReductionLedgerRowButtonStyle: ButtonStyle {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let isCurrent: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous)
-                    .fill(configuration.isPressed ? (isCurrent ? palette.accentTint.opacity(0.65) : palette.linen) : Color.clear)
-            )
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.chipCornerRadius, style: .continuous))
-            .hoverEffect(.highlight)
-            .animation(EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 

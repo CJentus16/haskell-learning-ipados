@@ -1927,9 +1927,11 @@ public struct ReaderDoodleFloatingDock: View {
                     dockContent
                         .background(
                             Color(uiColor: UIColor { traits in
-                                traits.userInterfaceStyle == .dark
-                                    ? UIColor(red: 0x16 / 255.0, green: 0x1A / 255.0, blue: 0x22 / 255.0, alpha: 0.62)
-                                    : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.76)
+                                let isDark = traits.userInterfaceStyle == .dark
+                                return EditorialRasterColors
+                                    .resolve(isDark: isDark, isHighContrast: false)
+                                    .elevatedSurface
+                                    .withAlphaComponent(isDark ? 0.62 : 0.76)
                             }),
                             in: Capsule()
                         )
@@ -1949,6 +1951,7 @@ public struct ReaderDoodleFloatingDock: View {
                             Capsule()
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
+                        .studioTopHighlight(cornerRadius: StudioRadius.pill, palette: palette)
                 }
             }
             .padding(.horizontal, 14)
@@ -2482,7 +2485,11 @@ private struct ScratchpadPaperBackground: View, Equatable {
 @MainActor
 private final class PencilCanvasController {
     weak var canvasView: PKCanvasView?
-    var lastInkingTool: PKTool = PKInkingTool(.pen, color: UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1), width: 3.5)
+    var lastInkingTool: PKTool = PKInkingTool(
+        .pen,
+        color: EditorialRasterColors.resolve(isDark: false, isHighContrast: false).ink,
+        width: 3.5
+    )
     var hasUnsavedChanges: Bool = false
     var isSuppressingDrawingChange: Bool = false
     var onStateSync: (@MainActor () -> Void)?

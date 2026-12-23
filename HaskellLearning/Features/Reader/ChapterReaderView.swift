@@ -25,7 +25,7 @@ private final class ReaderBlockActionRouter {
     var onNavigateChapter: (Int) -> Void = { _ in }
     var onScrollToAnchor: (Int, String) -> Void = { _, _ in }
     var onLookupTypeQuery: (String) -> Void = { _ in }
-    var onInspectCodeSymbol: (String) -> Bool = { _ in false }
+    var onInspectCodeSymbol: (String, CGRect) -> Bool = { _, _ in false }
 
     func openScratchpad(chapterId: Int) {
         ReaderInteractiveTapGate.markHandled()
@@ -47,8 +47,8 @@ private final class ReaderBlockActionRouter {
         onLookupTypeQuery(query)
     }
 
-    func inspectCodeSymbol(_ rawToken: String) -> Bool {
-        onInspectCodeSymbol(rawToken)
+    func inspectCodeSymbol(_ rawToken: String, anchorWindowRect: CGRect) -> Bool {
+        onInspectCodeSymbol(rawToken, anchorWindowRect)
     }
 }
 
@@ -74,9 +74,9 @@ private final class ReaderCodeSymbolTapRegistry {
         }
     }
 
-    func dispatch(token: String, in window: UIWindow?) -> Bool {
+    func dispatch(token: String, anchorWindowRect: CGRect, in window: UIWindow?) -> Bool {
         if let window, let router = entriesByWindow[ObjectIdentifier(window)]?.router {
-            return router.inspectCodeSymbol(token)
+            return router.inspectCodeSymbol(token, anchorWindowRect: anchorWindowRect)
         }
         return false
     }
@@ -3325,6 +3325,7 @@ public struct ChapterReaderView: View {
     @State private var standaloneChapterId: Int?
     @State private var showLocalScratchpad: Bool = false
     @State private var inspectedSymbol: ReaderSymbolInspectionResult? = nil
+    @State private var inspectedSymbolAnchorWindowRect: CGRect = .zero
 
     // WeChat Read-style inline doodle mode & isolated 120fps imperative bridges
     @State private var isDoodleMode: Bool = false
@@ -3485,14 +3486,28 @@ public struct ChapterReaderView: View {
                 .transition(.opacity)
             }
 
-            // Pure-UIKit GPU CALayer 2pt reading progress hairline (0 SwiftUI body diffs during 120Hz scroll!)
-            ReaderProgressHairlineView(
-                controller: progressBarController,
-                trackUIColor: UIColor(palette.hairline),
-                fillUIColor: UIColor(palette.accent)
-            )
+            // Opaque-to-canvas top bar veil strictly matched to top navigation bar height, with the 2pt pure-UIKit
+            // CALayer progress hairline anchored cleanly at its bottom edge and a 14pt downward fade below so
+            // scrolling prose dissolves gracefully BEFORE reaching the progress bar and floating mode capsule.
+            VStack(spacing: 0) {
+                ReaderProgressHairlineView(
+                    controller: progressBarController,
+                    trackUIColor: UIColor(palette.hairline),
+                    fillUIColor: UIColor(palette.accent)
+                )
+                .background(palette.canvas, ignoresSafeAreaEdges: .top)
 
-            // Bottom Floating Control: WeChat Read Doodle Dock when active, otherwise Apple Books Folio Pill
+                LinearGradient(
+                    colors: [palette.canvas, palette.canvas.opacity(0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 14)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            // Bottom Floating Control: WeChat Read Doodle Dock when active, otherwise trailing-docked Folio Pill
             if isDoodleMode {
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
@@ -3506,59 +3521,44 @@ public struct ChapterReaderView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let prepared = activePrepared, !prepared.sectionsMeta.isEmpty {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    AppleBooksReadingFolioPill(
-                        prepared: prepared,
-                        scrollState: scrollState,
-                        doodleStore: doodleStore,
-                        fontScale: studioFontScale,
-                        onJumpToAnchor: { anchorId, sectionIdx in
-                            if let sectionIdx {
-                                scrollState.jumpToSection(index: sectionIdx, totalSections: prepared.sectionsMeta.count)
-                            }
-                            triggerScrollToAnchor(anchorId, chapterId: prepared.chapterId)
-                        },
-                        onJumpToChapterAnchor: { targetChapterId, anchorId in
-                            navigateToChapter(targetChapterId, anchorId: anchorId)
+                AppleBooksReadingFolioPill(
+                    prepared: prepared,
+                    scrollState: scrollState,
+                    doodleStore: doodleStore,
+                    fontScale: studioFontScale,
+                    onJumpToAnchor: { anchorId, sectionIdx in
+                        if let sectionIdx {
+                            scrollState.jumpToSection(index: sectionIdx, totalSections: prepared.sectionsMeta.count)
                         }
-                    )
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        triggerScrollToAnchor(anchorId, chapterId: prepared.chapterId)
+                    },
+                    onJumpToChapterAnchor: { targetChapterId, anchorId in
+                        navigateToChapter(targetChapterId, anchorId: anchorId)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
 
-            // Floating Tap-to-Inspect Symbol Inspector Card (0 extra scroll views, 0 Copy buttons)
+            // Anchored Tap-to-Inspect Symbol Inspector Card (positioned below/above tapped code line with caret)
             if let inspected = inspectedSymbol, !isDoodleMode {
-                ZStack(alignment: .bottom) {
-                    Color.black.opacity(0.001)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            ReaderInteractiveTapGate.markHandled()
-                            dismissSymbolInspector()
-                        }
-                        .accessibilityHidden(true)
-
-                    ReaderSymbolInspectorCard(
-                        result: inspected,
-                        fontScale: studioFontScale,
-                        onDismiss: { dismissSymbolInspector() },
-                        onOpenHackageCurated: { curatedId in
-                            dismissSymbolInspector()
-                            store.jumpToHackageCurated(id: curatedId)
-                        },
-                        onOpenHackageQuery: { query in
-                            dismissSymbolInspector()
-                            store.jumpToHackage(query: query)
-                        },
-                        onOpenTypeclass: { typeclassId in
-                            dismissSymbolInspector()
-                            store.jumpToTypeclass(typeclassId)
-                        }
-                    )
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 64)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+                ReaderAnchoredSymbolInspectorOverlay(
+                    result: inspected,
+                    anchorWindowRect: inspectedSymbolAnchorWindowRect,
+                    fontScale: studioFontScale,
+                    onDismiss: { dismissSymbolInspector() },
+                    onOpenHackageCurated: { curatedId in
+                        dismissSymbolInspector()
+                        store.jumpToHackageCurated(id: curatedId)
+                    },
+                    onOpenHackageQuery: { query in
+                        dismissSymbolInspector()
+                        store.jumpToHackage(query: query)
+                    },
+                    onOpenTypeclass: { typeclassId in
+                        dismissSymbolInspector()
+                        store.jumpToTypeclass(typeclassId)
+                    }
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .zIndex(25)
             }
@@ -3625,6 +3625,7 @@ public struct ChapterReaderView: View {
             syncActionRouter()
             if inspectedSymbol != nil {
                 inspectedSymbol = nil
+                inspectedSymbolAnchorWindowRect = .zero
             }
             if isDoodleMode {
                 exitDoodleMode()
@@ -3998,11 +3999,12 @@ public struct ChapterReaderView: View {
         blockActionRouter.onLookupTypeQuery = { query in
             store.jumpToHackage(query: query)
         }
-        blockActionRouter.onInspectCodeSymbol = { rawToken in
+        blockActionRouter.onInspectCodeSymbol = { rawToken, anchorWindowRect in
             guard !isDoodleMode else { return false }
             guard let result = repository.lookupSymbolForTap(rawToken) else { return false }
             ReaderInteractiveTapGate.markHandled()
             EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
+                inspectedSymbolAnchorWindowRect = anchorWindowRect
                 inspectedSymbol = result
             }
             return true
@@ -4013,6 +4015,7 @@ public struct ChapterReaderView: View {
         guard inspectedSymbol != nil else { return }
         EditorialMotion.perform(EditorialMotion.quick, reduceMotion: reduceMotion) {
             inspectedSymbol = nil
+            inspectedSymbolAnchorWindowRect = .zero
         }
     }
 
@@ -4022,6 +4025,7 @@ public struct ChapterReaderView: View {
             exitDoodleMode()
         } else {
             inspectedSymbol = nil
+            inspectedSymbolAnchorWindowRect = .zero
             dismissStudioKeyboard()
             doodleStore.load(chapterId: effectiveChapterId)
             doodleStore.isInkHidden = false
@@ -5026,20 +5030,6 @@ private struct ReaderScrollViewBridge: UIViewRepresentable {
 private final class ReaderCodeRasterCache: @unchecked Sendable {
     static let shared = ReaderCodeRasterCache()
 
-    private struct ResolvedThemeColors {
-        let codeWell: UIColor
-        let codeHeader: UIColor
-        let codeInk: UIColor
-        let codeMuted: UIColor
-        let keyword: UIColor
-        let typeName: UIColor
-        let literal: UIColor
-        let `operator`: UIColor
-        let comment: UIColor
-        let hairline: UIColor
-        let structuralRule: UIColor
-    }
-
     private struct UrgentRequest {
         let surface: PreparedCodeSurface
         let isDark: Bool
@@ -5103,78 +5093,8 @@ private final class ReaderCodeRasterCache: @unchecked Sendable {
         lock.unlock()
     }
 
-    private static func uiColor(hex: UInt32, alpha: CGFloat = 1.0) -> UIColor {
-        UIColor(
-            red: CGFloat((hex >> 16) & 0xFF) / 255.0,
-            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
-            blue: CGFloat(hex & 0xFF) / 255.0,
-            alpha: alpha
-        )
-    }
-
-    private static let lightNormal = ResolvedThemeColors(
-        codeWell: uiColor(hex: 0xF2F1EC),
-        codeHeader: uiColor(hex: 0xEAE9E3),
-        codeInk: uiColor(hex: 0x16171B),
-        codeMuted: uiColor(hex: 0x616773),
-        keyword: uiColor(hex: 0x2B4ACB),
-        typeName: uiColor(hex: 0x1F6A73),
-        literal: uiColor(hex: 0x7D5A38),
-        operator: uiColor(hex: 0x475470),
-        comment: uiColor(hex: 0x616773),
-        hairline: uiColor(hex: 0x16171B, alpha: 0.09),
-        structuralRule: uiColor(hex: 0x16171B, alpha: 0.18)
-    )
-
-    private static let lightHC = ResolvedThemeColors(
-        codeWell: uiColor(hex: 0xF2F1EC),
-        codeHeader: uiColor(hex: 0xEAE9E3),
-        codeInk: uiColor(hex: 0x16171B),
-        codeMuted: uiColor(hex: 0x434854),
-        keyword: uiColor(hex: 0x1E38AD),
-        typeName: uiColor(hex: 0x155259),
-        literal: uiColor(hex: 0x5F4226),
-        operator: uiColor(hex: 0x333E54),
-        comment: uiColor(hex: 0x434854),
-        hairline: uiColor(hex: 0x16171B, alpha: 0.25),
-        structuralRule: uiColor(hex: 0x16171B, alpha: 0.42)
-    )
-
-    private static let darkNormal = ResolvedThemeColors(
-        codeWell: uiColor(hex: 0x0E1117),
-        codeHeader: uiColor(hex: 0x141821),
-        codeInk: uiColor(hex: 0xE6EAF2),
-        codeMuted: uiColor(hex: 0x7D8699),
-        keyword: uiColor(hex: 0x8FA8FF),
-        typeName: uiColor(hex: 0x7CC4CF),
-        literal: uiColor(hex: 0xCFAF82),
-        operator: uiColor(hex: 0x9AA8C7),
-        comment: uiColor(hex: 0x7D8699),
-        hairline: uiColor(hex: 0xECEDF0, alpha: 0.09),
-        structuralRule: uiColor(hex: 0xECEDF0, alpha: 0.17)
-    )
-
-    private static let darkHC = ResolvedThemeColors(
-        codeWell: uiColor(hex: 0x0E1117),
-        codeHeader: uiColor(hex: 0x141821),
-        codeInk: uiColor(hex: 0xE6EAF2),
-        codeMuted: uiColor(hex: 0xA7B0C2),
-        keyword: uiColor(hex: 0xA8BEFF),
-        typeName: uiColor(hex: 0x9CD7E0),
-        literal: uiColor(hex: 0xE3C79E),
-        operator: uiColor(hex: 0xBAC7E0),
-        comment: uiColor(hex: 0xA7B0C2),
-        hairline: uiColor(hex: 0xECEDF0, alpha: 0.26),
-        structuralRule: uiColor(hex: 0xECEDF0, alpha: 0.42)
-    )
-
-    private static func colors(isDark: Bool, isHighContrast: Bool) -> ResolvedThemeColors {
-        switch (isDark, isHighContrast) {
-        case (false, false): return lightNormal
-        case (false, true): return lightHC
-        case (true, false): return darkNormal
-        case (true, true): return darkHC
-        }
+    private static func colors(isDark: Bool, isHighContrast: Bool) -> EditorialRasterColors {
+        EditorialRasterColors.resolve(isDark: isDark, isHighContrast: isHighContrast)
     }
 
     static func chromeColors(
@@ -5472,7 +5392,7 @@ private final class ReaderCodeRasterCache: @unchecked Sendable {
                     color = theme.literal
                     font = regularFont
                 case .operator:
-                    color = theme.operator
+                    color = theme.operatorColor
                     font = regularFont
                 case .comment:
                     color = theme.comment
@@ -5804,7 +5724,19 @@ private final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDeleg
 
         guard let hit = bestHit else { return }
 
-        if ReaderCodeSymbolTapRegistry.shared.dispatch(token: hit.token, in: window) {
+        let anchorWindowRect: CGRect
+        if let sv = horizontalScrollView, !sv.isHidden {
+            anchorWindowRect = sv.convert(hit.rect, to: window)
+        } else {
+            let rectInSelf = hit.rect.offsetBy(dx: codeLayer.frame.origin.x, dy: codeLayer.frame.origin.y)
+            anchorWindowRect = convert(rectInSelf, to: window)
+        }
+
+        if ReaderCodeSymbolTapRegistry.shared.dispatch(
+            token: hit.token,
+            anchorWindowRect: anchorWindowRect,
+            in: window
+        ) {
             ReaderInteractiveTapGate.markHandled()
             StudioHaptics.selection()
             flashTokenHighlight(at: hit.rect)
@@ -5817,7 +5749,7 @@ private final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDeleg
             highlight = existing
         } else {
             let created = CALayer()
-            created.cornerRadius = 4.0
+            created.cornerRadius = StudioRadius.xs
             created.cornerCurve = .continuous
             created.borderWidth = 0.75
             created.opacity = 0
@@ -5829,10 +5761,12 @@ private final class MonographCodeSurfaceUIView: UIView, UIGestureRecognizerDeleg
             codeLayer.addSublayer(highlight)
         }
 
-        let isDark = resolvedPolarity().isDark
-        let accentUI = isDark
-            ? UIColor(red: 0x7C / 255.0, green: 0x9B / 255.0, blue: 0xFF / 255.0, alpha: 1.0)
-            : UIColor(red: 0x2B / 255.0, green: 0x4A / 255.0, blue: 0xCB / 255.0, alpha: 1.0)
+        let polarity = resolvedPolarity()
+        let isDark = polarity.isDark
+        let accentUI = EditorialRasterColors.resolve(
+            isDark: isDark,
+            isHighContrast: polarity.isHighContrast
+        ).accent
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -6224,17 +6158,6 @@ private struct MonographCodeSurfaceRepresentable: UIViewRepresentable, Equatable
 private final class ReaderProseRasterCache: @unchecked Sendable {
     static let shared = ReaderProseRasterCache()
 
-    private struct ResolvedThemeColors {
-        let canvas: UIColor
-        let folio: UIColor
-        let pitfallBackground: UIColor
-        let codeHeader: UIColor
-        let ink: UIColor
-        let secondaryInk: UIColor
-        let codeMuted: UIColor
-        let inlineCodeInk: UIColor
-    }
-
     private struct UrgentRequest {
         let surface: PreparedProseSurface
         let widthBucket: Int
@@ -6295,70 +6218,12 @@ private final class ReaderProseRasterCache: @unchecked Sendable {
         lock.unlock()
     }
 
-    private static func uiColor(hex: UInt32) -> UIColor {
-        UIColor(
-            red: CGFloat((hex >> 16) & 0xFF) / 255.0,
-            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
-            blue: CGFloat(hex & 0xFF) / 255.0,
-            alpha: 1.0
-        )
-    }
-
-    private static let lightNormal = ResolvedThemeColors(
-        canvas: uiColor(hex: 0xFAF9F6),
-        folio: uiColor(hex: 0xFFFFFF),
-        pitfallBackground: uiColor(hex: 0xFCF5F4),
-        codeHeader: uiColor(hex: 0xEAE9E3),
-        ink: uiColor(hex: 0x16171B),
-        secondaryInk: uiColor(hex: 0x575B66),
-        codeMuted: uiColor(hex: 0x616773),
-        inlineCodeInk: uiColor(hex: 0x1E3578)
-    )
-
-    private static let lightHC = ResolvedThemeColors(
-        canvas: uiColor(hex: 0xFAF9F6),
-        folio: uiColor(hex: 0xFFFFFF),
-        pitfallBackground: uiColor(hex: 0xFCF5F4),
-        codeHeader: uiColor(hex: 0xEAE9E3),
-        ink: uiColor(hex: 0x16171B),
-        secondaryInk: uiColor(hex: 0x2D303A),
-        codeMuted: uiColor(hex: 0x434854),
-        inlineCodeInk: uiColor(hex: 0x15275E)
-    )
-
-    private static let darkNormal = ResolvedThemeColors(
-        canvas: uiColor(hex: 0x0B0D11),
-        folio: uiColor(hex: 0x13161D),
-        pitfallBackground: uiColor(hex: 0x1D1417),
-        codeHeader: uiColor(hex: 0x141821),
-        ink: uiColor(hex: 0xECEDF0),
-        secondaryInk: uiColor(hex: 0x98A0B0),
-        codeMuted: uiColor(hex: 0x7D8699),
-        inlineCodeInk: uiColor(hex: 0xB8CCF8)
-    )
-
-    private static let darkHC = ResolvedThemeColors(
-        canvas: uiColor(hex: 0x0B0D11),
-        folio: uiColor(hex: 0x13161D),
-        pitfallBackground: uiColor(hex: 0x1D1417),
-        codeHeader: uiColor(hex: 0x141821),
-        ink: uiColor(hex: 0xECEDF0),
-        secondaryInk: uiColor(hex: 0xD2D8E3),
-        codeMuted: uiColor(hex: 0xA7B0C2),
-        inlineCodeInk: uiColor(hex: 0xD4E2FF)
-    )
-
-    private static func colors(isDark: Bool, isHighContrast: Bool) -> ResolvedThemeColors {
-        switch (isDark, isHighContrast) {
-        case (false, false): return lightNormal
-        case (false, true): return lightHC
-        case (true, false): return darkNormal
-        case (true, true): return darkHC
-        }
+    private static func colors(isDark: Bool, isHighContrast: Bool) -> EditorialRasterColors {
+        EditorialRasterColors.resolve(isDark: isDark, isHighContrast: isHighContrast)
     }
 
     static func backgroundColor(for kind: ProseBackgroundKind, isDark: Bool) -> UIColor {
-        let theme = isDark ? darkNormal : lightNormal
+        let theme = EditorialRasterColors.resolve(isDark: isDark, isHighContrast: false)
         switch kind {
         case .canvas: return theme.canvas
         case .folio: return theme.folio
@@ -6367,7 +6232,7 @@ private final class ReaderProseRasterCache: @unchecked Sendable {
         }
     }
 
-    private static func inkColor(for tone: ProseInkTone, theme: ResolvedThemeColors) -> UIColor {
+    private static func inkColor(for tone: ProseInkTone, theme: EditorialRasterColors) -> UIColor {
         switch tone {
         case .ink: return theme.ink
         case .secondaryInk: return theme.secondaryInk
@@ -7330,7 +7195,7 @@ private struct ReaderScrollCanvasView: View {
                     }
                 }
                 .padding(.top, topContentPadding)
-                .padding(.bottom, 136)
+                .padding(.bottom, 104)
                 .frame(maxWidth: .infinity)
                 .background {
                     // Native iPadOS 17.0+ UIScrollView KVO bridge: 120Hz imperative ink & CALayer progress bar,
@@ -7947,7 +7812,211 @@ private struct ReaderProgressHairlineView: View {
     }
 }
 
-// MARK: - Tap-to-Inspect Symbol Inspector Floating Card (0 Extra Scroll Views, 0 Copy Buttons)
+// MARK: - Tap-to-Inspect Anchored Symbol Inspector Overlay & Card (0 Extra Scroll Views, 0 Copy Buttons)
+
+private struct ReaderInspectorCaret: Shape {
+    let pointingUp: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        if pointingUp {
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.closeSubpath()
+        } else {
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+
+private struct ReaderInspectorCaretStroke: Shape {
+    let pointingUp: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        if pointingUp {
+            path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        } else {
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        }
+        return path
+    }
+}
+
+private struct ReaderAnchoredSymbolInspectorOverlay: View {
+    let result: ReaderSymbolInspectionResult
+    let anchorWindowRect: CGRect
+    let fontScale: ReaderFontScale
+    let onDismiss: () -> Void
+    let onOpenHackageCurated: (String) -> Void
+    let onOpenHackageQuery: (String) -> Void
+    let onOpenTypeclass: (String) -> Void
+
+    @Environment(\.editorialPalette) private var palette
+
+    private static let adaptiveScrimColor = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.24)
+            : UIColor.black.withAlphaComponent(0.06)
+    })
+
+    var body: some View {
+        GeometryReader { proxy in
+            let viewportSize = proxy.size
+            let globalFrame = proxy.frame(in: .global)
+            let hasValidAnchor = !anchorWindowRect.isEmpty
+                && anchorWindowRect.origin.x.isFinite
+                && anchorWindowRect.origin.y.isFinite
+                && viewportSize.width > 120
+                && viewportSize.height > 120
+
+            let localAnchor = CGRect(
+                x: anchorWindowRect.minX - globalFrame.minX,
+                y: anchorWindowRect.minY - globalFrame.minY,
+                width: anchorWindowRect.width,
+                height: anchorWindowRect.height
+            )
+            let horizontalMargin: CGFloat = 16
+            let cardWidth = min(468, max(260, viewportSize.width - horizontalMargin * 2))
+            let rawCardX = localAnchor.midX - cardWidth * 0.5
+            let cardOriginX = min(
+                max(rawCardX, horizontalMargin),
+                max(horizontalMargin, viewportSize.width - cardWidth - horizontalMargin)
+            )
+            let caretWidth: CGFloat = 16
+            let caretHeight: CGFloat = 8
+            let caretCenterX = min(max(localAnchor.midX - cardOriginX, 24), max(24, cardWidth - 24))
+            // Place directly below tapped code line unless it sits in the bottom 38% of the viewport (or lacks room below)
+            let placeAbove = (localAnchor.midY > viewportSize.height * 0.62)
+                || ((viewportSize.height - localAnchor.maxY) < 228)
+            let tokenGap: CGFloat = 7
+            let borderColor = palette.isHighContrast ? palette.structuralRule : palette.hairline
+            let borderWidth: CGFloat = palette.isHighContrast ? 1.25 : 0.6
+
+            let cardView = ReaderSymbolInspectorCard(
+                result: result,
+                fontScale: fontScale,
+                onDismiss: onDismiss,
+                onOpenHackageCurated: onOpenHackageCurated,
+                onOpenHackageQuery: onOpenHackageQuery,
+                onOpenTypeclass: onOpenTypeclass
+            )
+
+            ZStack(alignment: .topLeading) {
+                // Very faint tap-outside backdrop scrim (0.06 Light / 0.24 Dark)
+                Self.adaptiveScrimColor
+                    .ignoresSafeArea()
+                    .onTapGesture {
+                        ReaderInteractiveTapGate.markHandled()
+                        onDismiss()
+                    }
+                    .accessibilityHidden(true)
+
+                if hasValidAnchor {
+                    // Subtle non-interactive highlight ring around the tapped token so the code stays 100% legible & highlighted
+                    let highlightRect = localAnchor.insetBy(dx: -3.5, dy: -2.0)
+                    if highlightRect.maxY > 0 && highlightRect.minY < viewportSize.height {
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
+                            .fill(palette.tintedSelectionFill.opacity(0.32))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
+                                    .strokeBorder(palette.tintedSelectionBorder, lineWidth: 1.0)
+                            )
+                            .frame(width: max(12, highlightRect.width), height: max(14, highlightRect.height))
+                            .offset(x: highlightRect.minX, y: highlightRect.minY)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+
+                    if placeAbove {
+                        let availableAboveHeight = max(140, localAnchor.minY - tokenGap)
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 16)
+                            VStack(alignment: .leading, spacing: 0) {
+                                cardView
+                                    .frame(width: cardWidth, alignment: .leading)
+
+                                caret(
+                                    pointingUp: false,
+                                    width: caretWidth,
+                                    height: caretHeight,
+                                    borderColor: borderColor,
+                                    borderWidth: borderWidth
+                                )
+                                .padding(.leading, caretCenterX - caretWidth * 0.5)
+                                .offset(y: -0.75)
+                                .zIndex(1)
+                            }
+                            .frame(width: cardWidth, alignment: .leading)
+                        }
+                        .frame(width: cardWidth, height: availableAboveHeight, alignment: .bottom)
+                        .offset(x: cardOriginX, y: 0)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+                    } else {
+                        let topY = min(
+                            max(localAnchor.maxY + tokenGap, 16),
+                            max(16, viewportSize.height - 216)
+                        )
+                        VStack(alignment: .leading, spacing: 0) {
+                            caret(
+                                pointingUp: true,
+                                width: caretWidth,
+                                height: caretHeight,
+                                borderColor: borderColor,
+                                borderWidth: borderWidth
+                            )
+                            .padding(.leading, caretCenterX - caretWidth * 0.5)
+                            .offset(y: 0.75)
+                            .zIndex(1)
+
+                            cardView
+                                .frame(width: cardWidth, alignment: .leading)
+                        }
+                        .frame(width: cardWidth, alignment: .leading)
+                        .offset(x: cardOriginX, y: topY)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        cardView
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 64)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.opacity)
+                }
+            }
+        }
+    }
+
+    private func caret(
+        pointingUp: Bool,
+        width: CGFloat,
+        height: CGFloat,
+        borderColor: Color,
+        borderWidth: CGFloat
+    ) -> some View {
+        ZStack {
+            ReaderInspectorCaret(pointingUp: pointingUp)
+                .fill(palette.elevatedSurface)
+            ReaderInspectorCaretStroke(pointingUp: pointingUp)
+                .stroke(borderColor, lineWidth: borderWidth)
+        }
+        .frame(width: width, height: height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
 
 private struct ReaderSymbolInspectorCard: View {
     let result: ReaderSymbolInspectionResult
@@ -7960,8 +8029,14 @@ private struct ReaderSymbolInspectorCard: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.legibilityWeight) private var legibilityWeight
 
+    private static let adaptiveCardShadow = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.black.withAlphaComponent(0.42)
+            : UIColor.black.withAlphaComponent(0.11)
+    })
+
     var body: some View {
-        let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
         let hasCurated = result.hackageCuratedId != nil
         let hasTypeclass = result.typeclassId != nil
 
@@ -8010,9 +8085,9 @@ private struct ReaderSymbolInspectorCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                 )
 
@@ -8122,7 +8197,8 @@ private struct ReaderSymbolInspectorCard: View {
                 lineWidth: palette.isHighContrast ? 1.25 : 0.6
             )
         )
-        .shadow(color: Color.black.opacity(palette.isDark ? 0.34 : 0.10), radius: 16, x: 0, y: 8)
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
+        .shadow(color: Self.adaptiveCardShadow, radius: 16, x: 0, y: 8)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("符号速查：\(result.symbol)，模块 \(result.moduleName)")
     }
@@ -8188,9 +8264,11 @@ private struct AppleBooksReadingFolioLivePill: View, Equatable {
     }
 
     private static let adaptiveLiquidGlassFill = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x16 / 255.0, green: 0x1A / 255.0, blue: 0x22 / 255.0, alpha: 0.56)
-            : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.72)
+        let isDark = traits.userInterfaceStyle == .dark
+        return EditorialRasterColors
+            .resolve(isDark: isDark, isHighContrast: false)
+            .elevatedSurface
+            .withAlphaComponent(isDark ? 0.56 : 0.72)
     })
 
     @Environment(AppStateStore.self) private var store
@@ -8248,99 +8326,76 @@ private struct AppleBooksReadingFolioLivePill: View, Equatable {
                 .foregroundStyle(palette.mutedInk)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 15)
+        .padding(.horizontal, 14)
         .frame(height: 36)
 
-        ZStack(alignment: .bottom) {
-            // Calm paper-margin bottom veil extending seamlessly into the home-indicator safe area so
-            // prose lines fade cleanly before reaching the pill instead of showing clipped text underneath.
-            LinearGradient(
-                stops: [
-                    .init(color: palette.canvas.opacity(0), location: 0.0),
-                    .init(color: palette.canvas.opacity(0.68), location: 0.42),
-                    .init(color: palette.canvas.opacity(0.95), location: 0.76),
-                    .init(color: palette.canvas, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: 82)
-            .overlay(alignment: .bottom) {
-                palette.canvas
-                    .frame(height: 44)
-                    .offset(y: 44)
-                    .allowsHitTesting(false)
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-
-            Button {
-                StudioHaptics.selection()
-                isScrubberPresented.toggle()
-            } label: {
-                Group {
-                    if #available(iOS 26.0, *) {
-                        // Native Liquid Glass supplies its own optical elevation shadow — avoid double-composited `.shadow`
-                        pillSurface
-                            .background(
-                                Self.adaptiveLiquidGlassFill,
-                                in: Capsule()
-                            )
-                            .glassEffect(.regular.interactive(), in: Capsule())
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(palette.hairline, lineWidth: 0.5)
-                            )
-                    } else {
-                        // Sculpted 100% opaque surface on iPadOS 17–25: zero live CABackdropLayer blur & zero alpha-blend over scrolling prose
-                        pillSurface
-                            .background(
-                                Capsule()
-                                    .fill(palette.elevatedSurface)
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(palette.hairline, lineWidth: 0.5)
-                            )
-                    }
+        // Docked cleanly at .bottomTrailing with zero wide bottom veil so the center reading column stays 100% unobstructed.
+        Button {
+            StudioHaptics.selection()
+            isScrubberPresented.toggle()
+        } label: {
+            Group {
+                if #available(iOS 26.0, *) {
+                    // Native Liquid Glass supplies its own optical elevation shadow — avoid double-composited `.shadow`
+                    pillSurface
+                        .background(
+                            Self.adaptiveLiquidGlassFill,
+                            in: Capsule()
+                        )
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                } else {
+                    // Sculpted 100% opaque surface on iPadOS 17–25: zero live CABackdropLayer blur & zero alpha-blend over scrolling prose
+                    pillSurface
+                        .background(
+                            Capsule()
+                                .fill(palette.elevatedSurface)
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        )
+                        .studioTopHighlight(cornerRadius: StudioRadius.pill, palette: palette)
                 }
-                .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .bottom)
-                .contentShape(Capsule())
             }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.965, pressedOpacity: 0.90))
-            .hoverEffect(.highlight)
-            .accessibilityLabel("阅读进度：第 \(currentSectionNumber) 节，共 \(totalSections) 节，剩余约 \(remainingMinutes) 分钟")
-            .accessibilityHint("轻点打开章节目录、书摘与笔记")
-            .popover(isPresented: $isScrubberPresented, arrowEdge: .bottom) {
-                AppleBooksSectionScrubberPopover(
-                    prepared: prepared,
-                    activeSectionIndex: scrollState.activeSectionIndex,
-                    progress: clampedProgress,
-                    doodleStore: doodleStore,
-                    fontScale: fontScale,
-                    onJumpToAnchor: { anchorId, sectionIdx in
-                        isScrubberPresented = false
-                        onJumpToAnchor(anchorId, sectionIdx)
-                    },
-                    onJumpToChapterAnchor: { targetChapterId, anchorId in
-                        isScrubberPresented = false
-                        onJumpToChapterAnchor(targetChapterId, anchorId)
-                    },
-                    onDismissPopover: {
-                        isScrubberPresented = false
-                    }
-                )
-                .environment(store)
-                .environment(repository)
-                .environment(\.editorialPalette, palette)
-                .environment(\.studioFontScale, fontScale)
-                .preferredColorScheme(store.readerAppearance.preferredColorScheme)
-                .presentationCompactAdaptation(.popover)
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 10)
+            .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .bottom)
+            .contentShape(Capsule())
         }
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.965, pressedOpacity: 0.90))
+        .hoverEffect(.highlight)
+        .accessibilityLabel("阅读进度：第 \(currentSectionNumber) 节，共 \(totalSections) 节，剩余约 \(remainingMinutes) 分钟")
+        .accessibilityHint("轻点打开章节目录、书摘与笔记")
+        .popover(isPresented: $isScrubberPresented, arrowEdge: .bottom) {
+            AppleBooksSectionScrubberPopover(
+                prepared: prepared,
+                activeSectionIndex: scrollState.activeSectionIndex,
+                progress: clampedProgress,
+                doodleStore: doodleStore,
+                fontScale: fontScale,
+                onJumpToAnchor: { anchorId, sectionIdx in
+                    isScrubberPresented = false
+                    onJumpToAnchor(anchorId, sectionIdx)
+                },
+                onJumpToChapterAnchor: { targetChapterId, anchorId in
+                    isScrubberPresented = false
+                    onJumpToChapterAnchor(targetChapterId, anchorId)
+                },
+                onDismissPopover: {
+                    isScrubberPresented = false
+                }
+            )
+            .environment(store)
+            .environment(repository)
+            .environment(\.editorialPalette, palette)
+            .environment(\.studioFontScale, fontScale)
+            .preferredColorScheme(store.readerAppearance.preferredColorScheme)
+            .presentationCompactAdaptation(.popover)
+        }
+        .padding(.trailing, 20)
+        .padding(.bottom, 16)
     }
 }
 
@@ -8575,10 +8630,10 @@ private struct AppleBooksSectionScrubberPopover: View {
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                 .fill(isCurrent ? palette.accentTint : Color.clear)
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                     }
                     .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.86))
                     .hoverEffect(.highlight)
@@ -8607,7 +8662,7 @@ private struct AppleBooksSectionScrubberPopover: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                     }
                     .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.98, pressedOpacity: 0.86))
                     .hoverEffect(.highlight)
@@ -8642,14 +8697,14 @@ private struct AppleBooksSectionScrubberPopover: View {
                         .foregroundStyle(isFocused ? palette.accentForeground : palette.ink)
                         .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                         .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                 .fill(isFocused ? palette.accent : palette.linen)
                         )
                         .animation(
                             EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
                             value: isFocused
                         )
-                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                     }
                     .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                     .hoverEffect(.highlight)
@@ -8681,14 +8736,14 @@ private struct AppleBooksSectionScrubberPopover: View {
                     .foregroundStyle(isBookmarked ? palette.vermilion : palette.ink)
                     .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .fill(isBookmarked ? palette.vermilionTint : palette.linen)
                     )
                     .animation(
                         EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
                         value: isBookmarked
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 }
                 .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                 .hoverEffect(.highlight)
@@ -8711,10 +8766,10 @@ private struct AppleBooksSectionScrubberPopover: View {
                     .foregroundStyle(palette.ink)
                     .frame(maxWidth: .infinity, minHeight: 38)
                     .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .fill(palette.linen)
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .hoverEffect(.highlight)
@@ -8737,10 +8792,10 @@ private struct AppleBooksSectionScrubberPopover: View {
                     .foregroundStyle(palette.secondaryInk)
                     .frame(maxWidth: .infinity, minHeight: 38)
                     .background(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .fill(palette.linen)
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .hoverEffect(.highlight)
@@ -8855,14 +8910,14 @@ private struct AppleBooksSectionScrubberPopover: View {
                             .padding(.vertical, 9)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                     .fill(annotationRowFill(for: entry.kind, archival: archival))
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                     .strokeBorder(palette.hairline.opacity(0.75), lineWidth: 0.5)
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                         }
                         .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
                         .hoverEffect(.highlight)
@@ -9384,7 +9439,7 @@ private struct MonographEpigraphBlockView: View {
                     .foregroundStyle(isHighlighted ? archival.icon : palette.mutedInk)
                     .frame(width: 32, height: 32)
                     .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                             .fill(isHighlighted ? archival.wash : Color.clear)
                     )
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
@@ -9399,13 +9454,13 @@ private struct MonographEpigraphBlockView: View {
         .padding(.vertical, isHighlighted ? 10 : 0)
         .background {
             if isHighlighted {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(archival.wash)
             }
         }
         .overlay {
             if isHighlighted {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .strokeBorder(archival.border, lineWidth: 0.75)
             }
         }
@@ -9757,13 +9812,14 @@ private struct MonographKeyPointsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.folio)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -9781,7 +9837,7 @@ private struct MonographKeyPointRow: View {
 
         HStack(alignment: .top, spacing: 10) {
             if isHighlighted {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                Capsule(style: .continuous)
                     .fill(archival.rail)
                     .frame(width: 2.5)
                     .padding(.vertical, 2)
@@ -9822,7 +9878,7 @@ private struct MonographKeyPointRow: View {
                     .frame(width: 30, height: 30)
                     .background {
                         if isHighlighted {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                 .fill(archival.wash)
                         }
                     }
@@ -9837,13 +9893,13 @@ private struct MonographKeyPointRow: View {
         .padding(.vertical, isHighlighted ? 8 : 4)
         .background {
             if isHighlighted {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(archival.wash)
             }
         }
         .overlay {
             if isHighlighted {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .strokeBorder(archival.border, lineWidth: 0.6)
             }
         }
@@ -9867,7 +9923,7 @@ private struct MonographCodePlateLeaf: View, Equatable {
 
     var body: some View {
         let resolvedTypeQuery: String? = (actionRouter != nil) ? plate.typeQuery : nil
-        let cornerRadius = EditorialMetrics.plateCornerRadius
+        let cornerRadius = StudioRadius.md
 
         VStack(alignment: .leading, spacing: 0) {
             if plate.title != nil || resolvedTypeQuery != nil {
@@ -9966,6 +10022,7 @@ private struct MonographCodePlateLeaf: View, Equatable {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
+        .studioTopHighlight(cornerRadius: cornerRadius, palette: palette)
     }
 }
 
@@ -10015,11 +10072,12 @@ private struct MonographContrastPaneLeaf: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.codeWell)
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -10188,9 +10246,9 @@ private struct MonographDerivationStepLeaf: View, Equatable {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .background(palette.codeWell)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                     )
 
@@ -10242,11 +10300,11 @@ private struct MonographPitfallCodeStripLeaf: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(palette.codeWell)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 0.5)
         )
     }
@@ -10312,13 +10370,14 @@ private struct MonographPitfallLeaf: View, Equatable {
         }
         .background(
             // Adaptive opaque paper-vermilion wash eliminates offscreen alpha compositing & dark-mode body diff on A10X
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.pitfallBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.vermilion.opacity(palette.isHighContrast ? 0.50 : 0.22), lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -10379,11 +10438,11 @@ private struct MonographReductionBridgeView: View {
                         .padding(.vertical, 11)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                 .fill(palette.codeWell)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
                 }
@@ -10419,13 +10478,14 @@ private struct MonographReductionBridgeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .fill(palette.folio)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -10503,14 +10563,15 @@ private struct MonographPlaygroundBridgeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.folio)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
             )
-            .contentShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
+            .contentShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         }
         .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.92))
         .hoverEffect(.highlight)
@@ -10538,11 +10599,11 @@ private struct MonographPlaygroundBridgeView: View {
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(palette.codeWell)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: 0.5)
         )
     }
@@ -10593,9 +10654,9 @@ private struct MonographDivisionHeaderLeaf: View, Equatable {
                     .foregroundStyle(palette.ink)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(palette.linen, in: RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                             .strokeBorder(palette.hairline, lineWidth: 0.5)
                     )
                     .accessibilityHidden(true)
@@ -10816,9 +10877,9 @@ private struct MonographGhcExtensionLeaf: View, Equatable {
                 .foregroundStyle(palette.codeInk)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(palette.codeWell, in: RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                 )
 
@@ -10941,9 +11002,9 @@ private struct MonographTakeawaysView: View {
                         .foregroundStyle(palette.ink)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(palette.linen, in: RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
                         .accessibilityHidden(true)
@@ -11075,9 +11136,9 @@ private struct MonographQuizzesHeaderView: View {
                     .foregroundStyle(palette.ink)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .background(palette.linen, in: RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                             .strokeBorder(palette.hairline, lineWidth: 0.5)
                     )
                     .accessibilityHidden(true)
@@ -11208,8 +11269,8 @@ private struct MonographQuizOptionRow: View {
             ? palette.accentForeground
             : palette.secondaryInk
 
-        let rowShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        let badgeShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let rowShape = RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+        let badgeShape = RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
 
         Button(action: onTap) {
             HStack(alignment: .center, spacing: 12) {
@@ -11305,7 +11366,7 @@ private struct MonographQuizHintLeaf: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(palette.accentTint)
         )
         .padding(.top, 14)
@@ -11347,7 +11408,7 @@ private struct MonographQuizDebriefLeaf: View {
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                     .fill(palette.jadeTint)
             )
 
@@ -11410,7 +11471,7 @@ private struct MonographQuizBlockView: View {
         let solved = isSolved
         let solvedIndices = solvedIndicesInChapter
         let totalCheckpoints = max(quiz.chapterQuizIds.count, 1)
-        let cardShape = RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
 
         HStack(alignment: .top, spacing: 0) {
             Capsule(style: .continuous)
@@ -11549,9 +11610,9 @@ private struct MonographQuizBlockView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 11)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.codeWell, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .background(palette.codeWell, in: RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
                         .transition(.opacity)
@@ -11578,6 +11639,7 @@ private struct MonographQuizBlockView: View {
                 lineWidth: palette.isHighContrast ? 1.25 : 0.6
             )
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 
     private func handleOptionTap(_ option: PreparedQuizOption) {
@@ -11670,7 +11732,7 @@ private struct MonographExercisePracticeLeaf: View {
     var body: some View {
         let practice = exercise.practice
         let isVerified = verificationState == .verified || (isCompleted && verificationState == .editing && filledChoiceIds.allSatisfy { $0 == nil })
-        let wellShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let wellShape = RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
         let borderTint: Color = {
             switch verificationState {
             case .verified:
@@ -11717,22 +11779,23 @@ private struct MonographExercisePracticeLeaf: View {
                     } label: {
                         Text(choice.text)
                             .font(EditorialFonts.scaledCode(13, weight: .medium, scale: fontScale))
-                            .foregroundStyle(isUsed ? palette.mutedInk.opacity(0.55) : palette.ink)
+                            .strikethrough(isUsed, color: palette.tintedSelectionInk.opacity(0.58))
+                            .foregroundStyle(isUsed ? palette.tintedSelectionInk.opacity(0.58) : palette.ink)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 7)
                             .frame(minHeight: 34)
                             .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(isUsed ? palette.linen.opacity(0.45) : palette.canvas)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
+                                    .fill(isUsed ? palette.tintedSelectionFill.opacity(0.55) : palette.canvas)
                             )
                             .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                                     .strokeBorder(
-                                        isUsed ? palette.hairline.opacity(0.45) : palette.structuralRule.opacity(0.55),
-                                        lineWidth: 0.6
+                                        isUsed ? palette.hairline : palette.structuralRule.opacity(0.55),
+                                        lineWidth: isUsed ? 0.5 : 0.6
                                     )
                             )
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .disabled(isUsed || verificationState == .verified)
@@ -11835,7 +11898,7 @@ private struct MonographExercisePracticeLeaf: View {
             return filledText != nil ? palette.accent.opacity(0.45) : palette.structuralRule.opacity(0.45)
         }()
 
-        let slotShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let slotShape = RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
 
         Button {
             ReaderInteractiveTapGate.markHandled()
@@ -11943,7 +12006,7 @@ private struct MonographExerciseBlockView: View {
         let isCompleted = store.isExerciseCompleted(exercise.exerciseId)
         let outlineBorder = palette.isHighContrast ? palette.structuralRule : palette.hairline
         let accentBorder = palette.isHighContrast ? palette.accent : palette.hairline
-        let cardShape = RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+        let cardShape = RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
 
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
@@ -12080,6 +12143,7 @@ private struct MonographExerciseBlockView: View {
                 lineWidth: palette.isHighContrast ? 1.25 : 0.5
             )
         )
+        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 
     private func toggleAnimated(_ action: () -> Void) {
@@ -12121,9 +12185,9 @@ private struct MonographNotesSectionView: View {
                         .foregroundStyle(palette.ink)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
-                        .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .background(palette.linen, in: RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
                         .accessibilityHidden(true)
@@ -12216,16 +12280,17 @@ private struct MonographNotesSectionView: View {
                 }
             }
             .background(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .fill(palette.folio)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(
                         isEditingNote ? palette.accent.opacity(0.45) : palette.hairline,
                         lineWidth: isEditingNote ? 0.9 : 0.5
                     )
             )
+            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
 
             if !draftNote.isEmpty {
                 HStack {
@@ -12352,11 +12417,13 @@ private struct MonographFooterSpreadCell: View {
     let palette: EditorialPalette
     let actionRouter: ReaderBlockActionRouter
 
-    /// Opaque trait-adaptive archival numeral tone (eliminates both `palette.isDark` and CoreGraphics transparency layer).
+    /// Trait-adaptive archival numeral tone routed through `EditorialRasterColors` (zero hardcoded hex literals).
     private static let footerNumeralInk = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x58 / 255.0, green: 0x5A / 255.0, blue: 0x60 / 255.0, alpha: 1.0)
-            : UIColor(red: 0xC6 / 255.0, green: 0xC6 / 255.0, blue: 0xC7 / 255.0, alpha: 1.0)
+        let isDark = traits.userInterfaceStyle == .dark
+        return EditorialRasterColors
+            .resolve(isDark: isDark, isHighContrast: false)
+            .mutedInk
+            .withAlphaComponent(isDark ? 0.52 : 0.36)
     })
 
     var body: some View {

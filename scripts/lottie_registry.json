@@ -1,0 +1,310 @@
+{
+  "schemaVersion": 1,
+  "designLanguage": "Swiss Monograph Kinetic Ink",
+  "ssotSource": "HaskellLearning/Theme/EditorialTheme.swift",
+  "tolerance": {
+    "channelDeltaRGB": 0.008,
+    "easingPresetDelta": 0.02,
+    "easingBounds": {
+      "xMin": 0.0,
+      "xMax": 1.0,
+      "outYMin": -0.10,
+      "outYMax": 1.05,
+      "inYMin": 0.0,
+      "inYMax": 1.28
+    }
+  },
+  "tokens": {
+    "primaryInk": {
+      "editorialSource": "ink",
+      "light": "#16171B",
+      "lightHC": "#16171B",
+      "dark": "#ECEDF0",
+      "darkHC": "#ECEDF0",
+      "rgbLight": [0.086, 0.090, 0.106, 1.0],
+      "role": "Primary glyphs, lambda strokes, key geometry"
+    },
+    "secondaryInk": {
+      "editorialSource": "secondaryInk",
+      "light": "#575B66",
+      "lightHC": "#2D303A",
+      "dark": "#98A0B0",
+      "darkHC": "#D2D8E3",
+      "rgbLight": [0.341, 0.357, 0.400, 1.0],
+      "role": "Supporting paths, axes, annotations"
+    },
+    "accentCobalt": {
+      "editorialSource": "accent",
+      "light": "#2B4ACB",
+      "lightHC": "#1E38AD",
+      "dark": "#7C9BFF",
+      "darkHC": "#A4BCFF",
+      "rgbLight": [0.169, 0.290, 0.796, 1.0],
+      "role": "Signature Studio Indigo interactive focus and active trace"
+    },
+    "accentWash": {
+      "editorialSource": "tintedSelectionFill",
+      "light": "#E9EEFC",
+      "lightHC": "#E0E7FA",
+      "dark": "#1D2742",
+      "darkHC": "#253359",
+      "rgbLight": [0.914, 0.933, 0.988, 1.0],
+      "role": "Calm accent node fill and selection well"
+    },
+    "vermilionSignal": {
+      "editorialSource": "vermilion",
+      "light": "#BE443D",
+      "lightHC": "#9B302A",
+      "dark": "#E37079",
+      "darkHC": "#F59CA3",
+      "rgbLight": [0.745, 0.267, 0.239, 1.0],
+      "role": "Active redex, pitfall, anti-pattern, thunk leak"
+    },
+    "jadeVerified": {
+      "editorialSource": "jade",
+      "light": "#1B7A5E",
+      "lightHC": "#115E47",
+      "dark": "#3DC295",
+      "darkHC": "#69DCB4",
+      "rgbLight": [0.106, 0.478, 0.369, 1.0],
+      "role": "Proof verified, strict O(1), idiomatic result"
+    },
+    "amberWarm": {
+      "editorialSource": "archivalHighlightRail / syntaxLiteral",
+      "light": "#8F6B3E",
+      "lightHC": "#5F4226",
+      "dark": "#CFAF82",
+      "darkHC": "#E3C79E",
+      "rgbLight": [0.561, 0.420, 0.243, 1.0],
+      "role": "Archival highlight, literal and bookmark accent"
+    },
+    "hairlineMuted": {
+      "editorialSource": "hairline (solid equiv. on surface)",
+      "derivedSolid": true,
+      "light": "#D6D4CE",
+      "lightHC": "#B8B7B2",
+      "dark": "#2B303D",
+      "darkHC": "#4E535D",
+      "rgbLight": [0.839, 0.831, 0.808, 1.0],
+      "role": "Guides, orbits, dividers, subtle tracks"
+    },
+    "surfaceWell": {
+      "editorialSource": "codeWell / linen",
+      "light": "#F2F1EC",
+      "lightHC": "#ECEBE6",
+      "dark": "#11151E",
+      "darkHC": "#1D2332",
+      "rgbLight": [0.949, 0.945, 0.925, 1.0],
+      "role": "Container plates, boxes, background pills"
+    },
+    "surfaceFolio": {
+      "editorialSource": "folio",
+      "light": "#FFFFFF",
+      "lightHC": "#FFFFFF",
+      "dark": "#171C28",
+      "darkHC": "#171C28",
+      "rgbLight": [1.000, 1.000, 1.000, 1.0],
+      "role": "Elevated card and node interior fill"
+    }
+  },
+  "tiers": {
+    "micro_icon": {
+      "displaySizePt": "20-36pt (1:1)",
+      "allowedCanvases": [[64, 64], [120, 120]],
+      "authoringFPS": 60,
+      "defaultRuntimeFPS": 60,
+      "minDurationSec": 0.22,
+      "maxDurationSec": 0.45,
+      "maxLayers": 5,
+      "maxShapeOps": 24,
+      "maxKB": 10.0,
+      "strokeWidthRatioRange": [0.020, 0.065],
+      "cornerRadiusRatioRange": [0.15, 0.35],
+      "allowPillRadius": true,
+      "allowedLoopModes": ["playOnce"],
+      "maxSemanticColors": 2
+    },
+    "loading_mark": {
+      "displaySizePt": "32-56pt (up to 92pt modal plate)",
+      "allowedCanvases": [[120, 120]],
+      "authoringFPS": 60,
+      "defaultRuntimeFPS": 60,
+      "minDurationSec": 1.10,
+      "maxDurationSec": 1.80,
+      "maxLayers": 8,
+      "maxShapeOps": 40,
+      "maxKB": 20.0,
+      "strokeWidthRatioRange": [0.010, 0.055],
+      "cornerRadiusRatioRange": [0.15, 0.35],
+      "allowPillRadius": true,
+      "allowedLoopModes": ["loop"],
+      "maxSemanticColors": 3
+    },
+    "state_emblem": {
+      "displaySizePt": "48-88pt (1:1 or 4:3)",
+      "allowedCanvases": [[200, 200], [240, 240]],
+      "authoringFPS": 60,
+      "defaultRuntimeFPS": 60,
+      "minDurationSec": 0.80,
+      "maxDurationSec": 1.80,
+      "maxLayers": 10,
+      "maxShapeOps": 64,
+      "maxKB": 24.0,
+      "strokeWidthRatioRange": [0.006, 0.048],
+      "cornerRadiusRatioRange": [0.15, 0.35],
+      "allowPillRadius": true,
+      "allowedLoopModes": ["playOnce"],
+      "maxSemanticColors": 3
+    },
+    "concept_plate": {
+      "displaySizePt": "280-480pt wide (16:9)",
+      "allowedCanvases": [[640, 360]],
+      "authoringFPS": 60,
+      "defaultRuntimeFPS": 30,
+      "minDurationSec": 3.00,
+      "maxDurationSec": 5.50,
+      "maxLayers": 24,
+      "maxShapeOps": 220,
+      "maxKB": 40.0,
+      "strokeWidthRatioRange": [0.0035, 0.014],
+      "cornerRadiusRatioRange": [0.10, 0.35],
+      "allowPillRadius": true,
+      "allowedLoopModes": ["loop", "playOnce", "pingPong"],
+      "maxSemanticColors": 6
+    }
+  },
+  "easingPresets": {
+    "editorial_ease_out": {
+      "o": { "x": 0.16, "y": 1.00 },
+      "i": { "x": 0.30, "y": 1.00 },
+      "editorialMotion": "snappy / heroMorph",
+      "usage": "Default stroke draw and settle"
+    },
+    "editorial_ease_in_out": {
+      "o": { "x": 0.42, "y": 0.00 },
+      "i": { "x": 0.58, "y": 1.00 },
+      "editorialMotion": "disclosure",
+      "usage": "Looping breath and orbital motion"
+    },
+    "tactile_snap": {
+      "o": { "x": 0.22, "y": 1.00 },
+      "i": { "x": 0.36, "y": 1.00 },
+      "editorialMotion": "tactilePress",
+      "usage": "Micro-icon bursts and trim sweeps"
+    },
+    "spring_settle": {
+      "o": { "x": 0.22, "y": 0.00 },
+      "i": { "x": 0.18, "y": 1.22 },
+      "editorialMotion": "hudPop (controlled overshoot <= 1.25)",
+      "usage": "Seal stamps and checkmarks only"
+    },
+    "linear": {
+      "o": { "x": 0.33, "y": 0.33 },
+      "i": { "x": 0.67, "y": 0.67 },
+      "editorialMotion": "constant-velocity",
+      "usage": "Continuous trim-path travel and constant-velocity pulses"
+    }
+  },
+  "assets": {
+    "chapter_complete_seal": {
+      "status": "legacy-frozen",
+      "sha256": "ea694ce073b5e9c7538e77aefd268b1b00f755c78cae57fa7a1d12080a4b862d",
+      "tier": "state_emblem",
+      "loopMode": "playOnce",
+      "staticProgress": 1.0,
+      "paletteCluster": "botanical_pine",
+      "inManifest": true,
+      "notes": "Frozen baseline milestone seal (240x240, 1.50s, 5 layers). Registered in animations_manifest.json; do not redesign."
+    },
+    "chapter_loading_lambda": {
+      "status": "legacy-frozen",
+      "sha256": "03850bd16d900dc21882753ada4a3ec4f2b3e0a2867c003948f773dbae931a25",
+      "tier": "loading_mark",
+      "loopMode": "loop",
+      "staticProgress": 0.52,
+      "paletteCluster": "studio_indigo",
+      "inManifest": false,
+      "notes": "Frozen canonical 60fps calligraphic lambda loader wrapped by EditorialLottieLoadingView; do not redesign."
+    },
+    "fold_reduction_flow": {
+      "status": "legacy-frozen",
+      "sha256": "47f817df504f88194b9fcbefd12fc4cc56783966a98f2f1fb0e05eb455f866fe",
+      "tier": "concept_plate",
+      "loopMode": "loop",
+      "staticProgress": 0.68,
+      "paletteCluster": "botanical_pine",
+      "inManifest": true,
+      "notes": "Frozen Reduction Lab concept plate contrasting foldr vs foldl' (640x360, 4.00s, paused by default at 0.68); do not redesign."
+    },
+    "functor_applicative_monad": {
+      "status": "legacy-frozen",
+      "sha256": "fe50715fa993d0cad1d55fbb8fedbb86592843cb2dd8b375facd6fc0da7a12e6",
+      "tier": "concept_plate",
+      "loopMode": "loop",
+      "staticProgress": 0.56,
+      "paletteCluster": "botanical_pine",
+      "inManifest": true,
+      "notes": "Frozen Reduction Lab concept plate for Functor/Applicative/Monad (640x360, 5.00s, paused by default at 0.56); do not redesign."
+    },
+    "lambda_masthead_pulse": {
+      "status": "legacy-frozen",
+      "sha256": "f32c902556773658e035c28b5d2794202c69b4efeb02ea6a3a4801574f645ee3",
+      "tier": "state_emblem",
+      "loopMode": "playOnce",
+      "staticProgress": 0.36,
+      "paletteCluster": "botanical_pine",
+      "inManifest": true,
+      "notes": "Frozen guarded static brand emblem (200x200, locked static at 0.36 via LottiePlayerView.isStaticBrandAsset); do not redesign."
+    },
+    "lazy_thunk_sharing": {
+      "status": "legacy-frozen",
+      "sha256": "43b89664bbcbc6081ea35229e1479f477a079d3d119c955f9976614bb0764a1d",
+      "tier": "concept_plate",
+      "loopMode": "loop",
+      "staticProgress": 0.64,
+      "paletteCluster": "botanical_pine",
+      "inManifest": true,
+      "notes": "Frozen Reduction Lab concept plate for Call-by-Need Thunk graph sharing (640x360, 4.00s, paused by default at 0.64); do not redesign."
+    },
+    "redex_tap_spark": {
+      "status": "legacy-frozen",
+      "sha256": "518c954e61f4270c5e34006fd1c78be2de65b1d75faaa06cd898f9534aca29f5",
+      "tier": "micro_icon",
+      "loopMode": "playOnce",
+      "staticProgress": 1.0,
+      "paletteCluster": "studio_indigo",
+      "inManifest": false,
+      "notes": "Frozen 60fps one-shot beta-reduction tap micro-spark in ReductionStepperView (120x120, 0.37s, auto-unmounted); do not redesign."
+    },
+    "sidebar_select_pulse": {
+      "status": "legacy-frozen",
+      "sha256": "7df72d5a5defa9680ff935cceb123eb232da5c283e63fdfecbafae2006686076",
+      "tier": "micro_icon",
+      "loopMode": "playOnce",
+      "staticProgress": 1.0,
+      "paletteCluster": "studio_indigo",
+      "inManifest": false,
+      "notes": "Frozen retired legacy sidebar pulse (64x64, 0.28s, superseded by pure-GPU StudioSidebarSelectPulse in Wave 29); keep frozen and do not re-adopt."
+    },
+    "typeclass_constellation": {
+      "status": "legacy-frozen",
+      "sha256": "640041fe9aadc41bd3e9792c6a8643db9d85998b5bf6f7f6c9bc206a626e0ffd",
+      "tier": "concept_plate",
+      "loopMode": "loop",
+      "staticProgress": 0.60,
+      "paletteCluster": "botanical_pine",
+      "inManifest": true,
+      "notes": "Frozen Reduction Lab concept plate for Typeclass algebraic hierarchy (640x360, 4.00s, paused by default at 0.60); do not redesign."
+    },
+    "zipper_tree_focus": {
+      "status": "legacy-frozen",
+      "sha256": "17be0c1fe29525f87c20313ff59f63b74416b8b52ad1e137ea49234b0e34ad1d",
+      "tier": "concept_plate",
+      "loopMode": "loop",
+      "staticProgress": 0.52,
+      "paletteCluster": "botanical_pine",
+      "inManifest": true,
+      "notes": "Frozen Reduction Lab concept plate for binary tree Zipper focus and breadcrumbs (640x360, 4.00s, paused by default at 0.52); do not redesign."
+    }
+  }
+}

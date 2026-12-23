@@ -189,7 +189,7 @@ private struct ReductionEquationalSidebarPane: View {
             searchHaystacksById = map
         }
 
-        // Scan ONLY pre-bucketed groups for the active category (<0.05ms across at most 18 scenarios).
+        // Scan ONLY pre-bucketed groups for the active category (<0.05ms across at most 21 scenarios).
         let candidateGroups = groupsByCategory[category] ?? []
         let nextGroups = candidateGroups.compactMap { group -> ReductionScenarioGroup? in
             let matched = group.items.filter { entry in
@@ -762,15 +762,18 @@ internal enum ReductionScenarioClassifier {
             return .folds
         case "monad-desugar", "state-monad-threading", "applicative-validation",
              "list-comprehension-desugar", "applicative-lift",
-             "either-railway-bind", "reader-env-threading":
+             "either-railway-bind", "reader-env-threading",
+             "monad-transformer-lift", "stm-retry-orelse":
             return .monadic
+        case "optics-lens-van-laarhoven":
+            return .structure
         default:
             return .structure
         }
     }
 
     /// Concise single-line Chinese/bilingual micro-tags (<= 11 chars) guaranteeing ZERO `...`
-    /// truncation across all 18 scenarios in the 296pt iPad sidebar at every font scale.
+    /// truncation across all 21 scenarios in the 296pt iPad sidebar at every font scale.
     static func compactSubtitle(for scenario: ReductionScenario) -> String {
         switch scenario.id {
         case "lazy-sharing": return "按需共享 · Thunk"
@@ -791,6 +794,9 @@ internal enum ReductionScenarioClassifier {
         case "either-railway-bind": return "铁轨短路求值"
         case "reader-env-threading": return "隐式环境与 local"
         case "cps-tree-sum": return "续体尾递归求值"
+        case "monad-transformer-lift": return "变换器栈与 lift"
+        case "stm-retry-orelse": return "STM 回滚与切换"
+        case "optics-lens-van-laarhoven": return "焦点镜与不可变更新"
         default:
             let steps = scenario.variants.first?.steps.count ?? 0
             return steps > 0 ? "等式推导 · \(steps) 步" : "等式归约模型"
@@ -823,9 +829,13 @@ internal enum ReductionScenarioClassifier {
             return "MonadPlus"
         case "state-monad-threading":
             return "MonadState"
+        case "monad-transformer-lift":
+            return "MonadTrans"
+        case "stm-retry-orelse":
+            return "Alternative"
         case "applicative-validation", "applicative-lift":
             return "Applicative"
-        case "adt-zipper":
+        case "adt-zipper", "optics-lens-van-laarhoven":
             return "Functor"
         case "currying-compose", "fix-combinator":
             return "Category"

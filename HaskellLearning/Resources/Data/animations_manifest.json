@@ -498,6 +498,7 @@
       19
     ],
     "relatedReductionIds": [
+      "monad-transformer-lift",
       "reader-env-threading",
       "either-railway-bind",
       "monad-desugar"
@@ -600,6 +601,7 @@
       17
     ],
     "relatedReductionIds": [
+      "stm-retry-orelse",
       "state-monad-threading",
       "either-railway-bind"
     ],
@@ -628,6 +630,161 @@
         "title": "第 3 幕 · `retry` 声明式休眠与自动事件唤醒",
         "formula": "when (bal < 50) retry  |  txA `orElse` txB",
         "explanation": "条件不满足时调用 `retry`，运行时自动将线程挂到已读 `TVar` 的观察队列上以 0% CPU 休眠，一旦另一线程更新该 `TVar` 即刻唤醒重跑。"
+      }
+    ]
+  },
+  {
+    "id": "video-gadts-optics-focus",
+    "title": "GADTs 与 Optics 焦点镜：编译期类型精化与不可变深层聚焦",
+    "subtitle": "GADT · Lens (.) · 结构共享 · 三幕慢速高清精讲（含画内标注）",
+    "description": "每幕 12 秒配合 ①②③ 画内标注与类型检查/堆共享监视器，拆解 GADT 构造器如何在编译期精化局部类型等式杜绝非法 AST、`Lens` 如何通过普通函数组合 `(.)` 穿透多层不可变记录，以及 `over` 更新焦点时如何实现 100% 指针级结构共享。",
+    "kind": "video",
+    "resourceName": "gadts_optics_focus",
+    "durationLabel": "0:36",
+    "concepts": [
+      "GADT 编译期类型精化",
+      "Lens 组合式深层聚焦",
+      "路径复制与指针级结构共享"
+    ],
+    "relatedChapterId": 18,
+    "relatedChapterIds": [
+      18,
+      14,
+      8
+    ],
+    "relatedReductionIds": [
+      "optics-lens-van-laarhoven",
+      "adt-zipper"
+    ],
+    "keyTakeaway": "GADT 把领域不变量前移到编译期自动证明；`Lens` 用标准 `(.)` 穿透任意深度不可变记录，更新时只重建根到叶路径并 100% 指针共享未改动子树。",
+    "storyBeats": [
+      {
+        "id": "gadts-optics-act-1",
+        "timeRange": "0:00–0:12",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · GADT 编译期类型精化与非法 AST 拦截",
+        "formula": "data Expr a where { LitInt :: Int -> Expr Int; Eq :: Expr Int -> Expr Int -> Expr Bool }",
+        "explanation": "GADT 构造器把精确类型等式编码进值本身，在 `eval :: Expr a -> a` 模式匹配中自动精化 `a ~ Int` 或 `a ~ Bool`，编译期直接拒收 `Add (LitInt 1) (LitBool True)`。"
+      },
+      {
+        "id": "gadts-optics-act-2",
+        "timeRange": "0:12–0:24",
+        "startSeconds": 12.0,
+        "title": "第 2 幕 · `Lens` 复合光学镜头穿透不可变嵌套记录",
+        "formula": "userCity = address . city  |  view userCity user → \"hangzhou\"",
+        "explanation": "van Laarhoven `Lens` 复用了标准函数组合 `(.)`，把外层 `address` 与内层 `city` 串联为复合焦点镜，一步直穿多层不可变记录取出深层字段。"
+      },
+      {
+        "id": "gadts-optics-act-3",
+        "timeRange": "0:24–0:36",
+        "startSeconds": 24.0,
+        "title": "第 3 幕 · `over` 最小路径复制与 100% 指针级结构共享",
+        "formula": "user' = over userCity toUpper user  -- 仅新建 2 个脊柱节点",
+        "explanation": "更新叶子焦点时仅在堆上重建根到叶的 `user'` 与 `address'`，未改动的 `profile` 与 `scores` 子树直接复用原堆内存指针，实现 100% 零拷贝结构共享。"
+      }
+    ]
+  },
+  {
+    "id": "video-tagless-final-effects",
+    "title": "Free Monad 与 Tagless Final：效应解耦与可替换解释器",
+    "subtitle": "MonadCache · MonadLog · AppM vs State · 三幕慢速高清精讲（含画内标注）",
+    "description": "每幕 12 秒配合能力权限审计与双轨运行指标，系统演示 Tagless Final 如何用抽象类型类约束把业务逻辑与具体 `IO`/数据库彻底隔离，让同一份纯业务源码零改动对接生产、单测与审计解释器，实现毫秒级确定性内存验证。",
+    "kind": "video",
+    "resourceName": "tagless_final_effects",
+    "durationLabel": "0:36",
+    "concepts": [
+      "Tagless Final 能力约束解耦",
+      "零改动多态解释器替换",
+      "生产 AppM/IO vs 测试 State/Identity"
+    ],
+    "relatedChapterId": 19,
+    "relatedChapterIds": [
+      19,
+      15,
+      13
+    ],
+    "relatedReductionIds": [
+      "monad-transformer-lift",
+      "reader-env-threading",
+      "state-monad-threading"
+    ],
+    "keyTakeaway": "业务逻辑只声明最小代数能力约束（如 `MonadCache` / `MonadLog`），生产跑高性能 `AppM / IO`，测试无缝切换纯内存 `State / Identity` 毫秒确定性回放。",
+    "storyBeats": [
+      {
+        "id": "tagless-act-1",
+        "timeRange": "0:00–0:12",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · 抽象能力约束构筑编译期副作用防火墙",
+        "formula": "loadProfile :: (MonadCache m, MonadLog m) => UserId -> m Profile",
+        "explanation": "业务函数仅声明所需代数能力而不绑定具体 `IO`；没有 `MonadIO` 约束就无法偷偷操作网络或磁盘，类型签名即不可伪造的最小权限边界。"
+      },
+      {
+        "id": "tagless-act-2",
+        "timeRange": "0:12–0:24",
+        "startSeconds": 12.0,
+        "title": "第 2 幕 · 同一份纯业务代码零改动对接多套解释器",
+        "formula": "AppM (ReaderT Env IO)  |  MockM (State FakeDB)  |  AuditM (Writer [Op])",
+        "explanation": "多态类型参数 `m` 把“做什么”与“怎么做”彻底分离；只需为不同新类型提供能力实例，业务源码一行不改即可同时驱动生产、单测与合规审计。"
+      },
+      {
+        "id": "tagless-act-3",
+        "timeRange": "0:24–0:36",
+        "startSeconds": 24.0,
+        "title": "第 3 幕 · 生产 `AppM / IO` vs 测试 `State / Identity` 毫秒确定性验证",
+        "formula": "runAppM env (loadProfile 42)  vs  runState (loadProfile 42) mockDB",
+        "explanation": "左侧生产轨通过 `AppM / IO` 访问真实 Redis 与线上日志，右侧测试轨改用纯内存 `State` 预置 `Map` 回放，0.02ms 跑完且 100% 确定性可复现。"
+      }
+    ]
+  },
+  {
+    "id": "video-ghc-core-list-fusion",
+    "title": "GHC 编译管线与 `foldr`/`build` 列表融合",
+    "subtitle": "Core (System FC) · STG · foldr/build 消融 · 三幕慢速高清精讲（含画内标注）",
+    "description": "每幕 12 秒配合编译中间表示与堆分配压力监视器，打通 Haskell 源码 → GHC Core (System FC) → STG → 机器码全管线，对比未融合管道构造两份中间链表的红色堆压力，与 `foldr k z (build g) = g k z` 触发融合后零中间堆分配的单寄存器紧致循环。",
+    "kind": "video",
+    "resourceName": "ghc_core_list_fusion",
+    "durationLabel": "0:36",
+    "concepts": [
+      "GHC Core (System FC) 与 STG",
+      "中间列表红色堆分配压力",
+      "foldr/build 融合与单寄存器循环"
+    ],
+    "relatedChapterId": 20,
+    "relatedChapterIds": [
+      20,
+      16,
+      6
+    ],
+    "relatedReductionIds": [
+      "foldr-build-fusion",
+      "fold-comparison",
+      "whnf-seq-deepseq"
+    ],
+    "keyTakeaway": "GHC 在显式类型的 System FC Core 层执行 `foldr k z (build g) = g k z` 列表融合，把高阶组合管道彻底消融为零中间堆分配的未装箱 `Int#` 寄存器循环。",
+    "storyBeats": [
+      {
+        "id": "ghc-fusion-act-1",
+        "timeRange": "0:00–0:12",
+        "startSeconds": 0.0,
+        "title": "第 1 幕 · 表面语法去糖进入 GHC Core 与 STG 抽象机",
+        "formula": "Haskell 源码 → GHC Core (System FC) → STG 堆闭包 → Cmm / 机器码",
+        "explanation": "复杂表面语法经去糖进入仅有少量构造子的显式类型 GHC Core，所有内联、特化与 `RULES` 重写都在 Core 完成，随后降级到暴露全部堆分配的 STG。"
+      },
+      {
+        "id": "ghc-fusion-act-2",
+        "timeRange": "0:12–0:24",
+        "startSeconds": 12.0,
+        "title": "第 2 幕 · 朴素流水线构造两份中间链表引发堆分配压力",
+        "formula": "sum . map (*2) . filter even $ [1..n]  -- 构造 2 份短命 (:) 链表",
+        "explanation": "若逐级按字面求值，`filter even` 与 `map (*2)` 会相继在堆上分配两整条短命 `(:)` 链表节点，带来数十 MB 短命垃圾与高频 Minor GC 停顿。"
+      },
+      {
+        "id": "ghc-fusion-act-3",
+        "timeRange": "0:24–0:36",
+        "startSeconds": 24.0,
+        "title": "第 3 幕 · `foldr`/`build` 融合消融为单寄存器零分配循环",
+        "formula": "foldr k z (build g) = g k z  ⇒  $wgo :: Int# -> Int# -> Int#",
+        "explanation": "GHC `-O2` 触发核心融合规则将生产者 `build` 与消费者 `foldr` 瞬间抵消，两条中间链表彻底消融，生成零中间堆分配的纯 `Int#` 寄存器紧致循环。"
       }
     ]
   }

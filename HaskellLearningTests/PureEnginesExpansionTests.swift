@@ -62,6 +62,7 @@ final class PureEnginesExpansionTests: XCTestCase {
         var totalExercises = 0
 
         for chapter in repo.chapters {
+            XCTAssertEqual(chapter.exercises.count, 3, "Chapter \(chapter.id) must provide 3 exercises")
             let vocab = ExercisePracticeExtractor.extractChapterVocabulary(from: chapter)
             for ex in chapter.exercises {
                 totalExercises += 1
@@ -79,7 +80,7 @@ final class PureEnginesExpansionTests: XCTestCase {
                 )
             }
         }
-        XCTAssertGreaterThanOrEqual(totalExercises, 50, "Expected full curriculum exercise coverage")
+        XCTAssertEqual(totalExercises, 60, "Expected all 60 bundled chapter exercises (3 per chapter across 20 chapters)")
     }
 
     // MARK: - 2. GeckoTypeSignatureParser (Table-Driven ≥20 Rows)
@@ -292,12 +293,16 @@ final class PureEnginesExpansionTests: XCTestCase {
 
     func testReductExpressionParserParsesAllBundledReductionSteps() async {
         let repo = await loadedRepository()
+        var totalVariants = 0
         var totalSteps = 0
+        var parsedStepsByScenarioId: [String: Int] = [:]
 
         for scenario in repo.reductionScenarios {
             for variant in scenario.variants {
+                totalVariants += 1
                 for (stepIdx, step) in variant.steps.enumerated() {
                     totalSteps += 1
+                    parsedStepsByScenarioId[scenario.id, default: 0] += 1
                     let node = ReductExpressionParser.parse(
                         before: step.before,
                         redex: step.redex,
@@ -309,7 +314,12 @@ final class PureEnginesExpansionTests: XCTestCase {
                 }
             }
         }
-        XCTAssertEqual(totalSteps, 198, "Expected all 198 bundled reduction steps parsed cleanly")
+        XCTAssertEqual(repo.reductionScenarios.count, 21, "Expected 21 bundled reduction scenarios")
+        XCTAssertEqual(totalVariants, 42, "Expected 42 bundled reduction variants")
+        XCTAssertEqual(totalSteps, 234, "Expected all 234 bundled reduction steps parsed cleanly")
+        XCTAssertEqual(parsedStepsByScenarioId["monad-transformer-lift"], 12)
+        XCTAssertEqual(parsedStepsByScenarioId["stm-retry-orelse"], 12)
+        XCTAssertEqual(parsedStepsByScenarioId["optics-lens-van-laarhoven"], 12)
     }
 
     // MARK: - 4. StudioPureEvaluator (Strudel Song Studio Pure Transforms)

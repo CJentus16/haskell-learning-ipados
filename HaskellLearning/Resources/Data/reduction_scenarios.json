@@ -2356,5 +2356,425 @@
         ]
       }
     ]
+  },
+  {
+    "id": "monad-transformer-lift",
+    "num": "19",
+    "title": "Monad Transformers 堆叠与 lift 穿透",
+    "shortTitle": "Monad 变换器与 lift",
+    "enTitle": "Monad Transformers · lift & Short-Circuit",
+    "tagline": "逐步拆解 ReaderT 如何透传只读环境并借助 lift 穿透到内层 Maybe 效应，再对比叠加 ExceptT 后 throwError 如何在 (>>=) 处异常短路并保持环境不变。",
+    "relatedChapterId": 15,
+    "relatedChapterLabel": "第 15 章 · Monad Transformers、mtl 与 ReaderT 工程架构",
+    "variants": [
+      {
+        "id": "readert-maybe-lift",
+        "label": "lift 穿透 · ReaderT Int Maybe 环境读取与提升",
+        "shortLabel": "ReaderT + Maybe 提升",
+        "expression": "runReaderT (ask >>= \\r -> lift (Just (r + 5))) 10",
+        "summary": "在 ReaderT Int Maybe 栈中，runReaderT 把只读环境 10 沿 (>>=) 向下传递；ask 读取环境并包装为 Just 10，随后 lift 将内层 Maybe 动作无损穿透到变换器外层。",
+        "relatedChapterId": 15,
+        "steps": [
+          {
+            "before": "",
+            "redex": "runReaderT (ask >>= \\r -> lift (Just (r + 5))) 10",
+            "after": "",
+            "rule": "展开 ReaderT 的 (>>=) 分发环境 10",
+            "ruleKind": "beta",
+            "explanation": "ReaderT 的绑定定义为 runReaderT (m >>= k) env = runReaderT m env >>= \\r -> runReaderT (k r) env，把同一份只读环境 10 同时送入左侧 ask 与后续续延，并交由内层 Maybe 的 (>>=) 串联。",
+            "heapNote": "只读环境 env = 10 沿整条变换器调用链共享传递"
+          },
+          {
+            "before": "",
+            "redex": "runReaderT ask 10",
+            "after": " >>= \\r -> runReaderT (lift (Just (r + 5))) 10",
+            "rule": "展开 ask = ReaderT pure 读取环境",
+            "ruleKind": "beta",
+            "explanation": "在 ReaderT r Maybe 中，ask 定义为 ReaderT pure；应用环境 10 后立即经内层 Maybe 的 pure 包装为 Just 10。",
+            "heapNote": "ask 仅读取只读环境，不触发内层失败分支"
+          },
+          {
+            "before": "",
+            "redex": "Just 10 >>= \\r -> runReaderT (lift (Just (r + 5))) 10",
+            "after": "",
+            "rule": "内层 Maybe (>>=) 解包 Just 10",
+            "ruleKind": "pattern",
+            "explanation": "内层 Maybe 匹配 Just 10 并把 r = 10 代入后续续延；若前一步是 Nothing，此处会直接短路跳过后续 lift。",
+            "heapNote": "环境值 r = 10 已解包并代入 Just (10 + 5)"
+          },
+          {
+            "before": "",
+            "redex": "runReaderT (lift (Just (10 + 5))) 10",
+            "after": "",
+            "rule": "MonadTrans 定律：runReaderT (lift m) _ = m",
+            "ruleKind": "law",
+            "explanation": "ReaderT 的 MonadTrans 实例定义为 lift m = ReaderT (const m)；应用环境 10 后丢弃环境并直接透出内层动作 Just (10 + 5)。",
+            "heapNote": "lift 在 GHC Core 中仅剥离一层 newtype，零额外堆分配"
+          },
+          {
+            "before": "Just (",
+            "redex": "10 + 5",
+            "after": ")",
+            "rule": "归约内层纯算术 10 + 5",
+            "ruleKind": "whnf",
+            "explanation": "穿透完成后已完全回到内层 Maybe 上下文，按需计算 10 + 5 ⇒ 15。",
+            "heapNote": "原语加法：10 + 5 ⇒ 15"
+          },
+          {
+            "before": "",
+            "redex": "Just 15",
+            "after": "",
+            "rule": "范式（ReaderT + Maybe 变换器栈收敛）",
+            "ruleKind": "normal",
+            "explanation": "切换到第二个变体，观察在 ReaderT 之上再叠加 ExceptT 后，throwError 如何在 (>>=) 处短路跳过后续计算并保留只读环境！",
+            "heapNote": "最终值位于内层 Maybe 上下文中：Just 15"
+          }
+        ]
+      },
+      {
+        "id": "exceptt-readert-shortcircuit",
+        "label": "异常短路 · ExceptT String (ReaderT Int Maybe) 中断续延",
+        "shortLabel": "ExceptT + ReaderT 短路",
+        "expression": "runReaderT (runExceptT (throwError \"err\" >>= \\_ -> lift ask)) 10",
+        "summary": "在 ExceptT String (ReaderT Int Maybe) 三层栈中，throwError \"err\" 产出内层 pure (Left \"err\")；经 (>>=) 展开后命中 Left 分支，直接跳过后续 lift ask 并保留环境 10。",
+        "relatedChapterId": 15,
+        "steps": [
+          {
+            "before": "",
+            "redex": "runReaderT (runExceptT (throwError \"err\" >>= \\_ -> lift ask)) 10",
+            "after": "",
+            "rule": "展开 ExceptT 的 (>>=) 定义",
+            "ruleKind": "beta",
+            "explanation": "ExceptT 的绑定满足 runExceptT (m >>= k) = runExceptT m >>= either (pure . Left) (runExceptT . k)，将外层异常控制流翻译为内层 ReaderT Int Maybe 的顺序绑定。",
+            "heapNote": "三层栈：ExceptT String → ReaderT Int → Maybe"
+          },
+          {
+            "before": "runReaderT (",
+            "redex": "runExceptT (throwError \"err\")",
+            "after": " >>= either (pure . Left) (\\_ -> runExceptT (lift ask))) 10",
+            "rule": "展开 throwError = ExceptT . pure . Left",
+            "ruleKind": "beta",
+            "explanation": "throwError \"err\" 定义为 ExceptT (pure (Left \"err\"))，经 runExceptT 拆去 newtype 外壳后还原为内层 ReaderT 动作 pure (Left \"err\")。",
+            "heapNote": "异常值 \"err\" 已封装进 Left 分支，newtype 零开销擦除"
+          },
+          {
+            "before": "",
+            "redex": "runReaderT (pure (Left \"err\") >>= either (pure . Left) (\\_ -> runExceptT (lift ask))) 10",
+            "after": "",
+            "rule": "展开内层 ReaderT (>>=) 并透传环境 10",
+            "ruleKind": "beta",
+            "explanation": "内层 ReaderT 的 (>>=) 把只读环境 10 同时送入左侧与右侧续延；左侧 runReaderT (pure (Left \"err\")) 10 立即产出 Just (Left \"err\")，环境 10 完好无损。",
+            "heapNote": "环境 10 穿透传入内层；Left \"err\" 已装入最内层 Maybe"
+          },
+          {
+            "before": "",
+            "redex": "Just (Left \"err\") >>= \\res -> runReaderT (either (pure . Left) (\\_ -> runExceptT (lift ask)) res) 10",
+            "after": "",
+            "rule": "最内层 Maybe 解包并传递 Left \"err\"",
+            "ruleKind": "pattern",
+            "explanation": "Maybe 的 (>>=) 匹配 Just (Left \"err\")，把异常结果 res = Left \"err\" 交由 either 模式分发器决定是否继续执行后续步骤。",
+            "heapNote": "res ↦ Left \"err\"；环境 10 依然保留在 ReaderT 参数位"
+          },
+          {
+            "before": "runReaderT (",
+            "redex": "either (pure . Left) (\\_ -> runExceptT (lift ask)) (Left \"err\")",
+            "after": ") 10",
+            "rule": "ExceptT 左零律：命中 Left 短路跳过 lift ask",
+            "ruleKind": "shortcircuit",
+            "explanation": "either f _ (Left e) = f e 直接选中左侧分支 pure (Left \"err\")，右侧续延 (\\_ -> runExceptT (lift ask)) 被彻底跳过，零额外执行！",
+            "heapNote": "短路生效：lift ask 从未被调用，随后 runReaderT (pure (Left \"err\")) 10 ⇒ Just (Left \"err\")"
+          },
+          {
+            "before": "",
+            "redex": "Just (Left \"err\")",
+            "after": "",
+            "rule": "范式（异常短路抵达栈底，环境保持只读）",
+            "ruleKind": "normal",
+            "explanation": "throwError 沿着 ExceptT 的 (>>=) 自动短路所有后续动作，而 ReaderT 只读环境 10 全程透明保留且未被污染。",
+            "heapNote": "ExceptT e (ReaderT r Maybe) a ≅ r -> Maybe (Either e a)"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "stm-retry-orelse",
+    "num": "20",
+    "title": "STM 事务并发：retry 阻塞回滚与 orElse 原子切换",
+    "shortTitle": "STM 事务与 orElse",
+    "enTitle": "STM Retry Rollback & orElse",
+    "tagline": "透过 GHC 运行时事务日志（TLog），逐步推演余额不足触发 retry 时如何整块丢弃局部写入并挂起订阅 TVar 变更，以及 orElse 如何回滚左支并原子提交备用分支。",
+    "relatedChapterId": 17,
+    "relatedChapterLabel": "第 17 章 · 并发与并行 Haskell：STM、async 与 MVar",
+    "variants": [
+      {
+        "id": "stm-check-retry-suspend",
+        "label": "条件阻塞与回滚 · retry 丢弃 TLog 局部写入并挂起",
+        "shortLabel": "retry 回滚并挂起",
+        "expression": "atomically (do { n <- readTVar bal; writeTVar bal (n - 50); check (n >= 50) })",
+        "summary": "假设堆上 TVar bal 当前余额为 20。事务先在私有 TLog 中暂存扣款 Write \"bal\" (-30)，随后 check (20 >= 50) 触发 retry：局部写入全部作废回滚，堆上 bal 保持 20，线程零轮询挂起等待 bal 变更。",
+        "relatedChapterId": 17,
+        "steps": [
+          {
+            "before": "atomically (",
+            "redex": "do { n <- readTVar bal; writeTVar bal (n - 50); check (n >= 50) }",
+            "after": ")",
+            "rule": "do 语法去糖并开辟私有事务日志 TLog",
+            "ruleKind": "desugar",
+            "explanation": "do 块去糖为 STM 的顺序绑定链；进入 atomically 边界时，GHC RTS 为当前事务分配一份私有事务日志 TLog = []，所有读写仅先落入 TLog。",
+            "heapNote": "私有 TLog = []；堆上共享 TVar bal 当前值为 20"
+          },
+          {
+            "before": "runSTM [] (",
+            "redex": "readTVar bal",
+            "after": " >>= \\n -> writeTVar bal (n - 50) >> check (n >= 50))",
+            "rule": "readTVar 读取 20 并登记读集 TLog",
+            "ruleKind": "beta",
+            "explanation": "readTVar bal 读取堆上余额 20，把 Read \"bal\" 20 记录进事务读集，并将 n = 20 代入后续扣款与校验续延。",
+            "heapNote": "TLog 记入读集：[Read \"bal\" 20]，用于提交校验与 retry 唤醒订阅"
+          },
+          {
+            "before": "runSTM [Read \"bal\" 20] (",
+            "redex": "writeTVar bal (20 - 50)",
+            "after": " >> check (20 >= 50))",
+            "rule": "writeTVar 仅向私有 TLog 暂存局部写入",
+            "ruleKind": "beta",
+            "explanation": "STM 的 writeTVar 绝不直接覆写共享堆内存，而是将 Write \"bal\" (-30) 暂存进当前线程私有的 TLog，其他并发线程完全看不到这笔未提交的负余额。",
+            "heapNote": "TLog 暂存：[Read \"bal\" 20, Write \"bal\" (-30)]；堆上 bal 仍为 20"
+          },
+          {
+            "before": "runSTM [Read \"bal\" 20, Write \"bal\" (-30)] (",
+            "redex": "check (20 >= 50)",
+            "after": ")",
+            "rule": "余额不足：check False 化归为 retry",
+            "ruleKind": "law",
+            "explanation": "20 >= 50 求值为 False；由标准定义 check b = if b then pure () else retry，守卫条件失败并立即抛出 retry 原语。",
+            "heapNote": "余额不足 50，触发事务中止与局部写入回滚"
+          },
+          {
+            "before": "",
+            "redex": "runSTM [Read \"bal\" 20, Write \"bal\" (-30)] retry",
+            "after": "",
+            "rule": "丢弃 TLog 全部写入并挂起订阅 TVar bal",
+            "ruleKind": "shortcircuit",
+            "explanation": "GHC RTS 捕获 retry 后整块作废私有 TLog（暂存的 Write \"bal\" (-30) 彻底回滚蒸发），并将当前绿色线程注册到读集 TVar bal 的等待队列上零忙等休眠。",
+            "heapNote": "局部写入 (-30) 全部作废；线程挂载至 bal 等待链表，bal 变更时自动重跑"
+          },
+          {
+            "before": "",
+            "redex": "Suspend (Watch [\"bal\"])",
+            "after": "",
+            "rule": "范式（回滚零脏写 + 事件驱动挂起）",
+            "ruleKind": "normal",
+            "explanation": "堆上 bal 毫发无损地维持 20；切换到第二个变体，观察 orElse 如何在捕获左支 retry 后丢弃左支 TLog 并无缝切换至右支统一原子提交！",
+            "heapNote": "零锁、零脏写、零轮询、零条件变量漏唤醒（Lost Wakeup）"
+          }
+        ]
+      },
+      {
+        "id": "stm-orelse-atomic-fallback",
+        "label": "原子回退 · orElse 丢弃失败左支写入并提交右支",
+        "shortLabel": "orElse 丢弃并回退",
+        "expression": "atomically ((writeTVar tmp 1 >> retry) `orElse` writeTVar ok 42)",
+        "summary": "左分支先暂存写入 writeTVar tmp 1 后触发 retry；orElse 捕获 retry 后整块丢弃左分支的嵌套子日志（tmp 毫发无损），转而执行右分支 writeTVar ok 42 并原子提交。",
+        "relatedChapterId": 17,
+        "steps": [
+          {
+            "before": "",
+            "redex": "atomically ((writeTVar tmp 1 >> retry) `orElse` writeTVar ok 42)",
+            "after": "",
+            "rule": "为 orElse 左分支开辟独立嵌套子日志",
+            "ruleKind": "beta",
+            "explanation": "执行 a `orElse` b 时，GHC 为左分支 a 分配隔离的嵌套子事务日志（Nested TLog），保证左分支的任何写入在成功前绝不污染主事务。",
+            "heapNote": "主事务日志 []，左分支运行于独立子日志 SubLog []"
+          },
+          {
+            "before": "orElseLog [] (runSub [] (",
+            "redex": "writeTVar tmp 1",
+            "after": " >> retry)) (writeTVar ok 42)",
+            "rule": "左分支仅向子日志暂存写入 tmp := 1",
+            "ruleKind": "beta",
+            "explanation": "writeTVar tmp 1 不会原地修改堆上 TVar tmp，只是往左分支的私有子日志追加 Write \"tmp\" 1。",
+            "heapNote": "子日志变为 [Write \"tmp\" 1]，堆上 tmp 原值纹丝不动"
+          },
+          {
+            "before": "orElseLog [] (",
+            "redex": "runSub [Write \"tmp\" 1] retry",
+            "after": ") (writeTVar ok 42)",
+            "rule": "左分支命中 retry，子事务宣告中止",
+            "ruleKind": "shortcircuit",
+            "explanation": "左分支随后执行到 retry，嵌套子事务立即中止并标记子日志待丢弃，不向主事务合并任何写入。",
+            "heapNote": "子日志 [Write \"tmp\" 1] 被标记 Discard"
+          },
+          {
+            "before": "",
+            "redex": "orElseLog [] (Discard [Write \"tmp\" 1]) (writeTVar ok 42)",
+            "after": "",
+            "rule": "Alternative 左单位律：丢弃左支日志并切至右支",
+            "ruleKind": "law",
+            "explanation": "遵守 STM 的 retry `orElse` b == b 定律：左分支暂存的 Write \"tmp\" 1 被整块丢弃，主事务日志保持干净，控制权原子切入右分支 writeTVar ok 42。",
+            "heapNote": "tmp 的暂存写入彻底蒸发，零脏写泄漏"
+          },
+          {
+            "before": "",
+            "redex": "runSTM [] (writeTVar ok 42)",
+            "after": "",
+            "rule": "右分支写入 ok := 42 并通过校验提交",
+            "ruleKind": "beta",
+            "explanation": "右分支向主事务日志记入 Write \"ok\" 42，atomically 校验读集无冲突后一次性将修改原子刷入堆内存。",
+            "heapNote": "主日志 [Write \"ok\" 42] 校验通过，准备原子提交"
+          },
+          {
+            "before": "",
+            "redex": "Commit [Write \"ok\" 42]",
+            "after": "",
+            "rule": "范式（原子提交右支，左支零泄漏）",
+            "ruleKind": "normal",
+            "explanation": "最终只有 ok 更新为 42，失败左分支对 tmp 的写入仿佛从未发生——这正是 STM 可任意组合原子事务且永不死锁的根本原因！",
+            "heapNote": "全有或全无原子性：tmp 未变，ok = 42"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "optics-lens-van-laarhoven",
+    "num": "21",
+    "title": "van Laarhoven Lens：Const 读取与 Identity 不可变更新",
+    "shortTitle": "Optics Lens 归约",
+    "enTitle": "van Laarhoven Lens",
+    "tagline": "揭示 type Lens' s a = forall f. Functor f => (a -> f a) -> s -> f s 的精妙统一：仅需将多态函子 f 实例化为 Const 或 Identity，同一复合透镜即可化身零分配读取器 view 与结构共享更新器 over。",
+    "relatedChapterId": 18,
+    "relatedChapterLabel": "第 18 章 · 类型级编程与生产级工程模式",
+    "variants": [
+      {
+        "id": "lens-view-const",
+        "label": "Const 投影 · view (_1 . _2) 零重建读取嵌套字段",
+        "shortLabel": "view (Const 读取)",
+        "expression": "view (_1 . _2) ((10, 20), \"ok\")",
+        "summary": "其中 _1 k (a, b) = fmap (\\a' -> (a', b)) (k a)，_2 k (a, b) = fmap (\\b' -> (a, b')) (k b)。view 把函子 f 实例化为 Const，利用 fmap _ (Const v) = Const v 直接跳过所有元组重建！",
+        "relatedChapterId": 18,
+        "steps": [
+          {
+            "before": "",
+            "redex": "view (_1 . _2) ((10, 20), \"ok\")",
+            "after": "",
+            "rule": "展开 view 并复用普通函数复合 (.)",
+            "ruleKind": "beta",
+            "explanation": "view l s = getConst (l Const s)，同时 (_1 . _2) Const 直接按普通函数复合展开为 _1 (_2 Const)——van Laarhoven 透镜无需自定义组合运算符！",
+            "heapNote": "多态函子 f 实例化为 Const Int，准备深入嵌套焦点"
+          },
+          {
+            "before": "getConst (",
+            "redex": "_1 (_2 Const) ((10, 20), \"ok\")",
+            "after": ")",
+            "rule": "展开外层透镜 _1 聚焦左分量 (10, 20)",
+            "ruleKind": "beta",
+            "explanation": "应用 _1 k (a, b) = fmap (\\a' -> (a', b)) (k a)，把内层透镜 (_2 Const) 推入左分量 (10, 20)。",
+            "heapNote": "外层右分量 \"ok\" 暂存于 fmap 闭包中"
+          },
+          {
+            "before": "getConst (fmap (\\a' -> (a', \"ok\")) (",
+            "redex": "_2 Const (10, 20)",
+            "after": "))",
+            "rule": "展开内层透镜 _2 并以 Const 捕获焦点 20",
+            "ruleKind": "beta",
+            "explanation": "应用 _2 Const (10, 20) = fmap (\\b' -> (10, b')) (Const 20)，焦点值 20 被直接装进 Const 容器。",
+            "heapNote": "焦点 20 已捕获进 Const 20，类型参数被幽灵化忽略"
+          },
+          {
+            "before": "getConst (",
+            "redex": "fmap (\\a' -> (a', \"ok\")) (fmap (\\b' -> (10, b')) (Const 20))",
+            "after": ")",
+            "rule": "Const Functor 定律：fmap _ (Const v) = Const v",
+            "ruleKind": "shortcircuit",
+            "explanation": "Const 的 Functor 实例完全无视映射函数！内外两层 fmap 连续直接丢弃元组重建闭包，不分配任何新元组即原样透传 Const 20。",
+            "heapNote": "零元组重建：两层 (\\a' -> ...) 与 (\\b' -> ...) 全部被跳过"
+          },
+          {
+            "before": "",
+            "redex": "getConst (Const 20)",
+            "after": "",
+            "rule": "拆解 newtype Const（GHC Core 零成本 coerce）",
+            "ruleKind": "law",
+            "explanation": "Const 是零运行时开销的 newtype，getConst (Const 20) 在编译期经由 Data.Coerce 擦除，直接取出焦点值 20。",
+            "heapNote": "newtype 零装箱开销"
+          },
+          {
+            "before": "",
+            "redex": "20",
+            "after": "",
+            "rule": "范式（Const 投影 O(1) 读取完成）",
+            "ruleKind": "normal",
+            "explanation": "切换到第二个变体，观察把同一复合透镜 (_1 . _2) 的函子 f 换为 Identity 后，如何沿脊柱重建并结构共享未修改字段！",
+            "heapNote": "仅凭单个多态定义，透镜在 Const 下退化为纯读取器"
+          }
+        ]
+      },
+      {
+        "id": "lens-over-identity",
+        "label": "Identity 重建 · over (_1 . _2) (+1) 结构共享更新",
+        "shortLabel": "over (Identity 更新)",
+        "expression": "over (_1 . _2) (+1) ((10, 20), \"ok\")",
+        "summary": "同一复合透镜 (_1 . _2) 只需把函子 f 实例化为 Identity，即可将 (+1) 精准施用于深层焦点 20 -> 21，并沿路径回溯重建脊柱，同时 100% 共享未修改节点 10 与 \"ok\"。",
+        "relatedChapterId": 18,
+        "steps": [
+          {
+            "before": "",
+            "redex": "over (_1 . _2) (+1) ((10, 20), \"ok\")",
+            "after": "",
+            "rule": "展开 over 并以 Identity 实例化函子 f",
+            "ruleKind": "beta",
+            "explanation": "over l g s = runIdentity (l (Identity . g) s)，同样经普通函数复合展开为 _1 (_2 (Identity . (+1)))，唯一变化是把 Const 换成了 Identity！",
+            "heapNote": "多态函子 f 实例化为 Identity，准备修改并回溯重建"
+          },
+          {
+            "before": "runIdentity (",
+            "redex": "_1 (_2 (Identity . (+1))) ((10, 20), \"ok\")",
+            "after": ")",
+            "rule": "展开外层透镜 _1 深入左分量 (10, 20)",
+            "ruleKind": "beta",
+            "explanation": "外层 _1 深入左分量 (10, 20)，同时在 fmap 闭包 (\\a' -> (a', \"ok\")) 中保留指向原外层右分量 \"ok\" 的共享指针。",
+            "heapNote": "未修改的 \"ok\" 原样引用，零深拷贝"
+          },
+          {
+            "before": "runIdentity (fmap (\\a' -> (a', \"ok\")) (",
+            "redex": "_2 (Identity . (+1)) (10, 20)",
+            "after": "))",
+            "rule": "展开内层透镜 _2 并对焦点应用 (+1)",
+            "ruleKind": "beta",
+            "explanation": "内层 _2 对焦点 20 执行 (Identity . (+1)) 20 = Identity 21，并在内层 fmap 闭包中保留指向原兄弟节点 10 的引用。",
+            "heapNote": "焦点由 20 更新为 21，兄弟节点 10 保持共享"
+          },
+          {
+            "before": "runIdentity (",
+            "redex": "fmap (\\a' -> (a', \"ok\")) (fmap (\\b' -> (10, b')) (Identity 21))",
+            "after": ")",
+            "rule": "Identity Functor 定律：逐层执行脊柱重建",
+            "ruleKind": "law",
+            "explanation": "与 Const 丢弃重建函数截然不同，Identity 的 fmap h (Identity x) = Identity (h x) 依次应用内层与外层重建闭包，自底向上组装出 Identity ((10, 21), \"ok\")！",
+            "heapNote": "仅沿聚焦路径分配 2 个新元组脊柱，10 与 \"ok\" 零拷贝共享"
+          },
+          {
+            "before": "",
+            "redex": "runIdentity (Identity ((10, 21), \"ok\"))",
+            "after": "",
+            "rule": "拆解 newtype Identity（零成本 coerce）",
+            "ruleKind": "law",
+            "explanation": "Identity 同样是零开销 newtype，runIdentity 在编译期被完全擦除，直接释放不可变更新后的新结构。",
+            "heapNote": "newtype 包装在运行时完全消失"
+          },
+          {
+            "before": "",
+            "redex": "((10, 21), \"ok\")",
+            "after": "",
+            "rule": "范式（不可变深层更新与结构共享完成）",
+            "ruleKind": "normal",
+            "explanation": "同一个多态透镜 (_1 . _2)，实例化为 Const 即读取器，实例化为 Identity 即更新器——这正是 van Laarhoven 编码优雅与高效的核心！",
+            "heapNote": "路径复杂度 O(depth)，非路径子树 100% 持久共享"
+          }
+        ]
+      }
+    ]
   }
 ]

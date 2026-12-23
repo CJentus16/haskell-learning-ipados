@@ -32,14 +32,61 @@ final class CurriculumAndParsersTests: XCTestCase {
         XCTAssertEqual(repo.chapters.count, 20)
         XCTAssertEqual(repo.chapters.map(\.id), Array(1...20))
         XCTAssertEqual(repo.chapterKnowledge.count, 20)
-        XCTAssertEqual(repo.reductionScenarios.count, 18)
+        for chapter in repo.chapters {
+            XCTAssertEqual(chapter.quizzes.count, 3, "Chapter \(chapter.id) must have exactly 3 quizzes")
+            XCTAssertEqual(chapter.exercises.count, 3, "Chapter \(chapter.id) must have exactly 3 exercises")
+        }
+        XCTAssertEqual(repo.chapters.reduce(0) { $0 + $1.quizzes.count }, 60)
+        XCTAssertEqual(repo.chapters.reduce(0) { $0 + $1.exercises.count }, 60)
+
+        XCTAssertEqual(repo.reductionScenarios.count, 21)
+        let totalVariants = repo.reductionScenarios.reduce(0) { $0 + $1.variants.count }
+        let totalSteps = repo.reductionScenarios.reduce(0) { sum, s in
+            sum + s.variants.reduce(0) { $0 + $1.steps.count }
+        }
+        XCTAssertEqual(totalVariants, 42)
+        XCTAssertEqual(totalSteps, 234)
         XCTAssertEqual(repo.typeclassGraph.nodes.count, 28)
         XCTAssertEqual(repo.typeclassGraph.edges.count, 34)
         XCTAssertEqual(repo.typeclassGraph.clusters.count, 5)
         XCTAssertEqual(repo.typeclassGraph.typedHoles.count, 20)
         XCTAssertEqual(repo.hackageSignatures.count, 62)
         XCTAssertEqual(repo.fpPatterns.count, 20)
-        XCTAssertEqual(repo.animationsManifest.count, 13)
+        XCTAssertEqual(repo.animationsManifest.count, 16)
+        let videoAssets = repo.animationsManifest.filter(\.isVideo)
+        let lottieAssets = repo.animationsManifest.filter(\.isLottie)
+        XCTAssertEqual(videoAssets.count, 9)
+        XCTAssertEqual(lottieAssets.count, 7)
+        XCTAssertEqual(
+            Set(videoAssets.compactMap(\.relatedChapterId)),
+            Set([6, 11, 14, 15, 16, 17, 18, 19, 20])
+        )
+        for video in videoAssets {
+            XCTAssertNotNil(
+                repo.mediaURL(forResource: video.resourceName, withExtension: "mp4"),
+                "Missing bundled HD MP4 for \(video.resourceName)"
+            )
+        }
+
+        // Verify Wave 32 scenarios classify cleanly & link to their HD MP4 concept media
+        let wave32ReductionPairs: [(id: String, category: ReductionScenarioCategory, typeclass: String, videoId: String)] = [
+            ("monad-transformer-lift", .monadic, "MonadTrans", "video-monad-transformer-stack"),
+            ("stm-retry-orelse", .monadic, "Alternative", "video-stm-transaction-retry"),
+            ("optics-lens-van-laarhoven", .structure, "Functor", "video-gadts-optics-focus"),
+        ]
+        for expected in wave32ReductionPairs {
+            let scenario = try XCTUnwrap(repo.reductionScenario(id: expected.id), "Missing scenario \(expected.id)")
+            XCTAssertEqual(ReductionScenarioClassifier.category(for: scenario.id), expected.category)
+            XCTAssertEqual(ReductionScenarioClassifier.suggestedTypeclass(for: scenario.id), expected.typeclass)
+            XCTAssertNotNil(repo.typeclassNode(id: expected.typeclass), "Suggested typeclass \(expected.typeclass) missing in graph")
+            XCTAssertFalse(ReductionScenarioClassifier.compactSubtitle(for: scenario).isEmpty)
+            let linkedMediaIds = repo.conceptAnimations(forReductionScenarioId: scenario.id).map(\.id)
+            XCTAssertTrue(
+                linkedMediaIds.contains(expected.videoId),
+                "Expected \(expected.videoId) linked to \(expected.id), got \(linkedMediaIds)"
+            )
+        }
+
         XCTAssertEqual(repo.hackageIndex.signatures.count, 13_336)
         XCTAssertEqual(repo.hackageIndex.packages.count, 1_500)
 

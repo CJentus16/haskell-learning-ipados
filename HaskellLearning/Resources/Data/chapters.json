@@ -2809,6 +2809,11 @@
         "prompt": "使用 do 块与 foldr (>>) 顺序打印 \"Step 1\"、\"Step 2\"、\"Step 3\" 三行日志。",
         "hint": "把字符串列表 map putStrLn 得到 [IO ()]，再用 foldr (>>) (return ()) 串联。",
         "solution": "foldr (>>) (return ()) (map putStrLn [\"Step 1\", \"Step 2\", \"Step 3\"])"
+      },
+      {
+        "prompt": "使用 withFile 以 ReadMode 安全打开日志文件路径，结合严格读取 hGetContents'、filter 与 length 统计非空行数量，并在数量大于 0 时用 when 打印统计结果（确保异常发生时句柄也能确定关闭）。",
+        "hint": "withFile path ReadMode (\\h -> ...) 会在回调退出或抛异常时自动关闭句柄；使用 GHC 9.10 的 System.IO.hGetContents' 严格读完文本可彻底避免惰性 IO 提前关句柄陷阱，再用 length (filter (not . null) (lines content)) 计算非空行数并配合 when (n > 0) (putStrLn ...) 条件输出。",
+        "solution": "countNonEmptyLines :: FilePath -> IO Int\ncountNonEmptyLines path = withFile path ReadMode $ \\h -> do\n  content <- hGetContents' h\n  let n = length (filter (not . null) (lines content))\n  when (n > 0) (putStrLn (\"Non-empty lines: \" ++ show n))\n  pure n"
       }
     ],
     "relatedLab": "ensoDataflow"
@@ -3090,6 +3095,11 @@
         "prompt": "优化 Heathrow to London 求解器：在 foldl' 累加器中缓存当前总耗时 ((costA, pathA), (costB, pathB))，无需每步调用 sum，以真正 O(n) 复杂度求出原书路网的最优解。",
         "hint": "每步直接用 costA + a 计算 forwardA，新状态同时更新 cost 与头插后的 path。",
         "solution": "foldl' roadStepFast ((0, []), (0, [])) heathrowToLondon"
+      },
+      {
+        "prompt": "重构 RPN 求值器以消除不安全的 read 与栈下溢崩溃：使用 Control.Monad.foldM 与 Text.Read.readMaybe 编写 evalRPN :: String -> Either String [Double]，支持 \"+\" 与 \"-\" 运算，遇到非法词元或栈元素不足时立即短路并返回 Left 错误信息。",
+        "hint": "以空栈 [] 为初始状态，用 foldM step [] . words 驱动单子左折；step 中先匹配 (x:y:ys) 处理 \"+\" 与 \"-\" 并返回 Right，兜底分支用 readMaybe tok 配合 maybe (Left ...) 把合法浮点数压栈，一旦返回 Left 会自动短路后续词元。",
+        "solution": "evalRPN :: String -> Either String [Double]\nevalRPN = foldM step [] . words\n  where\n    step (x:y:ys) \"+\" = Right ((y + x) : ys)\n    step (x:y:ys) \"-\" = Right ((y - x) : ys)\n    step xs tok       = maybe (Left (\"RPN error: \" ++ tok)) (\\n -> Right (n : xs)) (readMaybe tok)"
       }
     ],
     "relatedLab": "strudelRhythm"

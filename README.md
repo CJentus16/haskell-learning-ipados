@@ -22,30 +22,27 @@
 | **Wave 28 全应用设计系统收敛、主色克制层级与 5 项空间工艺精修** | ① **单源设计系统收敛 (`EditorialTheme`, `EditorialComponents`, `RootShellView`)**：统一 5 档同心圆角 **`StudioRadius`**（`xs=6 / sm=10 / md=14 / lg=18 / pill=999`）、导出单源 UIKit 光栅调色板 **`EditorialRasterColors`**（全面清除 `ChapterReaderView` 78 处与 `Reduction` 硬编码十六进制色值）、将 5 个工作区侧栏按压反馈收敛至零 `@Environment` 的 **`StudioSidebarRowButtonStyle`** 并把 `StudioSlidingSegmentedControl` 全面收敛至 **`StudioLiquidSegmentedControl`**；② **主色克制层级与墨夜层级抬升**：新增 **`tintedSelectionFill/Border/Ink`** 轻靛蓝选中语义，使 `Optics / Lens` 与 `Strudel Studio` 每屏严格仅保留单一实心 `#2B4ACB` 主行动按钮（`提交新版本` / `试听整曲`）并为 Strudel 5 声部配备独立和谐乐器色板；抬升墨夜四阶明度阶梯（`#0B0D12` 画布 → `#11151E` 代码井 → `#171C28` 卡片 → `#1D2332` 悬停层）并施加 `0.5pt` 顶部内边缘高光 **`cardTopHighlight`** / `.studioTopHighlight(...)`；③ **5 项高密度空间工艺修复**：精读顶部新增不透明遮帘 + `14pt` 渐隐与 `2pt` 进度细线（杜绝正文穿透蓝线）、阅读胶囊停靠右下角释放居中正文视域、代码点按速查升级为代码行锚定带尖角浮卡（被点符号 100% 保持可见）；28 节点类型类图谱上线走廊避让概念边路由与簇标题不透明光环遮罩（`Monad → Comonad` 零穿标题 + 全景 `62%` 清晰可读）；Hackage 侧栏左强调轨拉出 `12pt` 呼吸间距，实战模式侧栏补齐逐行隔离流式轨脉动与 `sidebar_select_pulse`。 |
 | **Wave 29 全系统控件/动效统一、代码点按直跳 Hackage 根治与全量控件盘点** | ① **跨 5 模块同名同功能控件与动效完全统一 (`EditorialComponents`, `EditorialTheme`)**：完成全应用 5 工作区及 WidgetKit 全部交互控件与动效盘点，并将重复/分叉控件全面收敛至共享原语——**`StudioBookmarkButton` / `StudioBookmarkGlyph` / `StudioBookmarkMotion` / `StudioBookmarkFeedback`** 统一 `精读` 与 `Hackage` 朱砂红（`palette.vermilion`）书签视觉、4 关键帧纯 GPU 弹跳倾角动效、`StudioHaptics.tap()` 及 `bookmark.fill`/`bookmark.slash` HUD；**`StudioDisclosureChip`** 与内置触觉/可选 `instantBodySwap` 的 `EditorialFluidDisclosure` 统一全部展开收起交互；**`StudioResetButton`** 统一 5 工作区全部重置按钮（`arrow.counterclockwise` 弹跳 + `0.42` 禁用态 + 触觉）；**`StudioSidebarSelectionRail` / `StudioSidebarSelectPulse` / `StudioSidebarFilterSettleModifier`** 统一全 5 侧栏纯 GPU 选中轨、双环微脉冲、筛选落位与 `StudioHaptics.selection()`；**`StudioCrossLinkPill`** 统一全应用跨模块跳链（前导目标图标 + 尾随 `arrow.up.right` + `≥44pt` 热区）；零 `@Environment` **`StudioLiteTactileButtonStyle`** 彻底清除精读区全部 36 处 `.buttonStyle(.plain)` 恢复 120fps 触控回弹；`Strudel Studio` `整曲循环 \| 单节精修` 迁移至 **`StudioLiquidSegmentedControl`** 并为 `清空整曲` / `清空槽位` 补齐 `.confirmationDialog`；合并重复分享页、空态与草稿纸提示至 **`StudioActivityShareSheet`**、字号自适应 **`StudioSidebarEmptyState`** 与全局 `StudioHudToastView`；② **精读代码点按速查 → Hackage 直跳全链路根治 (`CurriculumModels`, `AppStateStore`, `CurriculumRepository`, `HackageExplorerView`, `ChapterReaderView`)**：`ReaderSymbolInspectionResult` 携带精确 `HackageIndexSignature` 并经 `AppStateStore.jumpToHackageIndexSignature(_:)` 直达 Hackage `全量` 且置顶/滚动高亮对应条目（彻底根治 `take` 等符号被精选子串劫持至 `System.FilePath & System.Directory` 的缺陷）；`lookupSymbolForTap` 新增模块限定前缀消歧（`M`/`Map`/`S`/`T`/`TIO`/`BS`/`V`/`Gen`/`Range`）、同大小写类别约束（消除 `bs`/`rs`/`d1`/`num` 误匹配）与 `0.9s` 预热/点按即加载；`PreindexedHackageSearch` 升级 4 档符号名排序（`Prelude` 优先，`take`/`drop`/`head`/`elem`/`Show` 等均排 #1）并修复 `hackage_index.json` `"class"` 类型类筛选（162 项）；精读 `ReaderSymbolInspectorCard` 对 `Show`/`Eq`/`Ord`/`==`/`show` 等同时展示 `在 Hackage 查看` 与 `在图谱中定位`，并补齐切页、离屏、起滚、改宽与改字号自动收起及 `56pt` 顶栏安全边距。 |
 
+| **Wave 31 全代码库 BAMA 模块化拆分、长函数拆解、47 项原生单元测试护城河与 `ARCHITECTURE.md`** | 遵循 BAMA 单向依赖与深度模块方法论完成零行为变更全量重构：① **22 → 79 份高内聚 Swift 文件**（主应用 `75` 份 + 小组件顶层 `4` 份，全局文件名无碰撞），彻底拆解 `ChapterReaderView`、`EditorialComponents`、`TypeclassGraphView`、`InteractivePlaygroundsView`、`ReductionStepperView`、`CurriculumRepository`、`HackageExplorerView` 等全部巨型文件与 70+ 处长函数/SwiftUI `body`；② **原生托管单元测试护城河 (`HaskellLearningTests`)**：新增无 `.entitlements`、零真机签名影响的 `XCTest` 目标（直接编译 `DailyCardStore.swift` + `@testable import HaskellLearning`），**7 个测试套件共 47 项确定性表驱动单元测试全部通过（1.92s）**，覆盖 `HoogleTypeCanonicalizer`、`PreindexedHackageSearch`、`lookupSymbolForTap`、`DailyCardStore` 十年 3,650 天互质双射、`LottieEvaluator`/`LottieThemeAdapter`、28 节点图谱无环布局、`EditorialInlineMarkdown`、`HaskellSyntaxHighlighter`、`ExercisePracticeExtractor`、`GeckoTypeSignatureParser`、`ReductExpressionParser` 与 `StudioPureEvaluator`；③ **双构建零告警与架构文档**：Debug Simulator 测试与 ARM64 Release 真机构建均达 **0 警告 / 0 错误**，并落地根级 **`ARCHITECTURE.md`** 记录单向依赖分层、79 文件映射与全部硬性性能不变量。 |
+
 ---
 
 ## 目录结构 / Project Layout
 
+完整 79 份生产 Swift 文件与单向依赖分层详见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
 ```text
-HaskellLearning/
-├── App/
-│   ├── HaskellLearningApp.swift      # @main 多窗口场景入口、全模块 haskelllearning:// 深度链接路由、scenePhase 落盘与自适应外观容器
-│   └── RootShellView.swift           # 唯一根级 NavigationSplitView、120fps 液态弹性 5 模式胶囊、零 Diff 静态归属键、AX 侧栏隔离与单共享 Metal 背景
+HaskellLearning/                      # 主应用目标（75 份 Swift 源码 + 1 份 Metal 着色器）
+├── App/                              # 5 份：@main 多窗口入口、根级 Keep-Alive 主壳、120fps 液态 5 模式胶囊与调试基准
 ├── Shaders/
 │   └── StudioShaders.metal           # 自定义纯哑光 iOS 17+ [[ stitchable ]] Metal 着色器（纸纹、建筑平直洗染）
 ├── LottieEngine/
-│   ├── LottieModel.swift             # 零第三方依赖轻量 Lottie JSON 模型与异步缓存
-│   ├── LottieEvaluator.swift         # 双主题自适应 Canvas 矢量路径求值器
+│   ├── LottieModel.swift             # 零第三方依赖轻量 Lottie JSON 模型与预索引图层表
+│   ├── LottieEvaluator.swift         # 双主题自适应 Canvas 矢量路径求值器与 LottieThemeAdapter
 │   └── LottiePlayerView.swift        # 暂停态零 TimelineView、自动离屏暂停的原生 Lottie 视图
-├── Theme/
-│   ├── EditorialTheme.swift          # 2+1 极简双主题调色板、动态 EditorialAdaptiveColors、全局 studioFontScale 与弹簧动效体系
-│   └── EditorialComponents.swift     # 哑光 Metal 表面、120fps 纯 GPU 液态子标签/筛选条原语、动态主题无关语法高亮与 Markdown 缓存、零卡顿打断 60fps 1.0pt 32-Bit 磨砂 4×22 秒像素搜索彩蛋与共享控件
-├── Models/
-│   ├── CurriculumModels.swift        # 全部 9 份离线 JSON 模型、PrecomputedTypeclassLayout 与 PreparedTypedHole 预渲染模型
-│   └── AppStateStore.swift           # @Observable 全局状态（5 模式导航、章节/小节/收获自检/Typed Holes/Hackage 书签/Strudel 草稿持久化、WorkspaceActiveModeGuard 与 flushPendingSaves）
-├── Services/
-│   └── CurriculumRepository.swift    # 并行双阶段 .mappedIfSafe 后台解码、O(1) 反向跨链索引、定向字号预热与归一化类型签名 UTF-8 检索
-├── Features/                         # 各业务模块（统一 Sidebar + Detail 架构：Reader, Reduction, Typeclass, Hackage, Mastery）
+├── Theme/                            # 13 份：2+1 调色板、字体/动效、内联 Markdown、Haskell 语法高亮、液态控件、冰晶像素彩蛋与共享原语
+├── Models/                           # 3 份：9 份离线 JSON 模型（Foundation-only）、Sugiyama DAG 布局引擎与 @Observable 全局状态
+├── Services/                         # 3 份：并行双阶段 CurriculumRepository、HoogleTypeCanonicalizer 与 PreindexedHackageSearch
+├── Features/                         # 48 份：Reader(17)、Reduction(16)、Typeclass(9)、Hackage(4)、Mastery(2)
 ├── Resources/
 │   ├── Data/                         # 9 份经 GHC 9.10 全量技术审计的离线课程、图谱、模式、闪卡、动效清单与 Hackage 索引 JSON
 │   ├── Lottie/                       # 9 份矢量概念图解、章节加载动效与触控微动效 Lottie JSON（含 chapter_loading_lambda.json, redex_tap_spark.json）
@@ -53,15 +50,27 @@ HaskellLearning/
 ├── Assets.xcassets/                  # 1024×1024 AppIcon 与 AccentColor
 └── Info.plist                        # 多任务 Split View、Stage Manager 多窗口、全方向、指针支持与 haskelllearning:// URL Scheme
 
-HaskellLearningWidget/
+HaskellLearningWidget/                # WidgetKit 小组件扩展（Swift 6.0，4 份顶层 Swift 文件）
 ├── HaskellLearningWidgetBundle.swift # @main WidgetBundle 入口
-├── DailyHaskellCardWidget.swift      # 小 / 中 / 大可交互翻转切换（AppIntents）+ 锁屏 .accessoryRectangular 每日概念卡片 Widget
-├── DailyCardStore.swift              # 确定性互质步长 64 卡每日不重复轮换引擎（翻转/换卡按日持久化 + 午夜刷新 + 深度链接）
+├── DailyHaskellCardWidget.swift      # AppIntents 可交互翻转/换卡与时间线 Provider
+├── DailyCardWidgetLayouts.swift      # 小 / 中 / 大主屏版式 + 锁屏 .accessoryRectangular 版式
+├── DailyCardStore.swift              # Foundation-only 互质步长 64 卡每日不重复轮换引擎（同时直编入单元测试）
 └── Info.plist                        # com.apple.widgetkit-extension 扩展声明
 
+HaskellLearningTests/                 # 托管模拟器 XCTest 单元测试护城河（7 个测试套件，47 项确定性单元测试）
+├── HoogleTypeCanonicalizerTests.swift
+├── PreindexedHackageSearchTests.swift
+├── SymbolTapLookupTests.swift
+├── DailyCardStoreTests.swift
+├── LottieEngineTests.swift
+├── CurriculumAndParsersTests.swift
+└── PureEnginesExpansionTests.swift
+
+ARCHITECTURE.md                       # 单向依赖分层、79 份生产 Swift 文件映射与硬性架构/性能不变量文档
+
 scripts/
-├── generate_xcodeproj.py             # 同步主应用与 WidgetKit 扩展 Xcode 工程
-├── verify_swift_project.py           # Swift 语法、import 白名单、iPadOS 17 API、工程配置与资源静态审计
+├── generate_xcodeproj.py             # 同步主应用、WidgetKit 扩展与 HaskellLearningTests Xcode 工程
+├── verify_swift_project.py           # Swift 语法、import 白名单、iPadOS 17 API、3 目标配置与资源静态审计
 └── verify_curriculum_contracts.py    # 9 份离线 JSON 契约、去重、28 节点无环 DAG 与音视频/Lottie 资产完整性校验
 ```
 

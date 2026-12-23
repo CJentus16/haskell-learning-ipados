@@ -1,4 +1,3 @@
-import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -753,6 +752,166 @@ public struct EditorialPalette: Sendable, Equatable {
         })
     }
 
+    // MARK: Tonal Group Builders (Exact 1:1 Hex & Alpha Fidelity)
+
+    private struct SurfaceTokens {
+        let canvas: Color
+        let sidebarBackground: Color
+        let folio: Color
+        let elevatedSurface: Color
+        let linen: Color
+        let ink: Color
+        let secondaryInk: Color
+        let mutedInk: Color
+    }
+
+    private struct AccentAndSelectionTokens {
+        let accent: Color
+        let accentDeep: Color
+        let accentTint: Color
+        let accentForeground: Color
+        let tintedSelectionFill: Color
+        let tintedSelectionBorder: Color
+        let tintedSelectionInk: Color
+        let vermilion: Color
+        let vermilionTint: Color
+        let jade: Color
+        let jadeTint: Color
+    }
+
+    private struct CodeAndSemanticTokens {
+        let codeWell: Color
+        let codeHeader: Color
+        let codeGutterBackground: Color
+        let codeInk: Color
+        let codeMuted: Color
+        let codeAccent: Color
+        let inlineCodeInk: Color
+        let inlineCodeBackground: Color
+        let warn: Color
+        let warnTint: Color
+        let fault: Color
+        let faultTint: Color
+        let verified: Color
+        let verifiedTint: Color
+        let antiPatternHeader: Color
+        let antiPatternSurface: Color
+        let antiPatternBorder: Color
+        let idiomaticHeader: Color
+        let idiomaticSurface: Color
+        let idiomaticBorder: Color
+        let solutionPaneSurface: Color
+        let solutionPaneBorder: Color
+    }
+
+    private struct ChromeAndArchivalTokens {
+        let hairline: Color
+        let structuralRule: Color
+        let plateTopRim: Color
+        let cardTopHighlight: Color
+        let monographNumeralTop: Color
+        let monographNumeralBottom: Color
+        let segmentedTrack: Color
+        let segmentedThumb: Color
+        let segmentedThumbBorder: Color
+        let subtleCodeRail: Color
+        let adaptiveCardTopBorder: Color
+        let pitfallBackground: Color
+        let archivalHighlightWash: Color
+        let archivalHighlightRail: Color
+        let archivalHighlightBorder: Color
+        let archivalHighlightIcon: Color
+    }
+
+    private struct PaletteRGBATokens {
+        let accentRGBA: StudioRGBA
+        let vermilionRGBA: StudioRGBA
+        let jadeRGBA: StudioRGBA
+        let canvasRGBA: StudioRGBA
+    }
+
+    private static func assemblePalette(
+        theme: ReaderTheme,
+        isHighContrast: Bool,
+        isAdaptive: Bool,
+        variantId: String,
+        surfaces: SurfaceTokens,
+        accents: AccentAndSelectionTokens,
+        codeAndSemantics: CodeAndSemanticTokens,
+        chrome: ChromeAndArchivalTokens,
+        rgba: PaletteRGBATokens
+    ) -> EditorialPalette {
+        EditorialPalette(
+            storage: Storage(
+                theme: theme,
+                isHighContrast: isHighContrast,
+                isAdaptive: isAdaptive,
+                variantId: variantId,
+                canvas: surfaces.canvas,
+                sidebarBackground: surfaces.sidebarBackground,
+                folio: surfaces.folio,
+                elevatedSurface: surfaces.elevatedSurface,
+                linen: surfaces.linen,
+                ink: surfaces.ink,
+                secondaryInk: surfaces.secondaryInk,
+                mutedInk: surfaces.mutedInk,
+                accent: accents.accent,
+                accentDeep: accents.accentDeep,
+                accentTint: accents.accentTint,
+                accentForeground: accents.accentForeground,
+                tintedSelectionFill: accents.tintedSelectionFill,
+                tintedSelectionBorder: accents.tintedSelectionBorder,
+                tintedSelectionInk: accents.tintedSelectionInk,
+                vermilion: accents.vermilion,
+                vermilionTint: accents.vermilionTint,
+                jade: accents.jade,
+                jadeTint: accents.jadeTint,
+                codeWell: codeAndSemantics.codeWell,
+                codeHeader: codeAndSemantics.codeHeader,
+                codeGutterBackground: codeAndSemantics.codeGutterBackground,
+                codeInk: codeAndSemantics.codeInk,
+                codeMuted: codeAndSemantics.codeMuted,
+                codeAccent: codeAndSemantics.codeAccent,
+                inlineCodeInk: codeAndSemantics.inlineCodeInk,
+                inlineCodeBackground: codeAndSemantics.inlineCodeBackground,
+                warn: codeAndSemantics.warn,
+                warnTint: codeAndSemantics.warnTint,
+                fault: codeAndSemantics.fault,
+                faultTint: codeAndSemantics.faultTint,
+                verified: codeAndSemantics.verified,
+                verifiedTint: codeAndSemantics.verifiedTint,
+                antiPatternHeader: codeAndSemantics.antiPatternHeader,
+                antiPatternSurface: codeAndSemantics.antiPatternSurface,
+                antiPatternBorder: codeAndSemantics.antiPatternBorder,
+                idiomaticHeader: codeAndSemantics.idiomaticHeader,
+                idiomaticSurface: codeAndSemantics.idiomaticSurface,
+                idiomaticBorder: codeAndSemantics.idiomaticBorder,
+                solutionPaneSurface: codeAndSemantics.solutionPaneSurface,
+                solutionPaneBorder: codeAndSemantics.solutionPaneBorder,
+                hairline: chrome.hairline,
+                structuralRule: chrome.structuralRule,
+                plateTopRim: chrome.plateTopRim,
+                cardTopHighlight: chrome.cardTopHighlight,
+                monographNumeralTop: chrome.monographNumeralTop,
+                monographNumeralBottom: chrome.monographNumeralBottom,
+                segmentedTrack: chrome.segmentedTrack,
+                segmentedThumb: chrome.segmentedThumb,
+                segmentedThumbBorder: chrome.segmentedThumbBorder,
+                subtleCodeRail: chrome.subtleCodeRail,
+                adaptiveCardTopBorder: chrome.adaptiveCardTopBorder,
+                pitfallBackground: chrome.pitfallBackground,
+                archivalHighlightWash: chrome.archivalHighlightWash,
+                archivalHighlightRail: chrome.archivalHighlightRail,
+                archivalHighlightBorder: chrome.archivalHighlightBorder,
+                archivalHighlightIcon: chrome.archivalHighlightIcon,
+                accentRGBA: rgba.accentRGBA,
+                vermilionRGBA: rgba.vermilionRGBA,
+                jadeRGBA: rgba.jadeRGBA,
+                canvasRGBA: rgba.canvasRGBA
+            )
+        )
+    }
+
     private static func buildAdaptive(highContrast: Bool) -> EditorialPalette {
         let lAccent: UInt32 = highContrast ? 0x1E38AD : 0x2B4ACB
         let lVermilion: UInt32 = highContrast ? 0x9B302A : 0xBE443D
@@ -762,6 +921,152 @@ public struct EditorialPalette: Sendable, Equatable {
         let dVermilion: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
         let dJade: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
 
+        let surfaces = adaptiveSurfaceTokens(highContrast: highContrast)
+        let accents = adaptiveAccentTokens(
+            highContrast: highContrast,
+            lAccent: lAccent, lVermilion: lVermilion, lJade: lJade,
+            dAccent: dAccent, dVermilion: dVermilion, dJade: dJade
+        )
+        let codeAndSemantics = adaptiveCodeAndSemanticTokens(
+            highContrast: highContrast,
+            accents: accents,
+            lAccent: lAccent, lVermilion: lVermilion, lJade: lJade,
+            dAccent: dAccent, dVermilion: dVermilion, dJade: dJade
+        )
+        let chrome = adaptiveChromeTokens(
+            highContrast: highContrast,
+            accentColor: accents.accent,
+            lAccent: lAccent
+        )
+        let rgba = PaletteRGBATokens(
+            accentRGBA: StudioRGBA(hex: lAccent),
+            vermilionRGBA: StudioRGBA(hex: lVermilion),
+            jadeRGBA: StudioRGBA(hex: lJade),
+            canvasRGBA: StudioRGBA(hex: 0xFAF9F6)
+        )
+
+        return assemblePalette(
+            theme: .light,
+            isHighContrast: highContrast,
+            isAdaptive: true,
+            variantId: highContrast ? "adaptive-hc" : "adaptive-std",
+            surfaces: surfaces,
+            accents: accents,
+            codeAndSemantics: codeAndSemantics,
+            chrome: chrome,
+            rgba: rgba
+        )
+    }
+
+    private static func adaptiveSurfaceTokens(highContrast: Bool) -> SurfaceTokens {
+        SurfaceTokens(
+            canvas: dynamicPair(light: 0xFAF9F6, dark: 0x0B0D12),
+            sidebarBackground: dynamicPair(light: 0xF3F2EE, dark: 0x0F131B),
+            folio: dynamicPair(light: 0xFFFFFF, dark: 0x171C28),
+            elevatedSurface: dynamicPair(light: 0xFFFFFF, dark: 0x171C28),
+            linen: dynamicPair(light: 0xECEBE6, dark: 0x1D2332),
+            ink: dynamicPair(light: 0x16171B, dark: 0xECEDF0),
+            secondaryInk: dynamicPair(
+                light: highContrast ? 0x2D303A : 0x575B66,
+                dark: highContrast ? 0xD2D8E3 : 0x98A0B0
+            ),
+            mutedInk: dynamicPair(
+                light: highContrast ? 0x454954 : 0x616672,
+                dark: highContrast ? 0xB0B8C9 : 0x848C9E
+            )
+        )
+    }
+
+    private static func adaptiveAccentTokens(
+        highContrast: Bool,
+        lAccent: UInt32, lVermilion: UInt32, lJade: UInt32,
+        dAccent: UInt32, dVermilion: UInt32, dJade: UInt32
+    ) -> AccentAndSelectionTokens {
+        AccentAndSelectionTokens(
+            accent: dynamicPair(light: lAccent, dark: dAccent),
+            accentDeep: dynamicPair(light: 0x1E38AD, dark: 0x6182F2),
+            accentTint: dynamicPair(
+                light: lAccent, lightAlpha: highContrast ? 0.14 : 0.085,
+                dark: dAccent, darkAlpha: highContrast ? 0.21 : 0.13
+            ),
+            accentForeground: dynamicPair(light: 0xFFFFFF, dark: 0x090B10),
+            tintedSelectionFill: dynamicPair(
+                light: highContrast ? 0xE0E7FA : 0xE9EEFC,
+                dark: highContrast ? 0x253359 : 0x1D2742
+            ),
+            tintedSelectionBorder: dynamicPair(
+                light: 0x2B4ACB, lightAlpha: highContrast ? 0.48 : 0.28,
+                dark: 0x8FA8FF, darkAlpha: highContrast ? 0.56 : 0.34
+            ),
+            tintedSelectionInk: dynamicPair(
+                light: highContrast ? 0x162C8F : 0x1F3BB3,
+                dark: highContrast ? 0xD6E2FF : 0xB8CAFF
+            ),
+            vermilion: dynamicPair(light: lVermilion, dark: dVermilion),
+            vermilionTint: dynamicPair(
+                light: lVermilion, lightAlpha: highContrast ? 0.135 : 0.075,
+                dark: dVermilion, darkAlpha: highContrast ? 0.20 : 0.12
+            ),
+            jade: dynamicPair(light: lJade, dark: dJade),
+            jadeTint: dynamicPair(
+                light: lJade, lightAlpha: highContrast ? 0.135 : 0.075,
+                dark: dJade, darkAlpha: highContrast ? 0.20 : 0.12
+            )
+        )
+    }
+
+    private static func adaptiveCodeAndSemanticTokens(
+        highContrast: Bool,
+        accents: AccentAndSelectionTokens,
+        lAccent: UInt32, lVermilion: UInt32, lJade: UInt32,
+        dAccent: UInt32, dVermilion: UInt32, dJade: UInt32
+    ) -> CodeAndSemanticTokens {
+        CodeAndSemanticTokens(
+            codeWell: dynamicPair(light: 0xF2F1EC, dark: 0x11151E),
+            codeHeader: dynamicPair(light: 0xEAE9E3, dark: 0x151A25),
+            codeGutterBackground: dynamicPair(light: 0xECEBE6, dark: 0x0E1118),
+            codeInk: dynamicPair(light: 0x16171B, dark: 0xE6EAF2),
+            codeMuted: dynamicPair(
+                light: highContrast ? 0x434854 : 0x616773,
+                dark: highContrast ? 0xA7B0C2 : 0x7D8699
+            ),
+            codeAccent: accents.accent,
+            inlineCodeInk: dynamicPair(
+                light: highContrast ? 0x15275E : 0x1E3578,
+                dark: highContrast ? 0xD4E2FF : 0xB8CCF8
+            ),
+            inlineCodeBackground: Color.clear,
+            warn: accents.vermilion,
+            warnTint: accents.vermilionTint,
+            fault: accents.vermilion,
+            faultTint: accents.vermilionTint,
+            verified: accents.jade,
+            verifiedTint: accents.jadeTint,
+            antiPatternHeader: dynamicPair(light: 0xF9F2F1, dark: 0x1D161A),
+            antiPatternSurface: dynamicPair(light: 0xFBF7F6, dark: 0x171316),
+            antiPatternBorder: dynamicPair(
+                light: lVermilion, lightAlpha: highContrast ? 0.40 : 0.18,
+                dark: dVermilion, darkAlpha: highContrast ? 0.44 : 0.22
+            ),
+            idiomaticHeader: dynamicPair(light: 0xF0F6F3, dark: 0x15201D),
+            idiomaticSurface: dynamicPair(light: 0xF5FAF7, dark: 0x111918),
+            idiomaticBorder: dynamicPair(
+                light: lJade, lightAlpha: highContrast ? 0.40 : 0.18,
+                dark: dJade, darkAlpha: highContrast ? 0.44 : 0.22
+            ),
+            solutionPaneSurface: dynamicPair(light: 0xF4F6FB, dark: 0x141926),
+            solutionPaneBorder: dynamicPair(
+                light: lAccent, lightAlpha: highContrast ? 0.38 : 0.16,
+                dark: dAccent, darkAlpha: highContrast ? 0.44 : 0.22
+            )
+        )
+    }
+
+    private static func adaptiveChromeTokens(
+        highContrast: Bool,
+        accentColor: Color,
+        lAccent: UInt32
+    ) -> ChromeAndArchivalTokens {
         let lHairlineAlpha: CGFloat = highContrast ? 0.25 : 0.09
         let dHairlineAlpha: CGFloat = highContrast ? 0.26 : 0.09
         let dPlateRimAlpha: CGFloat = highContrast ? 0.15 : 0.068
@@ -778,308 +1083,312 @@ public struct EditorialPalette: Sendable, Equatable {
             light: 0x16171B, lightAlpha: lHairlineAlpha,
             dark: 0xFFFFFF, darkAlpha: dPlateRimAlpha
         )
-        let accentColor = dynamicPair(light: lAccent, dark: dAccent)
-        let vermilionColor = dynamicPair(light: lVermilion, dark: dVermilion)
-        let vermilionTintColor = dynamicPair(
-            light: lVermilion, lightAlpha: highContrast ? 0.135 : 0.075,
-            dark: dVermilion, darkAlpha: highContrast ? 0.20 : 0.12
-        )
-        let jadeColor = dynamicPair(light: lJade, dark: dJade)
-        let jadeTintColor = dynamicPair(
-            light: lJade, lightAlpha: highContrast ? 0.135 : 0.075,
-            dark: dJade, darkAlpha: highContrast ? 0.20 : 0.12
-        )
 
-        return EditorialPalette(
-            storage: Storage(
-                theme: .light,
-                isHighContrast: highContrast,
-                isAdaptive: true,
-                variantId: highContrast ? "adaptive-hc" : "adaptive-std",
-                canvas: dynamicPair(light: 0xFAF9F6, dark: 0x0B0D12),
-                sidebarBackground: dynamicPair(light: 0xF3F2EE, dark: 0x0F131B),
-                folio: dynamicPair(light: 0xFFFFFF, dark: 0x171C28),
-                elevatedSurface: dynamicPair(light: 0xFFFFFF, dark: 0x171C28),
-                linen: dynamicPair(light: 0xECEBE6, dark: 0x1D2332),
-                ink: dynamicPair(light: 0x16171B, dark: 0xECEDF0),
-                secondaryInk: dynamicPair(
-                    light: highContrast ? 0x2D303A : 0x575B66,
-                    dark: highContrast ? 0xD2D8E3 : 0x98A0B0
-                ),
-                mutedInk: dynamicPair(
-                    light: highContrast ? 0x454954 : 0x616672,
-                    dark: highContrast ? 0xB0B8C9 : 0x848C9E
-                ),
-                accent: accentColor,
-                accentDeep: dynamicPair(light: 0x1E38AD, dark: 0x6182F2),
-                accentTint: dynamicPair(
-                    light: lAccent, lightAlpha: highContrast ? 0.14 : 0.085,
-                    dark: dAccent, darkAlpha: highContrast ? 0.21 : 0.13
-                ),
-                accentForeground: dynamicPair(light: 0xFFFFFF, dark: 0x090B10),
-                tintedSelectionFill: dynamicPair(
-                    light: highContrast ? 0xE0E7FA : 0xE9EEFC,
-                    dark: highContrast ? 0x253359 : 0x1D2742
-                ),
-                tintedSelectionBorder: dynamicPair(
-                    light: 0x2B4ACB, lightAlpha: highContrast ? 0.48 : 0.28,
-                    dark: 0x8FA8FF, darkAlpha: highContrast ? 0.56 : 0.34
-                ),
-                tintedSelectionInk: dynamicPair(
-                    light: highContrast ? 0x162C8F : 0x1F3BB3,
-                    dark: highContrast ? 0xD6E2FF : 0xB8CAFF
-                ),
-                vermilion: vermilionColor,
-                vermilionTint: vermilionTintColor,
-                jade: jadeColor,
-                jadeTint: jadeTintColor,
-                codeWell: dynamicPair(light: 0xF2F1EC, dark: 0x11151E),
-                codeHeader: dynamicPair(light: 0xEAE9E3, dark: 0x151A25),
-                codeGutterBackground: dynamicPair(light: 0xECEBE6, dark: 0x0E1118),
-                codeInk: dynamicPair(light: 0x16171B, dark: 0xE6EAF2),
-                codeMuted: dynamicPair(
-                    light: highContrast ? 0x434854 : 0x616773,
-                    dark: highContrast ? 0xA7B0C2 : 0x7D8699
-                ),
-                codeAccent: accentColor,
-                inlineCodeInk: dynamicPair(
-                    light: highContrast ? 0x15275E : 0x1E3578,
-                    dark: highContrast ? 0xD4E2FF : 0xB8CCF8
-                ),
-                inlineCodeBackground: Color.clear,
-                warn: vermilionColor,
-                warnTint: vermilionTintColor,
-                fault: vermilionColor,
-                faultTint: vermilionTintColor,
-                verified: jadeColor,
-                verifiedTint: jadeTintColor,
-                antiPatternHeader: dynamicPair(light: 0xF9F2F1, dark: 0x1D161A),
-                antiPatternSurface: dynamicPair(light: 0xFBF7F6, dark: 0x171316),
-                antiPatternBorder: dynamicPair(
-                    light: lVermilion, lightAlpha: highContrast ? 0.40 : 0.18,
-                    dark: dVermilion, darkAlpha: highContrast ? 0.44 : 0.22
-                ),
-                idiomaticHeader: dynamicPair(light: 0xF0F6F3, dark: 0x15201D),
-                idiomaticSurface: dynamicPair(light: 0xF5FAF7, dark: 0x111918),
-                idiomaticBorder: dynamicPair(
-                    light: lJade, lightAlpha: highContrast ? 0.40 : 0.18,
-                    dark: dJade, darkAlpha: highContrast ? 0.44 : 0.22
-                ),
-                solutionPaneSurface: dynamicPair(light: 0xF4F6FB, dark: 0x141926),
-                solutionPaneBorder: dynamicPair(
-                    light: lAccent, lightAlpha: highContrast ? 0.38 : 0.16,
-                    dark: dAccent, darkAlpha: highContrast ? 0.44 : 0.22
-                ),
-                hairline: hairlineColor,
-                structuralRule: dynamicPair(
-                    light: 0x16171B, lightAlpha: highContrast ? 0.42 : 0.18,
-                    dark: 0xECEDF0, darkAlpha: highContrast ? 0.42 : 0.17
-                ),
-                plateTopRim: plateTopRimColor,
-                cardTopHighlight: dynamicPair(
-                    light: 0xFFFFFF, lightAlpha: 0.0,
-                    dark: 0xFFFFFF, darkAlpha: highContrast ? 0.11 : 0.065
-                ),
-                monographNumeralTop: dynamicPair(light: lAccent, dark: 0xE4E8F0),
-                monographNumeralBottom: dynamicPair(light: 0x1E38AD, dark: 0x8C96AD),
-                segmentedTrack: dynamicPair(light: 0xECEBE6, dark: 0x11151E),
-                segmentedThumb: dynamicPair(light: 0xFFFFFF, dark: 0x232A3C),
-                segmentedThumbBorder: highContrast ? accentColor : adaptiveTopBorderColor,
-                subtleCodeRail: dynamicPair(
-                    light: 0x16171B, lightAlpha: 0.12,
-                    dark: 0xECEDF0, darkAlpha: 0.14
-                ),
-                adaptiveCardTopBorder: adaptiveTopBorderColor,
-                pitfallBackground: dynamicPair(light: 0xFCF5F4, dark: 0x1F161A),
-                archivalHighlightWash: dynamicPair(
-                    light: 0xB8915E, lightAlpha: highContrast ? 0.18 : 0.11,
-                    dark: 0xC8A97E, darkAlpha: highContrast ? 0.20 : 0.12
-                ),
-                archivalHighlightRail: dynamicPair(light: 0x8F6B3E, dark: 0xCFAF82),
-                archivalHighlightBorder: dynamicPair(
-                    light: 0x9C7646, lightAlpha: highContrast ? 0.44 : 0.24,
-                    dark: 0xCFAF82, darkAlpha: highContrast ? 0.45 : 0.24
-                ),
-                archivalHighlightIcon: dynamicPair(light: 0x7D5A38, dark: 0xD4B68C),
-                accentRGBA: StudioRGBA(hex: lAccent),
-                vermilionRGBA: StudioRGBA(hex: lVermilion),
-                jadeRGBA: StudioRGBA(hex: lJade),
-                canvasRGBA: StudioRGBA(hex: 0xFAF9F6)
-            )
+        return ChromeAndArchivalTokens(
+            hairline: hairlineColor,
+            structuralRule: dynamicPair(
+                light: 0x16171B, lightAlpha: highContrast ? 0.42 : 0.18,
+                dark: 0xECEDF0, darkAlpha: highContrast ? 0.42 : 0.17
+            ),
+            plateTopRim: plateTopRimColor,
+            cardTopHighlight: dynamicPair(
+                light: 0xFFFFFF, lightAlpha: 0.0,
+                dark: 0xFFFFFF, darkAlpha: highContrast ? 0.11 : 0.065
+            ),
+            monographNumeralTop: dynamicPair(light: lAccent, dark: 0xE4E8F0),
+            monographNumeralBottom: dynamicPair(light: 0x1E38AD, dark: 0x8C96AD),
+            segmentedTrack: dynamicPair(light: 0xECEBE6, dark: 0x11151E),
+            segmentedThumb: dynamicPair(light: 0xFFFFFF, dark: 0x232A3C),
+            segmentedThumbBorder: highContrast ? accentColor : adaptiveTopBorderColor,
+            subtleCodeRail: dynamicPair(
+                light: 0x16171B, lightAlpha: 0.12,
+                dark: 0xECEDF0, darkAlpha: 0.14
+            ),
+            adaptiveCardTopBorder: adaptiveTopBorderColor,
+            pitfallBackground: dynamicPair(light: 0xFCF5F4, dark: 0x1F161A),
+            archivalHighlightWash: dynamicPair(
+                light: 0xB8915E, lightAlpha: highContrast ? 0.18 : 0.11,
+                dark: 0xC8A97E, darkAlpha: highContrast ? 0.20 : 0.12
+            ),
+            archivalHighlightRail: dynamicPair(light: 0x8F6B3E, dark: 0xCFAF82),
+            archivalHighlightBorder: dynamicPair(
+                light: 0x9C7646, lightAlpha: highContrast ? 0.44 : 0.24,
+                dark: 0xCFAF82, darkAlpha: highContrast ? 0.45 : 0.24
+            ),
+            archivalHighlightIcon: dynamicPair(light: 0x7D5A38, dark: 0xD4B68C)
         )
     }
 
     private static func build(_ theme: ReaderTheme, highContrast: Bool) -> EditorialPalette {
         switch theme {
         case .light:
-            // Dieter Rams / Linear / Apple Studio Light:
-            // 92% Warm Alabaster/Stone (#FAF9F6 canvas, #F2F1EC codeWell, #16171B ink, #575B66 secondaryInk)
-            // + 1 Signature Studio Indigo (#2B4ACB)
-            // + Restrained Muted Sage (#1B7A5E) & Muted Rose-Terracotta (#BE443D) strictly for functional semantics.
-            // Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.8:1 WCAG AA.
-            let accentHex: UInt32 = highContrast ? 0x1E38AD : 0x2B4ACB
-            let vermilionHex: UInt32 = highContrast ? 0x9B302A : 0xBE443D
-            let jadeHex: UInt32 = highContrast ? 0x115E47 : 0x1B7A5E
-            let canvasHex: UInt32 = 0xFAF9F6
-            let hairlineColor = Color(hex: 0x16171B, alpha: highContrast ? 0.25 : 0.09)
-            let accentColor = Color(hex: accentHex)
-
-            return EditorialPalette(
-                storage: Storage(
-                    theme: .light,
-                    isHighContrast: highContrast,
-                    isAdaptive: false,
-                    variantId: "",
-                    canvas: Color(hex: canvasHex),
-                    sidebarBackground: Color(hex: 0xF3F2EE),
-                    folio: Color(hex: 0xFFFFFF),
-                    elevatedSurface: Color(hex: 0xFFFFFF),
-                    linen: Color(hex: 0xECEBE6),
-                    ink: Color(hex: 0x16171B),
-                    secondaryInk: highContrast ? Color(hex: 0x2D303A) : Color(hex: 0x575B66),
-                    mutedInk: highContrast ? Color(hex: 0x454954) : Color(hex: 0x616672),
-                    accent: accentColor,
-                    accentDeep: Color(hex: 0x1E38AD),
-                    accentTint: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.085),
-                    accentForeground: Color(hex: 0xFFFFFF),
-                    tintedSelectionFill: Color(hex: highContrast ? 0xE0E7FA : 0xE9EEFC),
-                    tintedSelectionBorder: Color(hex: 0x2B4ACB, alpha: highContrast ? 0.48 : 0.28),
-                    tintedSelectionInk: Color(hex: highContrast ? 0x162C8F : 0x1F3BB3),
-                    vermilion: Color(hex: vermilionHex),
-                    vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
-                    jade: Color(hex: jadeHex),
-                    jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.135 : 0.075),
-                    codeWell: Color(hex: 0xF2F1EC),
-                    codeHeader: Color(hex: 0xEAE9E3),
-                    codeGutterBackground: Color(hex: 0xECEBE6),
-                    codeInk: Color(hex: 0x16171B),
-                    codeMuted: highContrast ? Color(hex: 0x434854) : Color(hex: 0x616773),
-                    codeAccent: accentColor,
-                    // Stripe Press / Apple Swift Book fine-press inline code (zero checkerboard gray boxes inside prose)
-                    inlineCodeInk: highContrast ? Color(hex: 0x15275E) : Color(hex: 0x1E3578),
-                    inlineCodeBackground: Color.clear,
-                    warn: Color(hex: vermilionHex),
-                    warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
-                    fault: Color(hex: vermilionHex),
-                    faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
-                    verified: Color(hex: jadeHex),
-                    verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.135 : 0.075),
-                    antiPatternHeader: Color(hex: 0xF9F2F1),
-                    antiPatternSurface: Color(hex: 0xFBF7F6),
-                    antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.40 : 0.18),
-                    idiomaticHeader: Color(hex: 0xF0F6F3),
-                    idiomaticSurface: Color(hex: 0xF5FAF7),
-                    idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.40 : 0.18),
-                    solutionPaneSurface: Color(hex: 0xF4F6FB),
-                    solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.38 : 0.16),
-                    hairline: hairlineColor,
-                    structuralRule: Color(hex: 0x16171B, alpha: highContrast ? 0.42 : 0.18),
-                    plateTopRim: Color(hex: 0xFFFFFF, alpha: 0.72),
-                    cardTopHighlight: Color.clear,
-                    monographNumeralTop: accentColor,
-                    monographNumeralBottom: Color(hex: 0x1E38AD),
-                    segmentedTrack: Color(hex: 0xECEBE6),
-                    segmentedThumb: Color(hex: 0xFFFFFF),
-                    segmentedThumbBorder: highContrast ? accentColor : hairlineColor,
-                    subtleCodeRail: Color(hex: 0x16171B, alpha: 0.12),
-                    adaptiveCardTopBorder: hairlineColor,
-                    pitfallBackground: Color(hex: 0xFCF5F4),
-                    archivalHighlightWash: Color(hex: 0xB8915E, alpha: highContrast ? 0.18 : 0.11),
-                    archivalHighlightRail: Color(hex: 0x8F6B3E),
-                    archivalHighlightBorder: Color(hex: 0x9C7646, alpha: highContrast ? 0.44 : 0.24),
-                    archivalHighlightIcon: Color(hex: 0x7D5A38),
-                    accentRGBA: StudioRGBA(hex: accentHex),
-                    vermilionRGBA: StudioRGBA(hex: vermilionHex),
-                    jadeRGBA: StudioRGBA(hex: jadeHex),
-                    canvasRGBA: StudioRGBA(hex: canvasHex)
-                )
-            )
-
+            return buildLight(highContrast: highContrast)
         case .dark:
-            // Dieter Rams / Linear / Apple Studio Dark:
-            // Calibrated multi-tier obsidian luminance progression for clear card separation at low iPad brightness:
-            //   #0B0D12 canvas -> #11151E codeWell -> #171C28 card/elevatedSurface -> #1D2332 hover/elevated
-            // + 1 Signature Studio Indigo (#7C9BFF)
-            // + Restrained Muted Sage (#3DC295) & Muted Rose-Terracotta (#E37079) strictly for functional semantics.
-            // Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.8:1 WCAG AA.
-            let accentHex: UInt32 = highContrast ? 0xA4BCFF : 0x7C9BFF
-            let vermilionHex: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
-            let jadeHex: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
-            let canvasHex: UInt32 = 0x0B0D12
-            let accentColor = Color(hex: accentHex)
-            let plateTopRimColor = Color(hex: 0xFFFFFF, alpha: highContrast ? 0.15 : 0.068)
-
-            return EditorialPalette(
-                storage: Storage(
-                    theme: .dark,
-                    isHighContrast: highContrast,
-                    isAdaptive: false,
-                    variantId: "",
-                    canvas: Color(hex: canvasHex),
-                    sidebarBackground: Color(hex: 0x0F131B),
-                    folio: Color(hex: 0x171C28),
-                    elevatedSurface: Color(hex: 0x171C28),
-                    linen: Color(hex: 0x1D2332),
-                    ink: Color(hex: 0xECEDF0),
-                    secondaryInk: highContrast ? Color(hex: 0xD2D8E3) : Color(hex: 0x98A0B0),
-                    mutedInk: highContrast ? Color(hex: 0xB0B8C9) : Color(hex: 0x848C9E),
-                    accent: accentColor,
-                    accentDeep: Color(hex: 0x6182F2),
-                    accentTint: Color(hex: accentHex, alpha: highContrast ? 0.21 : 0.13),
-                    accentForeground: Color(hex: 0x090B10),
-                    tintedSelectionFill: Color(hex: highContrast ? 0x253359 : 0x1D2742),
-                    tintedSelectionBorder: Color(hex: 0x8FA8FF, alpha: highContrast ? 0.56 : 0.34),
-                    tintedSelectionInk: Color(hex: highContrast ? 0xD6E2FF : 0xB8CAFF),
-                    vermilion: Color(hex: vermilionHex),
-                    vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
-                    jade: Color(hex: jadeHex),
-                    jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.20 : 0.12),
-                    codeWell: Color(hex: 0x11151E),
-                    codeHeader: Color(hex: 0x151A25),
-                    codeGutterBackground: Color(hex: 0x0E1118),
-                    codeInk: Color(hex: 0xE6EAF2),
-                    codeMuted: highContrast ? Color(hex: 0xA7B0C2) : Color(hex: 0x7D8699),
-                    codeAccent: accentColor,
-                    // Stripe Press / Apple Swift Book fine-press inline code (zero checkerboard boxes or glare inside prose)
-                    inlineCodeInk: highContrast ? Color(hex: 0xD4E2FF) : Color(hex: 0xB8CCF8),
-                    inlineCodeBackground: Color.clear,
-                    warn: Color(hex: vermilionHex),
-                    warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
-                    fault: Color(hex: vermilionHex),
-                    faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
-                    verified: Color(hex: jadeHex),
-                    verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.20 : 0.12),
-                    antiPatternHeader: Color(hex: 0x1D161A),
-                    antiPatternSurface: Color(hex: 0x171316),
-                    antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.44 : 0.22),
-                    idiomaticHeader: Color(hex: 0x15201D),
-                    idiomaticSurface: Color(hex: 0x111918),
-                    idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.44 : 0.22),
-                    solutionPaneSurface: Color(hex: 0x141926),
-                    solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.44 : 0.22),
-                    hairline: Color(hex: 0xECEDF0, alpha: highContrast ? 0.26 : 0.09),
-                    structuralRule: Color(hex: 0xECEDF0, alpha: highContrast ? 0.42 : 0.17),
-                    plateTopRim: plateTopRimColor,
-                    cardTopHighlight: Color.white.opacity(highContrast ? 0.11 : 0.065),
-                    monographNumeralTop: Color(hex: 0xE4E8F0),
-                    monographNumeralBottom: Color(hex: 0x8C96AD),
-                    segmentedTrack: Color(hex: 0x11151E),
-                    segmentedThumb: Color(hex: 0x232A3C),
-                    segmentedThumbBorder: highContrast ? accentColor : plateTopRimColor,
-                    subtleCodeRail: Color(hex: 0xECEDF0, alpha: 0.14),
-                    adaptiveCardTopBorder: plateTopRimColor,
-                    pitfallBackground: Color(hex: 0x1F161A),
-                    archivalHighlightWash: Color(hex: 0xC8A97E, alpha: highContrast ? 0.20 : 0.12),
-                    archivalHighlightRail: Color(hex: 0xCFAF82),
-                    archivalHighlightBorder: Color(hex: 0xCFAF82, alpha: highContrast ? 0.45 : 0.24),
-                    archivalHighlightIcon: Color(hex: 0xD4B68C),
-                    accentRGBA: StudioRGBA(hex: accentHex),
-                    vermilionRGBA: StudioRGBA(hex: vermilionHex),
-                    jadeRGBA: StudioRGBA(hex: jadeHex),
-                    canvasRGBA: StudioRGBA(hex: canvasHex)
-                )
-            )
+            return buildDark(highContrast: highContrast)
         }
+    }
+
+    /// Dieter Rams / Linear / Apple Studio Light:
+    /// 92% Warm Alabaster/Stone (`#FAF9F6` canvas, `#F2F1EC` codeWell, `#16171B` ink, `#575B66` secondaryInk)
+    /// + 1 Signature Studio Indigo (`#2B4ACB`)
+    /// + Restrained Muted Sage (`#1B7A5E`) & Muted Rose-Terracotta (`#BE443D`) strictly for functional semantics.
+    /// Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.8:1 WCAG AA.
+    private static func buildLight(highContrast: Bool) -> EditorialPalette {
+        let accentHex: UInt32 = highContrast ? 0x1E38AD : 0x2B4ACB
+        let vermilionHex: UInt32 = highContrast ? 0x9B302A : 0xBE443D
+        let jadeHex: UInt32 = highContrast ? 0x115E47 : 0x1B7A5E
+        let canvasHex: UInt32 = 0xFAF9F6
+
+        let surfaces = lightSurfaceTokens(highContrast: highContrast, canvasHex: canvasHex)
+        let accents = lightAccentTokens(
+            highContrast: highContrast,
+            accentHex: accentHex, vermilionHex: vermilionHex, jadeHex: jadeHex
+        )
+        let codeAndSemantics = lightCodeAndSemanticTokens(
+            highContrast: highContrast,
+            accentColor: accents.accent,
+            accentHex: accentHex, vermilionHex: vermilionHex, jadeHex: jadeHex
+        )
+        let chrome = lightChromeTokens(highContrast: highContrast, accentColor: accents.accent)
+        let rgba = PaletteRGBATokens(
+            accentRGBA: StudioRGBA(hex: accentHex),
+            vermilionRGBA: StudioRGBA(hex: vermilionHex),
+            jadeRGBA: StudioRGBA(hex: jadeHex),
+            canvasRGBA: StudioRGBA(hex: canvasHex)
+        )
+
+        return assemblePalette(
+            theme: .light,
+            isHighContrast: highContrast,
+            isAdaptive: false,
+            variantId: "",
+            surfaces: surfaces,
+            accents: accents,
+            codeAndSemantics: codeAndSemantics,
+            chrome: chrome,
+            rgba: rgba
+        )
+    }
+
+    private static func lightSurfaceTokens(highContrast: Bool, canvasHex: UInt32) -> SurfaceTokens {
+        SurfaceTokens(
+            canvas: Color(hex: canvasHex),
+            sidebarBackground: Color(hex: 0xF3F2EE),
+            folio: Color(hex: 0xFFFFFF),
+            elevatedSurface: Color(hex: 0xFFFFFF),
+            linen: Color(hex: 0xECEBE6),
+            ink: Color(hex: 0x16171B),
+            secondaryInk: highContrast ? Color(hex: 0x2D303A) : Color(hex: 0x575B66),
+            mutedInk: highContrast ? Color(hex: 0x454954) : Color(hex: 0x616672)
+        )
+    }
+
+    private static func lightAccentTokens(
+        highContrast: Bool,
+        accentHex: UInt32, vermilionHex: UInt32, jadeHex: UInt32
+    ) -> AccentAndSelectionTokens {
+        AccentAndSelectionTokens(
+            accent: Color(hex: accentHex),
+            accentDeep: Color(hex: 0x1E38AD),
+            accentTint: Color(hex: accentHex, alpha: highContrast ? 0.14 : 0.085),
+            accentForeground: Color(hex: 0xFFFFFF),
+            tintedSelectionFill: Color(hex: highContrast ? 0xE0E7FA : 0xE9EEFC),
+            tintedSelectionBorder: Color(hex: 0x2B4ACB, alpha: highContrast ? 0.48 : 0.28),
+            tintedSelectionInk: Color(hex: highContrast ? 0x162C8F : 0x1F3BB3),
+            vermilion: Color(hex: vermilionHex),
+            vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
+            jade: Color(hex: jadeHex),
+            jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.135 : 0.075)
+        )
+    }
+
+    private static func lightCodeAndSemanticTokens(
+        highContrast: Bool,
+        accentColor: Color,
+        accentHex: UInt32, vermilionHex: UInt32, jadeHex: UInt32
+    ) -> CodeAndSemanticTokens {
+        CodeAndSemanticTokens(
+            codeWell: Color(hex: 0xF2F1EC),
+            codeHeader: Color(hex: 0xEAE9E3),
+            codeGutterBackground: Color(hex: 0xECEBE6),
+            codeInk: Color(hex: 0x16171B),
+            codeMuted: highContrast ? Color(hex: 0x434854) : Color(hex: 0x616773),
+            codeAccent: accentColor,
+            // Stripe Press / Apple Swift Book fine-press inline code (zero checkerboard gray boxes inside prose)
+            inlineCodeInk: highContrast ? Color(hex: 0x15275E) : Color(hex: 0x1E3578),
+            inlineCodeBackground: Color.clear,
+            warn: Color(hex: vermilionHex),
+            warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
+            fault: Color(hex: vermilionHex),
+            faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.135 : 0.075),
+            verified: Color(hex: jadeHex),
+            verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.135 : 0.075),
+            antiPatternHeader: Color(hex: 0xF9F2F1),
+            antiPatternSurface: Color(hex: 0xFBF7F6),
+            antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.40 : 0.18),
+            idiomaticHeader: Color(hex: 0xF0F6F3),
+            idiomaticSurface: Color(hex: 0xF5FAF7),
+            idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.40 : 0.18),
+            solutionPaneSurface: Color(hex: 0xF4F6FB),
+            solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.38 : 0.16)
+        )
+    }
+
+    private static func lightChromeTokens(
+        highContrast: Bool,
+        accentColor: Color
+    ) -> ChromeAndArchivalTokens {
+        let hairlineColor = Color(hex: 0x16171B, alpha: highContrast ? 0.25 : 0.09)
+        return ChromeAndArchivalTokens(
+            hairline: hairlineColor,
+            structuralRule: Color(hex: 0x16171B, alpha: highContrast ? 0.42 : 0.18),
+            plateTopRim: Color(hex: 0xFFFFFF, alpha: 0.72),
+            cardTopHighlight: Color.clear,
+            monographNumeralTop: accentColor,
+            monographNumeralBottom: Color(hex: 0x1E38AD),
+            segmentedTrack: Color(hex: 0xECEBE6),
+            segmentedThumb: Color(hex: 0xFFFFFF),
+            segmentedThumbBorder: highContrast ? accentColor : hairlineColor,
+            subtleCodeRail: Color(hex: 0x16171B, alpha: 0.12),
+            adaptiveCardTopBorder: hairlineColor,
+            pitfallBackground: Color(hex: 0xFCF5F4),
+            archivalHighlightWash: Color(hex: 0xB8915E, alpha: highContrast ? 0.18 : 0.11),
+            archivalHighlightRail: Color(hex: 0x8F6B3E),
+            archivalHighlightBorder: Color(hex: 0x9C7646, alpha: highContrast ? 0.44 : 0.24),
+            archivalHighlightIcon: Color(hex: 0x7D5A38)
+        )
+    }
+
+    /// Dieter Rams / Linear / Apple Studio Dark:
+    /// Calibrated multi-tier obsidian luminance progression for clear card separation at low iPad brightness:
+    ///   `#0B0D12` canvas -> `#11151E` codeWell -> `#171C28` card/elevatedSurface -> `#1D2332` hover/elevated
+    /// + 1 Signature Studio Indigo (`#7C9BFF`)
+    /// + Restrained Muted Sage (`#3DC295`) & Muted Rose-Terracotta (`#E37079`) strictly for functional semantics.
+    /// Every primary, secondary, muted, badge, inline-code & syntax token is mathematically verified >= 4.8:1 WCAG AA.
+    private static func buildDark(highContrast: Bool) -> EditorialPalette {
+        let accentHex: UInt32 = highContrast ? 0xA4BCFF : 0x7C9BFF
+        let vermilionHex: UInt32 = highContrast ? 0xF59CA3 : 0xE37079
+        let jadeHex: UInt32 = highContrast ? 0x69DCB4 : 0x3DC295
+        let canvasHex: UInt32 = 0x0B0D12
+
+        let surfaces = darkSurfaceTokens(highContrast: highContrast, canvasHex: canvasHex)
+        let accents = darkAccentTokens(
+            highContrast: highContrast,
+            accentHex: accentHex, vermilionHex: vermilionHex, jadeHex: jadeHex
+        )
+        let codeAndSemantics = darkCodeAndSemanticTokens(
+            highContrast: highContrast,
+            accentColor: accents.accent,
+            accentHex: accentHex, vermilionHex: vermilionHex, jadeHex: jadeHex
+        )
+        let chrome = darkChromeTokens(highContrast: highContrast, accentColor: accents.accent)
+        let rgba = PaletteRGBATokens(
+            accentRGBA: StudioRGBA(hex: accentHex),
+            vermilionRGBA: StudioRGBA(hex: vermilionHex),
+            jadeRGBA: StudioRGBA(hex: jadeHex),
+            canvasRGBA: StudioRGBA(hex: canvasHex)
+        )
+
+        return assemblePalette(
+            theme: .dark,
+            isHighContrast: highContrast,
+            isAdaptive: false,
+            variantId: "",
+            surfaces: surfaces,
+            accents: accents,
+            codeAndSemantics: codeAndSemantics,
+            chrome: chrome,
+            rgba: rgba
+        )
+    }
+
+    private static func darkSurfaceTokens(highContrast: Bool, canvasHex: UInt32) -> SurfaceTokens {
+        SurfaceTokens(
+            canvas: Color(hex: canvasHex),
+            sidebarBackground: Color(hex: 0x0F131B),
+            folio: Color(hex: 0x171C28),
+            elevatedSurface: Color(hex: 0x171C28),
+            linen: Color(hex: 0x1D2332),
+            ink: Color(hex: 0xECEDF0),
+            secondaryInk: highContrast ? Color(hex: 0xD2D8E3) : Color(hex: 0x98A0B0),
+            mutedInk: highContrast ? Color(hex: 0xB0B8C9) : Color(hex: 0x848C9E)
+        )
+    }
+
+    private static func darkAccentTokens(
+        highContrast: Bool,
+        accentHex: UInt32, vermilionHex: UInt32, jadeHex: UInt32
+    ) -> AccentAndSelectionTokens {
+        AccentAndSelectionTokens(
+            accent: Color(hex: accentHex),
+            accentDeep: Color(hex: 0x6182F2),
+            accentTint: Color(hex: accentHex, alpha: highContrast ? 0.21 : 0.13),
+            accentForeground: Color(hex: 0x090B10),
+            tintedSelectionFill: Color(hex: highContrast ? 0x253359 : 0x1D2742),
+            tintedSelectionBorder: Color(hex: 0x8FA8FF, alpha: highContrast ? 0.56 : 0.34),
+            tintedSelectionInk: Color(hex: highContrast ? 0xD6E2FF : 0xB8CAFF),
+            vermilion: Color(hex: vermilionHex),
+            vermilionTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
+            jade: Color(hex: jadeHex),
+            jadeTint: Color(hex: jadeHex, alpha: highContrast ? 0.20 : 0.12)
+        )
+    }
+
+    private static func darkCodeAndSemanticTokens(
+        highContrast: Bool,
+        accentColor: Color,
+        accentHex: UInt32, vermilionHex: UInt32, jadeHex: UInt32
+    ) -> CodeAndSemanticTokens {
+        CodeAndSemanticTokens(
+            codeWell: Color(hex: 0x11151E),
+            codeHeader: Color(hex: 0x151A25),
+            codeGutterBackground: Color(hex: 0x0E1118),
+            codeInk: Color(hex: 0xE6EAF2),
+            codeMuted: highContrast ? Color(hex: 0xA7B0C2) : Color(hex: 0x7D8699),
+            codeAccent: accentColor,
+            // Stripe Press / Apple Swift Book fine-press inline code (zero checkerboard boxes or glare inside prose)
+            inlineCodeInk: highContrast ? Color(hex: 0xD4E2FF) : Color(hex: 0xB8CCF8),
+            inlineCodeBackground: Color.clear,
+            warn: Color(hex: vermilionHex),
+            warnTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
+            fault: Color(hex: vermilionHex),
+            faultTint: Color(hex: vermilionHex, alpha: highContrast ? 0.20 : 0.12),
+            verified: Color(hex: jadeHex),
+            verifiedTint: Color(hex: jadeHex, alpha: highContrast ? 0.20 : 0.12),
+            antiPatternHeader: Color(hex: 0x1D161A),
+            antiPatternSurface: Color(hex: 0x171316),
+            antiPatternBorder: Color(hex: vermilionHex, alpha: highContrast ? 0.44 : 0.22),
+            idiomaticHeader: Color(hex: 0x15201D),
+            idiomaticSurface: Color(hex: 0x111918),
+            idiomaticBorder: Color(hex: jadeHex, alpha: highContrast ? 0.44 : 0.22),
+            solutionPaneSurface: Color(hex: 0x141926),
+            solutionPaneBorder: Color(hex: accentHex, alpha: highContrast ? 0.44 : 0.22)
+        )
+    }
+
+    private static func darkChromeTokens(
+        highContrast: Bool,
+        accentColor: Color
+    ) -> ChromeAndArchivalTokens {
+        let plateTopRimColor = Color(hex: 0xFFFFFF, alpha: highContrast ? 0.15 : 0.068)
+        return ChromeAndArchivalTokens(
+            hairline: Color(hex: 0xECEDF0, alpha: highContrast ? 0.26 : 0.09),
+            structuralRule: Color(hex: 0xECEDF0, alpha: highContrast ? 0.42 : 0.17),
+            plateTopRim: plateTopRimColor,
+            cardTopHighlight: Color.white.opacity(highContrast ? 0.11 : 0.065),
+            monographNumeralTop: Color(hex: 0xE4E8F0),
+            monographNumeralBottom: Color(hex: 0x8C96AD),
+            segmentedTrack: Color(hex: 0x11151E),
+            segmentedThumb: Color(hex: 0x232A3C),
+            segmentedThumbBorder: highContrast ? accentColor : plateTopRimColor,
+            subtleCodeRail: Color(hex: 0xECEDF0, alpha: 0.14),
+            adaptiveCardTopBorder: plateTopRimColor,
+            pitfallBackground: Color(hex: 0x1F161A),
+            archivalHighlightWash: Color(hex: 0xC8A97E, alpha: highContrast ? 0.20 : 0.12),
+            archivalHighlightRail: Color(hex: 0xCFAF82),
+            archivalHighlightBorder: Color(hex: 0xCFAF82, alpha: highContrast ? 0.45 : 0.24),
+            archivalHighlightIcon: Color(hex: 0xD4B68C)
+        )
     }
 }
 
@@ -1460,729 +1769,5 @@ public extension View {
 
     func studioFontScale(_ scale: ReaderFontScale) -> some View {
         environment(\.studioFontScale, scale)
-    }
-}
-
-// MARK: - Calibrated Apple Design Award Motion Language (Reduce-Motion Aware)
-
-public enum EditorialMotion {
-    /// Tactile spring compression for buttons, chips, swatches, and sidebar rows.
-    public static let tactilePress: Animation = .spring(response: 0.24, dampingFraction: 0.72)
-
-    /// Fluid gliding spring for pure-GPU segmented thumbs, mode capsules, and filter strips.
-    public static let segmentedGlide: Animation = .spring(response: 0.34, dampingFraction: 0.82)
-
-    /// Silky weighted spring choreography for collapsible disclosures, hints, and media drawers.
-    public static let disclosure: Animation = .spring(response: 0.40, dampingFraction: 0.86)
-
-    /// Weighted physical 3D book-flip spring for matte concept flashcards.
-    public static let cardFlip: Animation = .spring(response: 0.54, dampingFraction: 0.82)
-
-    /// Physical deck promotion spring as peeking cards rise and settle into the top slot.
-    public static let deckPromote: Animation = .spring(response: 0.42, dampingFraction: 0.80)
-
-    /// Cohesive morph spring for workspace crossfades, inspector specimen swaps, and swatch selections.
-    public static let heroMorph: Animation = .spring(response: 0.38, dampingFraction: 0.84)
-
-    /// Lively spring tuned for Raycast-style bottom HUD toasts.
-    public static let hudPop: Animation = .spring(response: 0.36, dampingFraction: 0.78)
-
-    /// Crisp spring for selection highlights, tabs, chips, and step transitions.
-    public static let snappy: Animation = .spring(response: 0.28, dampingFraction: 0.84)
-
-    /// Fluid editorial spring for panels, cards, and graph focus transitions.
-    public static let smooth: Animation = heroMorph
-
-    /// Backwards-compatible alias for `cardFlip`.
-    public static let flip: Animation = cardFlip
-
-    /// Subtle fast ease for micro-opacity transitions.
-    public static let quick: Animation = .easeOut(duration: 0.15)
-
-    /// Backwards-compatible alias for `hudPop`.
-    public static let hud: Animation = hudPop
-
-    /// Gentle horizontal spring curve paired with `EditorialShakeEffect`.
-    public static let gentleShake: Animation = .spring(response: 0.34, dampingFraction: 0.42)
-
-    /// Returns `animation` unless Reduce Motion is enabled.
-    public static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : animation
-    }
-
-    /// Executes `body` inside `withAnimation(animation)` unless Reduce Motion is enabled.
-    public static func perform(_ animation: Animation, reduceMotion: Bool, _ body: () -> Void) {
-        if reduceMotion {
-            body()
-        } else {
-            withAnimation(animation, body)
-        }
-    }
-}
-
-// MARK: - Non-Blocking GPU IOSurface Snapshot Cross-Dissolve (120Hz A10X-Grade Theme & Font Switch)
-
-/// Captures the currently presented GPU IOSurface in `< 1ms` (`snapshotView(afterScreenUpdates: false)`),
-/// commits UIKit `overrideUserInterfaceStyle` + SwiftUI state atomically behind the opaque snapshot,
-/// and after `CA::Transaction::commit()` lands on the next display frame, fades ONLY `snapshot.alpha`
-/// `1 -> 0` on the GPU with zero SwiftUI diffing per frame and zero blocking offscreen window rasterization.
-@MainActor
-public enum StudioWindowTransition {
-    private final class NextFrameTrigger: NSObject {
-        private var displayLink: CADisplayLink?
-        private var callback: (() -> Void)?
-
-        func schedule(_ block: @escaping () -> Void) {
-            cancel()
-            callback = block
-            let link = CADisplayLink(target: self, selector: #selector(handleTick))
-            link.add(to: .main, forMode: .common)
-            displayLink = link
-        }
-
-        func cancel() {
-            displayLink?.invalidate()
-            displayLink = nil
-            callback = nil
-        }
-
-        @objc private func handleTick() {
-            let block = callback
-            cancel()
-            block?()
-        }
-    }
-
-    private static weak var activeOverlay: UIView?
-    private static var activeTrigger: NextFrameTrigger?
-    private static var transitionGeneration: UInt64 = 0
-
-    public static func crossDissolve(
-        duration: TimeInterval,
-        reduceMotion: Bool,
-        overrideUserInterfaceStyle: UIUserInterfaceStyle? = nil,
-        commit: @escaping @MainActor () -> Void
-    ) {
-        transitionGeneration &+= 1
-        let generation = transitionGeneration
-
-        activeTrigger?.cancel()
-        activeTrigger = nil
-
-        let commitAtomically: @MainActor (UIWindow?) -> Void = { window in
-            UIView.performWithoutAnimation {
-                if let style = overrideUserInterfaceStyle, let window {
-                    window.overrideUserInterfaceStyle = style
-                }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    commit()
-                }
-            }
-        }
-
-        let foregroundWindows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
-            .flatMap(\.windows)
-            .filter { !$0.isHidden && $0.alpha > 0 }
-
-        guard let keyWindow = foregroundWindows.first(where: \.isKeyWindow) ?? foregroundWindows.first else {
-            commitAtomically(nil)
-            return
-        }
-
-        guard !reduceMotion, duration > 0 else {
-            if let previous = activeOverlay {
-                previous.layer.removeAllAnimations()
-                previous.removeFromSuperview()
-                activeOverlay = nil
-            }
-            commitAtomically(keyWindow)
-            return
-        }
-
-        // Capture the already-composited GPU IOSurface (< 1ms) BEFORE detaching any in-flight overlay
-        // so rapid double-taps blend smoothly from the current visible state with zero pop.
-        let snapshot = keyWindow.snapshotView(afterScreenUpdates: false)
-
-        if let previous = activeOverlay {
-            previous.layer.removeAllAnimations()
-            previous.removeFromSuperview()
-            activeOverlay = nil
-        }
-
-        guard let snapshot else {
-            commitAtomically(keyWindow)
-            return
-        }
-
-        snapshot.frame = keyWindow.bounds
-        snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        snapshot.isUserInteractionEnabled = false
-        snapshot.accessibilityElementsHidden = true
-        keyWindow.addSubview(snapshot)
-        activeOverlay = snapshot
-
-        commitAtomically(keyWindow)
-
-        let trigger = NextFrameTrigger()
-        activeTrigger = trigger
-        trigger.schedule {
-            MainActor.assumeIsolated {
-                guard transitionGeneration == generation, snapshot.superview != nil else {
-                    snapshot.removeFromSuperview()
-                    if activeOverlay === snapshot { activeOverlay = nil }
-                    return
-                }
-                activeTrigger = nil
-                UIView.animate(
-                    withDuration: duration,
-                    delay: 0,
-                    options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
-                ) {
-                    snapshot.alpha = 0.0
-                } completion: { _ in
-                    snapshot.removeFromSuperview()
-                    if activeOverlay === snapshot {
-                        activeOverlay = nil
-                    }
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Curated Monograph Typography (Dynamic Type Semantic Fonts)
-
-public enum EditorialFonts {
-    /// Sculptural oversized numeral for monograph chapter openers & pattern indices.
-    public static let monographNumeral: Font = .system(size: 72, weight: .light, design: .serif).monospacedDigit()
-
-    /// Chapter opener display title — scales with Dynamic Type `.largeTitle`.
-    public static let displayTitle: Font = .system(.largeTitle, design: .serif).weight(.semibold)
-
-    /// Primary page title — scales with Dynamic Type `.title`.
-    public static let chapterTitle: Font = .system(.title, design: .serif).weight(.semibold)
-
-    /// Section heading — scales with Dynamic Type `.title2`.
-    public static let sectionHeading: Font = .system(.title2, design: .serif).weight(.semibold)
-
-    /// Secondary heading / breakout plate title — scales with Dynamic Type `.title3`.
-    public static let subheading: Font = .system(.title3, design: .default).weight(.semibold)
-
-    /// Editorial card or callout title — scales with Dynamic Type `.headline`.
-    public static let cardTitle: Font = .system(.headline, design: .default)
-
-    /// Lead paragraph / epigraph — scales with Dynamic Type `.title3`.
-    public static let leadProse: Font = .system(.title3, design: .default)
-
-    /// Primary body prose — scales with Dynamic Type `.body`.
-    public static let bodyProse: Font = .system(.body, design: .default)
-
-    /// Supporting annotations and captions — scales with Dynamic Type `.subheadline`.
-    public static let captionProse: Font = .system(.subheadline, design: .default)
-
-    /// Metadata and footnotes — scales with Dynamic Type `.footnote`.
-    public static let footnote: Font = .system(.footnote, design: .default)
-
-    /// Code plates and blocks — scales with Dynamic Type `.callout`.
-    public static let codeBody: Font = .system(.callout, design: .monospaced)
-
-    /// Inline signatures and derivation expressions — scales with Dynamic Type `.subheadline`.
-    public static let codeInline: Font = .system(.subheadline, design: .monospaced)
-
-    /// Small monospace labels and tags — scales with Dynamic Type `.caption`.
-    public static let codeCaption: Font = .system(.caption, design: .monospaced)
-
-    /// Tabular monospace numerals for chapter numbers and step indices.
-    public static let monoNumeral: Font = .system(.caption, design: .monospaced).monospacedDigit()
-
-    /// Compact monospace pill badge.
-    public static let monoBadge: Font = .system(.caption2, design: .monospaced).weight(.medium)
-
-    // MARK: Precomputed Per-Scale Lookup Tables (Zero 18-Branch Scans or Runtime Font Construction)
-
-    private struct ScaledFontTable: Sendable {
-        let displayTitle: Font
-        let titleSerif: Font
-        let headingSerif: Font
-        let subheadDefault: Font
-        let cardTitle: Font
-        let lead: Font
-        let body: Font
-        let caption: Font
-        let footnote: Font
-        let codeBody: Font
-        let codeInline: Font
-        let codeCaption: Font
-        let readerTitleSerif: Font
-        let readerTitleDefault: Font
-        let readerHeadingSerif: Font
-        let readerHeadingDefault: Font
-        let readerLeadSerif: Font
-        let readerLeadDefault: Font
-        let readerBodySerif: Font
-        let readerBodyDefault: Font
-        let readerCode: Font
-        let lookup: [Font: Font]
-
-        init(scale: ReaderFontScale) {
-            let dt = EditorialFonts.scaled(32, weight: .semibold, design: .serif, scale: scale)
-            let ts = EditorialFonts.scaled(28, weight: .semibold, design: .serif, scale: scale)
-            let hs = EditorialFonts.scaled(22, weight: .semibold, design: .serif, scale: scale)
-            let sd = EditorialFonts.scaled(18.5, weight: .semibold, design: .default, scale: scale)
-            let ct = EditorialFonts.scaled(16.5, weight: .semibold, design: .default, scale: scale)
-            let ld = EditorialFonts.scaled(18.5, weight: .regular, design: .default, scale: scale)
-            let bd = EditorialFonts.scaled(16.5, weight: .regular, design: .default, scale: scale)
-            let cp = EditorialFonts.scaled(14.5, weight: .regular, design: .default, scale: scale)
-            let fn = EditorialFonts.scaled(13, weight: .regular, design: .default, scale: scale)
-            let cb = EditorialFonts.scaledCode(14.5, weight: .regular, scale: scale)
-            let ci = EditorialFonts.scaledCode(14, weight: .regular, scale: scale)
-            let cc = EditorialFonts.scaledCode(12.5, weight: .regular, scale: scale)
-            let c12 = EditorialFonts.scaled(12, weight: .regular, design: .default, scale: scale)
-            let c11 = EditorialFonts.scaled(11, weight: .regular, design: .default, scale: scale)
-
-            self.displayTitle = dt
-            self.titleSerif = ts
-            self.headingSerif = hs
-            self.subheadDefault = sd
-            self.cardTitle = ct
-            self.lead = ld
-            self.body = bd
-            self.caption = cp
-            self.footnote = fn
-            self.codeBody = cb
-            self.codeInline = ci
-            self.codeCaption = cc
-
-            self.readerTitleSerif = .system(size: round(34 * scale.scaleFactor), weight: .semibold, design: .serif)
-            self.readerTitleDefault = .system(size: round(34 * scale.scaleFactor), weight: .semibold, design: .default)
-            self.readerHeadingSerif = .system(size: round(22 * scale.scaleFactor), weight: .semibold, design: .serif)
-            self.readerHeadingDefault = .system(size: round(22 * scale.scaleFactor), weight: .semibold, design: .default)
-            self.readerLeadSerif = .system(size: round(18.5 * scale.scaleFactor), weight: .regular, design: .serif)
-            self.readerLeadDefault = .system(size: round(18.5 * scale.scaleFactor), weight: .regular, design: .default)
-            self.readerBodySerif = .system(size: scale.bodyPointSize, weight: .regular, design: .serif)
-            self.readerBodyDefault = .system(size: scale.bodyPointSize, weight: .regular, design: .default)
-            self.readerCode = .system(size: scale.codePointSize, weight: .regular, design: .monospaced)
-
-            self.lookup = [
-                EditorialFonts.displayTitle: dt,
-                EditorialFonts.chapterTitle: ts,
-                EditorialFonts.sectionHeading: hs,
-                EditorialFonts.subheading: sd,
-                EditorialFonts.cardTitle: ct,
-                EditorialFonts.leadProse: ld,
-                EditorialFonts.bodyProse: bd,
-                Font.body: bd,
-                EditorialFonts.captionProse: cp,
-                Font.subheadline: cp,
-                EditorialFonts.footnote: fn,
-                Font.footnote: fn,
-                Font.headline: ct,
-                Font.title3: sd,
-                Font.title2: hs,
-                Font.title: ts,
-                Font.caption: c12,
-                Font.caption2: c11,
-                EditorialFonts.codeBody: cb,
-                EditorialFonts.codeInline: ci,
-                EditorialFonts.codeCaption: cc
-            ]
-        }
-    }
-
-    private static let compactTable = ScaledFontTable(scale: .compact)
-    private static let standardTable = ScaledFontTable(scale: .standard)
-    private static let largeTable = ScaledFontTable(scale: .large)
-
-    private static func table(for scale: ReaderFontScale) -> ScaledFontTable {
-        switch scale {
-        case .compact: return compactTable
-        case .standard: return standardTable
-        case .large: return largeTable
-        }
-    }
-
-    // MARK: Global Scaled Studio Typography Helpers
-
-    public static func scaled(
-        _ baseSize: CGFloat,
-        weight: Font.Weight = .regular,
-        design: Font.Design = .default,
-        scale: ReaderFontScale
-    ) -> Font {
-        .system(size: scale.scaledPoints(baseSize), weight: weight, design: design)
-    }
-
-    public static func scaled(
-        _ baseSize: CGFloat,
-        weight: Font.Weight = .regular,
-        design: Font.Design = .default,
-        scale: ReaderFontScale,
-        dynamicTypeSize: DynamicTypeSize
-    ) -> Font {
-        .system(size: scale.scaledPoints(baseSize, dynamicTypeSize: dynamicTypeSize), weight: weight, design: design)
-    }
-
-    public static func scaledCode(
-        _ baseSize: CGFloat,
-        weight: Font.Weight = .regular,
-        scale: ReaderFontScale
-    ) -> Font {
-        .system(size: scale.scaledCodePoints(baseSize), weight: weight, design: .monospaced)
-    }
-
-    public static func scaledCode(
-        _ baseSize: CGFloat,
-        weight: Font.Weight = .regular,
-        scale: ReaderFontScale,
-        dynamicTypeSize: DynamicTypeSize
-    ) -> Font {
-        .system(size: scale.scaledCodePoints(baseSize, dynamicTypeSize: dynamicTypeSize), weight: weight, design: .monospaced)
-    }
-
-    /// Clamped `UIFontMetrics` scale factor for UIKit views respecting Accessibility Dynamic Type.
-    public static func uiFontMetricMultiplier(
-        for traitCollection: UITraitCollection? = nil,
-        maxMultiplier: CGFloat = 1.36
-    ) -> CGFloat {
-        let category = traitCollection?.preferredContentSizeCategory ?? .large
-        return ReaderFontScale.dynamicTypeMultiplier(for: category, maxMultiplier: maxMultiplier)
-    }
-
-    public static func scaledTitle(_ scale: ReaderFontScale, design: Font.Design = .serif) -> Font {
-        design == .serif ? table(for: scale).titleSerif : scaled(28, weight: .semibold, design: design, scale: scale)
-    }
-
-    public static func scaledHeading(_ scale: ReaderFontScale, design: Font.Design = .serif) -> Font {
-        design == .serif ? table(for: scale).headingSerif : scaled(22, weight: .semibold, design: design, scale: scale)
-    }
-
-    public static func scaledSubhead(_ scale: ReaderFontScale, design: Font.Design = .default) -> Font {
-        design == .default ? table(for: scale).subheadDefault : scaled(18.5, weight: .semibold, design: design, scale: scale)
-    }
-
-    public static func scaledCardTitle(_ scale: ReaderFontScale) -> Font {
-        table(for: scale).cardTitle
-    }
-
-    public static func scaledLead(_ scale: ReaderFontScale) -> Font {
-        table(for: scale).lead
-    }
-
-    public static func scaledBody(_ scale: ReaderFontScale) -> Font {
-        table(for: scale).body
-    }
-
-    public static func scaledCaption(_ scale: ReaderFontScale) -> Font {
-        table(for: scale).caption
-    }
-
-    public static func scaledFootnote(_ scale: ReaderFontScale) -> Font {
-        table(for: scale).footnote
-    }
-
-    public static func scaledCodeBody(_ scale: ReaderFontScale) -> Font {
-        table(for: scale).codeBody
-    }
-
-    public static func scaledCodeInline(_ scale: ReaderFontScale) -> Font {
-        table(for: scale).codeInline
-    }
-
-    public static func scaledCodeCaption(_ scale: ReaderFontScale) -> Font {
-        table(for: scale).codeCaption
-    }
-
-    /// O(1) lookup mapping standard static `EditorialFonts` / SwiftUI text-style tokens to their
-    /// precomputed `studioFontScale`-aware equivalents while leaving already-scaled custom fonts untouched.
-    public static func resolveScaled(_ font: Font, scale: ReaderFontScale) -> Font {
-        table(for: scale).lookup[font] ?? font
-    }
-
-    // MARK: Curated Reader Typography Helpers (Single Harmonious Pairing)
-
-    public static func readerTitle(scale: ReaderFontScale, useSerif: Bool = true) -> Font {
-        let t = table(for: scale)
-        return useSerif ? t.readerTitleSerif : t.readerTitleDefault
-    }
-
-    public static func readerHeading(scale: ReaderFontScale, useSerif: Bool = true) -> Font {
-        let t = table(for: scale)
-        return useSerif ? t.readerHeadingSerif : t.readerHeadingDefault
-    }
-
-    public static func readerLead(scale: ReaderFontScale, useSerif: Bool = false) -> Font {
-        let t = table(for: scale)
-        return useSerif ? t.readerLeadSerif : t.readerLeadDefault
-    }
-
-    public static func readerBody(scale: ReaderFontScale, useSerif: Bool = false) -> Font {
-        let t = table(for: scale)
-        return useSerif ? t.readerBodySerif : t.readerBodyDefault
-    }
-
-    public static func readerCode(scale: ReaderFontScale) -> Font {
-        table(for: scale).readerCode
-    }
-
-    /// Resolves weight respecting iPadOS Bold Text accessibility preference.
-    public static func weight(
-        for legibilityWeight: LegibilityWeight?,
-        regular: Font.Weight = .regular,
-        bold: Font.Weight = .semibold
-    ) -> Font.Weight {
-        legibilityWeight == .bold ? bold : regular
-    }
-}
-
-// MARK: - Concentric Studio Radius Scale (Strictly 5 Canonical Tokens)
-
-public enum StudioRadius {
-    public static let xs: CGFloat = 6      // inline badges, code pills, micro chips
-    public static let sm: CGFloat = 10     // sidebar rows, nested buttons, input wells (14 - 4 concentric)
-    public static let md: CGFloat = 14     // cards, code plates, callouts, popovers
-    public static let lg: CGFloat = 18     // hero stages, modal sheets, major panels
-    public static let pill: CGFloat = 999  // full-capsule actions & filter chips
-}
-
-// MARK: - Studio Layout Metrics
-
-public enum EditorialMetrics {
-    /// Focused monograph reading measure (~66ch).
-    public static let proseFocusedWidth: CGFloat = 680
-
-    /// Spacious reading measure (~74ch).
-    public static let proseSpaciousWidth: CGFloat = 740
-
-    /// Default reading measure.
-    public static let proseMaxWidth: CGFloat = 710
-
-    /// Breakout plate maximum width for reduction steppers and wide contrasts.
-    public static let breakoutMaxWidth: CGFloat = 940
-
-    /// Automatically adapts the reading measure to viewport width (eliminates manual width switches).
-    public static func adaptiveReadingWidth(for viewportWidth: CGFloat) -> CGFloat {
-        if viewportWidth >= 1040 {
-            return 740
-        } else if viewportWidth >= 820 {
-            return 700
-        } else {
-            return min(max(viewportWidth - 48, 320), 660)
-        }
-    }
-
-    /// Unified native NavigationSplitView sidebar ideal width across all 5 modules.
-    public static let sidebarMinWidth: CGFloat = 272
-    public static let sidebarIdealWidth: CGFloat = 296
-    public static let sidebarMaxWidth: CGFloat = 340
-
-    /// Corner radius for sculptural plates and code wells.
-    public static let plateCornerRadius: CGFloat = StudioRadius.md
-
-    /// Corner radius for unified sidebar rows.
-    public static let sidebarRowCornerRadius: CGFloat = StudioRadius.sm
-
-    /// Corner radius for badges and tactile chips.
-    public static let chipCornerRadius: CGFloat = StudioRadius.xs
-
-    /// Minimum HIG touch target size.
-    public static let minTapTarget: CGFloat = 44
-}
-
-// MARK: - Native Apple Studio Button Styles
-
-/// Zero-`@Environment` 120fps sidebar row press style shared across all 5 studio sidebars (including Reader).
-public struct StudioSidebarRowButtonStyle: ButtonStyle {
-    public let reduceMotion: Bool
-
-    public init(reduceMotion: Bool = false) {
-        self.reduceMotion = reduceMotion
-    }
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .animation(
-                reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.82),
-                value: configuration.isPressed
-            )
-    }
-}
-
-/// Zero-`@Environment` 120fps scroll-safe tactile press detent for Reader & high-density buttons.
-public struct StudioLiteTactileButtonStyle: ButtonStyle {
-    public let reduceMotion: Bool
-    public let pressedScale: CGFloat
-    public let pressedOpacity: Double
-
-    public init(
-        reduceMotion: Bool = false,
-        pressedScale: CGFloat = 0.96,
-        pressedOpacity: Double = 0.88
-    ) {
-        self.reduceMotion = reduceMotion
-        self.pressedScale = pressedScale
-        self.pressedOpacity = pressedOpacity
-    }
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
-            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
-    }
-}
-
-/// Reusable GPU-composited tactile spring press style (zero layout shift, Reduce-Motion aware).
-public struct StudioTactileButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    public var pressedScale: CGFloat
-    public var pressedOpacity: Double
-
-    public init(pressedScale: CGFloat = 0.97, pressedOpacity: Double = 0.86) {
-        self.pressedScale = pressedScale
-        self.pressedOpacity = pressedOpacity
-    }
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
-            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
-    }
-}
-
-public struct EditorialPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
-    public var compact: Bool
-
-    public init(compact: Bool = false) {
-        self.compact = compact
-    }
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(compact ? EditorialFonts.captionProse : EditorialFonts.bodyProse)
-            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
-            .foregroundStyle(palette.accentForeground)
-            .lineLimit(1)
-            .padding(.horizontal, compact ? 14 : 20)
-            .padding(.vertical, compact ? 8 : 10)
-            .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
-            .background(
-                Capsule()
-                    .fill(configuration.isPressed ? palette.accentDeep : palette.accent)
-            )
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
-            .opacity(configuration.isPressed ? 0.92 : 1.0)
-            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-            .contentShape(Rectangle())
-            .hoverEffect(.highlight)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
-    }
-}
-
-/// Tonal architectural secondary button (clean tactile capsule with >=44pt hit area and spring press feedback).
-public struct EditorialOutlineButtonStyle: ButtonStyle {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
-    public var compact: Bool
-    public var tint: Color?
-
-    public init(compact: Bool = false, tint: Color? = nil) {
-        self.compact = compact
-        self.tint = tint
-    }
-
-    public func makeBody(configuration: Configuration) -> some View {
-        let fg = tint ?? palette.ink
-        let fillColor: Color = {
-            if let tint {
-                return tint.opacity(configuration.isPressed ? 0.20 : 0.11)
-            }
-            return configuration.isPressed ? palette.linen : palette.folio
-        }()
-
-        return configuration.label
-            .font(compact ? EditorialFonts.captionProse : EditorialFonts.bodyProse)
-            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-            .foregroundStyle(fg)
-            .lineLimit(1)
-            .padding(.horizontal, compact ? 13 : 16)
-            .padding(.vertical, compact ? 8 : 10)
-            .frame(minHeight: compact ? 36 : EditorialMetrics.minTapTarget)
-            .background(
-                Capsule()
-                    .fill(fillColor)
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        palette.isHighContrast ? (tint ?? palette.structuralRule) : palette.hairline,
-                        lineWidth: palette.isHighContrast ? 1.25 : 0.5
-                    )
-            )
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
-            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-            .contentShape(Rectangle())
-            .hoverEffect(.highlight)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
-    }
-}
-
-public struct EditorialGhostButtonStyle: ButtonStyle {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
-    public var tint: Color?
-
-    public init(tint: Color? = nil) {
-        self.tint = tint
-    }
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(EditorialFonts.captionProse)
-            .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold))
-            .foregroundStyle(tint ?? palette.secondaryInk)
-            .lineLimit(1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .frame(minHeight: 36)
-            .background(
-                Capsule()
-                    .fill(configuration.isPressed ? palette.linen : Color.clear)
-            )
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.97 : 1.0))
-            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
-            .contentShape(Rectangle())
-            .hoverEffect(.highlight)
-            .animation(
-                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                value: configuration.isPressed
-            )
     }
 }

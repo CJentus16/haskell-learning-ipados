@@ -71,9 +71,13 @@ ALLOWED_IMPORTS: Set[str] = {
     "os",
 }
 
+TEST_ALLOWED_IMPORTS: Set[str] = ALLOWED_IMPORTS | {"XCTest", "Testing", "HaskellLearning"}
+
 EXPECTED_DEVELOPMENT_TEAM = "4ZRVZ43YDX"
 EXPECTED_WIDGET_TARGET = "HaskellLearningWidgetExtension"
 EXPECTED_WIDGET_BUNDLE_ID = "com.michaelshu.haskelllearning.ipad.DailyCardWidget"
+EXPECTED_TEST_TARGET = "HaskellLearningTests"
+EXPECTED_TEST_BUNDLE_ID = "com.michaelshu.haskelllearning.ipad.tests"
 
 REQUIRED_WIDGET_FILES: List[str] = [
     "HaskellLearningWidget/HaskellLearningWidgetBundle.swift",
@@ -283,6 +287,9 @@ def _audit_swift_target_files(
     swift_files: List[Path],
     report: AuditReport,
     referenced_lotties: Set[str],
+    allowed_imports: Set[str] = ALLOWED_IMPORTS,
+    allow_testable_import: bool = False,
+    expected_main_count: int = 1,
 ) -> int:
     main_count = 0
     balance_ok = 0
@@ -292,7 +299,13 @@ def _audit_swift_target_files(
         r'|\banimation\s*\(\s*named\s*:\s*"([^"]+)"',
         re.DOTALL,
     )
-    import_re = re.compile(r"^\s*(?:@preconcurrency\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
+    if allow_testable_import:
+        import_re = re.compile(
+            r"^\s*(?:(?:@preconcurrency|@testable)\s+)*import\s+([A-Za-z_][A-Za-z0-9_]*)",
+            re.MULTILINE,
+        )
+    else:
+        import_re = re.compile(r"^\s*(?:@preconcurrency\s+)?import\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
 
     for path in swift_files:
         rel = str(path.relative_to(repo_root))
@@ -307,8 +320,8 @@ def _audit_swift_target_files(
 
         for m in import_re.finditer(cleaned):
             mod = m.group(1)
-            if mod not in ALLOWED_IMPORTS:
-                report.error(f"{rel}: Unexpected import '{mod}' (not in iPadOS 17 standard allowlist)")
+            if mod not in allowed_imports:
+                report.error(f"{rel}: Unexpected import '{mod}' (not in {target_label} allowlist)")
 
         has_ios18_guard = bool(re.search(r"#available\s*\(\s*iOS\s+(?:18|19|26|27)", cleaned))
         for label, pattern in FORBIDDEN_IOS18_PATTERNS:
@@ -327,13 +340,13 @@ def _audit_swift_target_files(
             if name and "\\" not in name:
                 referenced_lotties.add(name[:-5] if name.endswith(".json") else name)
 
-    if main_count != 1:
-        report.error(f"Expected exactly 1 @main entry point in {target_label}, found {main_count}")
+    if main_count != expected_main_count:
+        report.error(f"Expected exactly {expected_main_count} @main entry point(s) in {target_label}, found {main_count}")
 
     return balance_ok
 
 
-def audit_swift_files(repo_root: Path, report: AuditReport) -> Tuple[List[Path], List[Path], Set[str]]:
+def audit_swift_files(repo_root: Path, report: AuditReport) -> Tuple[List[Path], List[Path], List[Path], Set[str]]:
     # Verify removed legacy files are gone
     for removed_rel in REMOVED_FILES:
         if (repo_root / removed_rel).exists():
@@ -346,29 +359,52 @@ def audit_swift_files(repo_root: Path, report: AuditReport) -> Tuple[List[Path],
 
     app_root = repo_root / "HaskellLearning"
     widget_root = repo_root / "HaskellLearningWidget"
+    test_root = repo_root / "HaskellLearningTests"
 
     app_swift_files = sorted(app_root.rglob("*.swift"))
     widget_swift_files = sorted(widget_root.rglob("*.swift")) if widget_root.is_dir() else []
+    test_swift_files = sorted(test_root.rglob("*.swift")) if test_root.is_dir() else []
 
     if not app_swift_files:
         report.error("No .swift files found under HaskellLearning/")
-        return [], [], set()
+        return [], [], [], set()
     if not widget_swift_files:
         report.error("No .swift files found under HaskellLearningWidget/")
+    if not test_swift_files:
+        report.error("No .swift files found under HaskellLearningTests/")
 
     referenced_lotties: Set[str] = set()
-    app_ok = _audit_swift_target_files(repo_root, "HaskellLearning/", app_swift_files, report, referenced_lotties)
+    app_ok = _audit_swift_target_files(
+        repo_root, "HaskellLearning/", app_swift_files, report, referenced_lotties
+    )
     widget_ok = _audit_swift_target_files(
         repo_root, "HaskellLearningWidget/", widget_swift_files, report, referenced_lotties
     )
+    test_ok = _audit_swift_target_files(
+        repo_root,
+        "HaskellLearningTests/",
+        test_swift_files,
+        report,
+        referenced_lotties,
+        allowed_imports=TEST_ALLOWED_IMPORTS,
+        allow_testable_import=True,
+        expected_main_count=0,
+    )
 
-    if app_ok == len(app_swift_files) and widget_ok == len(widget_swift_files) and widget_swift_files:
+    if (
+        app_ok == len(app_swift_files)
+        and widget_ok == len(widget_swift_files)
+        and test_ok == len(test_swift_files)
+        and widget_swift_files
+        and test_swift_files
+    ):
         report.ok(
             f"Swift syntax balance, imports, and iPadOS 17 API guard passed "
-            f"({len(app_swift_files)} app files, {len(widget_swift_files)} widget files, FlashcardsStudyView removed)"
+            f"({len(app_swift_files)} app files, {len(widget_swift_files)} widget files, "
+            f"{len(test_swift_files)} test files, FlashcardsStudyView removed)"
         )
 
-    return app_swift_files, widget_swift_files, referenced_lotties
+    return app_swift_files, widget_swift_files, test_swift_files, referenced_lotties
 
 
 # MARK: - Xcode Project Auditor
@@ -378,6 +414,7 @@ def audit_xcodeproj(
     repo_root: Path,
     app_swift_files: List[Path],
     widget_swift_files: List[Path],
+    test_swift_files: List[Path],
     report: AuditReport,
 ) -> None:
     pbxproj_path = repo_root / "HaskellLearning.xcodeproj" / "project.pbxproj"
@@ -498,6 +535,8 @@ def audit_xcodeproj(
         report.error("project.pbxproj missing PBXNativeTarget 'HaskellLearning'")
     if EXPECTED_WIDGET_TARGET not in targets_by_name:
         report.error(f"project.pbxproj missing PBXNativeTarget '{EXPECTED_WIDGET_TARGET}'")
+    if EXPECTED_TEST_TARGET not in targets_by_name:
+        report.error(f"project.pbxproj missing PBXNativeTarget '{EXPECTED_TEST_TARGET}'")
 
     # Verify Metal shaders
     metal_files = sorted((repo_root / "HaskellLearning").rglob("*.metal"))
@@ -584,6 +623,32 @@ def audit_xcodeproj(
         if not any(r.endswith("flashcards.json") for r in widget_res_names):
             report.error(f"{EXPECTED_WIDGET_TARGET} missing flashcards.json in PBXResourcesBuildPhase")
 
+    if EXPECTED_TEST_TARGET in targets_by_name:
+        _, test_body = targets_by_name[EXPECTED_TEST_TARGET]
+        if 'productType = "com.apple.product-type.bundle.unit-test";' not in test_body:
+            report.error(f"{EXPECTED_TEST_TARGET} must have productType com.apple.product-type.bundle.unit-test")
+        if "PBXTargetDependency" not in test_body:
+            report.error(f"{EXPECTED_TEST_TARGET} missing PBXTargetDependency on HaskellLearning")
+
+        test_phase_ids = extract_target_phase_ids(test_body)
+        test_src_paths: List[str] = []
+        for pid in test_phase_ids:
+            if pid in source_phases:
+                test_src_paths.extend(source_phases[pid])
+
+        total_sources_registered += len(test_src_paths)
+
+        test_src_basenames = [Path(p).name for p in test_src_paths]
+        expected_test_sources = [p.name for p in test_swift_files] + ["DailyCardStore.swift"]
+        missing_test = sorted(set(expected_test_sources) - set(test_src_basenames))
+        if missing_test:
+            report.error(f"Test source file(s) missing from {EXPECTED_TEST_TARGET} PBXSourcesBuildPhase: {', '.join(missing_test)}")
+        if len(test_src_basenames) != len(expected_test_sources):
+            report.error(
+                f"{EXPECTED_TEST_TARGET} PBXSourcesBuildPhase count ({len(test_src_basenames)}) "
+                f"!= expected count ({len(expected_test_sources)})"
+            )
+
     # Verify Embed Foundation Extensions CopyFilesBuildPhase details
     if not copy_files_section_match:
         report.error("project.pbxproj missing PBXCopyFilesBuildPhase section (Embed Foundation Extensions)")
@@ -602,8 +667,10 @@ def audit_xcodeproj(
             re.DOTALL,
         )
     )
-    if len(config_blocks) < 6:
-        report.error(f"Expected >= 6 XCBuildConfiguration blocks (Project + App + Widget), found {len(config_blocks)}")
+    if len(config_blocks) < 8:
+        report.error(
+            f"Expected >= 8 XCBuildConfiguration blocks (Project + App + Widget + Tests), found {len(config_blocks)}"
+        )
     for cb in config_blocks:
         cfg_uuid, cfg_name, cfg_body = cb.group(1), cb.group(2), cb.group(3)
         if f"DEVELOPMENT_TEAM = {EXPECTED_DEVELOPMENT_TEAM};" not in cfg_body:
@@ -622,6 +689,16 @@ def audit_xcodeproj(
             f'PRODUCT_BUNDLE_IDENTIFIER = "{EXPECTED_WIDGET_BUNDLE_ID}";',
             f'PRODUCT_BUNDLE_IDENTIFIER = "{EXPECTED_WIDGET_BUNDLE_ID}"',
         ),
+        (
+            f'PRODUCT_BUNDLE_IDENTIFIER = "{EXPECTED_TEST_BUNDLE_ID}";',
+            f'PRODUCT_BUNDLE_IDENTIFIER = "{EXPECTED_TEST_BUNDLE_ID}"',
+        ),
+        ('BUNDLE_LOADER = "$(TEST_HOST)";', 'BUNDLE_LOADER = "$(TEST_HOST)"'),
+        (
+            'TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HaskellLearning.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/HaskellLearning";',
+            'TEST_HOST pointing to HaskellLearning.app',
+        ),
+        ("GENERATE_INFOPLIST_FILE = YES;", "GENERATE_INFOPLIST_FILE = YES (for HaskellLearningTests)"),
         ("APPLICATION_EXTENSION_API_ONLY = YES;", "APPLICATION_EXTENSION_API_ONLY = YES"),
         ("SKIP_INSTALL = YES;", "SKIP_INSTALL = YES"),
         ("GENERATE_INFOPLIST_FILE = NO;", "GENERATE_INFOPLIST_FILE = NO"),
@@ -631,8 +708,9 @@ def audit_xcodeproj(
         if needle not in content:
             report.error(f"project.pbxproj missing required build setting: {label}")
 
-    # 6. Scheme validation (match main HaskellLearning target UUID explicitly)
+    # 6. Scheme validation (match main HaskellLearning and HaskellLearningTests target UUIDs explicitly)
     app_target_uuid = targets_by_name["HaskellLearning"][0] if "HaskellLearning" in targets_by_name else None
+    test_target_uuid = targets_by_name[EXPECTED_TEST_TARGET][0] if EXPECTED_TEST_TARGET in targets_by_name else None
 
     if not scheme_path.is_file():
         report.error("Missing shared scheme HaskellLearning.xcscheme")
@@ -648,6 +726,15 @@ def audit_xcodeproj(
                 report.error(
                     f"HaskellLearning.xcscheme BlueprintIdentifier {blueprint_ids} does not match PBXNativeTarget {app_target_uuid}"
                 )
+            testable_ids = {
+                ref.attrib.get("BlueprintIdentifier")
+                for tr in root.iter("TestableReference")
+                for ref in tr.iter("BuildableReference")
+            }
+            if test_target_uuid and test_target_uuid not in testable_ids:
+                report.error(
+                    f"HaskellLearning.xcscheme <TestableReference> {testable_ids} does not include {EXPECTED_TEST_TARGET} ({test_target_uuid})"
+                )
         except ET.ParseError as exc:
             report.error(f"HaskellLearning.xcscheme XML parse error: {exc}")
 
@@ -657,11 +744,12 @@ def audit_xcodeproj(
         or "PBX" in e
         or "XCBuildConfiguration" in e
         or EXPECTED_WIDGET_TARGET in e
+        or EXPECTED_TEST_TARGET in e
         or "Embed Foundation Extensions" in e
         for e in report.errors
     ):
         report.ok(
-            f"Xcode project, WidgetKit extension & scheme integrity passed "
+            f"Xcode project, WidgetKit extension, Unit Test target & scheme integrity passed "
             f"({total_sources_registered} sources, {total_resources_registered} resources, "
             f"{len(config_blocks)} configs with Team {EXPECTED_DEVELOPMENT_TEAM}, 0 dangling UUIDs)"
         )
@@ -880,9 +968,9 @@ def main() -> int:
 
     report = AuditReport(errors=[], warnings=[], checks_passed=[])
 
-    app_swift_files, widget_swift_files, referenced_lotties = audit_swift_files(repo_root, report)
+    app_swift_files, widget_swift_files, test_swift_files, referenced_lotties = audit_swift_files(repo_root, report)
     if not args.skip_xcodeproj:
-        audit_xcodeproj(repo_root, app_swift_files, widget_swift_files, report)
+        audit_xcodeproj(repo_root, app_swift_files, widget_swift_files, test_swift_files, report)
     audit_resources(repo_root, referenced_lotties, report)
     audit_info_plist(repo_root, report)
     audit_assets(repo_root, report)

@@ -186,166 +186,11 @@ public final class CurriculumRepository {
             // `reduction_scenarios` (needed by Ch.01 inline embeds), and `hackage_signatures` (needed by Ch.01 refs)
             // complete concurrently behind `chapters.json` with 0ms added latency so Reader's first snapshot is 100% complete.
             let loaded = await Task.detached(priority: .userInitiated) { () async -> PrimaryCoreLoadPayload in
-                async let chaptersRes = Self.decodeResourceResult("chapters", as: [Chapter].self, in: targetBundle)
-                async let knowledgeRes = Self.decodeResourceResult("chapter_knowledge", as: [ChapterKnowledge].self, in: targetBundle)
-                async let animationsRes = Self.decodeResourceResult("animations_manifest", as: [AnimationManifestItem].self, in: targetBundle)
-                async let reductionsRes = Self.decodeResourceResult("reduction_scenarios", as: [ReductionScenario].self, in: targetBundle)
-                async let hackageRes = Self.decodeResourceResult("hackage_signatures", as: [HackageSignature].self, in: targetBundle)
-
-                let (cRes, kRes, aRes, rRes, hRes) = await (chaptersRes, knowledgeRes, animationsRes, reductionsRes, hackageRes)
-
-                var warnings: [String] = []
-                for w in [cRes.warning, kRes.warning, aRes.warning, rRes.warning, hRes.warning].compactMap({ $0 }) {
-                    warnings.append(w)
-                }
-
-                let chapters = (cRes.value ?? []).sorted { $0.id < $1.id }
-                let knowledge = kRes.value ?? []
-                let animationsManifest = aRes.value ?? []
-                let reductions = rRes.value ?? []
-                let hackageSignatures = hRes.value ?? []
-
-                let chaptersById = Dictionary(uniqueKeysWithValues: chapters.map { ($0.id, $0) })
-                let knowledgeByChapterId = Dictionary(uniqueKeysWithValues: knowledge.map { ($0.chapterId, $0) })
-                let reductionsById = Dictionary(uniqueKeysWithValues: reductions.map { ($0.id, $0) })
-                let hackageSignaturesById = Dictionary(uniqueKeysWithValues: hackageSignatures.map { ($0.id, $0) })
-                let animationsById = Dictionary(uniqueKeysWithValues: animationsManifest.map { ($0.id, $0) })
-
-                var stageOrder: [String] = []
-                var stageLabels: [String: String] = [:]
-                var stageBuckets: [String: [Chapter]] = [:]
-                for ch in chapters {
-                    if stageBuckets[ch.stage] == nil {
-                        stageOrder.append(ch.stage)
-                        stageLabels[ch.stage] = ch.stageLabel
-                        stageBuckets[ch.stage] = []
-                    }
-                    stageBuckets[ch.stage, default: []].append(ch)
-                }
-                let chapterStageGroups = stageOrder.map { stage in
-                    ChapterStageGroup(
-                        stage: stage,
-                        stageLabel: stageLabels[stage] ?? stage,
-                        chapters: stageBuckets[stage] ?? []
-                    )
-                }
-
-                let preferredOrder = ["function", "typeclass", "foldable", "monad", "containers", "text", "concurrency"]
-                let existingCats = Set(hackageSignatures.map { $0.category })
-                let orderedCats = preferredOrder.filter { existingCats.contains($0) }
-                let remainingCats = existingCats.subtracting(orderedCats).sorted()
-                let hackageCuratedCategories = orderedCats + remainingCats
-                let indexedCuratedSignatures = PreindexedHackageSearch.buildCuratedEntries(from: hackageSignatures)
-
-                // Precompute O(1) reverse cross-link lookup from Hackage ID & symbol tokens -> Chapters
-                let (relatedById, relatedByToken) = Self.buildHackageReverseChapterMaps(
-                    chapters: chapters,
-                    hackageSignaturesById: hackageSignaturesById
-                )
-                let (curatedByExactSymbol, curatedByExactBucket, curatedByLowerSymbol) = Self.buildCuratedSymbolLookupMaps(
-                    signatures: hackageSignatures
-                )
-
-                var animationsByChapterId: [Int: [AnimationManifestItem]] = [:]
-                var animationsSeenByChapter: [Int: Set<String>] = [:]
-                var conceptAnimationsByChapterId: [Int: [AnimationManifestItem]] = [:]
-                var conceptSeenByChapter: [Int: Set<String>] = [:]
-                var conceptAnimationsByReductionId: [String: [AnimationManifestItem]] = [:]
-                var conceptSeenByReduction: [String: Set<String>] = [:]
-
-                for anim in animationsManifest {
-                    for chId in anim.effectiveChapterIds {
-                        if animationsSeenByChapter[chId, default: []].insert(anim.id).inserted {
-                            animationsByChapterId[chId, default: []].append(anim)
-                        }
-                        if !anim.isMastheadOrChromeAsset,
-                           conceptSeenByChapter[chId, default: []].insert(anim.id).inserted {
-                            conceptAnimationsByChapterId[chId, default: []].append(anim)
-                        }
-                    }
-                    if !anim.isMastheadOrChromeAsset, let reductionIds = anim.relatedReductionIds {
-                        for rawReductionId in reductionIds {
-                            let key = rawReductionId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                            guard !key.isEmpty else { continue }
-                            if conceptSeenByReduction[key, default: []].insert(anim.id).inserted {
-                                conceptAnimationsByReductionId[key, default: []].append(anim)
-                            }
-                        }
-                    }
-                }
-                for (chId, items) in conceptAnimationsByChapterId {
-                    conceptAnimationsByChapterId[chId] = items.sorted { lhs, rhs in
-                        if lhs.isVideo != rhs.isVideo { return lhs.isVideo }
-                        return false
-                    }
-                }
-                for (redId, items) in conceptAnimationsByReductionId {
-                    conceptAnimationsByReductionId[redId] = items.sorted { lhs, rhs in
-                        if lhs.isVideo != rhs.isVideo { return lhs.isVideo }
-                        return false
-                    }
-                }
-
-                return PrimaryCoreLoadPayload(
-                    chapters: chapters,
-                    chapterKnowledge: knowledge,
-                    reductionScenarios: reductions,
-                    hackageSignatures: hackageSignatures,
-                    animationsManifest: animationsManifest,
-                    chapterStageGroups: chapterStageGroups,
-                    hackageCuratedCategories: hackageCuratedCategories,
-                    lottieAnimations: animationsManifest.filter { $0.isLottie && !$0.isMastheadOrChromeAsset },
-                    videoAnimations: animationsManifest.filter { $0.isVideo },
-                    chaptersById: chaptersById,
-                    knowledgeByChapterId: knowledgeByChapterId,
-                    reductionsById: reductionsById,
-                    hackageSignaturesById: hackageSignaturesById,
-                    curatedHackageByExactSymbol: curatedByExactSymbol,
-                    curatedHackageByExactSymbolBucket: curatedByExactBucket,
-                    curatedHackageByLowerSymbol: curatedByLowerSymbol,
-                    relatedChaptersByHackageId: relatedById,
-                    relatedChaptersByHackageToken: relatedByToken,
-                    indexedCuratedSignatures: indexedCuratedSignatures,
-                    animationsById: animationsById,
-                    animationsByChapterId: animationsByChapterId,
-                    conceptAnimationsByChapterId: conceptAnimationsByChapterId,
-                    conceptAnimationsByReductionId: conceptAnimationsByReductionId,
-                    warnings: warnings
-                )
+                await Self.buildPrimaryCorePayload(in: targetBundle)
             }.value
 
             guard let self else { return }
-
-            self.chapters = loaded.chapters
-            self.chapterKnowledge = loaded.chapterKnowledge
-            self.reductionScenarios = loaded.reductionScenarios
-            self.hackageSignatures = loaded.hackageSignatures
-            self.animationsManifest = loaded.animationsManifest
-
-            self.chapterStageGroups = loaded.chapterStageGroups
-            self.hackageCuratedCategories = loaded.hackageCuratedCategories
-            self.lottieAnimations = loaded.lottieAnimations
-            self.videoAnimations = loaded.videoAnimations
-
-            self.chaptersById = loaded.chaptersById
-            self.knowledgeByChapterId = loaded.knowledgeByChapterId
-            self.reductionsById = loaded.reductionsById
-            self.hackageSignaturesById = loaded.hackageSignaturesById
-            self.curatedHackageByExactSymbol = loaded.curatedHackageByExactSymbol
-            self.curatedHackageByExactSymbolBucket = loaded.curatedHackageByExactSymbolBucket
-            self.curatedHackageByLowerSymbol = loaded.curatedHackageByLowerSymbol
-            self.relatedChaptersByHackageId = loaded.relatedChaptersByHackageId
-            self.relatedChaptersByHackageToken = loaded.relatedChaptersByHackageToken
-            self.hackageSearchBox.updateCurated(loaded.indexedCuratedSignatures)
-            self.animationsById = loaded.animationsById
-            self.animationsByChapterId = loaded.animationsByChapterId
-            self.conceptAnimationsByChapterId = loaded.conceptAnimationsByChapterId
-            self.conceptAnimationsByReductionId = loaded.conceptAnimationsByReductionId
-
-            if !loaded.warnings.isEmpty {
-                self.loadWarnings.append(contentsOf: loaded.warnings)
-            }
-            self.isCoreLoaded = true
+            self.applyPrimaryCorePayload(loaded)
 
             // Immediately launch Phase 2 (`typeclass_graph` + `fp_patterns`) concurrently in the background
             // while Reader paints Ch.01 immediately.
@@ -354,6 +199,181 @@ public final class CurriculumRepository {
 
         coreLoadTask = task
         await task.value
+    }
+
+    private nonisolated static func buildPrimaryCorePayload(in targetBundle: Bundle) async -> PrimaryCoreLoadPayload {
+        async let chaptersRes = Self.decodeResourceResult("chapters", as: [Chapter].self, in: targetBundle)
+        async let knowledgeRes = Self.decodeResourceResult("chapter_knowledge", as: [ChapterKnowledge].self, in: targetBundle)
+        async let animationsRes = Self.decodeResourceResult("animations_manifest", as: [AnimationManifestItem].self, in: targetBundle)
+        async let reductionsRes = Self.decodeResourceResult("reduction_scenarios", as: [ReductionScenario].self, in: targetBundle)
+        async let hackageRes = Self.decodeResourceResult("hackage_signatures", as: [HackageSignature].self, in: targetBundle)
+
+        let (cRes, kRes, aRes, rRes, hRes) = await (chaptersRes, knowledgeRes, animationsRes, reductionsRes, hackageRes)
+        let warnings = [cRes.warning, kRes.warning, aRes.warning, rRes.warning, hRes.warning].compactMap { $0 }
+
+        let chapters = (cRes.value ?? []).sorted { $0.id < $1.id }
+        let knowledge = kRes.value ?? []
+        let animationsManifest = aRes.value ?? []
+        let reductions = rRes.value ?? []
+        let hackageSignatures = hRes.value ?? []
+
+        let chaptersById = Dictionary(uniqueKeysWithValues: chapters.map { ($0.id, $0) })
+        let knowledgeByChapterId = Dictionary(uniqueKeysWithValues: knowledge.map { ($0.chapterId, $0) })
+        let reductionsById = Dictionary(uniqueKeysWithValues: reductions.map { ($0.id, $0) })
+        let hackageSignaturesById = Dictionary(uniqueKeysWithValues: hackageSignatures.map { ($0.id, $0) })
+        let animationsById = Dictionary(uniqueKeysWithValues: animationsManifest.map { ($0.id, $0) })
+
+        let chapterStageGroups = Self.buildChapterStageGroups(from: chapters)
+        let hackageCuratedCategories = Self.buildHackageCuratedCategories(from: hackageSignatures)
+        let indexedCuratedSignatures = PreindexedHackageSearch.buildCuratedEntries(from: hackageSignatures)
+
+        // Precompute O(1) reverse cross-link lookup from Hackage ID & symbol tokens -> Chapters
+        let (relatedById, relatedByToken) = Self.buildHackageReverseChapterMaps(
+            chapters: chapters,
+            hackageSignaturesById: hackageSignaturesById
+        )
+        let (curatedByExactSymbol, curatedByExactBucket, curatedByLowerSymbol) = Self.buildCuratedSymbolLookupMaps(
+            signatures: hackageSignatures
+        )
+        let animationMaps = Self.buildAnimationIndexMaps(from: animationsManifest)
+
+        return PrimaryCoreLoadPayload(
+            chapters: chapters,
+            chapterKnowledge: knowledge,
+            reductionScenarios: reductions,
+            hackageSignatures: hackageSignatures,
+            animationsManifest: animationsManifest,
+            chapterStageGroups: chapterStageGroups,
+            hackageCuratedCategories: hackageCuratedCategories,
+            lottieAnimations: animationsManifest.filter { $0.isLottie && !$0.isMastheadOrChromeAsset },
+            videoAnimations: animationsManifest.filter { $0.isVideo },
+            chaptersById: chaptersById,
+            knowledgeByChapterId: knowledgeByChapterId,
+            reductionsById: reductionsById,
+            hackageSignaturesById: hackageSignaturesById,
+            curatedHackageByExactSymbol: curatedByExactSymbol,
+            curatedHackageByExactSymbolBucket: curatedByExactBucket,
+            curatedHackageByLowerSymbol: curatedByLowerSymbol,
+            relatedChaptersByHackageId: relatedById,
+            relatedChaptersByHackageToken: relatedByToken,
+            indexedCuratedSignatures: indexedCuratedSignatures,
+            animationsById: animationsById,
+            animationsByChapterId: animationMaps.byChapter,
+            conceptAnimationsByChapterId: animationMaps.conceptByChapter,
+            conceptAnimationsByReductionId: animationMaps.conceptByReduction,
+            warnings: warnings
+        )
+    }
+
+    private nonisolated static func buildChapterStageGroups(from chapters: [Chapter]) -> [ChapterStageGroup] {
+        var stageOrder: [String] = []
+        var stageLabels: [String: String] = [:]
+        var stageBuckets: [String: [Chapter]] = [:]
+        for ch in chapters {
+            if stageBuckets[ch.stage] == nil {
+                stageOrder.append(ch.stage)
+                stageLabels[ch.stage] = ch.stageLabel
+                stageBuckets[ch.stage] = []
+            }
+            stageBuckets[ch.stage, default: []].append(ch)
+        }
+        return stageOrder.map { stage in
+            ChapterStageGroup(
+                stage: stage,
+                stageLabel: stageLabels[stage] ?? stage,
+                chapters: stageBuckets[stage] ?? []
+            )
+        }
+    }
+
+    private nonisolated static func buildHackageCuratedCategories(from signatures: [HackageSignature]) -> [String] {
+        let preferredOrder = ["function", "typeclass", "foldable", "monad", "containers", "text", "concurrency"]
+        let existingCats = Set(signatures.map { $0.category })
+        let orderedCats = preferredOrder.filter { existingCats.contains($0) }
+        let remainingCats = existingCats.subtracting(orderedCats).sorted()
+        return orderedCats + remainingCats
+    }
+
+    private nonisolated static func buildAnimationIndexMaps(
+        from animationsManifest: [AnimationManifestItem]
+    ) -> (
+        byChapter: [Int: [AnimationManifestItem]],
+        conceptByChapter: [Int: [AnimationManifestItem]],
+        conceptByReduction: [String: [AnimationManifestItem]]
+    ) {
+        var animationsByChapterId: [Int: [AnimationManifestItem]] = [:]
+        var animationsSeenByChapter: [Int: Set<String>] = [:]
+        var conceptAnimationsByChapterId: [Int: [AnimationManifestItem]] = [:]
+        var conceptSeenByChapter: [Int: Set<String>] = [:]
+        var conceptAnimationsByReductionId: [String: [AnimationManifestItem]] = [:]
+        var conceptSeenByReduction: [String: Set<String>] = [:]
+
+        for anim in animationsManifest {
+            for chId in anim.effectiveChapterIds {
+                if animationsSeenByChapter[chId, default: []].insert(anim.id).inserted {
+                    animationsByChapterId[chId, default: []].append(anim)
+                }
+                if !anim.isMastheadOrChromeAsset,
+                   conceptSeenByChapter[chId, default: []].insert(anim.id).inserted {
+                    conceptAnimationsByChapterId[chId, default: []].append(anim)
+                }
+            }
+            if !anim.isMastheadOrChromeAsset, let reductionIds = anim.relatedReductionIds {
+                for rawReductionId in reductionIds {
+                    let key = rawReductionId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    guard !key.isEmpty else { continue }
+                    if conceptSeenByReduction[key, default: []].insert(anim.id).inserted {
+                        conceptAnimationsByReductionId[key, default: []].append(anim)
+                    }
+                }
+            }
+        }
+        for (chId, items) in conceptAnimationsByChapterId {
+            conceptAnimationsByChapterId[chId] = items.sorted { lhs, rhs in
+                if lhs.isVideo != rhs.isVideo { return lhs.isVideo }
+                return false
+            }
+        }
+        for (redId, items) in conceptAnimationsByReductionId {
+            conceptAnimationsByReductionId[redId] = items.sorted { lhs, rhs in
+                if lhs.isVideo != rhs.isVideo { return lhs.isVideo }
+                return false
+            }
+        }
+        return (animationsByChapterId, conceptAnimationsByChapterId, conceptAnimationsByReductionId)
+    }
+
+    private func applyPrimaryCorePayload(_ loaded: PrimaryCoreLoadPayload) {
+        self.chapters = loaded.chapters
+        self.chapterKnowledge = loaded.chapterKnowledge
+        self.reductionScenarios = loaded.reductionScenarios
+        self.hackageSignatures = loaded.hackageSignatures
+        self.animationsManifest = loaded.animationsManifest
+
+        self.chapterStageGroups = loaded.chapterStageGroups
+        self.hackageCuratedCategories = loaded.hackageCuratedCategories
+        self.lottieAnimations = loaded.lottieAnimations
+        self.videoAnimations = loaded.videoAnimations
+
+        self.chaptersById = loaded.chaptersById
+        self.knowledgeByChapterId = loaded.knowledgeByChapterId
+        self.reductionsById = loaded.reductionsById
+        self.hackageSignaturesById = loaded.hackageSignaturesById
+        self.curatedHackageByExactSymbol = loaded.curatedHackageByExactSymbol
+        self.curatedHackageByExactSymbolBucket = loaded.curatedHackageByExactSymbolBucket
+        self.curatedHackageByLowerSymbol = loaded.curatedHackageByLowerSymbol
+        self.relatedChaptersByHackageId = loaded.relatedChaptersByHackageId
+        self.relatedChaptersByHackageToken = loaded.relatedChaptersByHackageToken
+        self.hackageSearchBox.updateCurated(loaded.indexedCuratedSignatures)
+        self.animationsById = loaded.animationsById
+        self.animationsByChapterId = loaded.animationsByChapterId
+        self.conceptAnimationsByChapterId = loaded.conceptAnimationsByChapterId
+        self.conceptAnimationsByReductionId = loaded.conceptAnimationsByReductionId
+
+        if !loaded.warnings.isEmpty {
+            self.loadWarnings.append(contentsOf: loaded.warnings)
+        }
+        self.isCoreLoaded = true
     }
 
     /// Awaits completion of Phase 2 core datasets (`typeclass_graph.json` and `fp_patterns.json`),
@@ -377,148 +397,172 @@ public final class CurriculumRepository {
             defer { self?.coreSecondaryLoadTask = nil }
 
             let loaded = await Task.detached(priority: .userInitiated) { () async -> SecondaryCoreLoadPayload in
-                async let typeclassRes = Self.decodeResourceResult("typeclass_graph", as: TypeclassGraphDataset.self, in: targetBundle)
-                async let patternsRes = Self.decodeResourceResult("fp_patterns", as: [FPPatternItem].self, in: targetBundle)
-
-                let (tcRes, fpRes) = await (typeclassRes, patternsRes)
-
-                var warnings: [String] = []
-                for w in [tcRes.warning, fpRes.warning].compactMap({ $0 }) {
-                    warnings.append(w)
-                }
-
-                let typeclassGraph = tcRes.value ?? .empty
-                let fpPatterns = fpRes.value ?? []
-
-                let typeclassNodesById = Dictionary(uniqueKeysWithValues: typeclassGraph.nodes.map { ($0.id, $0) })
-                let typeclassNodesByLowerId = Dictionary(uniqueKeysWithValues: typeclassGraph.nodes.map { ($0.id.lowercased(), $0) })
-                let typeclassClustersById = Dictionary(uniqueKeysWithValues: typeclassGraph.clusters.map { ($0.id, $0) })
-                let fpPatternsById = Dictionary(uniqueKeysWithValues: fpPatterns.map { ($0.id, $0) })
-
-                // Precompute transitive ancestors, descendants, ordered ancestors, companions & cluster counts ONCE.
-                var ancestorsById: [String: Set<String>] = [:]
-                ancestorsById.reserveCapacity(typeclassGraph.nodes.count)
-                var descendantsById: [String: Set<String>] = [:]
-                descendantsById.reserveCapacity(typeclassGraph.nodes.count)
-                var orderedAncestorsById: [String: [String]] = [:]
-                orderedAncestorsById.reserveCapacity(typeclassGraph.nodes.count)
-                var companionsById: [String: Set<String>] = [:]
-                companionsById.reserveCapacity(typeclassGraph.nodes.count)
-                var clusterNodeCounts: [String: Int] = [:]
-                let orderedNodeIds = typeclassGraph.nodes.map(\.id)
-
-                for node in typeclassGraph.nodes {
-                    clusterNodeCounts[node.cluster, default: 0] += 1
-                    companionsById[node.id] = Set(node.companions ?? [])
-
-                    var anc: Set<String> = []
-                    var queue = node.superclasses
-                    while let cur = queue.popLast() {
-                        if anc.insert(cur).inserted, let target = typeclassNodesById[cur] {
-                            queue.append(contentsOf: target.superclasses)
-                        }
-                    }
-                    ancestorsById[node.id] = anc
-                    orderedAncestorsById[node.id] = anc.isEmpty ? [] : orderedNodeIds.filter { anc.contains($0) }
-
-                    var desc: Set<String> = []
-                    var dQueue = node.subclasses
-                    while let cur = dQueue.popLast() {
-                        if desc.insert(cur).inserted, let target = typeclassNodesById[cur] {
-                            dQueue.append(contentsOf: target.subclasses)
-                        }
-                    }
-                    descendantsById[node.id] = desc
-                }
-
-                let typedHolesById = Dictionary(uniqueKeysWithValues: typeclassGraph.typedHoles.map { ($0.id, $0) })
-                var typedHolesByRelatedTypeclass: [String: [TypedHoleChallenge]] = [:]
-                for hole in typeclassGraph.typedHoles {
-                    if let related = hole.relatedTypeclass {
-                        typedHolesByRelatedTypeclass[related, default: []].append(hole)
-                    }
-                }
-
-                var typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout] = [:]
-                let nodeCount = typeclassGraph.nodes.count
-                let edgeCount = typeclassGraph.edges.count
-                let warmAllLayout = TypeclassLayoutCache.shared.cachedLayout(
-                    forClusterFilter: "ALL",
-                    nodeCount: nodeCount,
-                    edgeCount: edgeCount
-                )
-                if let warmAllLayout {
-                    typeclassLayoutsByFilter["ALL"] = warmAllLayout
-                }
-                for cluster in typeclassGraph.clusters {
-                    if let warmCluster = TypeclassLayoutCache.shared.cachedLayout(
-                        forClusterFilter: cluster.id,
-                        nodeCount: nodeCount,
-                        edgeCount: edgeCount
-                    ) {
-                        typeclassLayoutsByFilter[cluster.id] = warmCluster
-                    }
-                }
-
-                var seenPatternCats: Set<String> = []
-                var fpPatternCategories: [String] = []
-                for item in fpPatterns where seenPatternCats.insert(item.category).inserted {
-                    fpPatternCategories.append(item.category)
-                }
-
-                let relatedTypeclassesByToken = Self.buildHackageReverseTypeclassMap(nodes: typeclassGraph.nodes)
-
-                return SecondaryCoreLoadPayload(
-                    typeclassGraph: typeclassGraph,
-                    fpPatterns: fpPatterns,
-                    fpPatternCategories: fpPatternCategories,
-                    typeclassNodesById: typeclassNodesById,
-                    typeclassNodesByLowerId: typeclassNodesByLowerId,
-                    typeclassClustersById: typeclassClustersById,
-                    typeclassAncestorsById: ancestorsById,
-                    typeclassDescendantsById: descendantsById,
-                    typeclassOrderedAncestorsById: orderedAncestorsById,
-                    typeclassCompanionsById: companionsById,
-                    typeclassClusterNodeCounts: clusterNodeCounts,
-                    typedHolesById: typedHolesById,
-                    typedHolesByRelatedTypeclass: typedHolesByRelatedTypeclass,
-                    typeclassLayoutsByFilter: typeclassLayoutsByFilter,
-                    precomputedTypeclassLayout: warmAllLayout ?? .empty,
-                    relatedTypeclassesByToken: relatedTypeclassesByToken,
-                    fpPatternsById: fpPatternsById,
-                    warnings: warnings
-                )
+                await Self.buildSecondaryCorePayload(in: targetBundle)
             }.value
 
             guard let self else { return }
-
-            self.typeclassGraph = loaded.typeclassGraph
-            self.fpPatterns = loaded.fpPatterns
-            self.fpPatternCategories = loaded.fpPatternCategories
-            self.precomputedTypeclassLayout = loaded.precomputedTypeclassLayout
-
-            self.typeclassNodesById = loaded.typeclassNodesById
-            self.typeclassNodesByLowerId = loaded.typeclassNodesByLowerId
-            self.typeclassClustersById = loaded.typeclassClustersById
-            self.typeclassAncestorsById = loaded.typeclassAncestorsById
-            self.typeclassDescendantsById = loaded.typeclassDescendantsById
-            self.typeclassOrderedAncestorsById = loaded.typeclassOrderedAncestorsById
-            self.typeclassCompanionsById = loaded.typeclassCompanionsById
-            self.typeclassClusterNodeCounts = loaded.typeclassClusterNodeCounts
-            self.typedHolesById = loaded.typedHolesById
-            self.typedHolesByRelatedTypeclass = loaded.typedHolesByRelatedTypeclass
-            self.typeclassLayoutsByFilter = loaded.typeclassLayoutsByFilter
-            self.relatedTypeclassesByToken = loaded.relatedTypeclassesByToken
-            self.fpPatternsById = loaded.fpPatternsById
-
-            if !loaded.warnings.isEmpty {
-                self.loadWarnings.append(contentsOf: loaded.warnings)
-            }
-            self.isCoreSecondaryLoaded = true
+            self.applySecondaryCorePayload(loaded)
 
             // Schedule targeted post-launch off-main-thread warm-up now that secondary datasets are live.
             self.prewarmFirstLaunchCaches(activeFontScale: self.preferredPrewarmFontScale)
         }
+    }
+
+    private nonisolated static func buildSecondaryCorePayload(in targetBundle: Bundle) async -> SecondaryCoreLoadPayload {
+        async let typeclassRes = Self.decodeResourceResult("typeclass_graph", as: TypeclassGraphDataset.self, in: targetBundle)
+        async let patternsRes = Self.decodeResourceResult("fp_patterns", as: [FPPatternItem].self, in: targetBundle)
+
+        let (tcRes, fpRes) = await (typeclassRes, patternsRes)
+        let warnings = [tcRes.warning, fpRes.warning].compactMap { $0 }
+
+        let typeclassGraph = tcRes.value ?? .empty
+        let fpPatterns = fpRes.value ?? []
+
+        let typeclassNodesById = Dictionary(uniqueKeysWithValues: typeclassGraph.nodes.map { ($0.id, $0) })
+        let typeclassNodesByLowerId = Dictionary(uniqueKeysWithValues: typeclassGraph.nodes.map { ($0.id.lowercased(), $0) })
+        let typeclassClustersById = Dictionary(uniqueKeysWithValues: typeclassGraph.clusters.map { ($0.id, $0) })
+        let fpPatternsById = Dictionary(uniqueKeysWithValues: fpPatterns.map { ($0.id, $0) })
+
+        let relations = Self.buildTypeclassRelationIndices(graph: typeclassGraph, nodesById: typeclassNodesById)
+        let typedHolesById = Dictionary(uniqueKeysWithValues: typeclassGraph.typedHoles.map { ($0.id, $0) })
+        var typedHolesByRelatedTypeclass: [String: [TypedHoleChallenge]] = [:]
+        for hole in typeclassGraph.typedHoles {
+            if let related = hole.relatedTypeclass {
+                typedHolesByRelatedTypeclass[related, default: []].append(hole)
+            }
+        }
+
+        let (typeclassLayoutsByFilter, warmAllLayout) = Self.collectWarmTypeclassLayouts(for: typeclassGraph)
+
+        var seenPatternCats: Set<String> = []
+        var fpPatternCategories: [String] = []
+        for item in fpPatterns where seenPatternCats.insert(item.category).inserted {
+            fpPatternCategories.append(item.category)
+        }
+
+        let relatedTypeclassesByToken = Self.buildHackageReverseTypeclassMap(nodes: typeclassGraph.nodes)
+
+        return SecondaryCoreLoadPayload(
+            typeclassGraph: typeclassGraph,
+            fpPatterns: fpPatterns,
+            fpPatternCategories: fpPatternCategories,
+            typeclassNodesById: typeclassNodesById,
+            typeclassNodesByLowerId: typeclassNodesByLowerId,
+            typeclassClustersById: typeclassClustersById,
+            typeclassAncestorsById: relations.ancestors,
+            typeclassDescendantsById: relations.descendants,
+            typeclassOrderedAncestorsById: relations.orderedAncestors,
+            typeclassCompanionsById: relations.companions,
+            typeclassClusterNodeCounts: relations.clusterCounts,
+            typedHolesById: typedHolesById,
+            typedHolesByRelatedTypeclass: typedHolesByRelatedTypeclass,
+            typeclassLayoutsByFilter: typeclassLayoutsByFilter,
+            precomputedTypeclassLayout: warmAllLayout ?? .empty,
+            relatedTypeclassesByToken: relatedTypeclassesByToken,
+            fpPatternsById: fpPatternsById,
+            warnings: warnings
+        )
+    }
+
+    private nonisolated static func buildTypeclassRelationIndices(
+        graph: TypeclassGraphDataset,
+        nodesById: [String: TypeclassNode]
+    ) -> (
+        ancestors: [String: Set<String>],
+        descendants: [String: Set<String>],
+        orderedAncestors: [String: [String]],
+        companions: [String: Set<String>],
+        clusterCounts: [String: Int]
+    ) {
+        // Precompute transitive ancestors, descendants, ordered ancestors, companions & cluster counts ONCE.
+        var ancestorsById: [String: Set<String>] = [:]
+        ancestorsById.reserveCapacity(graph.nodes.count)
+        var descendantsById: [String: Set<String>] = [:]
+        descendantsById.reserveCapacity(graph.nodes.count)
+        var orderedAncestorsById: [String: [String]] = [:]
+        orderedAncestorsById.reserveCapacity(graph.nodes.count)
+        var companionsById: [String: Set<String>] = [:]
+        companionsById.reserveCapacity(graph.nodes.count)
+        var clusterNodeCounts: [String: Int] = [:]
+        let orderedNodeIds = graph.nodes.map(\.id)
+
+        for node in graph.nodes {
+            clusterNodeCounts[node.cluster, default: 0] += 1
+            companionsById[node.id] = Set(node.companions ?? [])
+
+            var anc: Set<String> = []
+            var queue = node.superclasses
+            while let cur = queue.popLast() {
+                if anc.insert(cur).inserted, let target = nodesById[cur] {
+                    queue.append(contentsOf: target.superclasses)
+                }
+            }
+            ancestorsById[node.id] = anc
+            orderedAncestorsById[node.id] = anc.isEmpty ? [] : orderedNodeIds.filter { anc.contains($0) }
+
+            var desc: Set<String> = []
+            var dQueue = node.subclasses
+            while let cur = dQueue.popLast() {
+                if desc.insert(cur).inserted, let target = nodesById[cur] {
+                    dQueue.append(contentsOf: target.subclasses)
+                }
+            }
+            descendantsById[node.id] = desc
+        }
+
+        return (ancestorsById, descendantsById, orderedAncestorsById, companionsById, clusterNodeCounts)
+    }
+
+    private nonisolated static func collectWarmTypeclassLayouts(
+        for graph: TypeclassGraphDataset
+    ) -> (byFilter: [String: PrecomputedTypeclassLayout], allLayout: PrecomputedTypeclassLayout?) {
+        var layoutsByFilter: [String: PrecomputedTypeclassLayout] = [:]
+        let nodeCount = graph.nodes.count
+        let edgeCount = graph.edges.count
+        let warmAllLayout = TypeclassLayoutCache.shared.cachedLayout(
+            forClusterFilter: "ALL",
+            nodeCount: nodeCount,
+            edgeCount: edgeCount
+        )
+        if let warmAllLayout {
+            layoutsByFilter["ALL"] = warmAllLayout
+        }
+        for cluster in graph.clusters {
+            if let warmCluster = TypeclassLayoutCache.shared.cachedLayout(
+                forClusterFilter: cluster.id,
+                nodeCount: nodeCount,
+                edgeCount: edgeCount
+            ) {
+                layoutsByFilter[cluster.id] = warmCluster
+            }
+        }
+        return (layoutsByFilter, warmAllLayout)
+    }
+
+    private func applySecondaryCorePayload(_ loaded: SecondaryCoreLoadPayload) {
+        self.typeclassGraph = loaded.typeclassGraph
+        self.fpPatterns = loaded.fpPatterns
+        self.fpPatternCategories = loaded.fpPatternCategories
+        self.precomputedTypeclassLayout = loaded.precomputedTypeclassLayout
+
+        self.typeclassNodesById = loaded.typeclassNodesById
+        self.typeclassNodesByLowerId = loaded.typeclassNodesByLowerId
+        self.typeclassClustersById = loaded.typeclassClustersById
+        self.typeclassAncestorsById = loaded.typeclassAncestorsById
+        self.typeclassDescendantsById = loaded.typeclassDescendantsById
+        self.typeclassOrderedAncestorsById = loaded.typeclassOrderedAncestorsById
+        self.typeclassCompanionsById = loaded.typeclassCompanionsById
+        self.typeclassClusterNodeCounts = loaded.typeclassClusterNodeCounts
+        self.typedHolesById = loaded.typedHolesById
+        self.typedHolesByRelatedTypeclass = loaded.typedHolesByRelatedTypeclass
+        self.typeclassLayoutsByFilter = loaded.typeclassLayoutsByFilter
+        self.relatedTypeclassesByToken = loaded.relatedTypeclassesByToken
+        self.fpPatternsById = loaded.fpPatternsById
+
+        if !loaded.warnings.isEmpty {
+            self.loadWarnings.append(contentsOf: loaded.warnings)
+        }
+        self.isCoreSecondaryLoaded = true
     }
 
     /// Idempotent low-priority post-launch warm-up for heavy caches (`TypeclassLayoutCache` `"ALL"`
@@ -928,6 +972,12 @@ public final class CurriculumRepository {
         return nil
     }
 
+    private enum QualifiedTapLookupOutcome {
+        case found(ReaderSymbolInspectionResult)
+        case blocked
+        case fallback
+    }
+
     /// O(1) Tap-to-Inspect lookup across curated `hackageSignatures`, `typeclassGraph.nodes`,
     /// and loaded `hackageIndex.signatures` (supporting operators with/without parens, backtick infix,
     /// and module-disambiguated qualified names such as `M.fromList`, `T.toUpper`, `TIO.readFile`, `Gen.list`).
@@ -943,112 +993,143 @@ public final class CurriculumRepository {
             }
         }
 
-        func primaryTypeclassId(for token: String) -> String? {
-            if let exact = typeclassNodesById[token] {
-                return exact.id
-            }
-            let lower = token.lowercased()
-            if let exactLower = typeclassNodesByLowerId[lower],
-               Self.sharesLeadingCaseClass(token, exactLower.id) {
-                return exactLower.id
-            }
-            // Avoid falsely binding `Data.Char.ord` to `Ord` typeclass while preserving methods like `show`, `==`, `compare`.
-            if let related = relatedTypeclassesByToken[Self.normalizeReverseLookupKey(token)]?.first {
-                if related.id.lowercased() == lower && !Self.sharesLeadingCaseClass(token, related.id) {
-                    let isDeclaredMethod = related.minimalDefinition.contains(token)
-                        || related.coreSignature.contains("\(token) ::")
-                    if !isDeclaredMethod {
-                        return nil
-                    }
-                }
-                return related.id
-            }
-            return nil
-        }
-
-        func moduleMatches(_ moduleName: String, prefixes: [String]) -> Int? {
-            for (idx, prefix) in prefixes.enumerated() {
-                if moduleName == prefix {
-                    return idx * 2
-                }
-                if moduleName.hasPrefix(prefix + ".") {
-                    return idx * 2 + 1
-                }
-            }
-            return nil
-        }
-
-        func curatedModuleMatches(_ curatedModule: String, prefixes: [String]) -> Bool {
-            for prefix in prefixes {
-                if curatedModule == prefix
-                    || curatedModule.hasPrefix(prefix + " ")
-                    || curatedModule.hasPrefix(prefix + ".")
-                    || curatedModule.hasPrefix(prefix + "/")
-                    || curatedModule.contains(prefix) {
-                    return true
-                }
-            }
-            return false
-        }
-
         // 0. Disambiguate qualified tokens (`M.fromList`, `Map.fromList`, `T.toUpper`, `TIO.readFile`, `Gen.list`, etc.)
         // against the exact-symbol index bucket and curated module metadata BEFORE bare symbol fallback.
         if let (qualifier, bare) = Self.splitQualifiedTapToken(trimmed) {
-            let mappedPrefixes = Self.qualifiedModulePrefixMap[qualifier]
-            let targetPrefixes = mappedPrefixes ?? [qualifier]
-            let bareStripped = Self.stripOuterParens(bare)
-            let lookupKeys = bareStripped == bare ? [bare] : [bare, bareStripped]
+            switch lookupQualifiedSymbolForTap(qualifier: qualifier, bare: bare) {
+            case .found(let result):
+                return result
+            case .blocked:
+                return nil
+            case .fallback:
+                break
+            }
+        }
 
-            var bestQualifiedIndexSig: HackageIndexSignature? = nil
-            var bestMatchRank = Int.max
-            for key in lookupKeys {
-                if let bucket = indexSignaturesByExactSymbolBucket[key] {
-                    for sig in bucket {
-                        if let rank = moduleMatches(sig.moduleName, prefixes: targetPrefixes), rank < bestMatchRank {
-                            bestMatchRank = rank
-                            bestQualifiedIndexSig = sig
-                            if rank == 0 { break }
-                        }
+        let candidates = Self.normalizeTapTokenCandidates(trimmed)
+        guard !candidates.isEmpty else { return nil }
+
+        if let exact = lookupExactSymbolForTap(candidates: candidates) {
+            return exact
+        }
+        return lookupCaseInsensitiveSymbolForTap(candidates: candidates)
+    }
+
+    private func primaryTypeclassIdForTap(token: String) -> String? {
+        if let exact = typeclassNodesById[token] {
+            return exact.id
+        }
+        let lower = token.lowercased()
+        if let exactLower = typeclassNodesByLowerId[lower],
+           Self.sharesLeadingCaseClass(token, exactLower.id) {
+            return exactLower.id
+        }
+        // Avoid falsely binding `Data.Char.ord` to `Ord` typeclass while preserving methods like `show`, `==`, `compare`.
+        if let related = relatedTypeclassesByToken[Self.normalizeReverseLookupKey(token)]?.first {
+            if related.id.lowercased() == lower && !Self.sharesLeadingCaseClass(token, related.id) {
+                let isDeclaredMethod = related.minimalDefinition.contains(token)
+                    || related.coreSignature.contains("\(token) ::")
+                if !isDeclaredMethod {
+                    return nil
+                }
+            }
+            return related.id
+        }
+        return nil
+    }
+
+    private nonisolated static func qualifiedModuleRank(_ moduleName: String, prefixes: [String]) -> Int? {
+        for (idx, prefix) in prefixes.enumerated() {
+            if moduleName == prefix {
+                return idx * 2
+            }
+            if moduleName.hasPrefix(prefix + ".") {
+                return idx * 2 + 1
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func curatedModuleMatches(_ curatedModule: String, prefixes: [String]) -> Bool {
+        for prefix in prefixes {
+            if curatedModule == prefix
+                || curatedModule.hasPrefix(prefix + " ")
+                || curatedModule.hasPrefix(prefix + ".")
+                || curatedModule.hasPrefix(prefix + "/")
+                || curatedModule.contains(prefix) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func makeIndexInspectionResult(
+        sig: HackageIndexSignature,
+        curatedId: String?,
+        typeclassId: String?
+    ) -> ReaderSymbolInspectionResult {
+        let doc = sig.docSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = (doc?.isEmpty == false) ? doc! : "\(sig.packageName) · \(sig.moduleName)"
+        let signature = sig.typeSignature.isEmpty ? "\(sig.kind) \(sig.symbolName)" : sig.typeSignature
+        return ReaderSymbolInspectionResult(
+            symbol: sig.symbolName,
+            moduleName: sig.moduleName,
+            signature: signature,
+            summary: summary,
+            hackageCuratedId: curatedId,
+            typeclassId: typeclassId,
+            hackageIndexSignature: sig
+        )
+    }
+
+    private func lookupQualifiedSymbolForTap(qualifier: String, bare: String) -> QualifiedTapLookupOutcome {
+        let mappedPrefixes = Self.qualifiedModulePrefixMap[qualifier]
+        let targetPrefixes = mappedPrefixes ?? [qualifier]
+        let bareStripped = Self.stripOuterParens(bare)
+        let lookupKeys = bareStripped == bare ? [bare] : [bare, bareStripped]
+
+        var bestQualifiedIndexSig: HackageIndexSignature? = nil
+        var bestMatchRank = Int.max
+        for key in lookupKeys {
+            if let bucket = indexSignaturesByExactSymbolBucket[key] {
+                for sig in bucket {
+                    if let rank = Self.qualifiedModuleRank(sig.moduleName, prefixes: targetPrefixes), rank < bestMatchRank {
+                        bestMatchRank = rank
+                        bestQualifiedIndexSig = sig
+                        if rank == 0 { break }
                     }
                 }
-                if bestMatchRank == 0 { break }
             }
+            if bestMatchRank == 0 { break }
+        }
 
-            var matchingCurated: HackageSignature? = nil
-            for key in lookupKeys {
-                if let curatedBucket = curatedHackageByExactSymbolBucket[key],
-                   let hit = curatedBucket.first(where: { curatedModuleMatches($0.module, prefixes: targetPrefixes) }) {
-                    matchingCurated = hit
-                    break
+        var matchingCurated: HackageSignature? = nil
+        for key in lookupKeys {
+            if let curatedBucket = curatedHackageByExactSymbolBucket[key],
+               let hit = curatedBucket.first(where: { Self.curatedModuleMatches($0.module, prefixes: targetPrefixes) }) {
+                matchingCurated = hit
+                break
+            }
+        }
+
+        if let sig = bestQualifiedIndexSig {
+            let tcId: String? = {
+                guard let candidateId = primaryTypeclassIdForTap(token: bare),
+                      let tcNode = typeclassNodesById[candidateId],
+                      tcNode.module.contains(sig.moduleName) || sig.moduleName == "Prelude" else {
+                    return nil
                 }
-            }
+                return candidateId
+            }()
+            return .found(
+                makeIndexInspectionResult(sig: sig, curatedId: matchingCurated?.id, typeclassId: tcId)
+            )
+        }
 
-            if let sig = bestQualifiedIndexSig {
-                let tcId: String? = {
-                    guard let candidateId = primaryTypeclassId(for: bare),
-                          let tcNode = typeclassNodesById[candidateId],
-                          tcNode.module.contains(sig.moduleName) || sig.moduleName == "Prelude" else {
-                        return nil
-                    }
-                    return candidateId
-                }()
-                let doc = sig.docSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let summary = (doc?.isEmpty == false) ? doc! : "\(sig.packageName) · \(sig.moduleName)"
-                let signature = sig.typeSignature.isEmpty ? "\(sig.kind) \(sig.symbolName)" : sig.typeSignature
-                return ReaderSymbolInspectionResult(
-                    symbol: sig.symbolName,
-                    moduleName: sig.moduleName,
-                    signature: signature,
-                    summary: summary,
-                    hackageCuratedId: matchingCurated?.id,
-                    typeclassId: tcId,
-                    hackageIndexSignature: sig
-                )
-            }
-
-            if let curated = matchingCurated {
-                let tcId = primaryTypeclassId(for: bare) ?? primaryTypeclassId(for: curated.name)
-                return ReaderSymbolInspectionResult(
+        if let curated = matchingCurated {
+            let tcId = primaryTypeclassIdForTap(token: bare) ?? primaryTypeclassIdForTap(token: curated.name)
+            return .found(
+                ReaderSymbolInspectionResult(
                     symbol: bare,
                     moduleName: curated.module,
                     signature: curated.signature,
@@ -1057,18 +1138,18 @@ public final class CurriculumRepository {
                     typeclassId: tcId,
                     hackageIndexSignature: nil
                 )
-            }
-
-            // If qualifier is a known module alias (e.g. M/T/TIO/Gen/Range) and the full index is already loaded
-            // without a matching symbol in that module, do NOT fall back to an unrelated module's bare symbol.
-            if mappedPrefixes != nil && isHackageIndexLoaded {
-                return nil
-            }
+            )
         }
 
-        let candidates = Self.normalizeTapTokenCandidates(trimmed)
-        guard !candidates.isEmpty else { return nil }
+        // If qualifier is a known module alias (e.g. M/T/TIO/Gen/Range) and the full index is already loaded
+        // without a matching symbol in that module, do NOT fall back to an unrelated module's bare symbol.
+        if mappedPrefixes != nil && isHackageIndexLoaded {
+            return .blocked
+        }
+        return .fallback
+    }
 
+    private func lookupExactSymbolForTap(candidates: [String]) -> ReaderSymbolInspectionResult? {
         // 1. Exact Typeclass match (e.g. Functor, Monad, Show, Eq, Ord, Foldable)
         // Always attaches `bestExactIndexSignature(for:)` so Show/Eq/Ord/Foldable get direct Hackage jump!
         for token in candidates {
@@ -1091,7 +1172,7 @@ public final class CurriculumRepository {
         // 2. Exact curated Hackage match (e.g. map, fmap, <$>, >>=, foldr, foldl', pure, <*>, ., $)
         for token in candidates {
             if let sig = curatedHackageByExactSymbol[token] {
-                let tcId = primaryTypeclassId(for: token) ?? primaryTypeclassId(for: sig.name)
+                let tcId = primaryTypeclassIdForTap(token: token) ?? primaryTypeclassIdForTap(token: sig.name)
                 let indexSig = bestExactIndexSignature(for: token)
                 return ReaderSymbolInspectionResult(
                     symbol: token,
@@ -1109,29 +1190,22 @@ public final class CurriculumRepository {
         // Never attach case-mismatched curated IDs (e.g. `Maybe` must NEVER wire to curated `maybe`).
         for token in candidates {
             if let sig = bestExactIndexSignature(for: token) {
-                let tcId = primaryTypeclassId(for: token)
-                let doc = sig.docSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let summary = (doc?.isEmpty == false) ? doc! : "\(sig.packageName) · \(sig.moduleName)"
-                let signature = sig.typeSignature.isEmpty ? "\(sig.kind) \(sig.symbolName)" : sig.typeSignature
-                return ReaderSymbolInspectionResult(
-                    symbol: sig.symbolName,
-                    moduleName: sig.moduleName,
-                    signature: signature,
-                    summary: summary,
-                    hackageCuratedId: nil,
-                    typeclassId: tcId,
-                    hackageIndexSignature: sig
-                )
+                let tcId = primaryTypeclassIdForTap(token: token)
+                return makeIndexInspectionResult(sig: sig, curatedId: nil, typeclassId: tcId)
             }
         }
 
+        return nil
+    }
+
+    private func lookupCaseInsensitiveSymbolForTap(candidates: [String]) -> ReaderSymbolInspectionResult? {
         // 4. Same-case-class case-insensitive fallback ONLY (upper↔upper or lower↔lower).
         // Eliminates bogus local-var cards (`bs→BS`, `rs→RS`, `d1→D1`, `num→Num`).
         for token in candidates {
             let lower = token.lowercased()
             if let sig = curatedHackageByLowerSymbol[lower],
                Self.sharesLeadingCaseClass(token, sig.name) {
-                let tcId = primaryTypeclassId(for: token) ?? primaryTypeclassId(for: sig.name)
+                let tcId = primaryTypeclassIdForTap(token: token) ?? primaryTypeclassIdForTap(token: sig.name)
                 return ReaderSymbolInspectionResult(
                     symbol: token,
                     moduleName: sig.module,
@@ -1157,22 +1231,10 @@ public final class CurriculumRepository {
             }
             if let sig = indexSignatureByLowerSymbol[lower],
                Self.sharesLeadingCaseClass(token, Self.stripOuterParens(sig.symbolName)) {
-                let tcId = primaryTypeclassId(for: token)
-                let doc = sig.docSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let summary = (doc?.isEmpty == false) ? doc! : "\(sig.packageName) · \(sig.moduleName)"
-                let signature = sig.typeSignature.isEmpty ? "\(sig.kind) \(sig.symbolName)" : sig.typeSignature
-                return ReaderSymbolInspectionResult(
-                    symbol: sig.symbolName,
-                    moduleName: sig.moduleName,
-                    signature: signature,
-                    summary: summary,
-                    hackageCuratedId: nil,
-                    typeclassId: tcId,
-                    hackageIndexSignature: sig
-                )
+                let tcId = primaryTypeclassIdForTap(token: token)
+                return makeIndexInspectionResult(sig: sig, curatedId: nil, typeclassId: tcId)
             }
         }
-
         return nil
     }
 
@@ -1797,1391 +1859,6 @@ public final class CurriculumRepository {
         }
 
         return map
-    }
-}
-
-// MARK: - Pure-Swift Hoogle α-Equivalent & Argument-Order-Independent Type Canonicalizer
-
-public struct HoogleCanonicalType: Equatable, Hashable, Sendable {
-    public let alphaSkeleton: String
-    public let alphaSkeletonUTF8: [UInt8]
-    public let reorderedFingerprint: String?
-    public let constraints: [String]
-    public let arity: Int
-
-    public init(
-        alphaSkeleton: String,
-        reorderedFingerprint: String?,
-        constraints: [String],
-        arity: Int
-    ) {
-        self.alphaSkeleton = alphaSkeleton
-        self.alphaSkeletonUTF8 = Array(alphaSkeleton.utf8)
-        self.reorderedFingerprint = reorderedFingerprint
-        self.constraints = constraints
-        self.arity = arity
-    }
-}
-
-public enum HoogleTypeCanonicalizer {
-    private enum Token: Equatable {
-        case arrow          // ->
-        case fatArrow       // =>
-        case doubleColon    // ::
-        case forallKw       // forall
-        case lparen         // (
-        case rparen         // )
-        case lbracket       // [
-        case rbracket       // ]
-        case lbrace         // {
-        case rbrace         // }
-        case comma          // ,
-        case dot            // .
-        case typeVar(String)
-        case typeCon(String)
-        case symbol(String)
-    }
-
-    /// Returns true when the user query looks like a Haskell type signature query
-    /// (containing `->`, `=>`, `::`, or Unicode equivalents `→`, `⇒`, `∷`).
-    public static func isTypeSignatureQuery(_ raw: String) -> Bool {
-        raw.contains("->")
-            || raw.contains("=>")
-            || raw.contains("::")
-            || raw.contains("→")
-            || raw.contains("⇒")
-            || raw.contains("∷")
-    }
-
-    /// Extracts and canonicalizes all individual Haskell type signatures from a potentially
-    /// multi-line curated signature block (e.g. `class Functor f where\n  fmap :: ...`).
-    public static func canonicalizeAll(from rawBlock: String) -> [HoogleCanonicalType] {
-        guard !rawBlock.isEmpty else { return [] }
-        let lines = rawBlock.split(whereSeparator: \.isNewline)
-        var results: [HoogleCanonicalType] = []
-        var seenSkeletons: Set<String> = []
-
-        if lines.count <= 1 {
-            if let single = canonicalize(rawBlock) {
-                return [single]
-            }
-            return []
-        }
-
-        for rawLine in lines {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, !line.hasPrefix("--"), !line.hasPrefix("class "), !line.hasPrefix("data "),
-                  !line.hasPrefix("newtype "), !line.hasPrefix("type ") else { continue }
-            guard line.contains("::") || line.contains("->") || line.contains("=>") else { continue }
-            if let canonical = canonicalize(line), seenSkeletons.insert(canonical.alphaSkeleton).inserted {
-                results.append(canonical)
-            }
-        }
-        return results
-    }
-
-    /// Canonicalizes a single Haskell type signature into:
-    /// 1. Deterministic left-to-right α-normalized skeleton (`($0->$1)->[$0]->[$1]`).
-    /// 2. Variable-order-independent argument-multiset fingerprint for `flip` / reordered-argument queries.
-    /// 3. Lowercased constraint class names for optional tie-breaking bonus.
-    public static func canonicalize(_ raw: String) -> HoogleCanonicalType? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
-        var tokens = tokenize(trimmed)
-        guard !tokens.isEmpty else { return nil }
-
-        // 1. Strip leading `name ::` or `(op) ::` at depth 0 before any `->`, `=>`, or `forall`.
-        tokens = stripLeadingNameDoubleColon(tokens)
-        guard !tokens.isEmpty else { return nil }
-
-        // 2. Strip `forall ... .` quantifiers (both top-level and higher-rank).
-        tokens = stripForallClauses(tokens)
-        guard !tokens.isEmpty else { return nil }
-
-        // 3. Strip top-level `Constraint =>` context while preserving constraint names for bonus scoring.
-        let (constraints, bodyTokens) = extractConstraintsAndBody(tokens)
-        guard !bodyTokens.isEmpty else { return nil }
-
-        // 4. Split top-level `->` respecting nested `(...)`, `[...]`, `{...}` and right-associativity.
-        let rawParts = splitTopLevelArrows(bodyTokens)
-        guard !rawParts.isEmpty else { return nil }
-
-        let cleanedParts: [[Token]] = rawParts.enumerated().map { idx, part in
-            let isReturn = (idx == rawParts.count - 1)
-            let unwrapped = unwrapRedundantOuterParens(part)
-            if !isReturn && containsTopLevelArrow(unwrapped) {
-                var wrapped: [Token] = []
-                wrapped.reserveCapacity(unwrapped.count + 2)
-                wrapped.append(.lparen)
-                wrapped.append(contentsOf: unwrapped)
-                wrapped.append(.rparen)
-                return wrapped
-            }
-            return unwrapped
-        }
-
-        // 5. Left-to-right α-normalization (`$0`, `$1`, `$2`, ...).
-        var alphaVarMap: [String: Int] = [:]
-        var alphaParts: [String] = []
-        alphaParts.reserveCapacity(cleanedParts.count)
-        for part in cleanedParts {
-            alphaParts.append(renderTokens(part, varMap: &alphaVarMap, bindNewVars: true))
-        }
-        let alphaSkeleton = alphaParts.joined(separator: "->")
-        guard !alphaSkeleton.isEmpty else { return nil }
-
-        let arity = max(0, cleanedParts.count - 1)
-
-        // 6. Argument-order-independent fingerprint (for >= 2 arguments, e.g. `flip` or reordered params).
-        let reorderedFingerprint: String?
-        if arity >= 2, let returnTokens = cleanedParts.last {
-            let argTokensList = Array(cleanedParts.dropLast())
-            var rMap: [String: Int] = [:]
-            let renderedRet = renderTokens(returnTokens, varMap: &rMap, bindNewVars: true)
-
-            let shapedArgs: [(shape: String, tokens: [Token])] = argTokensList.map { arg in
-                var readOnlyMap = rMap
-                let shape = renderTokens(arg, varMap: &readOnlyMap, bindNewVars: false)
-                return (shape, arg)
-            }
-            let sortedArgs = shapedArgs.sorted { $0.shape < $1.shape }
-
-            var renderedArgs: [String] = []
-            renderedArgs.reserveCapacity(sortedArgs.count)
-            for item in sortedArgs {
-                renderedArgs.append(renderTokens(item.tokens, varMap: &rMap, bindNewVars: true))
-            }
-            renderedArgs.sort()
-            reorderedFingerprint = "\(renderedRet)||\(renderedArgs.joined(separator: "|"))"
-        } else {
-            reorderedFingerprint = nil
-        }
-
-        return HoogleCanonicalType(
-            alphaSkeleton: alphaSkeleton,
-            reorderedFingerprint: reorderedFingerprint,
-            constraints: constraints,
-            arity: arity
-        )
-    }
-
-    // MARK: - Tokenizer & AST Helpers
-
-    private static func tokenize(_ raw: String) -> [Token] {
-        let bytes = Array(raw.utf8)
-        let count = bytes.count
-        var tokens: [Token] = []
-        tokens.reserveCapacity(min(count / 2 + 4, 64))
-
-        var i = 0
-
-        @inline(__always)
-        func isASCIIWhitespace(_ b: UInt8) -> Bool {
-            b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
-        }
-
-        @inline(__always)
-        func isLowerASCII(_ b: UInt8) -> Bool {
-            b >= 0x61 && b <= 0x7A
-        }
-
-        @inline(__always)
-        func isUpperASCII(_ b: UInt8) -> Bool {
-            b >= 0x41 && b <= 0x5A
-        }
-
-        @inline(__always)
-        func isDigitASCII(_ b: UInt8) -> Bool {
-            b >= 0x30 && b <= 0x39
-        }
-
-        @inline(__always)
-        func isIdentContinue(_ b: UInt8) -> Bool {
-            isLowerASCII(b) || isUpperASCII(b) || isDigitASCII(b) || b == 0x5F /* _ */ || b == 0x27 /* ' */
-        }
-
-        while i < count {
-            let b = bytes[i]
-            if isASCIIWhitespace(b) {
-                i += 1
-                continue
-            }
-
-            // Unicode Haskell math symbols: → (E2 86 92), ⇒ (E2 87 92), ∷ (E2 88 B7), ∀ (E2 88 80)
-            if b == 0xE2, i + 2 < count {
-                let b1 = bytes[i + 1]
-                let b2 = bytes[i + 2]
-                if b1 == 0x86 && b2 == 0x92 {
-                    tokens.append(.arrow); i += 3; continue
-                } else if b1 == 0x87 && b2 == 0x92 {
-                    tokens.append(.fatArrow); i += 3; continue
-                } else if b1 == 0x88 && b2 == 0xB7 {
-                    tokens.append(.doubleColon); i += 3; continue
-                } else if b1 == 0x88 && b2 == 0x80 {
-                    tokens.append(.forallKw); i += 3; continue
-                }
-            }
-
-            // Two-byte ASCII operators: ->, =>, ::
-            if i + 1 < count {
-                let b1 = bytes[i + 1]
-                if b == 0x2D && b1 == 0x3E { // ->
-                    tokens.append(.arrow); i += 2; continue
-                }
-                if b == 0x3D && b1 == 0x3E { // =>
-                    tokens.append(.fatArrow); i += 2; continue
-                }
-                if b == 0x3A && b1 == 0x3A { // ::
-                    tokens.append(.doubleColon); i += 2; continue
-                }
-            }
-
-            switch b {
-            case 0x28: tokens.append(.lparen); i += 1; continue      // (
-            case 0x29: tokens.append(.rparen); i += 1; continue      // )
-            case 0x5B: tokens.append(.lbracket); i += 1; continue    // [
-            case 0x5D: tokens.append(.rbracket); i += 1; continue    // ]
-            case 0x7B: tokens.append(.lbrace); i += 1; continue      // {
-            case 0x7D: tokens.append(.rbrace); i += 1; continue      // }
-            case 0x2C: tokens.append(.comma); i += 1; continue       // ,
-            case 0x2E: tokens.append(.dot); i += 1; continue         // .
-            case 0x21: i += 1; continue                              // ! (strictness bang)
-            default: break
-            }
-
-            if isLowerASCII(b) || b == 0x5F {
-                let start = i
-                i += 1
-                while i < count && isIdentContinue(bytes[i]) {
-                    i += 1
-                }
-                let word = String(decoding: bytes[start..<i], as: UTF8.self)
-                if word == "forall" {
-                    tokens.append(.forallKw)
-                } else {
-                    tokens.append(.typeVar(word))
-                }
-                continue
-            }
-
-            if isUpperASCII(b) {
-                let start = i
-                i += 1
-                while i < count && isIdentContinue(bytes[i]) {
-                    i += 1
-                }
-                let word = String(decoding: bytes[start..<i], as: UTF8.self)
-                tokens.append(.typeCon(word))
-                continue
-            }
-
-            if isDigitASCII(b) {
-                let start = i
-                i += 1
-                while i < count && isDigitASCII(bytes[i]) {
-                    i += 1
-                }
-                tokens.append(.symbol(String(decoding: bytes[start..<i], as: UTF8.self)))
-                continue
-            }
-
-            // Symbolic type operator or miscellaneous punctuation
-            let start = i
-            i += 1
-            while i < count {
-                let c = bytes[i]
-                if isASCIIWhitespace(c) || isIdentContinue(c)
-                    || c == 0x28 || c == 0x29 || c == 0x5B || c == 0x5D
-                    || c == 0x7B || c == 0x7D || c == 0x2C || c == 0x2E || c == 0x21 {
-                    break
-                }
-                if i + 1 < count {
-                    let next = bytes[i + 1]
-                    if (c == 0x2D && next == 0x3E) || (c == 0x3D && next == 0x3E) || (c == 0x3A && next == 0x3A) {
-                        break
-                    }
-                }
-                i += 1
-            }
-            tokens.append(.symbol(String(decoding: bytes[start..<i], as: UTF8.self)))
-        }
-
-        return tokens
-    }
-
-    private static func stripLeadingNameDoubleColon(_ tokens: [Token]) -> [Token] {
-        var depth = 0
-        for (idx, tok) in tokens.enumerated() {
-            switch tok {
-            case .lparen, .lbracket, .lbrace:
-                depth += 1
-            case .rparen, .rbracket, .rbrace:
-                depth = max(0, depth - 1)
-            case .arrow, .fatArrow, .forallKw:
-                if depth == 0 {
-                    return tokens
-                }
-            case .doubleColon:
-                if depth == 0 && idx + 1 < tokens.count {
-                    return Array(tokens[(idx + 1)...])
-                }
-            default:
-                break
-            }
-        }
-        return tokens
-    }
-
-    private static func stripForallClauses(_ tokens: [Token]) -> [Token] {
-        var out: [Token] = []
-        out.reserveCapacity(tokens.count)
-        var i = 0
-        var depth = 0
-        let n = tokens.count
-
-        while i < n {
-            let tok = tokens[i]
-            if tok == .forallKw {
-                let startDepth = depth
-                var j = i + 1
-                var scanDepth = startDepth
-                var foundDot = false
-                while j < n {
-                    switch tokens[j] {
-                    case .lparen, .lbracket, .lbrace:
-                        scanDepth += 1
-                    case .rparen, .rbracket, .rbrace:
-                        scanDepth = max(0, scanDepth - 1)
-                    case .dot:
-                        if scanDepth == startDepth {
-                            foundDot = true
-                        }
-                    default:
-                        break
-                    }
-                    j += 1
-                    if foundDot { break }
-                }
-                if foundDot {
-                    i = j
-                    continue
-                }
-            }
-
-            switch tok {
-            case .lparen, .lbracket, .lbrace:
-                depth += 1
-            case .rparen, .rbracket, .rbrace:
-                depth = max(0, depth - 1)
-            default:
-                break
-            }
-            out.append(tok)
-            i += 1
-        }
-        return out
-    }
-
-    private static func extractConstraintsAndBody(_ tokens: [Token]) -> (constraints: [String], body: [Token]) {
-        var depth = 0
-        var lastFatArrowIdx: Int? = nil
-
-        for (idx, tok) in tokens.enumerated() {
-            switch tok {
-            case .lparen, .lbracket, .lbrace:
-                depth += 1
-            case .rparen, .rbracket, .rbrace:
-                depth = max(0, depth - 1)
-            case .fatArrow:
-                if depth == 0 {
-                    lastFatArrowIdx = idx
-                }
-            default:
-                break
-            }
-        }
-
-        guard let arrowIdx = lastFatArrowIdx else {
-            return ([], tokens)
-        }
-
-        var constraints: [String] = []
-        var seen: Set<String> = []
-        for idx in 0..<arrowIdx {
-            if case .typeCon(let name) = tokens[idx] {
-                let lower = name.lowercased()
-                if seen.insert(lower).inserted {
-                    constraints.append(lower)
-                }
-            }
-        }
-        let body = arrowIdx + 1 < tokens.count ? Array(tokens[(arrowIdx + 1)...]) : []
-        return (constraints, body)
-    }
-
-    private static func unwrapRedundantOuterParens(_ tokens: [Token]) -> [Token] {
-        var current = tokens
-        while current.count > 2 && current.first == .lparen && current.last == .rparen {
-            var depth = 0
-            var closesEarly = false
-            var hasTopLevelComma = false
-
-            for idx in 0..<(current.count - 1) {
-                switch current[idx] {
-                case .lparen, .lbracket, .lbrace:
-                    depth += 1
-                case .rparen, .rbracket, .rbrace:
-                    depth -= 1
-                    if depth == 0 {
-                        closesEarly = true
-                    }
-                case .comma:
-                    if depth == 1 {
-                        hasTopLevelComma = true
-                    }
-                default:
-                    break
-                }
-                if closesEarly || hasTopLevelComma { break }
-            }
-
-            if closesEarly || hasTopLevelComma {
-                break
-            }
-            current = Array(current.dropFirst().dropLast())
-        }
-        return current
-    }
-
-    private static func containsTopLevelArrow(_ tokens: [Token]) -> Bool {
-        var depth = 0
-        for tok in tokens {
-            switch tok {
-            case .lparen, .lbracket, .lbrace: depth += 1
-            case .rparen, .rbracket, .rbrace: depth = max(0, depth - 1)
-            case .arrow:
-                if depth == 0 { return true }
-            default: break
-            }
-        }
-        return false
-    }
-
-    private static func splitTopLevelArrows(_ tokens: [Token]) -> [[Token]] {
-        var parts: [[Token]] = []
-        var remainder = unwrapRedundantOuterParens(tokens)
-
-        while !remainder.isEmpty {
-            var depth = 0
-            var current: [Token] = []
-            var didSplit = false
-
-            for (idx, tok) in remainder.enumerated() {
-                switch tok {
-                case .lparen, .lbracket, .lbrace:
-                    depth += 1
-                    current.append(tok)
-                case .rparen, .rbracket, .rbrace:
-                    depth = max(0, depth - 1)
-                    current.append(tok)
-                case .arrow where depth == 0:
-                    if !current.isEmpty {
-                        parts.append(current)
-                    }
-                    remainder = idx + 1 < remainder.count
-                        ? unwrapRedundantOuterParens(Array(remainder[(idx + 1)...]))
-                        : []
-                    didSplit = true
-                default:
-                    current.append(tok)
-                }
-                if didSplit { break }
-            }
-
-            if !didSplit {
-                if !current.isEmpty {
-                    parts.append(current)
-                }
-                break
-            }
-        }
-
-        return parts
-    }
-
-    private static func renderTokens(
-        _ tokens: [Token],
-        varMap: inout [String: Int],
-        bindNewVars: Bool
-    ) -> String {
-        var out = ""
-        out.reserveCapacity(tokens.count * 3)
-        var prevEndsAtom = false
-
-        for tok in tokens {
-            let currStartsAtom: Bool
-            let currEndsAtom: Bool
-            let piece: String
-
-            switch tok {
-            case .arrow:
-                piece = "->"
-                currStartsAtom = false
-                currEndsAtom = false
-            case .fatArrow:
-                piece = "=>"
-                currStartsAtom = false
-                currEndsAtom = false
-            case .doubleColon:
-                piece = "::"
-                currStartsAtom = false
-                currEndsAtom = false
-            case .forallKw:
-                continue
-            case .lparen:
-                piece = "("
-                currStartsAtom = true
-                currEndsAtom = false
-            case .rparen:
-                piece = ")"
-                currStartsAtom = false
-                currEndsAtom = true
-            case .lbracket:
-                piece = "["
-                currStartsAtom = true
-                currEndsAtom = false
-            case .rbracket:
-                piece = "]"
-                currStartsAtom = false
-                currEndsAtom = true
-            case .lbrace:
-                piece = "{"
-                currStartsAtom = true
-                currEndsAtom = false
-            case .rbrace:
-                piece = "}"
-                currStartsAtom = false
-                currEndsAtom = true
-            case .comma:
-                piece = ","
-                currStartsAtom = false
-                currEndsAtom = false
-            case .dot:
-                piece = "."
-                currStartsAtom = false
-                currEndsAtom = false
-            case .typeVar(let name):
-                if let existing = varMap[name] {
-                    piece = "$\(existing)"
-                } else if bindNewVars {
-                    let nextId = varMap.count
-                    varMap[name] = nextId
-                    piece = "$\(nextId)"
-                } else {
-                    piece = "_"
-                }
-                currStartsAtom = true
-                currEndsAtom = true
-            case .typeCon(let name):
-                piece = name
-                currStartsAtom = true
-                currEndsAtom = true
-            case .symbol(let sym):
-                piece = sym
-                currStartsAtom = true
-                currEndsAtom = true
-            }
-
-            if prevEndsAtom && currStartsAtom {
-                out.append(" ")
-            }
-            out.append(piece)
-            prevEndsAtom = currEndsAtom
-        }
-
-        return out
-    }
-}
-
-// MARK: - Pre-Indexed Sendable Hackage Search Engine
-
-public struct PreindexedHackageSearch: Sendable {
-    fileprivate struct CuratedEntry: Sendable {
-        let item: HackageSignature
-        let searchUTF8: [UInt8]
-        let normalizedSigUTF8: [UInt8]
-        let canonicalTypes: [HoogleCanonicalType]
-    }
-
-    fileprivate struct IndexSignatureEntry: Sendable {
-        let item: HackageIndexSignature
-        let symbolBare: String
-        let symbolLower: String
-        let symbolBareLower: String
-        let kindLower: String
-        let searchUTF8: [UInt8]
-        let normalizedSigUTF8: [UInt8]
-        let canonicalType: HoogleCanonicalType?
-        let packagePriority: Int
-    }
-
-    fileprivate struct IndexPackageEntry: Sendable {
-        let item: HackageIndexPackage
-        let categoryLower: String
-        let searchUTF8: [UInt8]
-    }
-
-    fileprivate let curatedSignatures: [CuratedEntry]
-    fileprivate let indexSignatures: [IndexSignatureEntry]
-    fileprivate let indexPackages: [IndexPackageEntry]
-
-    public static let empty = PreindexedHackageSearch(
-        curatedSignatures: [],
-        indexSignatures: [],
-        indexPackages: []
-    )
-
-    fileprivate static func buildCuratedEntries(from signatures: [HackageSignature]) -> [CuratedEntry] {
-        var result: [CuratedEntry] = []
-        result.reserveCapacity(signatures.count)
-        for sig in signatures {
-            let text = "\(sig.name) \(sig.module) \(sig.signature) \(sig.summary) \(sig.category)".lowercased()
-            let normSig = normalizeTypeQuery("\(sig.name) :: \(sig.signature)")
-            let canonicals = HoogleTypeCanonicalizer.canonicalizeAll(from: sig.signature)
-            result.append(
-                CuratedEntry(
-                    item: sig,
-                    searchUTF8: Array(text.utf8),
-                    normalizedSigUTF8: Array(normSig.utf8),
-                    canonicalTypes: canonicals
-                )
-            )
-        }
-        return result
-    }
-
-    fileprivate static func buildIndexSignatureEntries(from signatures: [HackageIndexSignature]) -> [IndexSignatureEntry] {
-        var result: [IndexSignatureEntry] = []
-        result.reserveCapacity(signatures.count)
-        for sig in signatures {
-            let text = "\(sig.symbolName) \(sig.typeSignature) \(sig.moduleName) \(sig.packageName) \(sig.docSummary ?? "")".lowercased()
-            let normSig = normalizeTypeQuery("\(sig.symbolName) :: \(sig.typeSignature)")
-            let canonical = sig.typeSignature.isEmpty ? nil : HoogleTypeCanonicalizer.canonicalize(sig.typeSignature)
-            let priority: Int
-            if sig.packageName == "base" {
-                if sig.moduleName == "Prelude" {
-                    priority = 300
-                } else if sig.moduleName == "Data.List" || sig.moduleName == "Control.Monad"
-                            || sig.moduleName == "Data.Foldable" || sig.moduleName == "Data.Traversable"
-                            || sig.moduleName == "Data.Maybe" || sig.moduleName == "Data.Either"
-                            || sig.moduleName == "Data.Functor" || sig.moduleName == "Control.Applicative" {
-                    priority = 240
-                } else {
-                    priority = 180
-                }
-            } else if sig.packageName == "containers" || sig.packageName == "text" || sig.packageName == "mtl"
-                        || sig.packageName == "transformers" || sig.packageName == "bytestring"
-                        || sig.packageName == "vector" || sig.packageName == "stm" {
-                priority = 90
-            } else {
-                priority = 20
-            }
-            let kindBonus = sig.kind == "function" ? 15 : ((sig.kind == "class" || sig.kind == "typeclass") ? 10 : 0)
-            let symBare: String = {
-                let s = sig.symbolName
-                if s.count >= 2 && s.first == "(" && s.last == ")" {
-                    let inner = String(s.dropFirst().dropLast())
-                    if !inner.isEmpty && !inner.contains(" ") { return inner }
-                }
-                return s
-            }()
-            result.append(
-                IndexSignatureEntry(
-                    item: sig,
-                    symbolBare: symBare,
-                    symbolLower: sig.symbolName.lowercased(),
-                    symbolBareLower: symBare.lowercased(),
-                    kindLower: sig.kind.lowercased(),
-                    searchUTF8: Array(text.utf8),
-                    normalizedSigUTF8: Array(normSig.utf8),
-                    canonicalType: canonical,
-                    packagePriority: priority + kindBonus
-                )
-            )
-        }
-        return result
-    }
-
-    fileprivate static func buildIndexPackageEntries(from packages: [HackageIndexPackage]) -> [IndexPackageEntry] {
-        var result: [IndexPackageEntry] = []
-        result.reserveCapacity(packages.count)
-        for pkg in packages {
-            let text = "\(pkg.name) \(pkg.synopsis) \(pkg.category)".lowercased()
-            result.append(
-                IndexPackageEntry(
-                    item: pkg,
-                    categoryLower: pkg.category.lowercased(),
-                    searchUTF8: Array(text.utf8)
-                )
-            )
-        }
-        return result
-    }
-
-    /// Normalizes Haskell type signatures and queries by lowercasing, collapsing internal whitespace,
-    /// and stripping excess spaces around `->`, `=>`, `::`, `(`, `)`, `[`, `]`, and `,`.
-    /// Examples:
-    /// - `"(a -> b) -> [a] -> [b]"` and `"(a->b)->[a]->[b]"` both normalize to `"(a->b)->[a]->[b]"`.
-    /// - `"Monad m => m a"` and `"Monad m=>m a"` both normalize to `"monad m=>m a"`.
-    public static func normalizeTypeQuery(_ raw: String) -> String {
-        let bytes = Array(raw.lowercased().utf8)
-        guard !bytes.isEmpty else { return "" }
-
-        // Single-pass UTF-8 byte normalization (zero regex overhead across 13,336 signatures).
-        var out: [UInt8] = []
-        out.reserveCapacity(bytes.count)
-        let count = bytes.count
-        var i = 0
-        var pendingSpace = false
-
-        @inline(__always)
-        func isWhitespace(_ b: UInt8) -> Bool {
-            b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
-        }
-
-        @inline(__always)
-        func isSinglePunct(_ b: UInt8) -> Bool {
-            b == 0x28 /* ( */ || b == 0x29 /* ) */ || b == 0x5B /* [ */ || b == 0x5D /* ] */ || b == 0x2C /* , */
-        }
-
-        @inline(__always)
-        func isTwoByteOp(at idx: Int) -> Bool {
-            guard idx + 1 < count else { return false }
-            let a = bytes[idx]
-            let b = bytes[idx + 1]
-            return (a == 0x2D && b == 0x3E) // ->
-                || (a == 0x3D && b == 0x3E) // =>
-                || (a == 0x3A && b == 0x3A) // ::
-        }
-
-        var lastWasSyntaxToken = true
-
-        while i < count {
-            let b = bytes[i]
-            if isWhitespace(b) {
-                pendingSpace = true
-                i += 1
-                continue
-            }
-
-            if isTwoByteOp(at: i) {
-                pendingSpace = false
-                out.append(bytes[i])
-                out.append(bytes[i + 1])
-                lastWasSyntaxToken = true
-                i += 2
-                continue
-            }
-
-            if isSinglePunct(b) {
-                pendingSpace = false
-                out.append(b)
-                lastWasSyntaxToken = true
-                i += 1
-                continue
-            }
-
-            if pendingSpace && !lastWasSyntaxToken && !out.isEmpty {
-                out.append(0x20)
-            }
-            pendingSpace = false
-            out.append(b)
-            lastWasSyntaxToken = false
-            i += 1
-        }
-
-        return String(decoding: out, as: UTF8.self)
-    }
-
-    public func searchCuratedSignatures(
-        query: String,
-        category: String = "ALL"
-    ) -> [HackageSignature] {
-        searchCuratedSignaturesWithTiers(query: query, category: category).items
-    }
-
-    public func searchCuratedSignaturesWithTiers(
-        query: String,
-        category: String = "ALL"
-    ) -> (items: [HackageSignature], matchTiersById: [String: HoogleMatchTier]) {
-        guard !curatedSignatures.isEmpty else { return ([], [:]) }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matcher = QueryMatcher(query: trimmed)
-        let filterCategory = category != "ALL"
-
-        let queryCanonical: HoogleCanonicalType? = HoogleTypeCanonicalizer.isTypeSignatureQuery(trimmed)
-            ? HoogleTypeCanonicalizer.canonicalize(trimmed)
-            : nil
-
-        guard let queryCanonical else {
-            var results: [HackageSignature] = []
-            results.reserveCapacity(curatedSignatures.count)
-            for entry in curatedSignatures {
-                if filterCategory && entry.item.category != category { continue }
-                if !matcher.matches(utf8: entry.searchUTF8, normalizedSigUTF8: entry.normalizedSigUTF8) { continue }
-                results.append(entry.item)
-            }
-            return (results, [:])
-        }
-
-        // Tiered Hoogle Type Search:
-        // 0: Exact α-equivalent (.alphaEquivalent)
-        // 1: Return-type + argument-multiset match (.reorderedArgs)
-        // 2: Structural α-substring match (.standard)
-        // 3: Standard text / arrow-normalized fallback (.standard)
-        struct RankedCuratedHit {
-            let item: HackageSignature
-            let rankTier: Int
-            let matchTier: HoogleMatchTier
-            let constraintBonus: Int
-            let originalIndex: Int
-        }
-
-        var hits: [RankedCuratedHit] = []
-        hits.reserveCapacity(16)
-
-        for (idx, entry) in curatedSignatures.enumerated() {
-            if filterCategory && entry.item.category != category { continue }
-
-            var bestRankTier: Int? = nil
-            var bestMatchTier: HoogleMatchTier = .standard
-            var bestConstraintBonus = 0
-
-            for candidate in entry.canonicalTypes {
-                let cBonus = Self.constraintMatchBonus(query: queryCanonical, candidate: candidate)
-                if candidate.alphaSkeleton == queryCanonical.alphaSkeleton {
-                    if bestRankTier == nil || 0 < bestRankTier! || (bestRankTier == 0 && cBonus > bestConstraintBonus) {
-                        bestRankTier = 0
-                        bestMatchTier = .alphaEquivalent
-                        bestConstraintBonus = cBonus
-                    }
-                } else if let qFP = queryCanonical.reorderedFingerprint,
-                          let cFP = candidate.reorderedFingerprint,
-                          qFP == cFP {
-                    if bestRankTier == nil || 1 < bestRankTier! || (bestRankTier == 1 && cBonus > bestConstraintBonus) {
-                        bestRankTier = 1
-                        bestMatchTier = .reorderedArgs
-                        bestConstraintBonus = cBonus
-                    }
-                } else if queryCanonical.alphaSkeletonUTF8.count >= 4,
-                          QueryMatcher.containsBytes(queryCanonical.alphaSkeletonUTF8, in: candidate.alphaSkeletonUTF8) {
-                    if bestRankTier == nil || 2 < bestRankTier! {
-                        bestRankTier = 2
-                        bestMatchTier = .standard
-                        bestConstraintBonus = cBonus
-                    }
-                }
-            }
-
-            if bestRankTier == nil,
-               matcher.matches(utf8: entry.searchUTF8, normalizedSigUTF8: entry.normalizedSigUTF8) {
-                bestRankTier = 3
-                bestMatchTier = .standard
-            }
-
-            if let rank = bestRankTier {
-                hits.append(
-                    RankedCuratedHit(
-                        item: entry.item,
-                        rankTier: rank,
-                        matchTier: bestMatchTier,
-                        constraintBonus: bestConstraintBonus,
-                        originalIndex: idx
-                    )
-                )
-            }
-        }
-
-        hits.sort { lhs, rhs in
-            if lhs.rankTier != rhs.rankTier { return lhs.rankTier < rhs.rankTier }
-            if lhs.constraintBonus != rhs.constraintBonus { return lhs.constraintBonus > rhs.constraintBonus }
-            return lhs.originalIndex < rhs.originalIndex
-        }
-
-        var items: [HackageSignature] = []
-        items.reserveCapacity(hits.count)
-        var tiers: [String: HoogleMatchTier] = [:]
-        for hit in hits {
-            items.append(hit.item)
-            if hit.matchTier != .standard {
-                tiers[hit.item.id] = hit.matchTier
-            }
-        }
-        return (items, tiers)
-    }
-
-    public func searchIndexSignatures(
-        query: String,
-        package: String = "ALL",
-        kind: String = "ALL",
-        limit: Int = 60
-    ) -> (items: [HackageIndexSignature], totalCount: Int) {
-        let result = searchIndexSignaturesWithTiers(
-            query: query,
-            package: package,
-            kind: kind,
-            limit: limit
-        )
-        return (result.items, result.totalCount)
-    }
-
-    public func searchIndexSignaturesWithTiers(
-        query: String,
-        package: String = "ALL",
-        kind: String = "ALL",
-        limit: Int = 60
-    ) -> (items: [HackageIndexSignature], matchTiersById: [String: HoogleMatchTier], totalCount: Int) {
-        guard !indexSignatures.isEmpty else { return ([], [:], 0) }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matcher = QueryMatcher(query: trimmed)
-        let filterPackage = package != "ALL"
-        let normalizedKind = kind == "ALL" ? "ALL" : kind.lowercased()
-        let filterKind = normalizedKind != "ALL"
-        let effectiveLimit = max(0, limit)
-
-        let queryCanonical: HoogleCanonicalType? = HoogleTypeCanonicalizer.isTypeSignatureQuery(trimmed)
-            ? HoogleTypeCanonicalizer.canonicalize(trimmed)
-            : nil
-
-        guard let queryCanonical else {
-            // Fast path for empty query: preserve natural catalog browse order.
-            if trimmed.isEmpty {
-                var results: [HackageIndexSignature] = []
-                results.reserveCapacity(min(effectiveLimit, 128))
-                var total = 0
-
-                for idx in indexSignatures.indices {
-                    if (idx & 255) == 0 && Task.isCancelled {
-                        return ([], [:], 0)
-                    }
-                    let entry = indexSignatures[idx]
-                    if filterPackage && entry.item.packageName != package { continue }
-                    if filterKind && !(entry.kindLower == normalizedKind || (normalizedKind == "typeclass" && entry.kindLower == "class")) { continue }
-                    total += 1
-                    if results.count < effectiveLimit {
-                        results.append(entry.item)
-                    }
-                }
-                return (results, [:], total)
-            }
-
-            // 4-Tier Symbol-Name Ranking (single-pass <1ms over all 13,336 entries):
-            //   Tier 0a: Case-sensitive exact symbolName (or stripped parens `"(+)"` == `"+"`)
-            //   Tier 0b: Case-insensitive exact symbolName
-            //   Tier 1:  symbolName prefix match
-            //   Tier 2:  symbolName substring match
-            //   Tier 3:  signature / module / doc substring match
-            // Within each tier: packagePriority (Prelude 300 > Data.List/Control.Monad 240 > base 180 > core 90 > other 20)
-            //                   + shorter symbolName + originalIndex.
-            struct RankedNameHit {
-                let item: HackageIndexSignature
-                let priority: Int
-                let originalIndex: Int
-            }
-
-            let queryBare: String = {
-                if trimmed.count >= 2 && trimmed.first == "(" && trimmed.last == ")" {
-                    let inner = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !inner.isEmpty && !inner.contains(" ") { return inner }
-                }
-                return trimmed
-            }()
-            let queryLower = trimmed.lowercased()
-            let queryBareLower = queryBare.lowercased()
-
-            var tier0a: [RankedNameHit] = []
-            var tier0b: [RankedNameHit] = []
-            var tier1: [RankedNameHit] = []
-            var tier2: [RankedNameHit] = []
-            var tier3: [RankedNameHit] = []
-            var total = 0
-
-            let lowerTierCap = max(effectiveLimit * 6, 360)
-
-            for idx in indexSignatures.indices {
-                if (idx & 255) == 0 && Task.isCancelled {
-                    return ([], [:], 0)
-                }
-                let entry = indexSignatures[idx]
-                if filterPackage && entry.item.packageName != package { continue }
-                if filterKind && !(entry.kindLower == normalizedKind || (normalizedKind == "typeclass" && entry.kindLower == "class")) { continue }
-                if !matcher.matches(utf8: entry.searchUTF8, normalizedSigUTF8: entry.normalizedSigUTF8) { continue }
-
-                total += 1
-                let hit = RankedNameHit(item: entry.item, priority: entry.packagePriority, originalIndex: idx)
-
-                if entry.item.symbolName == trimmed || entry.symbolBare == queryBare {
-                    tier0a.append(hit)
-                } else if entry.symbolLower == queryLower || entry.symbolBareLower == queryBareLower {
-                    tier0b.append(hit)
-                } else if entry.symbolLower.hasPrefix(queryLower) || entry.symbolBareLower.hasPrefix(queryBareLower) {
-                    if tier1.count < lowerTierCap || entry.packagePriority >= 180 {
-                        tier1.append(hit)
-                    }
-                } else if entry.symbolLower.contains(queryLower) || entry.symbolBareLower.contains(queryBareLower) {
-                    if (tier0a.count + tier0b.count + tier1.count < effectiveLimit) && (tier2.count < lowerTierCap || entry.packagePriority >= 180) {
-                        tier2.append(hit)
-                    }
-                } else {
-                    if (tier0a.count + tier0b.count + tier1.count + tier2.count < effectiveLimit) && (tier3.count < lowerTierCap || entry.packagePriority >= 180) {
-                        tier3.append(hit)
-                    }
-                }
-            }
-
-            let sortNameHits: (RankedNameHit, RankedNameHit) -> Bool = { lhs, rhs in
-                if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
-                if lhs.item.symbolName.count != rhs.item.symbolName.count {
-                    return lhs.item.symbolName.count < rhs.item.symbolName.count
-                }
-                return lhs.originalIndex < rhs.originalIndex
-            }
-
-            tier0a.sort(by: sortNameHits)
-            tier0b.sort(by: sortNameHits)
-            tier1.sort(by: sortNameHits)
-            tier2.sort(by: sortNameHits)
-            tier3.sort(by: sortNameHits)
-
-            var results: [HackageIndexSignature] = []
-            results.reserveCapacity(min(effectiveLimit, total))
-
-            func appendBucket(_ bucket: [RankedNameHit]) {
-                for hit in bucket {
-                    guard results.count < effectiveLimit else { return }
-                    results.append(hit.item)
-                }
-            }
-
-            appendBucket(tier0a)
-            if results.count < effectiveLimit { appendBucket(tier0b) }
-            if results.count < effectiveLimit { appendBucket(tier1) }
-            if results.count < effectiveLimit { appendBucket(tier2) }
-            if results.count < effectiveLimit { appendBucket(tier3) }
-
-            return (results, [:], total)
-        }
-
-        // Ranked Hoogle Type Search across all 13,336 signatures:
-        // Tier 0: Exact α-equivalent (.alphaEquivalent)
-        // Tier 1: Return-type + argument-multiset match (.reorderedArgs)
-        // Tier 2: Structural α-substring match (.standard)
-        // Tier 3: Standard text / arrow-normalized fallback (.standard)
-        struct RankedIndexHit {
-            let item: HackageIndexSignature
-            let rankTier: Int
-            let matchTier: HoogleMatchTier
-            let score: Int
-            let originalIndex: Int
-        }
-
-        var tier0: [RankedIndexHit] = []
-        var tier1: [RankedIndexHit] = []
-        var tier2: [RankedIndexHit] = []
-        var tier3: [RankedIndexHit] = []
-        var total = 0
-
-        let queryFP = queryCanonical.reorderedFingerprint
-        let querySkel = queryCanonical.alphaSkeleton
-        let querySkelUTF8 = queryCanonical.alphaSkeletonUTF8
-        let allowSubstructure = querySkelUTF8.count >= 4
-
-        for idx in indexSignatures.indices {
-            if (idx & 255) == 0 && Task.isCancelled {
-                return ([], [:], 0)
-            }
-            let entry = indexSignatures[idx]
-            if filterPackage && entry.item.packageName != package { continue }
-            if filterKind && !(entry.kindLower == normalizedKind || (normalizedKind == "typeclass" && entry.kindLower == "class")) { continue }
-
-            if let candidate = entry.canonicalType {
-                if candidate.alphaSkeleton == querySkel {
-                    total += 1
-                    let cBonus = Self.constraintMatchBonus(query: queryCanonical, candidate: candidate)
-                    tier0.append(
-                        RankedIndexHit(
-                            item: entry.item,
-                            rankTier: 0,
-                            matchTier: .alphaEquivalent,
-                            score: entry.packagePriority + cBonus,
-                            originalIndex: idx
-                        )
-                    )
-                    continue
-                }
-                if let qFP = queryFP, let cFP = candidate.reorderedFingerprint, qFP == cFP {
-                    total += 1
-                    let cBonus = Self.constraintMatchBonus(query: queryCanonical, candidate: candidate)
-                    tier1.append(
-                        RankedIndexHit(
-                            item: entry.item,
-                            rankTier: 1,
-                            matchTier: .reorderedArgs,
-                            score: entry.packagePriority + cBonus,
-                            originalIndex: idx
-                        )
-                    )
-                    continue
-                }
-                if allowSubstructure && QueryMatcher.containsBytes(querySkelUTF8, in: candidate.alphaSkeletonUTF8) {
-                    total += 1
-                    if tier2.count < max(effectiveLimit * 3, 240) {
-                        let cBonus = Self.constraintMatchBonus(query: queryCanonical, candidate: candidate)
-                        let lengthPenalty = min(candidate.alphaSkeletonUTF8.count - querySkelUTF8.count, 120)
-                        tier2.append(
-                            RankedIndexHit(
-                                item: entry.item,
-                                rankTier: 2,
-                                matchTier: .standard,
-                                score: entry.packagePriority + cBonus - lengthPenalty,
-                                originalIndex: idx
-                            )
-                        )
-                    }
-                    continue
-                }
-            }
-
-            if matcher.matches(utf8: entry.searchUTF8, normalizedSigUTF8: entry.normalizedSigUTF8) {
-                total += 1
-                if tier3.count < max(effectiveLimit * 2, 160) {
-                    tier3.append(
-                        RankedIndexHit(
-                            item: entry.item,
-                            rankTier: 3,
-                            matchTier: .standard,
-                            score: entry.packagePriority,
-                            originalIndex: idx
-                        )
-                    )
-                }
-            }
-        }
-
-        let sortHits: (RankedIndexHit, RankedIndexHit) -> Bool = { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            if lhs.item.symbolName.count != rhs.item.symbolName.count {
-                return lhs.item.symbolName.count < rhs.item.symbolName.count
-            }
-            return lhs.originalIndex < rhs.originalIndex
-        }
-
-        tier0.sort(by: sortHits)
-        tier1.sort(by: sortHits)
-        tier2.sort(by: sortHits)
-        tier3.sort(by: sortHits)
-
-        var results: [HackageIndexSignature] = []
-        results.reserveCapacity(min(effectiveLimit, total))
-        var matchTiersById: [String: HoogleMatchTier] = [:]
-
-        func appendFrom(_ bucket: [RankedIndexHit]) {
-            for hit in bucket {
-                guard results.count < effectiveLimit else { return }
-                results.append(hit.item)
-                if hit.matchTier != .standard {
-                    matchTiersById[hit.item.id] = hit.matchTier
-                }
-            }
-        }
-
-        appendFrom(tier0)
-        if results.count < effectiveLimit { appendFrom(tier1) }
-        if results.count < effectiveLimit { appendFrom(tier2) }
-        if results.count < effectiveLimit { appendFrom(tier3) }
-
-        return (results, matchTiersById, total)
-    }
-
-    private static func constraintMatchBonus(
-        query: HoogleCanonicalType,
-        candidate: HoogleCanonicalType
-    ) -> Int {
-        guard !query.constraints.isEmpty else {
-            // Slight preference for unconstrained / simpler signatures when user omitted constraints
-            return candidate.constraints.isEmpty ? 20 : 0
-        }
-        var matched = 0
-        for qc in query.constraints {
-            if candidate.constraints.contains(qc) {
-                matched += 1
-            }
-        }
-        if matched == query.constraints.count {
-            return 160
-        }
-        return matched * 60
-    }
-
-    public func searchIndexPackages(
-        query: String,
-        category: String = "ALL",
-        limit: Int = 60
-    ) -> (items: [HackageIndexPackage], totalCount: Int) {
-        guard !indexPackages.isEmpty else { return ([], 0) }
-        let matcher = QueryMatcher(query: query)
-        let normalizedCategory = category == "ALL" ? "ALL" : category.lowercased()
-        let filterCategory = normalizedCategory != "ALL"
-        let effectiveLimit = max(0, limit)
-
-        var results: [HackageIndexPackage] = []
-        results.reserveCapacity(min(effectiveLimit, 128))
-        var total = 0
-
-        for idx in indexPackages.indices {
-            if (idx & 255) == 0 && Task.isCancelled {
-                return ([], 0)
-            }
-            let entry = indexPackages[idx]
-            if filterCategory && !entry.categoryLower.contains(normalizedCategory) { continue }
-            if !matcher.matches(utf8: entry.searchUTF8, normalizedSigUTF8: nil) { continue }
-            total += 1
-            if results.count < effectiveLimit {
-                results.append(entry.item)
-            }
-        }
-        return (results, total)
-    }
-
-    /// Allocation-free UTF-8 byte-scan matcher supporting exact substring matching,
-    /// arrow/punctuation-normalized type-signature matching, and multi-token queries.
-    /// UTF-8 is self-synchronizing, so direct byte scanning works accurately for both ASCII and CJK queries
-    /// with zero redundant `String` storage.
-    private struct QueryMatcher {
-        let isEmpty: Bool
-        let rawUTF8: [UInt8]
-        let normalizedSigNeedle: [UInt8]?
-        let tokenNeedles: [[UInt8]]
-
-        init(query: String) {
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if trimmed.isEmpty {
-                self.isEmpty = true
-                self.rawUTF8 = []
-                self.normalizedSigNeedle = nil
-                self.tokenNeedles = []
-            } else {
-                self.isEmpty = false
-                let rawBytes = Array(trimmed.utf8)
-                self.rawUTF8 = rawBytes
-
-                let normalized = PreindexedHackageSearch.normalizeTypeQuery(trimmed)
-                let normBytes = Array(normalized.utf8)
-                let hasTypeSyntax = trimmed.contains("->")
-                    || trimmed.contains("=>")
-                    || trimmed.contains("::")
-                    || trimmed.contains("(")
-                    || trimmed.contains(")")
-                    || trimmed.contains("[")
-                    || trimmed.contains("]")
-                self.normalizedSigNeedle = (hasTypeSyntax || normBytes != rawBytes) ? normBytes : nil
-
-                let parts = trimmed.split(whereSeparator: \.isWhitespace)
-                if parts.count >= 2 && !hasTypeSyntax {
-                    self.tokenNeedles = parts.map { Array($0.utf8) }
-                } else {
-                    self.tokenNeedles = []
-                }
-            }
-        }
-
-        @inline(__always)
-        func matches(utf8 haystack: [UInt8], normalizedSigUTF8: [UInt8]?) -> Bool {
-            if isEmpty { return true }
-            if Self.containsBytes(rawUTF8, in: haystack) {
-                return true
-            }
-            if let normNeedle = normalizedSigNeedle, let normSig = normalizedSigUTF8,
-               Self.containsBytes(normNeedle, in: normSig) {
-                return true
-            }
-            if !tokenNeedles.isEmpty {
-                for token in tokenNeedles {
-                    if !Self.containsBytes(token, in: haystack) {
-                        return false
-                    }
-                }
-                return true
-            }
-            return false
-        }
-
-        @inline(__always)
-        static func containsBytes(_ needle: [UInt8], in haystack: [UInt8]) -> Bool {
-            let needleCount = needle.count
-            let haystackCount = haystack.count
-            guard needleCount > 0 else { return true }
-            guard needleCount <= haystackCount else { return false }
-
-            let firstByte = needle[0]
-            let lastStart = haystackCount - needleCount
-
-            return haystack.withUnsafeBufferPointer { hBuf in
-                needle.withUnsafeBufferPointer { nBuf in
-                    guard let hBase = hBuf.baseAddress, let nBase = nBuf.baseAddress else { return false }
-                    var i = 0
-                    while i <= lastStart {
-                        if hBase[i] == firstByte {
-                            var j = 1
-                            while j < needleCount && hBase[i + j] == nBase[j] {
-                                j += 1
-                            }
-                            if j == needleCount {
-                                return true
-                            }
-                        }
-                        i += 1
-                    }
-                    return false
-                }
-            }
-        }
-    }
-}
-
-private final class HackageSearchIndexBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var current: PreindexedHackageSearch = .empty
-
-    func snapshot() -> PreindexedHackageSearch {
-        lock.lock()
-        let copy = current
-        lock.unlock()
-        return copy
-    }
-
-    func updateCurated(_ curated: [PreindexedHackageSearch.CuratedEntry]) {
-        lock.lock()
-        current = PreindexedHackageSearch(
-            curatedSignatures: curated,
-            indexSignatures: current.indexSignatures,
-            indexPackages: current.indexPackages
-        )
-        lock.unlock()
-    }
-
-    func updateFullIndex(
-        signatures: [PreindexedHackageSearch.IndexSignatureEntry],
-        packages: [PreindexedHackageSearch.IndexPackageEntry]
-    ) {
-        lock.lock()
-        current = PreindexedHackageSearch(
-            curatedSignatures: current.curatedSignatures,
-            indexSignatures: signatures,
-            indexPackages: packages
-        )
-        lock.unlock()
     }
 }
 

@@ -89,175 +89,224 @@ public struct LottieAnimationView: View {
     }
 
     public var body: some View {
+        canvasLayer
+            .background { workspaceModeGuard }
+            .onAppear {
+                handleAppear()
+            }
+            .onDisappear {
+                handleDisappear()
+            }
+            .onChange(of: scenePhase) { oldPhase, newPhase in
+                handleScenePhaseChange(oldPhase, newPhase)
+            }
+            .task(id: name) {
+                await loadAnimationIfNeeded()
+            }
+            .onChange(of: isPlaying) { oldVal, newVal in
+                handleIsPlayingChange(oldVal, newVal)
+            }
+            .onChange(of: speed) { _, _ in
+                handleSpeedChange()
+            }
+            .onChange(of: externalProgress?.wrappedValue ?? -1.0) { _, newVal in
+                handleExternalProgressChange(newVal)
+            }
+    }
+
+    @ViewBuilder
+    private var canvasLayer: some View {
         Group {
             if let data = animationData {
                 if effectivePlaying {
-                    let frameInterval = 1.0 / targetFPS
-                    if needsTimelineSync {
-                        TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { timeline in
-                            let currentProgress = resolvedProgress(at: timeline.date, data: data)
-                            let currentFrame = data.inPoint + currentProgress * data.totalFrames
-
-                            Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
-                                LottieEvaluator.render(
-                                    animation: data,
-                                    at: currentFrame,
-                                    in: &context,
-                                    size: size,
-                                    isDarkTheme: resolvedDarkTheme
-                                )
-                            }
-                            .onChange(of: timeline.date) { _, newDate in
-                                guard effectivePlaying else { return }
-                                let updated = resolvedProgress(at: newDate, data: data)
-                                if let binding = externalProgress,
-                                   abs(updated - lastSyncedProgress) >= 0.025 || (loopMode == .playOnce && updated >= 1.0) {
-                                    lastSyncedProgress = updated
-                                    binding.wrappedValue = updated
-                                }
-                                if loopMode == .playOnce && updated >= 1.0 {
-                                    anchorProgress = 1.0
-                                    anchorDate = newDate
-                                }
-                            }
-                        }
-                    } else {
-                        // Zero-overhead looping fast path: pure Canvas rendering with ZERO per-frame state sync
-                        TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { timeline in
-                            let currentProgress = resolvedProgress(at: timeline.date, data: data)
-                            let currentFrame = data.inPoint + currentProgress * data.totalFrames
-
-                            Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
-                                LottieEvaluator.render(
-                                    animation: data,
-                                    at: currentFrame,
-                                    in: &context,
-                                    size: size,
-                                    isDarkTheme: resolvedDarkTheme
-                                )
-                            }
-                        }
-                    }
+                    timelineDriver(for: data)
                 } else {
-                    let staticProgress = resolvedStaticProgress()
-                    let staticFrame = data.inPoint + staticProgress * data.totalFrames
-
-                    Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, size in
-                        LottieEvaluator.render(
-                            animation: data,
-                            at: staticFrame,
-                            in: &context,
-                            size: size,
-                            isDarkTheme: resolvedDarkTheme
-                        )
-                    }
+                    staticCanvas(for: data)
                 }
             } else {
                 Color.clear
             }
         }
-        .background {
-            if isPlaying && owningWorkspaceMode != nil {
-                if isOwningModeActive {
-                    WorkspaceActiveModeGuard(owningMode: owningWorkspaceMode) {
-                        if let data = animationData, effectivePlaying {
-                            anchorProgress = resolvedProgress(at: Date(), data: data)
-                            anchorDate = Date()
-                        }
-                        isOwningModeActive = false
-                    }
-                } else {
-                    LottieWorkspaceResumeGuard(owningMode: owningWorkspaceMode) {
+    }
+
+    @ViewBuilder
+    private func timelineDriver(for data: LottieAnimationData) -> some View {
+        let frameInterval = 1.0 / targetFPS
+        if needsTimelineSync {
+            TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { timeline in
+                let currentProgress = resolvedProgress(at: timeline.date, data: data)
+                let currentFrame = data.inPoint + currentProgress * data.totalFrames
+
+                Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
+                    LottieEvaluator.render(
+                        animation: data,
+                        at: currentFrame,
+                        in: &context,
+                        size: size,
+                        isDarkTheme: resolvedDarkTheme
+                    )
+                }
+                .onChange(of: timeline.date) { _, newDate in
+                    syncTimelineDate(newDate, data: data)
+                }
+            }
+        } else {
+            // Zero-overhead looping fast path: pure Canvas rendering with ZERO per-frame state sync
+            TimelineView(.animation(minimumInterval: frameInterval, paused: false)) { timeline in
+                let currentProgress = resolvedProgress(at: timeline.date, data: data)
+                let currentFrame = data.inPoint + currentProgress * data.totalFrames
+
+                Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: true) { context, size in
+                    LottieEvaluator.render(
+                        animation: data,
+                        at: currentFrame,
+                        in: &context,
+                        size: size,
+                        isDarkTheme: resolvedDarkTheme
+                    )
+                }
+            }
+        }
+    }
+
+    private func staticCanvas(for data: LottieAnimationData) -> some View {
+        let staticProgress = resolvedStaticProgress()
+        let staticFrame = data.inPoint + staticProgress * data.totalFrames
+
+        return Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, size in
+            LottieEvaluator.render(
+                animation: data,
+                at: staticFrame,
+                in: &context,
+                size: size,
+                isDarkTheme: resolvedDarkTheme
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var workspaceModeGuard: some View {
+        if isPlaying && owningWorkspaceMode != nil {
+            if isOwningModeActive {
+                WorkspaceActiveModeGuard(owningMode: owningWorkspaceMode) {
+                    if let data = animationData, effectivePlaying {
+                        anchorProgress = resolvedProgress(at: Date(), data: data)
                         anchorDate = Date()
-                        isOwningModeActive = true
                     }
+                    isOwningModeActive = false
                 }
-            }
-        }
-        .onAppear {
-            isVisible = true
-            anchorDate = Date()
-            if let ext = externalProgress?.wrappedValue {
-                anchorProgress = min(max(ext, 0.0), 1.0)
-            } else if !isPlaying || isStaticBrandAsset || reduceMotion {
-                anchorProgress = Self.representativeStaticProgress(for: name, loopMode: loopMode)
-            }
-        }
-        .onDisappear {
-            if let data = animationData, effectivePlaying {
-                anchorProgress = resolvedProgress(at: Date(), data: data)
-            }
-            isVisible = false
-        }
-        .onChange(of: scenePhase) { oldPhase, newPhase in
-            guard let data = animationData else { return }
-            let now = Date()
-            if oldPhase == .active && newPhase != .active {
-                if isPlaying && isVisible && isOwningModeActive && !reduceMotion && !isStaticBrandAsset {
-                    anchorProgress = resolvedProgress(at: now, data: data)
-                }
-                anchorDate = now
-            } else if oldPhase != .active && newPhase == .active {
-                anchorDate = now
-            }
-        }
-        .task(id: name) {
-            if loadedName == name, animationData != nil {
-                return
-            }
-            if let cached = LottieCache.shared.cachedAnimation(named: name) {
-                animationData = cached
             } else {
-                animationData = await LottieCache.shared.animationAsync(named: name)
+                LottieWorkspaceResumeGuard(owningMode: owningWorkspaceMode) {
+                    anchorDate = Date()
+                    isOwningModeActive = true
+                }
             }
-            loadedName = name
-            anchorDate = Date()
-            lastSyncedProgress = -1.0
+        }
+    }
+
+    private func syncTimelineDate(_ newDate: Date, data: LottieAnimationData) {
+        guard effectivePlaying else { return }
+        let updated = resolvedProgress(at: newDate, data: data)
+        if let binding = externalProgress,
+           abs(updated - lastSyncedProgress) >= 0.025 || (loopMode == .playOnce && updated >= 1.0) {
+            lastSyncedProgress = updated
+            binding.wrappedValue = updated
+        }
+        if loopMode == .playOnce && updated >= 1.0 {
+            anchorProgress = 1.0
+            anchorDate = newDate
+        }
+    }
+
+    private func handleAppear() {
+        isVisible = true
+        anchorDate = Date()
+        if let ext = externalProgress?.wrappedValue {
+            anchorProgress = min(max(ext, 0.0), 1.0)
+        } else if !isPlaying || isStaticBrandAsset || reduceMotion {
+            anchorProgress = Self.representativeStaticProgress(for: name, loopMode: loopMode)
+        }
+    }
+
+    private func handleDisappear() {
+        if let data = animationData, effectivePlaying {
+            anchorProgress = resolvedProgress(at: Date(), data: data)
+        }
+        isVisible = false
+    }
+
+    private func handleScenePhaseChange(_ oldPhase: ScenePhase, _ newPhase: ScenePhase) {
+        guard let data = animationData else { return }
+        let now = Date()
+        if oldPhase == .active && newPhase != .active {
+            if isPlaying && isVisible && isOwningModeActive && !reduceMotion && !isStaticBrandAsset {
+                anchorProgress = resolvedProgress(at: now, data: data)
+            }
+            anchorDate = now
+        } else if oldPhase != .active && newPhase == .active {
+            anchorDate = now
+        }
+    }
+
+    private func loadAnimationIfNeeded() async {
+        if loadedName == name, animationData != nil {
+            return
+        }
+        if let cached = LottieCache.shared.cachedAnimation(named: name) {
+            animationData = cached
+        } else {
+            animationData = await LottieCache.shared.animationAsync(named: name)
+        }
+        loadedName = name
+        anchorDate = Date()
+        lastSyncedProgress = -1.0
+        if let ext = externalProgress?.wrappedValue {
+            anchorProgress = min(max(ext, 0.0), 1.0)
+        } else {
+            anchorProgress = (!isPlaying || isStaticBrandAsset || reduceMotion)
+                ? Self.representativeStaticProgress(for: name, loopMode: loopMode)
+                : 0.0
+        }
+    }
+
+    private func handleIsPlayingChange(_ oldVal: Bool, _ newVal: Bool) {
+        if !newVal {
+            isOwningModeActive = true
+        }
+        guard let data = animationData else { return }
+        let now = Date()
+        if oldVal && !newVal {
+            anchorProgress = resolvedProgress(at: now, data: data)
+            anchorDate = now
+            lastSyncedProgress = anchorProgress
+            externalProgress?.wrappedValue = anchorProgress
+        } else if !oldVal && newVal {
             if let ext = externalProgress?.wrappedValue {
-                anchorProgress = min(max(ext, 0.0), 1.0)
-            } else {
-                anchorProgress = (!isPlaying || isStaticBrandAsset || reduceMotion)
-                    ? Self.representativeStaticProgress(for: name, loopMode: loopMode)
-                    : 0.0
+                anchorProgress = ext
             }
-        }
-        .onChange(of: isPlaying) { oldVal, newVal in
-            if !newVal {
-                isOwningModeActive = true
+            if loopMode == .playOnce && anchorProgress >= 0.995 {
+                anchorProgress = 0.0
+                externalProgress?.wrappedValue = 0.0
             }
-            guard let data = animationData else { return }
-            let now = Date()
-            if oldVal && !newVal {
-                anchorProgress = resolvedProgress(at: now, data: data)
-                anchorDate = now
-                lastSyncedProgress = anchorProgress
-                externalProgress?.wrappedValue = anchorProgress
-            } else if !oldVal && newVal {
-                if let ext = externalProgress?.wrappedValue {
-                    anchorProgress = ext
-                }
-                if loopMode == .playOnce && anchorProgress >= 0.995 {
-                    anchorProgress = 0.0
-                    externalProgress?.wrappedValue = 0.0
-                }
-                anchorDate = now
-                lastSyncedProgress = anchorProgress
-            }
+            anchorDate = now
+            lastSyncedProgress = anchorProgress
         }
-        .onChange(of: speed) { _, _ in
-            guard let data = animationData else { return }
-            let now = Date()
-            if effectivePlaying {
-                anchorProgress = resolvedProgress(at: now, data: data)
-                anchorDate = now
-            }
+    }
+
+    private func handleSpeedChange() {
+        guard let data = animationData else { return }
+        let now = Date()
+        if effectivePlaying {
+            anchorProgress = resolvedProgress(at: now, data: data)
+            anchorDate = now
         }
-        .onChange(of: externalProgress?.wrappedValue ?? -1.0) { _, newVal in
-            guard newVal >= 0.0, !effectivePlaying else { return }
-            anchorProgress = min(max(newVal, 0.0), 1.0)
-            anchorDate = Date()
-            isUserControlledProgress = true
-        }
+    }
+
+    private func handleExternalProgressChange(_ newVal: Double) {
+        guard newVal >= 0.0, !effectivePlaying else { return }
+        anchorProgress = min(max(newVal, 0.0), 1.0)
+        anchorDate = Date()
+        isUserControlledProgress = true
     }
 
     private func resolvedStaticProgress() -> Double {

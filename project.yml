@@ -136,12 +136,55 @@ targets:
           DEBUG_INFORMATION_FORMAT: dwarf-with-dsym
           VALIDATE_PRODUCT: YES
 
+  HaskellLearningTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: HaskellLearningTests
+      - path: HaskellLearningWidget/DailyCardStore.swift
+    dependencies:
+      - target: HaskellLearning
+    settings:
+      base:
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/HaskellLearning.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/HaskellLearning"
+        PRODUCT_BUNDLE_IDENTIFIER: com.michaelshu.haskelllearning.ipad.tests
+        PRODUCT_NAME: "$(TARGET_NAME)"
+        DEVELOPMENT_TEAM: 4ZRVZ43YDX
+        GENERATE_INFOPLIST_FILE: YES
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        TARGETED_DEVICE_FAMILY: "2"
+        SDKROOT: iphoneos
+        SWIFT_VERSION: "5.0"
+        SWIFT_EMIT_LOC_STRINGS: NO
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        CODE_SIGN_STYLE: Automatic
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@loader_path/Frameworks"
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+          SWIFT_COMPILATION_MODE: wholemodule
+
 schemes:
   HaskellLearning:
     build:
       targets:
         HaskellLearning: all
+        HaskellLearningTests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - HaskellLearningTests
     archive:
       config: Release

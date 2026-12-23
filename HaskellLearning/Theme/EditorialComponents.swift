@@ -738,7 +738,7 @@ public struct ConstellationShaderSurface: View {
     }
 }
 
-// MARK: - Native-Grade Gliding Segmented Control (`matchedGeometryEffect`)
+// MARK: - Native-Grade Pure-GPU Gliding Segmented Control (Zero matchedGeometryEffect)
 
 /// Layout style for `StudioSlidingSegmentedControl`.
 public enum StudioSegmentedControlStyle: Sendable, Equatable {
@@ -748,15 +748,62 @@ public enum StudioSegmentedControlStyle: Sendable, Equatable {
     case compact
 }
 
-/// Crisp Apple-studio sliding segmented control with `matchedGeometryEffect` gliding thumb,
-/// spring press physics (`EditorialMotion.tactilePress`), and `StudioHaptics.selection()`.
+private struct StudioSlidingSegmentFrame: Equatable {
+    let minX: Int
+    let width: Int
+}
+
+private struct StudioSlidingSegmentThumb: View, Animatable {
+    var centerX: CGFloat
+    var width: CGFloat
+
+    let height: CGFloat
+    let fillColor: Color
+    let borderColor: Color
+    let isDark: Bool
+    let isHighContrast: Bool
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(centerX, width) }
+        set {
+            centerX = newValue.first
+            width = newValue.second
+        }
+    }
+
+    var body: some View {
+        let resolvedWidth = max(width, 24)
+        Capsule(style: .continuous)
+            .fill(fillColor)
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: isHighContrast ? 1.0 : 0.5)
+            )
+            .shadow(
+                color: Color.black.opacity(isDark ? 0.28 : 0.07),
+                radius: 3.5,
+                x: 0,
+                y: 1
+            )
+            .frame(width: resolvedWidth, height: height)
+            .offset(x: centerX - resolvedWidth * 0.5)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Crisp Apple-studio sliding segmented control with pure-GPU `Animatable` gliding thumb
+/// (zero `matchedGeometryEffect`), spring press physics (`EditorialMotion.tactilePress`), and `StudioHaptics.selection()`.
 public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    @Namespace private var thumbNamespace
+    private static var trackSpaceName: String { "studioSlidingSegmentedTrack" }
+
+    @State private var segmentFrames: [Option.ID: CGRect] = [:]
+    @State private var trackWidth: CGFloat = 0
 
     public let options: [Option]
     @Binding public var selection: Option
@@ -796,95 +843,143 @@ public struct StudioSlidingSegmentedControl<Option: Hashable & Identifiable>: Vi
         palette.segmentedThumbBorder
     }
 
+    private func resolvedThumbRect(visualHeight: CGFloat) -> CGRect {
+        if let measured = segmentFrames[selection.id], measured.width > 1 {
+            return measured
+        }
+        let count = max(options.count, 1)
+        let selectedIndex = options.firstIndex(of: selection) ?? 0
+        let spacing: CGFloat = 2
+        let available = max(trackWidth, CGFloat(count) * 64)
+        let slotWidth = max((available - spacing * CGFloat(count - 1)) / CGFloat(count), 28)
+        let x = CGFloat(selectedIndex) * (slotWidth + spacing)
+        return CGRect(x: x, y: 0, width: slotWidth, height: visualHeight)
+    }
+
     public var body: some View {
         let visualHeight: CGFloat = style == .fullWidth ? 34 : 30
         let horizontalPadding: CGFloat = style == .fullWidth ? 10 : 12
+        let activeRect = resolvedThumbRect(visualHeight: visualHeight)
 
-        HStack(spacing: 2) {
-            ForEach(options) { option in
-                let isSelected = option == selection
-                let labelText = titleProvider(option)
-                let iconName = systemImageProvider?(option)
-                let badgeText = badgeProvider?(option)
+        ZStack(alignment: .leading) {
+            if !options.isEmpty {
+                StudioSlidingSegmentThumb(
+                    centerX: activeRect.midX,
+                    width: activeRect.width,
+                    height: visualHeight,
+                    fillColor: thumbFill,
+                    borderColor: thumbBorder,
+                    isDark: palette.isDark,
+                    isHighContrast: palette.isHighContrast
+                )
+                .animation(
+                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                    value: selection
+                )
+            }
 
-                Button {
-                    guard selection != option else { return }
-                    StudioHaptics.selection()
-                    EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                        selection = option
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        if let iconName, !iconName.isEmpty {
-                            Image(systemName: iconName)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                .symbolEffect(.bounce.up.byLayer, value: isSelected)
-                                .symbolEffectsRemoved(reduceMotion)
-                                .accessibilityHidden(true)
+            HStack(spacing: 2) {
+                ForEach(options) { option in
+                    let isSelected = option == selection
+                    let labelText = titleProvider(option)
+                    let iconName = systemImageProvider?(option)
+                    let badgeText = badgeProvider?(option)
+
+                    Button {
+                        guard selection != option else { return }
+                        StudioHaptics.selection()
+                        EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
+                            selection = option
                         }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if let iconName, !iconName.isEmpty {
+                                Image(systemName: iconName)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                                    .symbolEffect(.bounce.up.byLayer, value: isSelected)
+                                    .symbolEffectsRemoved(reduceMotion)
+                                    .accessibilityHidden(true)
+                            }
 
-                        Text(labelText)
-                            .font(
-                                EditorialFonts.scaled(
-                                    style == .fullWidth ? 13 : 12.5,
-                                    weight: EditorialFonts.weight(
-                                        for: legibilityWeight,
-                                        regular: isSelected ? .semibold : .medium,
-                                        bold: .bold
-                                    ),
-                                    scale: fontScale
+                            Text(labelText)
+                                .font(
+                                    EditorialFonts.scaled(
+                                        style == .fullWidth ? 13 : 12.5,
+                                        weight: EditorialFonts.weight(
+                                            for: legibilityWeight,
+                                            regular: isSelected ? .semibold : .medium,
+                                            bold: .bold
+                                        ),
+                                        scale: fontScale
+                                    )
                                 )
-                            )
-                            .foregroundStyle(isSelected ? palette.ink : palette.secondaryInk)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.84)
+                                .foregroundStyle(isSelected ? palette.ink : palette.secondaryInk)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.84)
 
-                        if let badgeText, !badgeText.isEmpty {
-                            Text(badgeText)
-                                .font(EditorialFonts.monoBadge.monospacedDigit())
-                                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                                .contentTransition(.numericText())
-                                .animation(
-                                    EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-                                    value: badgeText
-                                )
+                            if let badgeText, !badgeText.isEmpty {
+                                Text(badgeText)
+                                    .font(EditorialFonts.monoBadge.monospacedDigit())
+                                    .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
+                                    .contentTransition(.numericText())
+                                    .animation(
+                                        EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                                        value: badgeText
+                                    )
+                            }
+                        }
+                        .padding(.horizontal, horizontalPadding)
+                        .frame(
+                            maxWidth: style == .fullWidth ? .infinity : nil,
+                            minHeight: visualHeight
+                        )
+                        .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.92))
+                    .hoverEffect(.highlight)
+                    .onGeometryChange(for: StudioSlidingSegmentFrame.self) { proxy in
+                        let frame = proxy.frame(in: .named(Self.trackSpaceName))
+                        return StudioSlidingSegmentFrame(
+                            minX: Int(frame.minX.rounded()),
+                            width: Int(frame.width.rounded())
+                        )
+                    } action: { snapshot in
+                        guard snapshot.width >= 1 else { return }
+                        let rect = CGRect(
+                            x: CGFloat(snapshot.minX),
+                            y: 0,
+                            width: CGFloat(snapshot.width),
+                            height: visualHeight
+                        )
+                        if let existing = segmentFrames[option.id],
+                           abs(existing.minX - rect.minX) < 1,
+                           abs(existing.width - rect.width) < 1 {
+                            return
+                        }
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            segmentFrames[option.id] = rect
                         }
                     }
-                    .padding(.horizontal, horizontalPadding)
-                    .frame(
-                        maxWidth: style == .fullWidth ? .infinity : nil,
-                        minHeight: visualHeight
-                    )
-                    .background {
-                        if isSelected {
-                            Capsule(style: .continuous)
-                                .fill(thumbFill)
-                                .overlay(
-                                    Capsule(style: .continuous)
-                                        .strokeBorder(thumbBorder, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
-                                )
-                                .shadow(
-                                    color: Color.black.opacity(palette.isDark ? 0.28 : 0.07),
-                                    radius: 3.5,
-                                    x: 0,
-                                    y: 1
-                                )
-                                .matchedGeometryEffect(id: "studioSlidingSegmentedThumb", in: thumbNamespace)
-                        }
-                    }
-                    .contentShape(Capsule(style: .continuous))
+                    .accessibilityLabel(badgeText.map { "\(labelText)，\($0)" } ?? labelText)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
-                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.97, pressedOpacity: 0.92))
-                .hoverEffect(.highlight)
-                .accessibilityLabel(badgeText.map { "\(labelText)，\($0)" } ?? labelText)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            .onGeometryChange(for: Int.self) { proxy in
+                Int(proxy.size.width.rounded())
+            } action: { roundedWidth in
+                let w = CGFloat(roundedWidth)
+                guard w >= 1, abs(trackWidth - w) >= 1 else { return }
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    trackWidth = w
+                }
             }
         }
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
-            value: selection
-        )
+        .coordinateSpace(name: Self.trackSpaceName)
         .padding(3)
         .background(
             Capsule(style: .continuous)
@@ -2019,12 +2114,12 @@ private struct StudioPopoverControlButtonStyle: ButtonStyle {
 ///      GPU IOSurface snapshot cross-dissolve around a single atomic root commit.
 ///   2. Compact 3-step global font-scale bar (`A-` | `标准` | `A+`) with a pure-GPU `Animatable`
 ///      sliding pill paired with a 180ms GPU IOSurface snapshot cross-dissolve.
-///   3. Native `专注阅读（隐藏侧栏）` toggle shown exclusively in Reader mode on Regular width.
+///   3. Native `专注阅读` toggle shown exclusively in Reader mode on Regular width.
 public struct StudioAppearancePopover: View {
     public static let fixedWidth: CGFloat = 268
 
     public static func fixedHeight(showsFocusToggle: Bool) -> CGFloat {
-        showsFocusToggle ? 354 : 292
+        showsFocusToggle ? 252 : 190
     }
 
     @Environment(AppStateStore.self) private var store
@@ -2065,122 +2160,88 @@ public struct StudioAppearancePopover: View {
         let thumbBorder = palette.isHighContrast ? palette.accent : palette.hairline
 
         VStack(alignment: .leading, spacing: 14) {
-            // Header: 设置
-            HStack(spacing: 8) {
-                Image(systemName: "gearshape")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.accent)
-                    .accessibilityHidden(true)
-
-                Text("设置")
-                    .font(.headline)
-                    .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold))
-                    .foregroundStyle(palette.ink)
-
-                Spacer(minLength: 4)
-
-                Text("\(currentAppearance.displayName) · \(currentFontScale.displayName)")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
-            }
-
-            HairlineDivider()
-
-            // 1. 外观主题: 2 calm sculpted studio swatches (柔白 | 墨夜) committing atomically inside GPU snapshot dissolve
-            VStack(alignment: .leading, spacing: 8) {
-                Text("外观主题")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
-
-                HStack(spacing: 12) {
-                    ForEach(ReaderAppearance.studioSwatches) { swatch in
-                        surfaceSwatchButton(swatch, isSelected: currentAppearance == swatch)
-                    }
+            // 1. Two calm sculpted studio swatches (柔白 | 墨夜) — self-explanatory visual surfaces
+            HStack(spacing: 12) {
+                ForEach(ReaderAppearance.studioSwatches) { swatch in
+                    surfaceSwatchButton(swatch, isSelected: currentAppearance == swatch)
                 }
             }
 
             HairlineDivider()
 
-            // 2. 全局字号: Direct 3-option selector (A- | 标准 | A+) with pure-GPU Animatable sliding thumb
-            VStack(alignment: .leading, spacing: 8) {
-                Text("全局字号")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
+            // 2. Direct 3-option global font-scale bar (A- | 标准 | A+) with pure-GPU Animatable sliding thumb
+            ZStack {
+                StudioFontScaleSlidingThumb(
+                    normalizedIndex: Self.scaleIndex(for: currentFontScale),
+                    slotCount: 3,
+                    fillColor: thumbFill,
+                    borderColor: thumbBorder,
+                    isDark: palette.isDark,
+                    isHighContrast: palette.isHighContrast
+                )
+                .transaction(value: currentFontScale) { tx in
+                    if reduceMotion {
+                        tx.animation = nil
+                    } else {
+                        tx.disablesAnimations = false
+                        tx.animation = .spring(response: 0.26, dampingFraction: 0.84)
+                    }
+                }
 
-                ZStack {
-                    StudioFontScaleSlidingThumb(
-                        normalizedIndex: Self.scaleIndex(for: currentFontScale),
-                        slotCount: 3,
-                        fillColor: thumbFill,
-                        borderColor: thumbBorder,
-                        isDark: palette.isDark,
-                        isHighContrast: palette.isHighContrast
+                HStack(spacing: 3) {
+                    fontScaleSegmentButton(
+                        title: "A-",
+                        targetScale: .compact,
+                        isSelected: currentFontScale == .compact,
+                        fontSize: 14,
+                        fontDesign: .serif,
+                        accessibilityHintText: "切换为紧凑小字号"
                     )
-                    .transaction(value: currentFontScale) { tx in
-                        if reduceMotion {
-                            tx.animation = nil
-                        } else {
-                            tx.disablesAnimations = false
-                            tx.animation = .spring(response: 0.26, dampingFraction: 0.84)
-                        }
-                    }
 
-                    HStack(spacing: 3) {
-                        fontScaleSegmentButton(
-                            title: "A-",
-                            targetScale: .compact,
-                            isSelected: currentFontScale == .compact,
-                            fontSize: 14,
-                            fontDesign: .serif,
-                            accessibilityHintText: "切换为紧凑小字号"
-                        )
+                    fontScaleSegmentButton(
+                        title: "标准",
+                        targetScale: .standard,
+                        isSelected: currentFontScale == .standard,
+                        fontSize: 13.5,
+                        fontDesign: .default,
+                        accessibilityHintText: "切换为标准字号"
+                    )
 
-                        fontScaleSegmentButton(
-                            title: "标准",
-                            targetScale: .standard,
-                            isSelected: currentFontScale == .standard,
-                            fontSize: 13.5,
-                            fontDesign: .default,
-                            accessibilityHintText: "切换为标准字号"
-                        )
-
-                        fontScaleSegmentButton(
-                            title: "A+",
-                            targetScale: .large,
-                            isSelected: currentFontScale == .large,
-                            fontSize: 16.5,
-                            fontDesign: .serif,
-                            accessibilityHintText: "切换为舒适大字号"
-                        )
-                    }
+                    fontScaleSegmentButton(
+                        title: "A+",
+                        targetScale: .large,
+                        isSelected: currentFontScale == .large,
+                        fontSize: 16.5,
+                        fontDesign: .serif,
+                        accessibilityHintText: "切换为舒适大字号"
+                    )
                 }
-                .frame(height: EditorialMetrics.minTapTarget - 6)
-                .padding(3)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(palette.linen)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
-                        .allowsHitTesting(false)
-                )
             }
+            .frame(height: EditorialMetrics.minTapTarget - 6)
+            .padding(3)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(palette.linen)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+                    .allowsHitTesting(false)
+            )
 
             // 3. 专注阅读 (visible exclusively in 精读 Reader mode on Regular width where a persistent sidebar exists)
             if store.activeMode == .reader && horizontalSizeClass == .regular {
                 HairlineDivider()
 
                 Toggle(isOn: focusReadingBinding) {
-                    Text("专注阅读（隐藏侧栏）")
+                    Text("专注阅读")
                         .font(.subheadline)
                         .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
                 }
                 .tint(palette.accent)
-                .accessibilityLabel("专注阅读（隐藏侧栏）")
+                .accessibilityLabel("专注阅读，隐藏侧栏")
             }
         }
         .padding(16)
@@ -8188,7 +8249,7 @@ public struct StudioSidebarFilterOption: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Borderless Apple-native tonal filter chip supporting optional `matchedGeometryEffect` pill glide.
+/// Borderless Apple-native tonal filter chip with pure-GPU spring pill fill (zero `matchedGeometryEffect`).
 public struct StudioSidebarFilterChip: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -8199,8 +8260,6 @@ public struct StudioSidebarFilterChip: View {
     public let systemImage: String?
     public let isSelected: Bool
     public let action: () -> Void
-    private let glideNamespace: Namespace.ID?
-    private let glideID: String
 
     public init(
         title: String,
@@ -8211,12 +8270,12 @@ public struct StudioSidebarFilterChip: View {
         glideID: String = "studioSidebarFilterActivePill",
         action: @escaping () -> Void
     ) {
+        _ = glideNamespace
+        _ = glideID
         self.title = title
         self.count = count
         self.systemImage = systemImage
         self.isSelected = isSelected
-        self.glideNamespace = glideNamespace
-        self.glideID = glideID
         self.action = action
     }
 
@@ -8263,16 +8322,9 @@ public struct StudioSidebarFilterChip: View {
                 ZStack {
                     Capsule(style: .continuous)
                         .fill(palette.linen)
-                    if isSelected {
-                        if let glideNamespace {
-                            Capsule(style: .continuous)
-                                .fill(palette.accent)
-                                .matchedGeometryEffect(id: glideID, in: glideNamespace)
-                        } else {
-                            Capsule(style: .continuous)
-                                .fill(palette.accent)
-                        }
-                    }
+                    Capsule(style: .continuous)
+                        .fill(palette.accent)
+                        .opacity(isSelected ? 1 : 0)
                 }
             }
             .overlay(
@@ -8281,6 +8333,10 @@ public struct StudioSidebarFilterChip: View {
                         isSelected ? Color.clear : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
                         lineWidth: palette.isHighContrast ? 1.0 : 0.5
                     )
+            )
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion),
+                value: isSelected
             )
             .frame(minHeight: EditorialMetrics.minTapTarget)
             .contentShape(Rectangle())
@@ -8291,10 +8347,9 @@ public struct StudioSidebarFilterChip: View {
     }
 }
 
-/// Horizontal scrollable strip of unified sidebar filter chips with `matchedGeometryEffect` gliding active pill.
+/// Horizontal scrollable strip of unified sidebar filter chips with pure-GPU spring pill transitions.
 public struct StudioSidebarFilterStrip: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var activeFilterNamespace
 
     public let options: [StudioSidebarFilterOption]
     @Binding public var selection: String
@@ -8312,8 +8367,7 @@ public struct StudioSidebarFilterStrip: View {
                         title: option.title,
                         count: option.count,
                         systemImage: option.systemImage,
-                        isSelected: selection == option.id,
-                        glideNamespace: activeFilterNamespace
+                        isSelected: selection == option.id
                     ) {
                         selection = option.id
                     }
@@ -8599,7 +8653,7 @@ public struct StudioSidebarEmptyState: View {
     public init(
         systemImage: String = "magnifyingglass",
         title: String,
-        message: String,
+        message: String = "",
         resetLabel: String? = "重置筛选",
         onReset: (() -> Void)? = nil
     ) {
@@ -8622,10 +8676,12 @@ public struct StudioSidebarEmptyState: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(palette.ink)
 
-            Text(message)
-                .font(EditorialFonts.footnote)
-                .foregroundStyle(palette.secondaryInk)
-                .multilineTextAlignment(.center)
+            if !message.isEmpty {
+                Text(message)
+                    .font(EditorialFonts.footnote)
+                    .foregroundStyle(palette.secondaryInk)
+                    .multilineTextAlignment(.center)
+            }
 
             if let resetLabel, let onReset {
                 Button(resetLabel, action: onReset)
@@ -9375,7 +9431,7 @@ public struct CodePlateView: View {
                             .accessibilityHint("轻点跳转到 Hackage 类型检索")
                         }
 
-                        if !languageLabel.isEmpty, hasHeaderTitle, (lookupQuery == nil || !isDefaultHaskell) {
+                        if !languageLabel.isEmpty, hasHeaderTitle, !isDefaultHaskell {
                             Text(languageLabel)
                                 .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.codeMuted)
@@ -10098,23 +10154,15 @@ public struct EditorialConceptMediaCard: View {
 
     // MARK: Header
 
+    private var cleanedSubtitle: String {
+        item.subtitle
+            .replacingOccurrences(of: " · 三幕慢速高清精讲（含画内标注）", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var headerSection: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    EditorialBadge(
-                        item.isVideo ? "概念精讲短片" : "交互动态图解",
-                        tone: .neutral,
-                        systemImage: item.isVideo ? "film" : "waveform.path.ecg"
-                    )
-
-                    if !item.durationLabel.isEmpty {
-                        Text(item.durationLabel)
-                            .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.mutedInk)
-                    }
-                }
-
                 EditorialInlineText(
                     item.title,
                     font: EditorialFonts.scaled(
@@ -10129,9 +10177,9 @@ public struct EditorialConceptMediaCard: View {
                     showCodeBackground: false
                 )
 
-                if !item.subtitle.isEmpty {
+                if !cleanedSubtitle.isEmpty {
                     EditorialInlineText(
-                        item.subtitle,
+                        cleanedSubtitle,
                         font: EditorialFonts.scaledFootnote(fontScale),
                         color: palette.secondaryInk,
                         codePointSize: 12,
@@ -10147,7 +10195,7 @@ public struct EditorialConceptMediaCard: View {
                 Button {
                     teardownVideoPlayer()
                 } label: {
-                    Label("暂停收起", systemImage: "stop.circle")
+                    Label("收起", systemImage: "stop.circle")
                         .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
                         .foregroundStyle(palette.secondaryInk)
                         .padding(.horizontal, 11)
@@ -10159,6 +10207,11 @@ public struct EditorialConceptMediaCard: View {
                 .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
                 .hoverEffect(.highlight)
                 .accessibilityLabel("停止并释放视频播放器")
+            } else if !item.durationLabel.isEmpty {
+                Text(item.durationLabel)
+                    .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.mutedInk)
+                    .padding(.top, 3)
             }
         }
     }
@@ -10223,22 +10276,24 @@ public struct EditorialConceptMediaCard: View {
                             }
                             .accessibilityHidden(true)
 
-                            // Bottom-right calm metadata pill
-                            VStack {
-                                Spacer()
-                                HStack {
+                            // Bottom-right quiet duration badge (center Play medallion already signals tap-to-play)
+                            if !item.durationLabel.isEmpty {
+                                VStack {
                                     Spacer()
-                                    Label("轻点播放 · \(item.durationLabel)", systemImage: "play.circle")
-                                        .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
-                                        .foregroundStyle(Color.white.opacity(0.92))
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color.black.opacity(0.58), in: Capsule())
-                                        .overlay(
-                                            Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
-                                        )
+                                    HStack {
+                                        Spacer()
+                                        Text(item.durationLabel)
+                                            .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale).monospacedDigit())
+                                            .foregroundStyle(Color.white.opacity(0.92))
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 4)
+                                            .background(Color.black.opacity(0.58), in: Capsule())
+                                            .overlay(
+                                                Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                                            )
+                                    }
+                                    .padding(10)
                                 }
-                                .padding(10)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -10288,7 +10343,7 @@ public struct EditorialConceptMediaCard: View {
                     .accessibilityHint(isLottiePlaying ? "轻点暂停动效" : "轻点播放动效")
 
                     if reduceMotion {
-                        Label("减弱动态 · 拖动滑块步进", systemImage: "hand.draw")
+                        Label("减弱动态", systemImage: "hand.draw")
                             .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
                             .foregroundStyle(palette.secondaryInk)
                             .padding(.horizontal, 10)
@@ -10297,21 +10352,6 @@ public struct EditorialConceptMediaCard: View {
                             .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
                             .padding(10)
                             .allowsHitTesting(false)
-                    } else if !isLottiePlaying {
-                        HStack(spacing: 5) {
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(palette.accent)
-                            Text("轻点播放")
-                                .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.ink)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(palette.folio.opacity(0.94), in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
-                        .padding(10)
-                        .allowsHitTesting(false)
                     }
                 }
             }
@@ -10348,11 +10388,6 @@ public struct EditorialConceptMediaCard: View {
                     Capsule()
                         .strokeBorder(palette.accent.opacity(0.28), lineWidth: 0.5)
                 )
-
-                Text(isLottiePlaying ? "同步解说中" : "当前画面解说")
-                    .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(1)
 
                 Spacer(minLength: 6)
 
@@ -10570,29 +10605,16 @@ public struct EditorialConceptMediaCard: View {
     // MARK: Synchronized Chinese Key Takeaway & Interactive 3-Act Breakdown
 
     private func keyTakeawaySection(_ takeaway: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("看懂要点")
-                .font(
-                    EditorialFonts.scaled(
-                        11.5,
-                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                        scale: fontScale
-                    )
-                )
-                .foregroundStyle(item.isVideo ? palette.accent : palette.jade)
-                .tracking(0.4)
-
-            EditorialInlineText(
-                takeaway,
-                font: EditorialFonts.scaled(compact ? 13 : 13.5, weight: .medium, scale: fontScale),
-                color: palette.ink,
-                codePointSize: compact ? 12.5 : 13,
-                lineSpacing: 3.5,
-                alignment: .leading,
-                showCodeBackground: false
-            )
-            .fixedSize(horizontal: false, vertical: true)
-        }
+        EditorialInlineText(
+            takeaway,
+            font: EditorialFonts.scaled(compact ? 13 : 13.5, weight: .medium, scale: fontScale),
+            color: palette.ink,
+            codePointSize: compact ? 12.5 : 13,
+            lineSpacing: 3.5,
+            alignment: .leading,
+            showCodeBackground: false
+        )
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, 11)
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -10620,7 +10642,7 @@ public struct EditorialConceptMediaCard: View {
                         .foregroundStyle(palette.secondaryInk)
                         .accessibilityHidden(true)
 
-                    Text(item.isVideo ? "分幕文字讲解" : "分阶段同步讲解")
+                    Text(item.isVideo ? "分幕讲解" : "分步讲解")
                         .font(
                             EditorialFonts.scaled(
                                 12,
@@ -10633,22 +10655,15 @@ public struct EditorialConceptMediaCard: View {
 
                 Spacer(minLength: 8)
 
-                if item.isVideo {
-                    if let activeVideoIndex, activePlayer != nil {
-                        Text("播放中 · 第 \(activeVideoIndex + 1)/\(beats.count) 幕")
-                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(palette.accent)
-                            .lineLimit(1)
-                    } else {
-                        Text("轻点任一幕跳转")
-                            .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.mutedInk)
-                            .lineLimit(1)
-                    }
-                } else {
-                    Text(isLottiePlaying ? "演示中 · 阶段 \(activeLottieIndex + 1)/\(beats.count)" : "轻点任一阶段定格查看")
-                        .font(EditorialFonts.scaledCode(11, weight: isLottiePlaying ? .semibold : .medium, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isLottiePlaying ? palette.accent : palette.mutedInk)
+                if item.isVideo, let activeVideoIndex, activePlayer != nil {
+                    Text("\(activeVideoIndex + 1) / \(beats.count)")
+                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                } else if !item.isVideo && isLottiePlaying {
+                    Text("\(activeLottieIndex + 1) / \(beats.count)")
+                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.accent)
                         .lineLimit(1)
                 }
             }

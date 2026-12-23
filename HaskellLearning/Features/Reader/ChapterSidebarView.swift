@@ -152,6 +152,17 @@ private enum ChapterSidebarPreparedIndexCache {
         }
     }
 
+    private static func shortStageTitle(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = trimmed.range(of: "·") {
+            let suffix = trimmed[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !suffix.isEmpty {
+                return suffix
+            }
+        }
+        return trimmed
+    }
+
     private static func buildGroups(
         from stageGroups: [ChapterStageGroup],
         indexKey: ChapterSidebarIndexKey
@@ -208,7 +219,7 @@ private enum ChapterSidebarPreparedIndexCache {
             builtGroups.append(
                 PreparedSidebarStageGroup(
                     id: group.stage,
-                    stageLabel: group.stageLabel,
+                    stageLabel: shortStageTitle(group.stageLabel),
                     countText: "\(chaptersMeta.count) 章",
                     chapters: chaptersMeta
                 )
@@ -953,7 +964,7 @@ public struct ChapterSidebarView: View {
                         StudioSidebarEmptyState(
                             systemImage: "doc.text.magnifyingglass",
                             title: "未找到匹配章节",
-                            message: "尝试清除筛选或搜索其他关键词",
+                            message: "",
                             resetLabel: "重置筛选"
                         ) {
                             searchText = ""
@@ -1299,81 +1310,37 @@ private struct ChapterSidebarLastReadSyncObserver: View {
     }
 }
 
-// MARK: - Calm Lightweight Sidebar Header (1-Line Reading Progress + 120fps Liquid Filter Chip Bar)
+// MARK: - Calm Lightweight Sidebar Header (120fps Liquid Filter Chip Bar)
 
 private struct ChapterSidebarHeaderPanel: View {
     let totalChapters: Int
     @Binding var activeFilterId: String
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.legibilityWeight) private var legibilityWeight
 
     var body: some View {
         let completedCount = store.completedChapterCount
         let bookmarkedCount = store.bookmarkedChapterIds.count
         let unreadCount = max(0, totalChapters - completedCount)
-        let progress = totalChapters > 0
-            ? min(1.0, max(0.0, Double(completedCount) / Double(totalChapters)))
-            : 0.0
-        let isAllDone = totalChapters > 0 && completedCount >= totalChapters
 
-        VStack(alignment: .leading, spacing: 9) {
-            // 1. Calm 1-line reading progress
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("已精读 \(completedCount) / \(totalChapters) 章")
-                    .font(
-                        EditorialFonts.scaled(
-                            12.5,
-                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold),
-                            scale: fontScale
-                        ).monospacedDigit()
-                    )
-                    .foregroundStyle(isAllDone ? palette.jade : palette.secondaryInk)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Text("\(Int((progress * 100).rounded()))%")
-                    .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(isAllDone ? palette.jade : palette.mutedInk)
-                    .lineLimit(1)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("精读进度：已完成 \(completedCount) 章，共 \(totalChapters) 章")
-
-            // 2. Slim hairline progress track (zero GeometryReader, zero animation storms)
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(palette.linen)
-                Capsule(style: .continuous)
-                    .fill(isAllDone ? palette.jade : palette.accent)
-                    .scaleEffect(x: progress > 0 ? max(0.025, progress) : 0.0001, y: 1, anchor: .leading)
-                    .opacity(progress > 0 ? 1 : 0)
-            }
-            .frame(height: 2.5)
-            .accessibilityHidden(true)
-
-            // 3. Pure-GPU 120fps liquid-glide filter chips (全部 | 已收藏 | 未读, ZERO matchedGeometryEffect)
-            StudioLiquidFilterChipBar(
-                items: ChapterFilterKind.allCases,
-                selection: activeFilterId,
-                title: \.label,
-                badgeCount: { kind in
-                    switch kind {
-                    case .all: return totalChapters
-                    case .bookmarked: return bookmarkedCount
-                    case .unread: return unreadCount
-                    }
-                },
-                accessibilityId: { "chapter_filter_\($0.rawValue)" },
-                onSelect: { kind in
-                    guard activeFilterId != kind.rawValue else { return }
-                    activeFilterId = kind.rawValue
+        // Pure-GPU 120fps liquid-glide filter chips (全部 | 已收藏 | 未读, ZERO matchedGeometryEffect)
+        StudioLiquidFilterChipBar(
+            items: ChapterFilterKind.allCases,
+            selection: activeFilterId,
+            title: \.label,
+            badgeCount: { kind in
+                switch kind {
+                case .all: return totalChapters
+                case .bookmarked: return bookmarkedCount
+                case .unread: return unreadCount
                 }
-            )
-        }
+            },
+            accessibilityId: { "chapter_filter_\($0.rawValue)" },
+            onSelect: { kind in
+                guard activeFilterId != kind.rawValue else { return }
+                activeFilterId = kind.rawValue
+            }
+        )
         .padding(.vertical, 2)
     }
 }
@@ -1388,19 +1355,11 @@ private struct ChapterSidebarStageHeaderLeaf: View, Equatable {
     let fontScale: ReaderFontScale
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(stageLabel)
-                .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
-                .foregroundStyle(palette.mutedInk)
-                .lineLimit(1)
-
-            Spacer(minLength: 4)
-
-            Text(countText)
-                .font(EditorialFonts.scaledCode(11.5, scale: fontScale).monospacedDigit())
-                .foregroundStyle(palette.mutedInk)
-                .lineLimit(1)
-        }
+        Text(stageLabel)
+            .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
+            .foregroundStyle(palette.mutedInk)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1611,32 +1570,25 @@ private struct ChapterSidebarChapterTitleColumn: View, Equatable {
     let legibilityWeight: LegibilityWeight?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2.5) {
-            Text(title)
-                .font(
-                    EditorialFonts.scaled(
-                        14,
-                        weight: EditorialFonts.weight(
-                            for: legibilityWeight,
-                            regular: isSelected ? .semibold : .medium,
-                            bold: .bold
-                        ),
-                        scale: fontScale
-                    )
+        Text(title)
+            .font(
+                EditorialFonts.scaled(
+                    14,
+                    weight: EditorialFonts.weight(
+                        for: legibilityWeight,
+                        regular: isSelected ? .semibold : .medium,
+                        bold: .bold
+                    ),
+                    scale: fontScale
                 )
-                .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                .lineSpacing(1.5)
-                .lineLimit(2)
-                .truncationMode(.tail)
-
-            Text(subtitle)
-                .font(EditorialFonts.scaled(12, scale: fontScale))
-                .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary)
+            )
+            .foregroundStyle(isSelected ? palette.accent : palette.ink)
+            .lineSpacing(1.5)
+            .lineLimit(2)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilitySummary)
     }
 }
 
@@ -1886,7 +1838,7 @@ private struct ChapterSidebarSearchBar: View {
     var body: some View {
         StudioSidebarSearchField(
             text: $text,
-            prompt: "搜索章节、小节或主题…",
+            prompt: "搜索章节或主题",
             accessibilityIdentifier: "chapter-sidebar-search",
             isActiveWorkspace: store.activeMode == .reader
         )

@@ -94,21 +94,10 @@ public struct InteractivePlaygroundsDetailView: View {
                 )
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 2.5) {
-                HStack(spacing: 8) {
-                    Text(kind.title)
-                        .font(EditorialFonts.scaledHeading(fontScale, design: .serif))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-
-                    EditorialBadge("交互工坊 \(kind.indexNumber)", tone: .accent)
-                }
-
-                Text(kind.subtitle)
-                    .font(EditorialFonts.scaledCaption(fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(2)
-            }
+            Text(kind.title)
+                .font(EditorialFonts.scaledHeading(fontScale, design: .serif))
+                .foregroundStyle(palette.ink)
+                .lineLimit(1)
 
             Spacer(minLength: 8)
 
@@ -159,7 +148,7 @@ public struct InteractivePlaygroundSidebarRows: View {
                     StudioSidebarIndexBadge(kind.indexNumber, isSelected: isSelected)
                 },
                 trailing: {
-                    trailingStatus(for: kind, isSelected: isSelected)
+                    EmptyView()
                 }
             )
         }
@@ -175,32 +164,6 @@ public struct InteractivePlaygroundSidebarRows: View {
             return "纯函数循环节拍"
         case .songStudio:
             return "多乐器编曲工作台"
-        }
-    }
-
-    @ViewBuilder
-    private func trailingStatus(for kind: InteractivePlaygroundKind, isSelected: Bool) -> some View {
-        switch kind {
-        case .cubeComposer:
-            Text("\(CubeComposerPuzzle.all.count) 关")
-                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                .fixedSize()
-        case .ensoDataflow:
-            Text("4 节点")
-                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                .fixedSize()
-        case .strudelRhythm:
-            Text("16 步")
-                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                .fixedSize()
-        case .songStudio:
-            Text("5 乐器")
-                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                .foregroundStyle(isSelected ? palette.accent : palette.mutedInk)
-                .fixedSize()
         }
     }
 }
@@ -693,8 +656,6 @@ public struct CubeComposerLabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    @Namespace private var puzzleTabNamespace
-
     @State private var puzzleIndex: Int = 0
     @State private var stages: [CubeStageItem] = CubeComposerPuzzle.all[0].initialOperations.map { CubeStageItem(operation: $0) }
     @State private var showHint: Bool = false
@@ -822,16 +783,10 @@ public struct CubeComposerLabView: View {
                         }
                         .padding(.horizontal, 12)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
-                        .background {
-                            if isSelected {
-                                Capsule(style: .continuous)
-                                    .fill(palette.accent)
-                                    .matchedGeometryEffect(id: "cube-puzzle-active-pill", in: puzzleTabNamespace)
-                            } else {
-                                Capsule(style: .continuous)
-                                    .fill(palette.folio)
-                            }
-                        }
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? palette.accent : palette.folio)
+                        )
                         .overlay(
                             Capsule(style: .continuous)
                                 .strokeBorder(
@@ -853,30 +808,21 @@ public struct CubeComposerLabView: View {
 
     private func puzzleHeaderSection(isMatched: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text("\(puzzle.indexLabel) · \(puzzle.title)")
-                            .font(EditorialFonts.scaledSubhead(fontScale))
-                            .foregroundStyle(palette.ink)
+            HStack(alignment: .center, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("\(puzzle.indexLabel) · \(puzzle.title)")
+                        .font(EditorialFonts.scaledSubhead(fontScale))
+                        .foregroundStyle(palette.ink)
 
-                        if isMatched {
-                            EditorialBadge("序列匹配", tone: .verified, systemImage: "checkmark.seal.fill")
-                                .transition(.scale(scale: 0.84).combined(with: .opacity))
-                        } else {
-                            EditorialBadge("\(stages.count) 阶组合", tone: .neutral)
-                                .transition(.opacity)
-                        }
+                    if isMatched {
+                        EditorialBadge("序列匹配", tone: .verified, systemImage: "checkmark.seal.fill")
+                            .transition(.scale(scale: 0.84).combined(with: .opacity))
                     }
-                    .animation(
-                        EditorialMotion.resolve(Self.choreographySpring, reduceMotion: reduceMotion),
-                        value: isMatched
-                    )
-
-                    Text(puzzle.subtitle)
-                        .font(EditorialFonts.scaledCaption(fontScale))
-                        .foregroundStyle(palette.secondaryInk)
                 }
+                .animation(
+                    EditorialMotion.resolve(Self.choreographySpring, reduceMotion: reduceMotion),
+                    value: isMatched
+                )
 
                 Spacer(minLength: 8)
 
@@ -938,17 +884,9 @@ public struct CubeComposerLabView: View {
         isMatched: Bool
     ) -> some View {
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("实时转换流水线")
-                    .font(EditorialFonts.scaledCardTitle(fontScale))
-                    .foregroundStyle(palette.ink)
-                Spacer()
-                Text("输入 → \(stages.count) 阶函数 → 输出")
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.mutedInk)
-                    .contentTransition(.numericText(value: Double(stages.count)))
-                    .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: stages.count)
-            }
+            Text("转换流水线")
+                .font(EditorialFonts.scaledCardTitle(fontScale))
+                .foregroundStyle(palette.ink)
 
             // Input sequence floating cleanly on open canvas
             HStack(alignment: .center, spacing: 12) {
@@ -980,7 +918,7 @@ public struct CubeComposerLabView: View {
                     Image(systemName: "arrow.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.mutedInk)
-                    Text("轻点高阶函数积木，在此构建纯函数转换流水线")
+                    Text("从函数积木添加步骤")
                         .font(EditorialFonts.scaledFootnote(fontScale))
                         .foregroundStyle(palette.mutedInk)
                 }
@@ -1046,22 +984,13 @@ public struct CubeComposerLabView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 8) {
                     EditorialBadge(
-                        "目标序列",
+                        isMatched ? "目标已匹配" : "目标序列",
                         tone: isMatched ? .verified : .accent,
                         systemImage: isMatched ? "checkmark.circle.fill" : "flag.checkered"
                     )
 
                     Spacer(minLength: 4)
-
-                    if isMatched {
-                        EditorialBadge("目标已匹配", tone: .verified, systemImage: "checkmark.circle.fill")
-                            .transition(.scale(scale: 0.78).combined(with: .opacity))
-                    }
                 }
-
-                Text(isMatched ? "输出完全一致，纯函数组合验证通过" : "调整流水线函数顺序，使终态输出匹配目标序列")
-                    .font(EditorialFonts.scaledFootnote(fontScale))
-                    .foregroundStyle(isMatched ? palette.verified : palette.secondaryInk)
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {
@@ -1132,17 +1061,9 @@ public struct CubeComposerLabView: View {
 
     private var functionPaletteSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("高阶函数积木")
-                    .font(EditorialFonts.scaledCardTitle(fontScale))
-                    .foregroundStyle(palette.ink)
-
-                Spacer()
-
-                Text("最多 \(maxStages) 阶")
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(palette.mutedInk)
-            }
+            Text("高阶函数积木")
+                .font(EditorialFonts.scaledCardTitle(fontScale))
+                .foregroundStyle(palette.ink)
 
             EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach(puzzle.availableOperations) { op in
@@ -1157,10 +1078,6 @@ public struct CubeComposerLabView: View {
                             Text(op.shortLabel)
                                 .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
                                 .foregroundStyle(palette.ink)
-
-                            Text(op.categoryNote)
-                                .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.mutedInk)
                         }
                         .padding(.horizontal, 11)
                         .frame(minHeight: EditorialMetrics.minTapTarget)
@@ -1189,21 +1106,13 @@ public struct CubeComposerLabView: View {
         isMatched: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("等价 Haskell 函数组合")
-                    .font(EditorialFonts.scaled(
-                        12.5,
-                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                        scale: fontScale
-                    ))
-                    .foregroundStyle(palette.secondaryInk)
-
-                Spacer()
-
-                Text("(f . g) x = f (g x)")
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.mutedInk)
-            }
+            Text("Haskell 函数组合")
+                .font(EditorialFonts.scaled(
+                    12.5,
+                    weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                    scale: fontScale
+                ))
+                .foregroundStyle(palette.secondaryInk)
 
             VStack(alignment: .leading, spacing: 5) {
                 Text(HaskellSyntaxHighlighter.highlight(composedHaskellExpression))
@@ -1291,26 +1200,16 @@ private struct CubeStageRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Animated vertical architectural stem + downward chevron cascade (one-shot, zero idle timers)
-            HStack(alignment: .center, spacing: 6) {
-                CubeFlowConnectorCanvas(
-                    stageIndex: index,
-                    totalStages: totalStages,
-                    progress: flowProgress,
-                    accentColor: isVerifiedEnd ? palette.verified : palette.accent,
-                    hairlineColor: palette.structuralRule.opacity(0.45)
-                )
-                .frame(width: 28, height: 22)
-                .padding(.leading, 8)
-                .allowsHitTesting(false)
-
-                Text("Step \(index + 1)")
-                    .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(isVerifiedEnd ? palette.verified : palette.mutedInk)
-
-                Text("· \(stage.operation.categoryNote)")
-                    .font(EditorialFonts.scaled(10.5, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.mutedInk.opacity(0.85))
-            }
+            CubeFlowConnectorCanvas(
+                stageIndex: index,
+                totalStages: totalStages,
+                progress: flowProgress,
+                accentColor: isVerifiedEnd ? palette.verified : palette.accent,
+                hairlineColor: palette.structuralRule.opacity(0.45)
+            )
+            .frame(width: 28, height: 22)
+            .padding(.leading, 8)
+            .allowsHitTesting(false)
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -1373,7 +1272,7 @@ private struct CubeStageRowView: View {
                         .foregroundStyle(isVerifiedEnd ? palette.verified : palette.accent)
 
                     if intermediateTokens.isEmpty {
-                        Text("[]  (空序列)")
+                        Text("[]")
                             .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
                             .foregroundStyle(palette.mutedInk)
                     } else {
@@ -1383,12 +1282,7 @@ private struct CubeStageRowView: View {
                         )
                     }
 
-                    Spacer(minLength: 4)
-
-                    Text("\(intermediateTokens.count) 项")
-                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.mutedInk)
-                        .contentTransition(.numericText(value: Double(intermediateTokens.count)))
+                    Spacer(minLength: 0)
                 }
             }
             .padding(.horizontal, 14)
@@ -1565,10 +1459,6 @@ private struct CubeCompletionBloomCanvas: View, Animatable {
 private struct CubeTokenStripView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Local namespace guarantees strictly one source view per unique `token.id` inside each strip
-    /// (zero duplicate `matchedGeometryEffect` warnings while powering smooth spring flight on reorder/reverse).
-    @Namespace private var tokenSpace
-
     let tokens: [CubeToken]
     let verified: Bool
 
@@ -1578,7 +1468,6 @@ private struct CubeTokenStripView: View {
         EditorialFlowLayout(horizontalSpacing: 7, verticalSpacing: 7) {
             ForEach(tokens) { token in
                 CubeGeometricTile(value: token.value, verified: verified)
-                    .matchedGeometryEffect(id: token.id, in: tokenSpace)
                     .transition(
                         .asymmetric(
                             insertion: .scale(scale: 0.72).combined(with: .opacity),
@@ -1926,6 +1815,7 @@ public struct EnsoDataflowLabView: View {
 
                 Spacer(minLength: 8)
 
+                ensoStatusBadge
                 quickExperimentButton
             }
 
@@ -1937,8 +1827,24 @@ public struct EnsoDataflowLabView: View {
                     accessibilityTitle: "选择效应管道类型",
                     title: \.title
                 )
-                quickExperimentButton
+                HStack(spacing: 8) {
+                    ensoStatusBadge
+                    Spacer(minLength: 4)
+                    quickExperimentButton
+                }
             }
+        }
+        .animation(EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion), value: node3Value.isValid)
+    }
+
+    @ViewBuilder
+    private var ensoStatusBadge: some View {
+        if node3Value.isValid {
+            EditorialBadge("通路求值", tone: .verified, systemImage: "checkmark.circle.fill")
+                .transition(.scale(scale: 0.88).combined(with: .opacity))
+        } else {
+            EditorialBadge("短路传播", tone: .fault, systemImage: "exclamationmark.triangle.fill")
+                .transition(.scale(scale: 0.88).combined(with: .opacity))
         }
     }
 
@@ -1969,26 +1875,7 @@ public struct EnsoDataflowLabView: View {
     // MARK: Open 4-Node Visual Dataflow Stage (Zero Outer Nested Card, Zero GeometryReader)
 
     private var openDataflowStage: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Text("4 节点实时数据流")
-                    .font(EditorialFonts.scaledCardTitle(fontScale))
-                    .foregroundStyle(palette.ink)
-
-                EditorialBadge(mode.typeSignature, tone: .neutral)
-
-                Spacer()
-
-                if node3Value.isValid {
-                    EditorialBadge("通路求值", tone: .verified, systemImage: "checkmark.circle.fill")
-                        .transition(.scale(scale: 0.88).combined(with: .opacity))
-                } else {
-                    EditorialBadge("短路传播", tone: .fault, systemImage: "exclamationmark.triangle.fill")
-                        .transition(.scale(scale: 0.88).combined(with: .opacity))
-                }
-            }
-            .animation(EditorialMotion.resolve(EditorialMotion.heroMorph, reduceMotion: reduceMotion), value: node3Value.isValid)
-
+        Group {
             if isWideLandscape {
                 ensoFourColumnGraph
             } else {
@@ -2166,23 +2053,16 @@ public struct EnsoDataflowLabView: View {
             preview: node3Value.formatted(mode: mode),
             previewTone: node3Value.isValid ? .accent : .fault
         ) {
-            VStack(alignment: .leading, spacing: 8) {
-                StudioPrecisionScrubber(
-                    label: "safeDiv",
-                    valueText: divisor == 0 ? "d = 0 !" : "d = \(divisor)",
-                    value: $divisor,
-                    range: 0...6,
-                    accentColor: divisor == 0 ? palette.fault : palette.accent,
-                    isDisabled: upstreamFailed,
-                    accessibilityLabel: "除数参数"
-                ) { _ in
-                    triggerSignalPulse()
-                }
-
-                Text(upstreamFailed ? "上游已短路，自动跳过" : (divisor == 0 ? "除数为 0 → 触发短路" : "整除安全返回"))
-                    .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(localFailed || upstreamFailed ? palette.fault : palette.mutedInk)
-                    .lineLimit(1)
+            StudioPrecisionScrubber(
+                label: "safeDiv",
+                valueText: divisor == 0 ? "d = 0 !" : "d = \(divisor)",
+                value: $divisor,
+                range: 0...6,
+                accentColor: divisor == 0 ? palette.fault : palette.accent,
+                isDisabled: upstreamFailed,
+                accessibilityLabel: "除数参数"
+            ) { _ in
+                triggerSignalPulse()
             }
         }
     }
@@ -2199,22 +2079,14 @@ public struct EnsoDataflowLabView: View {
             preview: mode.typeSignature,
             previewTone: .neutral
         ) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(node3Value.formatted(mode: mode))
-                    .font(EditorialFonts.scaledCode(17, weight: .bold, scale: fontScale).monospacedDigit())
-                    .foregroundStyle(isValid ? palette.verified : palette.fault)
-                    .contentTransition(.numericText())
-                    .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: node3Value)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-
-                Text(isValid ? "管道求值成功，结果安全封装在容器内。" : "错误值沿 >>= 短路传递，无需异常捕获。")
-                    .font(EditorialFonts.scaled(11.5, weight: .regular, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(node3Value.formatted(mode: mode))
+                .font(EditorialFonts.scaledCode(19, weight: .bold, scale: fontScale).monospacedDigit())
+                .foregroundStyle(isValid ? palette.verified : palette.fault)
+                .contentTransition(.numericText())
+                .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: node3Value)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -2412,17 +2284,9 @@ public struct EnsoDataflowLabView: View {
 
     private var monadicCodeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("实时单子绑定表达式")
-                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-
-                Spacer()
-
-                Text(mode == .maybe ? "Monad Maybe" : "Monad (Either String)")
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.mutedInk)
-            }
+            Text(mode == .maybe ? "Monad Maybe" : "Monad (Either String)")
+                .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
+                .foregroundStyle(palette.mutedInk)
 
             let highlightedMonadic = HaskellSyntaxHighlighter.highlight(
                 monadicExpression,
@@ -3529,30 +3393,6 @@ public struct StrudelRhythmLabView: View {
                     .accessibilityAddTraits(isActive ? .isSelected : [])
                 }
             }
-
-            // Concise single-line radial spoke voice legend (wraps gracefully at Large font; zero matrix overhead)
-            EditorialFlowLayout(horizontalSpacing: 12, verticalSpacing: 6) {
-                voiceLegendItem(color: palette.ink, code: "bd", label: "内环底鼓")
-                voiceLegendItem(color: palette.accent, code: "sn", label: "中环军鼓")
-                voiceLegendItem(color: palette.verified, code: "rm", label: "外环木鱼")
-                voiceLegendItem(color: palette.secondaryInk, code: "hh", label: "环缘踩镲")
-            }
-            .padding(.top, 2)
-        }
-    }
-
-    private func voiceLegendItem(color: Color, code: String, label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(color)
-                .frame(width: 5.5, height: 5.5)
-            Text(code)
-                .font(EditorialFonts.scaledCode(10.5, weight: .bold, scale: fontScale))
-                .foregroundStyle(palette.secondaryInk)
-            Text(label)
-                .font(EditorialFonts.scaled(11, weight: .regular, scale: fontScale))
-                .foregroundStyle(palette.mutedInk)
-                .lineLimit(1)
         }
     }
 
@@ -3560,43 +3400,24 @@ public struct StrudelRhythmLabView: View {
 
     private func tidalExpressionSection(hasEvery2Rev: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("实时 TidalCycles / Haskell 表达式")
-                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-
-                Spacer()
-
-                Text("Pattern ControlMap")
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.mutedInk)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(HaskellSyntaxHighlighter.highlight(tidalExpression, onDarkWell: true, bypassCache: true))
-                    .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Text(
-                    hasEvery2Rev
-                        ? "-- C1 保持正向 · C2 由 every 2 rev 自动镜像倒放（点击 C1/C2 切换预览）"
-                        : "-- 轻点周期环任意辐条编排重音 · 所有变换均为纯函数组合"
-                )
-                .font(EditorialFonts.scaled(11.5, weight: .regular, scale: fontScale))
+            Text("Pattern ControlMap")
+                .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
                 .foregroundStyle(palette.mutedInk)
+
+            Text(HaskellSyntaxHighlighter.highlight(tidalExpression, onDarkWell: true, bypassCache: true))
+                .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
                 .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(palette.codeWell)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: 0.75)
-            )
+                .padding(.horizontal, 15)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(palette.codeWell)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(palette.hairline, lineWidth: 0.75)
+                )
         }
     }
 
@@ -6222,15 +6043,11 @@ public struct StrudelSongStudioView: View {
 
     private var scalePickerContent: some View {
         HStack(spacing: 6) {
-            HStack(spacing: 4) {
-                Image(systemName: "music.quarternote.3")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.mutedInk)
-                Text("音阶")
-                    .font(EditorialFonts.scaled(11.5, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(palette.mutedInk)
-            }
-            .padding(.trailing, 2)
+            Image(systemName: "music.quarternote.3")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(palette.mutedInk)
+                .padding(.trailing, 2)
+                .accessibilityHidden(true)
 
             ForEach(StudioMusicalScale.allCases) { scale in
                 let isSelected = selectedScale == scale
@@ -6500,15 +6317,6 @@ public struct StrudelSongStudioView: View {
                     toggleNote(step: step, rowValue: rowValue)
                 }
             )
-
-            Text(
-                selectedInstrument.isMelodic
-                    ? "轻点或横向滑动自由绘制音符 · 同一步可叠加多音组成和弦 · 浅灰虚影为其他乐器和声参考"
-                    : "轻点或横向滑动编排 5 声部打击鼓组 · 第 1 / 5 / 9 / 13 步为四拍强拍刻度"
-            )
-            .font(EditorialFonts.scaled(11.5, weight: .regular, scale: fontScale))
-            .foregroundStyle(palette.mutedInk)
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -6572,28 +6380,15 @@ public struct StrudelSongStudioView: View {
                     .accessibilityAddTraits(isActive ? .isSelected : [])
                 }
             }
-
-            Text("所有编曲变换均作为无副作用高阶函数叠加于 stack 之上，关闭即刻无损还原原始乐谱。")
-                .font(EditorialFonts.scaled(11.5, weight: .regular, scale: fontScale))
-                .foregroundStyle(palette.mutedInk)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var strudelCodeWellSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("实时 Haskell / Strudel 多轨表达")
-                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-
-                Spacer()
-
-                Text("stack :: [Pattern a] -> Pattern a")
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
-            }
+            Text("stack :: [Pattern a] -> Pattern a")
+                .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
+                .foregroundStyle(palette.mutedInk)
+                .lineLimit(1)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text(highlightedStrudelCode)

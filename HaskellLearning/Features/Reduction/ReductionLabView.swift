@@ -154,11 +154,6 @@ private struct ReductionEquationalSidebarPane: View {
     @State private var groupsByCategory: [ReductionScenarioCategory: [ReductionScenarioGroup]] = [:]
     @State private var filteredGroups: [ReductionScenarioGroup] = []
     @State private var searchHaystacksById: [String: String] = [:]
-    @State private var totalVariantCount: Int = 0
-
-    private var visibleScenarioCount: Int {
-        filteredGroups.reduce(0) { $0 + $1.items.count }
-    }
 
     /// Decouples 120fps liquid category chip glide from `List` updates via an O(1) pre-indexed lookup
     /// committed inside a single non-animated `Transaction` (<0.05ms, zero `List` row diff animation),
@@ -241,33 +236,17 @@ private struct ReductionEquationalSidebarPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                StudioLiquidFilterChipBar(
-                    items: ReductionScenarioCategory.allCases,
-                    selection: selectedCategory.id,
-                    title: \.filterLabel,
-                    badgeCount: nil,
-                    icon: nil,
-                    accessibilityId: { "reduction_category_\($0.id)" },
-                    onSelect: { category in
-                        selectCategory(category)
-                    }
-                )
-
-                let summaryText: String = selectedCategory == .all && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? "\(indexedScenarios.count) 组等式归约 · \(totalVariantCount) 个对比变体"
-                    : "\(visibleScenarioCount) 组「\(selectedCategory.title)」· 共 \(indexedScenarios.count) 组"
-
-                Text(summaryText)
-                    .font(EditorialFonts.scaledFootnote(fontScale).monospacedDigit())
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
-                    .contentTransition(.numericText())
-                    .animation(
-                        reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86),
-                        value: summaryText
-                    )
-            }
+            StudioLiquidFilterChipBar(
+                items: ReductionScenarioCategory.allCases,
+                selection: selectedCategory.id,
+                title: \.filterLabel,
+                badgeCount: nil,
+                icon: nil,
+                accessibilityId: { "reduction_category_\($0.id)" },
+                onSelect: { category in
+                    selectCategory(category)
+                }
+            )
             .padding(.horizontal, 12)
             .padding(.bottom, 10)
 
@@ -374,20 +353,14 @@ private struct ReductionEquationalSidebarPane: View {
         var built: [IndexedReductionScenario] = []
         built.reserveCapacity(scenarios.count)
         var buckets: [ReductionScenarioCategory: [IndexedReductionScenario]] = [:]
-        var variantsSum = 0
 
         for scenario in scenarios {
-            variantsSum += scenario.variants.count
             let compactSub = ReductionScenarioClassifier.compactSubtitle(for: scenario)
-            let trailingText: String = scenario.variants.count > 1
-                ? "\(scenario.variants.count) 变体"
-                : "\(scenario.variants.first?.steps.count ?? 0) 步"
             let category = ReductionScenarioClassifier.category(for: scenario.id)
             let entry = IndexedReductionScenario(
                 scenario: scenario,
                 category: category,
-                compactSubtitle: compactSub,
-                trailingMetric: trailingText
+                compactSubtitle: compactSub
             )
             built.append(entry)
             buckets[category, default: []].append(entry)
@@ -413,7 +386,6 @@ private struct ReductionEquationalSidebarPane: View {
         withTransaction(tx) {
             indexedScenarios = built
             groupsByCategory = preindexed
-            totalVariantCount = variantsSum
             if !searchHaystacksById.isEmpty {
                 searchHaystacksById.removeAll(keepingCapacity: true)
             }
@@ -443,19 +415,6 @@ private struct ReductionPlaygroundsSidebarPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                Text("纯函数交互工坊")
-                    .font(EditorialFonts.scaledFootnote(fontScale))
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                EditorialBadge("\(InteractivePlaygroundKind.allCases.count) 工坊", tone: .neutral)
-            }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
-
             HairlineDivider()
 
             List {
@@ -485,7 +444,6 @@ private struct ReductionPlaygroundsSidebarPane: View {
                 ForEach(matched) { kind in
                     ReductionPlaygroundSidebarRowCell(
                         kind: kind,
-                        showShortMetric: !trimmed.isEmpty,
                         onSelect: {
                             selectPlayground(kind)
                         }
@@ -535,8 +493,8 @@ private struct ReductionEquationalSidebarRowCell: View {
             rowId: entry.id,
             indexText: entry.scenario.num,
             title: entry.scenario.shortTitle,
-            subtitle: entry.compactSubtitle,
-            trailingText: entry.trailingMetric,
+            subtitle: nil,
+            trailingText: nil,
             isSelected: isSelected,
             palette: palette,
             fontScale: fontScale,
@@ -557,20 +515,7 @@ private struct ReductionPlaygroundSidebarRowCell: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let kind: InteractivePlaygroundKind
-    let showShortMetric: Bool
     let onSelect: () -> Void
-
-    private var trailingLabel: String {
-        if showShortMetric {
-            return kind.shortLabel
-        }
-        switch kind {
-        case .cubeComposer: return "5 关"
-        case .ensoDataflow: return "4 节点"
-        case .strudelRhythm: return "16 步"
-        case .songStudio: return "5 乐器"
-        }
-    }
 
     var body: some View {
         let isSelected = store.selectedPlayground == kind
@@ -580,7 +525,7 @@ private struct ReductionPlaygroundSidebarRowCell: View {
             indexText: kind.indexNumber,
             title: kind.title,
             subtitle: ReductionScenarioClassifier.compactPlaygroundSubtitle(for: kind),
-            trailingText: trailingLabel,
+            trailingText: nil,
             isSelected: isSelected,
             palette: palette,
             fontScale: fontScale,
@@ -625,7 +570,7 @@ private struct ReductionFluidSidebarRow: View, Equatable {
     let indexText: String
     let title: String
     let subtitle: String?
-    let trailingText: String
+    let trailingText: String?
     let isSelected: Bool
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
@@ -643,7 +588,7 @@ private struct ReductionFluidSidebarRow: View, Equatable {
         indexText: String,
         title: String,
         subtitle: String?,
-        trailingText: String,
+        trailingText: String? = nil,
         isSelected: Bool,
         palette: EditorialPalette,
         fontScale: ReaderFontScale,
@@ -745,13 +690,15 @@ private struct ReductionFluidSidebarRow: View, Equatable {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(trailingText)
-                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(visualSelected ? palette.accent : palette.mutedInk)
-                    .fixedSize()
+                if let trailingText, !trailingText.isEmpty {
+                    Text(trailingText)
+                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                        .foregroundStyle(visualSelected ? palette.accent : palette.mutedInk)
+                        .fixedSize()
+                }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
             .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: EditorialMetrics.sidebarRowCornerRadius, style: .continuous)
@@ -1624,11 +1571,6 @@ private struct ReductionEquationalDetailPane: View {
             Text("请选择一组等式归约场景")
                 .font(EditorialFonts.scaledSubhead(fontScale))
                 .foregroundStyle(palette.ink)
-            Text("从左侧目录任选一个 Haskell 求值模型，观察每一步 Redex 归约与堆状态演进。")
-                .font(EditorialFonts.scaledCaption(fontScale))
-                .foregroundStyle(palette.secondaryInk)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
         }
         .padding(.top, 100)
         .padding(.horizontal, 24)
@@ -1707,18 +1649,6 @@ private struct ReductionConceptMediaDrawer: View {
     /// or `ReductionStepperView` body re-evaluations and 0.0pt geometry change above the drawer.
     @State private var isExpanded: Bool = false
 
-    private var summarySubtitle: String {
-        let hasVideo = animations.contains { $0.isVideo }
-        let hasLottie = animations.contains { $0.isLottie }
-        if hasVideo && hasLottie {
-            return "Manim 概念短片 · 交互动态图解（按需展开）"
-        } else if hasVideo {
-            return "Manim 概念短片（按需展开）"
-        } else {
-            return "交互动态图解（按需展开）"
-        }
-    }
-
     private func setExpandedImmediate(_ target: Bool) {
         guard isExpanded != target else { return }
         // Non-animated structural mount/unmount prevents SwiftUI `ScrollView` height-animation
@@ -1751,22 +1681,15 @@ private struct ReductionConceptMediaDrawer: View {
                         .foregroundStyle(isExpanded ? palette.accent : palette.secondaryInk)
                         .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("原理动态演示")
-                            .font(EditorialFonts.scaled(
-                                14.5,
-                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                                scale: fontScale
-                            ))
-                            .foregroundStyle(palette.ink)
-                            .lineLimit(1)
-
-                        Text(summarySubtitle)
-                            .font(EditorialFonts.scaledFootnote(fontScale))
-                            .foregroundStyle(palette.mutedInk)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text("原理动态演示")
+                        .font(EditorialFonts.scaled(
+                            14.5,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        ))
+                        .foregroundStyle(palette.ink)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
@@ -2429,18 +2352,20 @@ private struct ReductionManimVideoStageView: View {
                             .foregroundStyle(Color.white.opacity(0.92))
                             .accessibilityHidden(true)
 
-                        VStack {
-                            Spacer()
-                            HStack {
+                        if !item.durationLabel.isEmpty {
+                            VStack {
                                 Spacer()
-                                Label("轻点播放 · \(item.durationLabel)", systemImage: "play.circle")
-                                    .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
-                                    .foregroundStyle(Color.white.opacity(0.92))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.black.opacity(0.58), in: Capsule())
+                                HStack {
+                                    Spacer()
+                                    Text(item.durationLabel)
+                                        .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale).monospacedDigit())
+                                        .foregroundStyle(Color.white.opacity(0.92))
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(Color.black.opacity(0.58), in: Capsule())
+                                }
+                                .padding(10)
                             }
-                            .padding(10)
                         }
                     }
                     .frame(width: stageWidth, height: stageHeight)
@@ -2493,31 +2418,6 @@ private struct ReductionLottieCanvasStageView: View {
             .accessibilityLabel("\(item.title) 交互动效图解")
             .accessibilityValue(item.subtitle)
             .accessibilityHint(isPlaying ? "轻点暂停动效" : "轻点播放动效")
-
-            if reduceMotion {
-                Label("减弱动态 · 拖动滑块步进", systemImage: "hand.draw")
-                    .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(palette.folio.opacity(0.92), in: Capsule())
-                    .padding(10)
-                    .allowsHitTesting(false)
-            } else if !isPlaying {
-                HStack(spacing: 5) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(palette.accent)
-                    Text("轻点播放")
-                        .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.ink)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(palette.folio.opacity(0.94), in: Capsule())
-                .padding(10)
-                .allowsHitTesting(false)
-            }
         }
         .frame(width: stageWidth, height: stageHeight)
         .background(palette.codeWell)
@@ -2551,11 +2451,6 @@ private struct ReductionLottieCaptionStripView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(palette.folio.opacity(0.84), in: Capsule())
-
-                Text(isPlaying ? "同步解说中" : "当前画面解说")
-                    .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(1)
 
                 Spacer(minLength: 6)
 
@@ -2757,29 +2652,16 @@ private struct ReductionConceptTakeawayView: View {
     let legibilityWeight: LegibilityWeight?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("看懂要点")
-                .font(
-                    EditorialFonts.scaled(
-                        11.5,
-                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                        scale: fontScale
-                    )
-                )
-                .foregroundStyle(isVideo ? palette.accent : palette.jade)
-                .tracking(0.4)
-
-            EditorialInlineText(
-                takeaway,
-                font: EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale),
-                color: palette.ink,
-                codePointSize: 13,
-                lineSpacing: 3.5,
-                alignment: .leading,
-                showCodeBackground: false
-            )
-            .fixedSize(horizontal: false, vertical: true)
-        }
+        EditorialInlineText(
+            takeaway,
+            font: EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale),
+            color: palette.ink,
+            codePointSize: 13,
+            lineSpacing: 3.5,
+            alignment: .leading,
+            showCodeBackground: false
+        )
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.leading, 11)
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2814,7 +2696,7 @@ private struct ReductionConceptStoryBeatsView: View {
                 .padding(.bottom, 10)
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(isVideo ? "分幕文字讲解" : "分阶段同步讲解")
+                Text(isVideo ? "分幕讲解" : "分阶段讲解")
                     .font(
                         EditorialFonts.scaled(
                             12,
@@ -2828,20 +2710,15 @@ private struct ReductionConceptStoryBeatsView: View {
 
                 if isVideo {
                     if let activeVideoIndex, hasActiveVideoPlayer {
-                        Text("播放中 · 第 \(activeVideoIndex + 1)/\(beats.count) 幕")
+                        Text("\(activeVideoIndex + 1) / \(beats.count)")
                             .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
                             .foregroundStyle(palette.accent)
                             .lineLimit(1)
-                    } else {
-                        Text("轻点任一幕跳转")
-                            .font(EditorialFonts.scaled(11, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.mutedInk)
-                            .lineLimit(1)
                     }
-                } else {
-                    Text(isLottiePlaying ? "演示中 · 阶段 \(activeLottieIndex + 1)/\(beats.count)" : "轻点任一阶段定格查看")
-                        .font(EditorialFonts.scaledCode(11, weight: isLottiePlaying ? .semibold : .medium, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isLottiePlaying ? palette.accent : palette.mutedInk)
+                } else if isLottiePlaying {
+                    Text("\(activeLottieIndex + 1) / \(beats.count)")
+                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
+                        .foregroundStyle(palette.accent)
                         .lineLimit(1)
                 }
             }
@@ -3027,7 +2904,6 @@ private struct IndexedReductionScenario: Identifiable {
     let scenario: ReductionScenario
     let category: ReductionScenarioCategory
     let compactSubtitle: String
-    let trailingMetric: String
 
     var id: String { scenario.id }
 }

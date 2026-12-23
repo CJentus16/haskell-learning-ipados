@@ -230,9 +230,6 @@ public struct ReductionStepperView: View {
                     studioHeader(variant: variant)
                 } else if (prepared?.variants.count ?? 0) > 1 {
                     HStack(alignment: .center, spacing: 8) {
-                        Text("对比变体")
-                            .font(EditorialFonts.scaledFootnote(fontScale))
-                            .foregroundStyle(palette.mutedInk)
                         variantMenuControl(variant: variant)
                         Spacer(minLength: 0)
                     }
@@ -659,23 +656,15 @@ public struct ReductionStepperView: View {
                 .foregroundStyle(palette.ink.opacity(palette.isDark ? 0.36 : 0.28))
                 .fixedSize()
 
-            VStack(alignment: .leading, spacing: 3) {
-                if let categoryTitle, !categoryTitle.isEmpty {
-                    Text(categoryTitle)
-                        .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                }
-
-                EditorialInlineText(
-                    prepared?.title ?? scenario.title,
-                    font: EditorialFonts.scaled(23, weight: .bold, design: .serif, scale: fontScale),
-                    color: palette.ink,
-                    codePointSize: 19,
-                    lineSpacing: 2,
-                    lineLimit: 2,
-                    showCodeBackground: false
-                )
-            }
+            EditorialInlineText(
+                prepared?.title ?? scenario.title,
+                font: EditorialFonts.scaled(23, weight: .bold, design: .serif, scale: fontScale),
+                color: palette.ink,
+                codePointSize: 19,
+                lineSpacing: 2,
+                lineLimit: 2,
+                showCodeBackground: false
+            )
         }
     }
 
@@ -2151,29 +2140,20 @@ private struct ReductionHeroStage: View, Equatable {
                                 .truncationMode(.middle)
                         }
                         .accessibilityLabel("上一步表达式：\(prev.fullExpression)")
-                    } else if !compact {
-                        HStack(spacing: 8) {
-                            Text("STEP \(step.stepNumberLabel)")
-                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale).monospacedDigit())
-                                .foregroundStyle(palette.codeMuted.opacity(0.85))
+                    } else if !compact && canTapRedex && fadingLevel == .code {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "hand.tap")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .accessibilityHidden(true)
+                            Text("轻点归约")
+                                .font(EditorialFonts.scaled(10.5, weight: .semibold, scale: fontScale))
                                 .lineLimit(1)
-
-                            if canTapRedex && fadingLevel == .code {
-                                HStack(spacing: 3.5) {
-                                    Image(systemName: "hand.tap")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .accessibilityHidden(true)
-                                    Text("轻点归约")
-                                        .font(EditorialFonts.scaled(10.5, weight: .semibold, scale: fontScale))
-                                        .lineLimit(1)
-                                }
-                                .foregroundStyle(redexAccent)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(redexAccent.opacity(palette.isDark ? 0.16 : 0.09)))
-                                .fixedSize()
-                            }
                         }
+                        .foregroundStyle(redexAccent)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(redexAccent.opacity(palette.isDark ? 0.16 : 0.09)))
+                        .fixedSize()
                     }
 
                     Spacer(minLength: 8)
@@ -2361,7 +2341,7 @@ private struct ReductionHeroStage: View, Equatable {
                                 .font(.caption)
                                 .foregroundStyle(palette.jade)
                                 .accessibilityHidden(true)
-                            Text("已达范式 · 无可继续归约子项")
+                            Text("已达范式")
                                 .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.jade)
                                 .lineLimit(1)
@@ -2375,32 +2355,34 @@ private struct ReductionHeroStage: View, Equatable {
                     animation: ReductionChoreography.stepMorph
                 )
 
-                // Disciplined 2+1 semantic rule kind indicator (neutral slate for structural rules)
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(hideContractumSpoiler ? palette.accent : ruleAccent)
-                        .frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                    Text(hideContractumSpoiler ? "主动预测" : style.semanticBadgeTitle)
-                        .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(hideContractumSpoiler ? palette.accent : ruleAccent)
-                        .lineLimit(1)
+                // Disciplined 2+1 semantic rule kind indicator (omitted when final or predicting to prevent duplicate badges)
+                if !hideContractumSpoiler && !step.isFinalStep {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(ruleAccent)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(style.semanticBadgeTitle)
+                            .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
+                            .foregroundStyle(ruleAccent)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        Capsule()
+                            .fill(style.tintColor(in: palette))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+                    )
+                    .animation(
+                        EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion),
+                        value: step.index
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3.5)
-                .background(
-                    Capsule()
-                        .fill(hideContractumSpoiler ? palette.accentTint : style.tintColor(in: palette))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(palette.hairline, lineWidth: 0.5)
-                )
-                .animation(
-                    EditorialMotion.resolve(ReductionChoreography.stepMorph, reduceMotion: reduceMotion),
-                    value: step.index
-                )
-                .fixedSize(horizontal: true, vertical: false)
             }
             .padding(.horizontal, compact ? 16 : 22)
             .padding(.vertical, compact ? 11 : 13)
@@ -4732,34 +4714,26 @@ private struct ReductionPredictionDeck: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             // Crisp Brilliant prompt header
-            HStack(alignment: .center, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: isSolved ? "checkmark.seal.fill" : "sparkles")
-                        .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(isSolved ? palette.jade : palette.accent)
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce.byLayer, value: isSolved)
-                        .symbolEffectsRemoved(reduceMotion)
-                        .accessibilityHidden(true)
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: isSolved ? "checkmark.seal.fill" : "sparkles")
+                    .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+                    .foregroundStyle(isSolved ? palette.jade : palette.accent)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffect(.bounce.byLayer, value: isSolved)
+                    .symbolEffectsRemoved(reduceMotion)
+                    .accessibilityHidden(true)
 
-                    Text("下一步会规约为什么？")
-                        .font(EditorialFonts.scaled(
-                            16,
-                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                            scale: fontScale
-                        ))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.88)
-                }
+                Text("下一步会规约为什么？")
+                    .font(EditorialFonts.scaled(
+                        16,
+                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                        scale: fontScale
+                    ))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
 
-                Spacer(minLength: 8)
-
-                if isSolved {
-                    EditorialBadge("预测准确", tone: .verified, systemImage: "checkmark.circle.fill")
-                } else {
-                    EditorialBadge("逐步预测", tone: .neutral, systemImage: "sparkles")
-                }
+                Spacer(minLength: 0)
             }
 
             // 3 Deterministic, Tactile Candidate Expression Cards (100% Touch-First — Zero Keycaps)
@@ -4878,16 +4852,10 @@ private struct ReductionPredictionDeck: View, Equatable {
                             .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                             .foregroundStyle(palette.accent)
                             .accessibilityHidden(true)
-                        Text("苏格拉底提示")
-                            .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
+                        Text(step.rule)
+                            .font(EditorialFonts.scaled(13.5, weight: .semibold, scale: fontScale))
                             .foregroundStyle(palette.accent)
                     }
-
-                    Text("提示：当前触发「\(step.rule)」— 思考按需惰性求值会先替换哪一部分")
-                        .font(EditorialFonts.scaled(14, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.ink)
-                        .lineSpacing(4 * fontScale.scaleMultiplier)
-                        .fixedSize(horizontal: false, vertical: true)
 
                     if let cue = activeMisconceptionHint, !cue.isEmpty {
                         Text(cue)
@@ -4919,17 +4887,10 @@ private struct ReductionPredictionDeck: View, Equatable {
                         .foregroundStyle(palette.jade)
                         .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("预测准确 · 触发「\(step.rule)」")
-                            .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
-                            .foregroundStyle(palette.jade)
-                            .lineLimit(2)
-
-                        Text("正在推进至第 \(step.index + 2) 步，或轻点右侧立即继续")
-                            .font(EditorialFonts.scaledFootnote(fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                            .lineLimit(1)
-                    }
+                    Text("预测准确 · \(step.rule)")
+                        .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(palette.jade)
+                        .lineLimit(2)
 
                     Spacer(minLength: 8)
 
@@ -4982,14 +4943,9 @@ private struct ReductionPredictCompletionBanner: View {
                     .foregroundStyle(palette.jade)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("已推演至最终范式")
-                        .font(EditorialFonts.scaledCardTitle(fontScale))
-                        .foregroundStyle(palette.ink)
-                    Text("本变体共 \(variant.steps.count) 步，已完成全部等式推导")
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                }
+                Text("已推演至最终范式")
+                    .font(EditorialFonts.scaledCardTitle(fontScale))
+                    .foregroundStyle(palette.ink)
 
                 Spacer(minLength: 8)
             }
@@ -5146,42 +5102,14 @@ private struct ReductionProgressScrubber: View, Equatable {
             }
 
             HStack(alignment: .firstTextBaseline) {
-                HStack(spacing: 4) {
-                    Text("步骤")
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.mutedInk)
-                    Text("\(currentIndex + 1) / \(count)")
-                        .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isAtLastStep ? palette.verified : palette.ink)
-                        .contentTransition(.numericText())
-                        .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: currentIndex)
-                }
-                .accessibilityLabel("当前第 \(currentIndex + 1) 步，共 \(count) 步")
+                Text("\(currentIndex + 1) / \(count)")
+                    .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(isAtLastStep ? palette.verified : palette.mutedInk)
+                    .contentTransition(.numericText())
+                    .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: currentIndex)
+                    .accessibilityLabel("当前第 \(currentIndex + 1) 步，共 \(count) 步")
 
                 Spacer(minLength: 8)
-
-                if isAtLastStep {
-                    Label {
-                        Text("已达范式")
-                    } icon: {
-                        Image(systemName: "checkmark.seal.fill")
-                            .symbolEffect(.bounce.byLayer, value: isAtLastStep)
-                            .symbolEffectsRemoved(reduceMotion)
-                    }
-                    .font(EditorialFonts.scaledFootnote(fontScale))
-                    .foregroundStyle(palette.jade)
-                    .lineLimit(1)
-                } else if hideRuleSpoiler {
-                    Text("请预测下一步归约结果")
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.mutedInk)
-                        .lineLimit(1)
-                } else if let currentStep = steps[safe: currentIndex] {
-                    Text(currentStep.rule)
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.mutedInk)
-                        .lineLimit(1)
-                }
             }
         }
     }
@@ -5388,26 +5316,18 @@ private struct ReductionStepInsightPanel: View, Equatable {
 
             if hideSpoiler {
                 // Spoiler-free active learning state directly on open studio canvas
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "eye.slash")
-                            .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
-                            .foregroundStyle(palette.accent)
-                            .accessibilityHidden(true)
-                        Text("先预测，后揭晓解析")
-                            .font(EditorialFonts.scaled(
-                                15.5,
-                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                                scale: fontScale
-                            ))
-                            .foregroundStyle(palette.ink)
-                    }
-
-                    Text("在上方选出你认为的下一步规约结果后，这里会自动展开当前步的精确规则与堆状态（Thunk / WHNF / 共享）说明。")
-                        .font(EditorialFonts.scaledCaption(fontScale))
+                HStack(spacing: 8) {
+                    Image(systemName: "eye.slash")
+                        .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                    Text("预测后揭晓解析")
+                        .font(EditorialFonts.scaled(
+                            15,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
+                        ))
                         .foregroundStyle(palette.secondaryInk)
-                        .lineSpacing(5 * fontScale.scaleMultiplier)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -5434,9 +5354,7 @@ private struct ReductionStepInsightPanel: View, Equatable {
                             showCodeBackground: false
                         )
 
-                        Spacer(minLength: 6)
-
-                        EditorialBadge(style.semanticBadgeTitle, tone: style.badgeTone)
+                        Spacer(minLength: 0)
                     }
 
                     EditorialInlineText(
@@ -5453,16 +5371,11 @@ private struct ReductionStepInsightPanel: View, Equatable {
                         let tint = style.tintColor(in: palette)
 
                         // Quiet open left-rail architectural callout (overlay rail guarantees 0 vertical stretch)
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 5) {
-                                Image(systemName: "memorychip")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(accent)
-                                    .accessibilityHidden(true)
-                                Text("堆与求值状态")
-                                    .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale))
-                                    .foregroundStyle(accent)
-                            }
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Image(systemName: "memorychip")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(accent)
+                                .accessibilityHidden(true)
 
                             EditorialInlineText(
                                 heapNote,
@@ -5475,8 +5388,8 @@ private struct ReductionStepInsightPanel: View, Equatable {
                             .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.leading, 14.5)
-                        .padding(.trailing, 8)
-                        .padding(.vertical, 6)
+                        .padding(.trailing, 10)
+                        .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .overlay(alignment: .leading) {
                             Capsule(style: .continuous)
@@ -5499,24 +5412,17 @@ private struct ReductionStepInsightPanel: View, Equatable {
 
             // Calm variant focus summary below (open hairline-ruled, studio mode only)
             if !compact && !variantSummary.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     HairlineDivider()
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("观察要点")
-                            .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
-                            .foregroundStyle(palette.mutedInk)
-
-                        EditorialInlineText(
-                            variantSummary,
-                            font: EditorialFonts.captionProse,
-                            color: palette.secondaryInk,
-                            codePointSize: 13.5,
-                            lineSpacing: 5
-                        )
-                        .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.top, 2)
+                    EditorialInlineText(
+                        variantSummary,
+                        font: EditorialFonts.captionProse,
+                        color: palette.secondaryInk,
+                        codePointSize: 13.5,
+                        lineSpacing: 5
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -5559,21 +5465,13 @@ private struct ReductionProofLedger: View, Equatable {
                 HairlineDivider()
             }
 
-            HStack(alignment: .firstTextBaseline) {
-                Text("等式推导记录")
-                    .font(EditorialFonts.scaled(
-                        15.5,
-                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                        scale: fontScale
-                    ))
-                    .foregroundStyle(palette.ink)
-
-                Spacer(minLength: 8)
-
-                Text(isPredictMode ? "共 \(steps.count) 步 · 预测后解锁" : "共 \(steps.count) 步 · 轻点直达")
-                    .font(EditorialFonts.scaledFootnote(fontScale))
-                    .foregroundStyle(palette.mutedInk)
-            }
+            Text("等式推导记录")
+                .font(EditorialFonts.scaled(
+                    15.5,
+                    weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                    scale: fontScale
+                ))
+                .foregroundStyle(palette.ink)
 
             // Small deterministic step list (5–15 rows): plain `VStack` + `.fixedSize(horizontal: false, vertical: true)`
             // avoids iPadOS 17 `LazyVStack`-inside-`HStack`-inside-`ScrollView` repeated size re-probing.
@@ -5626,7 +5524,6 @@ private struct ReductionLedgerRow: View, Equatable {
     }
 
     var body: some View {
-        let style = step.presentation
         let indicatorColor = step.isFinalStep ? palette.verified : palette.accent
 
         Button(action: onSelect) {
@@ -5653,7 +5550,7 @@ private struct ReductionLedgerRow: View, Equatable {
                             .font(.caption2)
                             .foregroundStyle(palette.mutedInk)
                             .accessibilityHidden(true)
-                        Text("完成前置预测后解锁此步")
+                        Text("待预测")
                             .font(EditorialFonts.scaledFootnote(fontScale))
                             .foregroundStyle(palette.mutedInk)
                             .lineLimit(1)
@@ -5668,7 +5565,7 @@ private struct ReductionLedgerRow: View, Equatable {
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
 
-                        Text("\(style.semanticBadgeTitle) · \(step.rule)")
+                        Text(step.rule)
                             .font(EditorialFonts.scaled(11.5, scale: fontScale))
                             .foregroundStyle(isCurrent ? palette.secondaryInk : palette.mutedInk)
                             .lineLimit(1)

@@ -1302,7 +1302,7 @@ private struct CompactReferenceHubView: View {
             }
 
             Section {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .center, spacing: 12) {
                     Image(systemName: "rectangle.on.rectangle.angled")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(palette.accent)
@@ -1310,25 +1310,21 @@ private struct CompactReferenceHubView: View {
                         .background(palette.accentTint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .accessibilityHidden(true)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text("每日概念卡片")
-                                .font(EditorialFonts.scaledCardTitle(fontScale))
-                                .foregroundStyle(palette.ink)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("每日概念卡片")
+                            .font(EditorialFonts.scaledCardTitle(fontScale))
+                            .foregroundStyle(palette.ink)
 
-                            EditorialBadge("小 / 中 / 大", tone: .accent)
-                        }
-
-                        Text("现已迁移至 iPad 桌面小组件，每日自动轮换不重样。长按主屏幕空白处即可添加，轻点卡片直达对应章节精读。")
+                        Text("主屏幕添加小组件，每日轮换概念卡片")
                             .font(EditorialFonts.scaledFootnote(fontScale))
                             .foregroundStyle(palette.secondaryInk)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(1)
                     }
                 }
                 .padding(.vertical, 4)
                 .listRowBackground(palette.folio)
             } header: {
-                Text("iPad 桌面小组件")
+                Text("桌面小组件")
                     .font(EditorialFonts.scaledFootnote(fontScale))
                     .foregroundStyle(palette.mutedInk)
             }
@@ -1883,18 +1879,12 @@ struct EditorialLoadingSplashView: View {
     @Environment(\.editorialPalette) private var palette
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             EditorialStaticBrandMark(size: 68)
 
-            VStack(spacing: 6) {
-                Text("λ Haskell")
-                    .font(EditorialFonts.chapterTitle)
-                    .foregroundStyle(palette.ink)
-
-                Text("正在准备纯函数式精读与工作区…")
-                    .font(EditorialFonts.captionProse)
-                    .foregroundStyle(palette.secondaryInk)
-            }
+            Text("Haskell")
+                .font(EditorialFonts.chapterTitle)
+                .foregroundStyle(palette.ink)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StudioCanvasBackdrop())

@@ -4,7 +4,6 @@ import SwiftUI
 
 private struct IndexedPatternEntry: Identifiable, Hashable {
     let pattern: FPPatternItem
-    let conciseSubtitle: String
 
     var id: String { pattern.id }
 }
@@ -30,7 +29,6 @@ public struct PatternsSidebarView: View {
     @State private var unfilteredGroups: [PatternCategoryGroup] = []
     @State private var searchHaystacksById: [String: String] = [:]
     @State private var groupedSections: [PatternCategoryGroup] = []
-    @State private var filteredCount: Int = 0
     @State private var lastAppliedFilterKey: String = ""
     @State private var lastAppliedSearchText: String = ""
     @State private var cachedCategoryOptions: [StudioSidebarFilterOption] = [
@@ -68,13 +66,7 @@ public struct PatternsSidebarView: View {
         var buckets: [String: [IndexedPatternEntry]] = [:]
 
         for item in patterns {
-            let subtitle = item.enTitle.isEmpty
-                ? item.difficulty
-                : "\(item.enTitle) · \(item.difficulty)"
-            let entry = IndexedPatternEntry(
-                pattern: item,
-                conciseSubtitle: subtitle
-            )
+            let entry = IndexedPatternEntry(pattern: item)
             built.append(entry)
             let cat = item.category
             if buckets[cat] == nil {
@@ -123,11 +115,6 @@ public struct PatternsSidebarView: View {
                         selectedCategory = option.id
                     }
                 )
-
-                Text("生产级纯函数式范式 · \(filteredCount) / \(allPatterns.count) 篇")
-                    .font(EditorialFonts.scaledFootnote(fontScale))
-                    .foregroundStyle(palette.mutedInk)
-                    .lineLimit(1)
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -138,35 +125,47 @@ public struct PatternsSidebarView: View {
             List {
                 if groupedSections.isEmpty {
                     Section {
-                        StudioSidebarEmptyState(
-                            systemImage: "square.stack.3d.up",
-                            title: "未找到匹配模式",
-                            message: "尝试清空搜索词或切换全部分类。",
-                            resetLabel: "重置筛选"
-                        ) {
+                        PatternsSidebarEmptyView {
                             searchText = ""
                             selectedCategory = "ALL"
                         }
                     }
                 } else {
                     ForEach(groupedSections) { group in
-                        Section {
-                            ForEach(group.entries) { entry in
-                                let isSelected = activePatternId == entry.id
-                                PatternSidebarRow(
-                                    num: entry.pattern.num,
-                                    title: entry.pattern.title,
-                                    subtitle: entry.conciseSubtitle,
-                                    category: entry.pattern.category,
-                                    difficulty: entry.pattern.difficulty,
-                                    isSelected: isSelected,
-                                    action: {
-                                        selectPattern(entry.pattern)
-                                    }
-                                )
+                        if selectedCategory == "ALL" {
+                            Section {
+                                ForEach(group.entries) { entry in
+                                    let isSelected = activePatternId == entry.id
+                                    PatternSidebarRow(
+                                        num: entry.pattern.num,
+                                        title: entry.pattern.title,
+                                        category: entry.pattern.category,
+                                        difficulty: entry.pattern.difficulty,
+                                        isSelected: isSelected,
+                                        action: {
+                                            selectPattern(entry.pattern)
+                                        }
+                                    )
+                                }
+                            } header: {
+                                StudioSidebarSectionHeader(group.category, countText: "\(group.entries.count)")
                             }
-                        } header: {
-                            StudioSidebarSectionHeader(group.category, countText: "\(group.entries.count)")
+                        } else {
+                            Section {
+                                ForEach(group.entries) { entry in
+                                    let isSelected = activePatternId == entry.id
+                                    PatternSidebarRow(
+                                        num: entry.pattern.num,
+                                        title: entry.pattern.title,
+                                        category: entry.pattern.category,
+                                        difficulty: entry.pattern.difficulty,
+                                        isSelected: isSelected,
+                                        action: {
+                                            selectPattern(entry.pattern)
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -255,16 +254,12 @@ public struct PatternsSidebarView: View {
         // O(1) fast path when query is empty: reuse pre-bucketed `unfilteredGroups` directly
         if query.isEmpty {
             let nextGroups: [PatternCategoryGroup]
-            let nextCount: Int
             if selectedCategory == "ALL" {
                 nextGroups = unfilteredGroups
-                nextCount = indexedEntries.count
             } else if let bucket = unfilteredGroups.first(where: { $0.category == selectedCategory }) {
                 nextGroups = [bucket]
-                nextCount = bucket.entries.count
             } else {
                 nextGroups = []
-                nextCount = 0
             }
 
             let currentId = store.selectedPatternId
@@ -279,7 +274,6 @@ public struct PatternsSidebarView: View {
             tx.disablesAnimations = true
             withTransaction(tx) {
                 groupedSections = nextGroups
-                filteredCount = nextCount
                 lastAppliedFilterKey = taskKey
                 lastAppliedSearchText = ""
             }
@@ -303,7 +297,6 @@ public struct PatternsSidebarView: View {
 
         var order: [String] = []
         var buckets: [String: [IndexedPatternEntry]] = [:]
-        var nextCount = 0
         let currentSelectedId = store.selectedPatternId
         var currentSelectionVisible = false
         var currentSelectionRank: Int? = nil
@@ -336,7 +329,6 @@ public struct PatternsSidebarView: View {
             if entry.id == currentSelectedId {
                 currentSelectionVisible = true
             }
-            nextCount += 1
         }
 
         let nextGroups = order.map { cat in
@@ -357,13 +349,42 @@ public struct PatternsSidebarView: View {
         tx.disablesAnimations = true
         withTransaction(tx) {
             groupedSections = nextGroups
-            filteredCount = nextCount
             lastAppliedFilterKey = taskKey
             lastAppliedSearchText = trimmed
         }
         if let targetId, store.selectedPatternId != targetId {
             store.selectedPatternId = targetId
         }
+    }
+}
+
+private struct PatternsSidebarEmptyView: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let onReset: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.title3)
+                .foregroundStyle(palette.mutedInk)
+                .accessibilityHidden(true)
+
+            Text("无匹配模式")
+                .font(EditorialFonts.scaledCaption(fontScale))
+                .fontWeight(.semibold)
+                .foregroundStyle(palette.secondaryInk)
+
+            Button("重置筛选", action: onReset)
+                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                .padding(.top, 2)
+        }
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -376,7 +397,6 @@ private struct PatternSidebarRow: View {
 
     let num: String
     let title: String
-    let subtitle: String
     let category: String
     let difficulty: String
     let isSelected: Bool
@@ -384,7 +404,7 @@ private struct PatternSidebarRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .center, spacing: 8) {
+            HStack(alignment: .center, spacing: 9) {
                 Text(num)
                     .font(EditorialFonts.monoNumeral)
                     .fontWeight(.semibold)
@@ -396,27 +416,20 @@ private struct PatternSidebarRow: View {
                             .fill(isSelected ? palette.accent : palette.linen)
                     )
 
-                VStack(alignment: .leading, spacing: 2.5) {
-                    Text(title)
-                        .font(EditorialFonts.scaled(
-                            14,
-                            weight: EditorialFonts.weight(
-                                for: legibilityWeight,
-                                regular: isSelected ? .semibold : .medium,
-                                bold: .bold
-                            ),
-                            scale: fontScale
-                        ))
-                        .foregroundStyle(isSelected ? palette.accent : palette.ink)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(subtitle)
-                        .font(EditorialFonts.scaled(12, scale: fontScale))
-                        .foregroundStyle(isSelected ? palette.secondaryInk : palette.mutedInk)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(title)
+                    .font(EditorialFonts.scaled(
+                        14,
+                        weight: EditorialFonts.weight(
+                            for: legibilityWeight,
+                            regular: isSelected ? .semibold : .medium,
+                            bold: .bold
+                        ),
+                        scale: fontScale
+                    ))
+                    .foregroundStyle(isSelected ? palette.accent : palette.ink)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 8)
@@ -614,7 +627,7 @@ public struct PatternsDetailView: View {
                 VStack(spacing: 12) {
                     ProgressView()
                         .tint(palette.accent)
-                    Text("正在载入实战模式手册…")
+                    Text("载入中…")
                         .font(EditorialFonts.scaledCaption(fontScale))
                         .foregroundStyle(palette.secondaryInk)
                 }
@@ -668,11 +681,7 @@ public struct PatternsDetailView: View {
                     }
                 }
             } else {
-                ContentUnavailableView {
-                    Label("未选择实战模式", systemImage: "square.stack.3d.up")
-                } description: {
-                    Text("从左侧目录选择任意模式以查看反模式对比与工程权衡。")
-                }
+                ContentUnavailableView("未选择模式", systemImage: "square.stack.3d.up")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -826,36 +835,16 @@ private struct PatternEditorialArticleView: View {
 
     private var titleColumn: some View {
         VStack(alignment: .leading, spacing: 9) {
-            // Calm monochrome architectural metadata strip — reserves Rose/Sage/Indigo strictly for contrast plates & solution analysis
             HStack(spacing: 8) {
-                Text(pattern.category)
-                    .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 14, height: 3)
+                    .accessibilityHidden(true)
+
+                Text("\(pattern.category)  ·  \(pattern.difficulty)")
+                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.secondaryInk)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(palette.linen, in: Capsule())
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
-                    )
-
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(palette.mutedInk)
-                        .frame(width: 5, height: 5)
-                        .accessibilityHidden(true)
-
-                    Text(pattern.difficulty)
-                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(palette.folio, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
-                )
+                    .lineLimit(1)
             }
 
             EditorialInlineText(
@@ -880,60 +869,57 @@ private struct PatternEditorialArticleView: View {
 
     // MARK: Width-Adaptive Anti-Pattern vs Idiomatic Contrast Plates
 
+    @ViewBuilder
     private var codeContrastSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            EditorialSectionHeader(title: "反模式 vs 地道写法")
+        if isSideBySideCode {
+            HStack(alignment: .top, spacing: 20) {
+                PatternContrastPlate(
+                    title: "反模式",
+                    code: pattern.antiPatternCode,
+                    prepared: presentation.antiPattern,
+                    isAntiPattern: true,
+                    isSideBySide: true,
+                    palette: palette,
+                    fontScale: fontScale
+                )
+                .equatable()
+                .frame(maxWidth: .infinity)
 
-            if isSideBySideCode {
-                HStack(alignment: .top, spacing: 20) {
-                    PatternContrastPlate(
-                        title: "反模式",
-                        code: pattern.antiPatternCode,
-                        prepared: presentation.antiPattern,
-                        isAntiPattern: true,
-                        isSideBySide: true,
-                        palette: palette,
-                        fontScale: fontScale
-                    )
-                    .equatable()
-                    .frame(maxWidth: .infinity)
+                PatternContrastPlate(
+                    title: "地道写法",
+                    code: pattern.idiomaticCode,
+                    prepared: presentation.idiomatic,
+                    isAntiPattern: false,
+                    isSideBySide: true,
+                    palette: palette,
+                    fontScale: fontScale
+                )
+                .equatable()
+                .frame(maxWidth: .infinity)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                PatternContrastPlate(
+                    title: "反模式",
+                    code: pattern.antiPatternCode,
+                    prepared: presentation.antiPattern,
+                    isAntiPattern: true,
+                    isSideBySide: false,
+                    palette: palette,
+                    fontScale: fontScale
+                )
+                .equatable()
 
-                    PatternContrastPlate(
-                        title: "地道写法",
-                        code: pattern.idiomaticCode,
-                        prepared: presentation.idiomatic,
-                        isAntiPattern: false,
-                        isSideBySide: true,
-                        palette: palette,
-                        fontScale: fontScale
-                    )
-                    .equatable()
-                    .frame(maxWidth: .infinity)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    PatternContrastPlate(
-                        title: "反模式",
-                        code: pattern.antiPatternCode,
-                        prepared: presentation.antiPattern,
-                        isAntiPattern: true,
-                        isSideBySide: false,
-                        palette: palette,
-                        fontScale: fontScale
-                    )
-                    .equatable()
-
-                    PatternContrastPlate(
-                        title: "地道写法",
-                        code: pattern.idiomaticCode,
-                        prepared: presentation.idiomatic,
-                        isAntiPattern: false,
-                        isSideBySide: false,
-                        palette: palette,
-                        fontScale: fontScale
-                    )
-                    .equatable()
-                }
+                PatternContrastPlate(
+                    title: "地道写法",
+                    code: pattern.idiomaticCode,
+                    prepared: presentation.idiomatic,
+                    isAntiPattern: false,
+                    isSideBySide: false,
+                    palette: palette,
+                    fontScale: fontScale
+                )
+                .equatable()
             }
         }
     }
@@ -942,52 +928,48 @@ private struct PatternEditorialArticleView: View {
 
     @ViewBuilder
     private var problemSolutionSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            EditorialSectionHeader(title: "问题与解法")
+        if isWideCanvas {
+            HStack(alignment: .top, spacing: 18) {
+                sculptedAnalysisPane(
+                    title: "工程痛点",
+                    systemImage: "exclamationmark.triangle.fill",
+                    body: pattern.problemStatement,
+                    accent: palette.vermilion,
+                    surface: palette.antiPatternSurface,
+                    border: palette.antiPatternBorder
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-            if isWideCanvas {
-                HStack(alignment: .top, spacing: 18) {
-                    sculptedAnalysisPane(
-                        title: "工程痛点",
-                        systemImage: "exclamationmark.triangle.fill",
-                        body: pattern.problemStatement,
-                        accent: palette.vermilion,
-                        surface: palette.antiPatternSurface,
-                        border: palette.antiPatternBorder
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                sculptedAnalysisPane(
+                    title: "解法原理",
+                    systemImage: "sparkles",
+                    body: pattern.solutionExplanation,
+                    accent: palette.accent,
+                    surface: palette.solutionPaneSurface,
+                    border: palette.solutionPaneBorder
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            VStack(alignment: .leading, spacing: 16) {
+                sculptedAnalysisPane(
+                    title: "工程痛点",
+                    systemImage: "exclamationmark.triangle.fill",
+                    body: pattern.problemStatement,
+                    accent: palette.vermilion,
+                    surface: palette.antiPatternSurface,
+                    border: palette.antiPatternBorder
+                )
 
-                    sculptedAnalysisPane(
-                        title: "解法原理",
-                        systemImage: "sparkles",
-                        body: pattern.solutionExplanation,
-                        accent: palette.accent,
-                        surface: palette.solutionPaneSurface,
-                        border: palette.solutionPaneBorder
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-                VStack(alignment: .leading, spacing: 16) {
-                    sculptedAnalysisPane(
-                        title: "工程痛点",
-                        systemImage: "exclamationmark.triangle.fill",
-                        body: pattern.problemStatement,
-                        accent: palette.vermilion,
-                        surface: palette.antiPatternSurface,
-                        border: palette.antiPatternBorder
-                    )
-
-                    sculptedAnalysisPane(
-                        title: "解法原理",
-                        systemImage: "sparkles",
-                        body: pattern.solutionExplanation,
-                        accent: palette.accent,
-                        surface: palette.solutionPaneSurface,
-                        border: palette.solutionPaneBorder
-                    )
-                }
+                sculptedAnalysisPane(
+                    title: "解法原理",
+                    systemImage: "sparkles",
+                    body: pattern.solutionExplanation,
+                    accent: palette.accent,
+                    surface: palette.solutionPaneSurface,
+                    border: palette.solutionPaneBorder
+                )
             }
         }
     }
@@ -1185,14 +1167,7 @@ private struct PatternContrastPlate: View, Equatable {
                     .foregroundStyle(accentColor)
                     .lineLimit(1)
 
-                Spacer(minLength: 6)
-
-                Text(isAntiPattern ? "ANTI-PATTERN" : "IDIOMATIC")
-                    .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale))
-                    .tracking(0.8)
-                    .foregroundStyle(palette.codeMuted)
-                    .lineLimit(1)
-                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10.5)

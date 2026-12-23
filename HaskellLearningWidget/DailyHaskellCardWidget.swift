@@ -297,44 +297,50 @@ private struct SmallDailyCardLayout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Top eyebrow: λ 每日概念 · Ch.XX
-            HStack(spacing: 4) {
+            // Minimal eyebrow: λ Ch.XX | MM.DD
+            HStack(alignment: .center, spacing: 4) {
                 Text("λ")
-                    .font(.system(size: 12, weight: .bold, design: .serif))
+                    .font(.system(size: 12.5, weight: .bold, design: .serif))
                     .foregroundStyle(isFullColor ? palette.accent : .primary)
                     .widgetAccentable()
 
-                Text("每日概念 · Ch.\(entry.card.formattedChapterNumber)")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                Text("Ch.\(entry.card.formattedChapterNumber)")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+
+                Spacer(minLength: 4)
+
+                Text(entry.shortDateText)
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
 
             // Crisp serif concept title
             Text(entry.card.frontTitle)
-                .font(.system(size: 14, weight: .semibold, design: .serif))
+                .font(.system(size: 14.5, weight: .semibold, design: .serif))
                 .foregroundStyle(isFullColor ? palette.ink : .primary)
-                .lineSpacing(1.5)
+                .lineSpacing(1.8)
                 .lineLimit(2)
                 .minimumScaleFactor(0.82)
                 .layoutPriority(1)
 
-            Spacer(minLength: 5)
+            Spacer(minLength: 8)
 
             // Concise Haskell signature / code preview strip
             Text(entry.card.compactCodePreview)
-                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundStyle(isFullColor ? palette.secondaryInk : .secondary)
-                .lineSpacing(1.4)
+                .lineSpacing(1.6)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 4.5)
+                .padding(.vertical, 6)
                 .padding(.leading, 11)
-                .padding(.trailing, 6)
+                .padding(.trailing, 7)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(isFullColor ? palette.codeWell : Color.primary.opacity(0.06))
@@ -343,7 +349,7 @@ private struct SmallDailyCardLayout: View {
                     RoundedRectangle(cornerRadius: 1, style: .continuous)
                         .fill(isFullColor ? palette.accent.opacity(0.85) : Color.primary.opacity(0.65))
                         .frame(width: 2)
-                        .padding(.vertical, 4.5)
+                        .padding(.vertical, 5.5)
                         .padding(.leading, 4.5)
                         .widgetAccentable()
                 }
@@ -354,29 +360,6 @@ private struct SmallDailyCardLayout: View {
                             lineWidth: 0.5
                         )
                 )
-
-            Spacer(minLength: 5)
-
-            // Bottom micro-tag: category + MM.DD
-            HStack(alignment: .center, spacing: 4) {
-                Text(entry.card.category)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(isFullColor ? palette.accent : .primary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isFullColor ? palette.accentTint : Color.primary.opacity(0.08))
-                    )
-                    .widgetAccentable()
-
-                Spacer(minLength: 4)
-
-                Text(entry.shortDateText)
-                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
-            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
@@ -394,31 +377,18 @@ private struct MediumDailyCardLayout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Top editorial eyebrow: λ 每日概念 · 第 XX 章 · category | MM.DD
-            HStack(alignment: .center, spacing: 6) {
-                HStack(spacing: 4) {
-                    Text("λ")
-                        .font(.system(size: 13, weight: .bold, design: .serif))
-                        .foregroundStyle(isFullColor ? palette.accent : .primary)
-                        .widgetAccentable()
-
-                    Text("每日概念 · 第 \(entry.card.formattedChapterNumber) 章")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
-                        .lineLimit(1)
-                }
-
-                Text(entry.card.category)
-                    .font(.system(size: 9.5, weight: .medium))
+            // Minimal eyebrow: λ 第 XX 章 | MM.DD
+            HStack(alignment: .center, spacing: 5) {
+                Text("λ")
+                    .font(.system(size: 13, weight: .bold, design: .serif))
                     .foregroundStyle(isFullColor ? palette.accent : .primary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isFullColor ? palette.accentTint : Color.primary.opacity(0.08))
-                    )
                     .widgetAccentable()
+
+                Text("第 \(entry.card.formattedChapterNumber) 章")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
+                    .lineLimit(1)
 
                 Spacer(minLength: 4)
 
@@ -428,29 +398,29 @@ private struct MediumDailyCardLayout: View {
                     .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 5)
 
             // Serif concept title
             Text(entry.card.frontTitle)
-                .font(.system(size: 15.5, weight: .semibold, design: .serif))
+                .font(.system(size: 16, weight: .semibold, design: .serif))
                 .foregroundStyle(isFullColor ? palette.ink : .primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
                 .layoutPriority(1)
 
-            Spacer(minLength: 5)
+            Spacer(minLength: 6)
 
             // Zone 1: Monospace Haskell signature / code specimen well
             WidgetCodePlate(
                 code: entry.card.mediumCodeSnippet,
                 fontSize: 10.5,
                 lineLimit: 2,
-                verticalPadding: 5.5,
+                verticalPadding: 6,
                 palette: palette,
                 isFullColor: isFullColor
             )
 
-            Spacer(minLength: 5)
+            Spacer(minLength: 6)
 
             // Zone 2: Concise 2-line Chinese takeaway
             Text(
@@ -462,7 +432,7 @@ private struct MediumDailyCardLayout: View {
             )
             .font(.system(size: 11, weight: .regular))
             .foregroundStyle(isFullColor ? palette.secondaryInk : .secondary)
-            .lineSpacing(1.5)
+            .lineSpacing(1.6)
             .lineLimit(2)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -482,48 +452,40 @@ private struct LargeDailyCardLayout: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Top eyebrow: λ 每日概念 · YYYY.MM.DD · 第 XX 章 | category
-            HStack(alignment: .center, spacing: 6) {
-                HStack(spacing: 5) {
-                    Text("λ")
-                        .font(.system(size: 14, weight: .bold, design: .serif))
-                        .foregroundStyle(isFullColor ? palette.accent : .primary)
-                        .widgetAccentable()
+            // Minimal eyebrow: λ 第 XX 章 · category | YYYY.MM.DD
+            HStack(alignment: .center, spacing: 5) {
+                Text("λ")
+                    .font(.system(size: 14, weight: .bold, design: .serif))
+                    .foregroundStyle(isFullColor ? palette.accent : .primary)
+                    .widgetAccentable()
 
-                    Text("每日概念 · \(entry.fullDateText) · 第 \(entry.card.formattedChapterNumber) 章")
-                        .font(.system(size: 11, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
+                Text("第 \(entry.card.formattedChapterNumber) 章 · \(entry.card.category)")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
 
                 Spacer(minLength: 6)
 
-                Text(entry.card.category)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(isFullColor ? palette.accent : .primary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(isFullColor ? palette.accentTint : Color.primary.opacity(0.08))
-                    )
-                    .widgetAccentable()
+                Text(entry.fullDateText)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 10)
 
             // Editorial serif title
             Text(entry.card.frontTitle)
-                .font(.system(size: 18.5, weight: .semibold, design: .serif))
+                .font(.system(size: 19, weight: .semibold, design: .serif))
                 .foregroundStyle(isFullColor ? palette.ink : .primary)
                 .lineSpacing(2)
                 .lineLimit(2)
                 .minimumScaleFactor(0.84)
                 .layoutPriority(1)
 
-            Spacer(minLength: 5)
+            Spacer(minLength: 6)
 
             // Guiding question prompt
             Text(
@@ -542,19 +504,19 @@ private struct LargeDailyCardLayout: View {
             Rectangle()
                 .fill(isFullColor ? palette.hairline : Color.primary.opacity(0.16))
                 .frame(height: 0.5)
-                .padding(.vertical, 8)
+                .padding(.vertical, 10)
 
             // Crisp monospace Haskell code block
             WidgetCodePlate(
                 code: entry.card.largeCodeBlock,
                 fontSize: 11,
                 lineLimit: 4,
-                verticalPadding: 7,
+                verticalPadding: 8,
                 palette: palette,
                 isFullColor: isFullColor
             )
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 10)
 
             // Clear Chinese explanation
             Text(
@@ -564,35 +526,13 @@ private struct LargeDailyCardLayout: View {
                     codePointSize: 11
                 )
             )
-            .font(.system(size: 12, weight: .regular))
+            .font(.system(size: 12.5, weight: .regular))
             .foregroundStyle(isFullColor ? palette.ink.opacity(0.88) : .primary)
-            .lineSpacing(2.2)
-            .lineLimit(4)
+            .lineSpacing(2.4)
+            .lineLimit(5)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Spacer(minLength: 6)
-
-            // Bottom archival footer + deep-link CTA hint
-            Rectangle()
-                .fill(isFullColor ? palette.hairline : Color.primary.opacity(0.14))
-                .frame(height: 0.5)
-                .padding(.bottom, 7)
-
-            HStack(alignment: .center, spacing: 6) {
-                Text(entry.card.stageLabel)
-                    .font(.system(size: 10, weight: .regular))
-                    .foregroundStyle(isFullColor ? palette.mutedInk : .secondary)
-                    .lineLimit(1)
-
-                Spacer(minLength: 6)
-
-                Text("轻点前往第 \(entry.card.formattedChapterNumber) 章精读 →")
-                    .font(.system(size: 11, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(isFullColor ? palette.accent : .primary)
-                    .lineLimit(1)
-                    .widgetAccentable()
-            }
+            Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
@@ -660,7 +600,7 @@ public struct DailyHaskellCardWidget: Widget {
             DailyHaskellCardWidgetView(entry: entry)
         }
         .configurationDisplayName("λ 每日概念")
-        .description("每天呈现一张与前日不同的 Haskell 核心概念卡片，支持小、中、大三种尺寸，轻点直达对应章节精读。")
+        .description("每日呈现一张不重复的 Haskell 核心概念卡片。")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

@@ -521,23 +521,6 @@ public struct HackageSidebarView: View {
         }
     }
 
-    private var sidebarSubtitle: String {
-        switch store.hackageScope {
-        case .curated:
-            return "精选核心签名 · \(curatedResults.count) / \(repository.hackageSignatures.count)"
-        case .indexSignatures:
-            if !repository.isHackageIndexLoaded {
-                return "正在载入 13,000+ 全量签名…"
-            }
-            return "全量 Hoogle 索引 · \(indexSignatureTotalCount) 项"
-        case .packages:
-            if !repository.isHackageIndexLoaded {
-                return "正在载入 Hackage 生态包…"
-            }
-            return "热门生态包 · \(indexPackageTotalCount) 包"
-        }
-    }
-
     private var isIndexSignatureUnfiltered: Bool {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && selectedIndexPackage == "ALL"
@@ -734,17 +717,6 @@ public struct HackageSidebarView: View {
                 .accessibilityLabel("索引范围")
 
                 contextualFilterStrip
-
-                HStack(alignment: .center, spacing: 8) {
-                    Text(sidebarSubtitle)
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.mutedInk)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 4)
-
-                    headerAccessory
-                }
             }
             .padding(.horizontal, 12)
             .padding(.top, 8)
@@ -932,61 +904,47 @@ public struct HackageSidebarView: View {
         }
     }
 
-    // MARK: - Header Accessory & Contextual Filters
+    // MARK: - Contextual Filters & Kind Selector
 
-    @ViewBuilder
-    private var headerAccessory: some View {
-        ZStack(alignment: .trailing) {
-            if repository.isLoadingHackageIndex {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(palette.accent)
-                    .transition(.opacity)
-            } else if store.hackageScope == .indexSignatures {
-                Menu {
-                    ForEach(["ALL", "function", "typeclass", "data"], id: \.self) { kind in
-                        Button {
-                            guard selectedIndexKind != kind else { return }
-                            StudioHaptics.selection()
-                            selectedIndexKind = kind
-                            indexSignatureFilterSettleToken &+= 1
-                        } label: {
-                            if selectedIndexKind == kind {
-                                Label(kindLabel(kind), systemImage: "checkmark")
-                            } else {
-                                Text(kindLabel(kind))
-                            }
-                        }
-                    }
+    private var indexKindFilterMenu: some View {
+        Menu {
+            ForEach(["ALL", "function", "typeclass", "data"], id: \.self) { kind in
+                Button {
+                    guard selectedIndexKind != kind else { return }
+                    StudioHaptics.selection()
+                    selectedIndexKind = kind
+                    indexSignatureFilterSettleToken &+= 1
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(kindLabel(selectedIndexKind))
-                            .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
-                            .accessibilityHidden(true)
+                    if selectedIndexKind == kind {
+                        Label(kindLabel(kind), systemImage: "checkmark")
+                    } else {
+                        Text(kindLabel(kind))
                     }
-                    .foregroundStyle(selectedIndexKind == "ALL" ? palette.secondaryInk : palette.accent)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(selectedIndexKind == "ALL" ? palette.linen : palette.accentTint)
-                    )
-                    .frame(minHeight: 30, alignment: .trailing)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(HackageTactileRowButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                .hoverEffect(.highlight)
-                .accessibilityLabel("按符号种类筛选")
-                .accessibilityValue(kindLabel(selectedIndexKind))
-                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
             }
+        } label: {
+            HStack(spacing: 4) {
+                Text(kindLabel(selectedIndexKind))
+                    .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(selectedIndexKind == "ALL" ? palette.secondaryInk : palette.accent)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(selectedIndexKind == "ALL" ? palette.linen : palette.accentTint)
+            )
+            .frame(minHeight: 30, alignment: .trailing)
+            .contentShape(Rectangle())
         }
-        .animation(
-            EditorialMotion.resolve(.spring(response: 0.24, dampingFraction: 0.86), reduceMotion: reduceMotion),
-            value: store.hackageScope
-        )
+        .fixedSize(horizontal: true, vertical: false)
+        .buttonStyle(HackageTactileRowButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
+        .hoverEffect(.highlight)
+        .accessibilityLabel("按符号种类筛选")
+        .accessibilityValue(kindLabel(selectedIndexKind))
         .animation(
             EditorialMotion.resolve(.spring(response: 0.24, dampingFraction: 0.86), reduceMotion: reduceMotion),
             value: selectedIndexKind
@@ -1014,19 +972,23 @@ public struct HackageSidebarView: View {
             .accessibilityHidden(store.hackageScope != .curated)
             .zIndex(store.hackageScope == .curated ? 1 : 0)
 
-            StudioLiquidFilterChipBar(
-                items: cachedCorePackageOptions,
-                selection: selectedIndexPackage,
-                title: { $0.title },
-                badgeCount: { $0.count },
-                icon: { $0.systemImage },
-                accessibilityId: { "hackage_index_filter_\($0.id)" },
-                onSelect: { option in
-                    guard selectedIndexPackage != option.id else { return }
-                    selectedIndexPackage = option.id
-                    indexSignatureFilterSettleToken &+= 1
-                }
-            )
+            HStack(spacing: 6) {
+                StudioLiquidFilterChipBar(
+                    items: cachedCorePackageOptions,
+                    selection: selectedIndexPackage,
+                    title: { $0.title },
+                    badgeCount: { $0.count },
+                    icon: { $0.systemImage },
+                    accessibilityId: { "hackage_index_filter_\($0.id)" },
+                    onSelect: { option in
+                        guard selectedIndexPackage != option.id else { return }
+                        selectedIndexPackage = option.id
+                        indexSignatureFilterSettleToken &+= 1
+                    }
+                )
+
+                indexKindFilterMenu
+            }
             .opacity(store.hackageScope == .indexSignatures ? 1 : 0)
             .offset(y: (!reduceMotion && store.hackageScope != .indexSignatures) ? 3 : 0)
             .allowsHitTesting(store.hackageScope == .indexSignatures)
@@ -1650,20 +1612,18 @@ private struct HackageCuratedScopeList: View {
             if results.isEmpty {
                 Section {
                     if selectedCategory == HackageBookmarkKey.filterId {
-                        StudioSidebarEmptyState(
+                        HackageSidebarEmptyView(
                             systemImage: "bookmark",
-                            title: "暂无收藏签名",
-                            message: "在右侧详情页点击书签图标，即可固定常用核心签名。",
+                            title: "暂无收藏",
                             resetLabel: "查看全部"
                         ) {
                             onResetCategory()
                         }
                     } else {
-                        StudioSidebarEmptyState(
+                        HackageSidebarEmptyView(
                             systemImage: "books.vertical",
-                            title: "未找到精选签名",
-                            message: "可切换到「全量」索引检索 13,000+ 条签名，或清除筛选词。",
-                            resetLabel: searchText.isEmpty ? "显示全部分类" : "转到全量索引"
+                            title: "无匹配签名",
+                            resetLabel: searchText.isEmpty ? "显示全部" : "转到全量索引"
                         ) {
                             if searchText.isEmpty {
                                 onResetCategory()
@@ -1679,22 +1639,13 @@ private struct HackageCuratedScopeList: View {
                         HackageSidebarRow(
                             title: sig.name,
                             subtitle: curatedSubtitle(for: sig),
-                            trailingText: (sig.laws?.count ?? 0) > 0 ? "\(sig.laws?.count ?? 0) 定律" : nil,
+                            trailingText: nil,
                             rowState: selectionStore.rowState(scope: .curated, id: sig.id),
                             paginationRevealRank: nil,
                             action: { onSelect(sig.id) },
                             onToggleBookmark: { onToggleBookmark(sig.id, sig.name) }
                         )
                     }
-                } header: {
-                    StudioSidebarSectionHeader(
-                        selectedCategory == "ALL"
-                            ? "精选核心签名"
-                            : (selectedCategory == HackageBookmarkKey.filterId
-                                ? "已收藏精选签名"
-                                : HackageLabels.curatedCategory(selectedCategory)),
-                        countText: "\(results.count)"
-                    )
                 }
             }
         }
@@ -1742,7 +1693,7 @@ private struct HackageIndexSignaturesScopeList: View {
             if !isIndexLoaded {
                 Section {
                     HackageSidebarLoadingRow(
-                        message: "正在后台解码 Hackage 全量签名索引…",
+                        message: "载入索引…",
                         palette: palette,
                         fontScale: fontScale
                     )
@@ -1750,19 +1701,17 @@ private struct HackageIndexSignaturesScopeList: View {
             } else if results.isEmpty {
                 Section {
                     if selectedPackage == HackageBookmarkKey.filterId {
-                        StudioSidebarEmptyState(
+                        HackageSidebarEmptyView(
                             systemImage: "bookmark",
-                            title: "暂无收藏索引签名",
-                            message: "在右侧详情页点击书签图标，即可收藏任意全量索引签名。",
+                            title: "暂无收藏",
                             resetLabel: "查看全部"
                         ) {
                             onResetBookmarks()
                         }
                     } else {
-                        StudioSidebarEmptyState(
+                        HackageSidebarEmptyView(
                             systemImage: "magnifyingglass",
-                            title: "未匹配到类型签名",
-                            message: "尝试缩短关键词或重置包与种类筛选。",
+                            title: "无匹配签名",
                             resetLabel: "重置筛选"
                         ) {
                             onResetFilters()
@@ -1790,15 +1739,6 @@ private struct HackageIndexSignaturesScopeList: View {
                             action: onLoadMore
                         )
                     }
-                } header: {
-                    StudioSidebarSectionHeader(
-                        selectedPackage == HackageBookmarkKey.filterId
-                            ? "已收藏全量签名"
-                            : (totalCount > results.count
-                                ? "已显示 \(results.count) / \(totalCount)"
-                                : "全量签名结果"),
-                        countText: "\(results.count)"
-                    )
                 }
             }
         }
@@ -1830,7 +1770,7 @@ private struct HackagePackagesScopeList: View {
             if !isIndexLoaded {
                 Section {
                     HackageSidebarLoadingRow(
-                        message: "正在后台解码 Hackage 热门包目录…",
+                        message: "载入生态包…",
                         palette: palette,
                         fontScale: fontScale
                     )
@@ -1838,19 +1778,17 @@ private struct HackagePackagesScopeList: View {
             } else if results.isEmpty {
                 Section {
                     if selectedCategory == HackageBookmarkKey.filterId {
-                        StudioSidebarEmptyState(
+                        HackageSidebarEmptyView(
                             systemImage: "bookmark",
-                            title: "暂无收藏生态包",
-                            message: "在右侧详情页点击书签图标，即可固定常用 Hackage 生态包。",
+                            title: "暂无收藏",
                             resetLabel: "查看全部"
                         ) {
                             onResetBookmarks()
                         }
                     } else {
-                        StudioSidebarEmptyState(
+                        HackageSidebarEmptyView(
                             systemImage: "shippingbox",
-                            title: "未找到匹配生态包",
-                            message: "尝试更换关键词或切换全部分类。",
+                            title: "无匹配生态包",
                             resetLabel: "重置筛选"
                         ) {
                             onResetFilters()
@@ -1878,20 +1816,46 @@ private struct HackagePackagesScopeList: View {
                             action: onLoadMore
                         )
                     }
-                } header: {
-                    StudioSidebarSectionHeader(
-                        selectedCategory == HackageBookmarkKey.filterId
-                            ? "已收藏生态包"
-                            : (totalCount > results.count
-                                ? "已显示 \(results.count) / \(totalCount)"
-                                : "热门生态包"),
-                        countText: "\(results.count)"
-                    )
                 }
             }
         }
         .studioSidebarStyle()
         .modifier(HackageFilterSettleModifier(trigger: filterSettleToken))
+    }
+}
+
+private struct HackageSidebarEmptyView: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let systemImage: String
+    let title: String
+    let resetLabel: String?
+    let onReset: (() -> Void)?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundStyle(palette.mutedInk)
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(EditorialFonts.scaledCaption(fontScale))
+                .fontWeight(.semibold)
+                .foregroundStyle(palette.secondaryInk)
+
+            if let resetLabel, let onReset {
+                Button(resetLabel, action: onReset)
+                    .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+                    .padding(.top, 2)
+            }
+        }
+        .padding(.vertical, 28)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
     }
 }
 
@@ -1931,7 +1895,7 @@ private struct HackageLoadMoreRow: View {
                     .font(.system(size: 12, weight: .semibold))
                     .accessibilityHidden(true)
 
-                Text("加载更多（已显示 \(shownCount) / \(totalCount)）")
+                Text("加载更多 · \(shownCount) / \(totalCount)")
                     .font(EditorialFonts.scaledFootnote(fontScale).monospacedDigit())
                     .fontWeight(.medium)
                     .lineLimit(1)
@@ -2099,7 +2063,7 @@ private struct HackageSidebarRow: View {
         .contextMenu {
             Button(action: onToggleBookmark) {
                 Label(
-                    isBookmarked ? "取消收藏" : "收藏到已收藏",
+                    isBookmarked ? "取消收藏" : "收藏",
                     systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
                 )
             }
@@ -2373,7 +2337,8 @@ private struct HackageCuratedDetailSlot: View {
                 }
             } else {
                 HackageEmptyDetailView(
-                    message: "从左侧目录选择任意签名以查看类型声明、语义与代数定律。",
+                    title: "未选择签名",
+                    systemImage: "books.vertical",
                     palette: palette
                 )
             }
@@ -2506,13 +2471,14 @@ private struct HackageIndexSignatureDetailSlot: View {
                 }
             } else if !repository.isHackageIndexLoaded {
                 HackageLoadingDetailView(
-                    message: "正在后台载入 Hackage 全量签名索引…",
+                    message: "载入索引…",
                     palette: palette,
                     fontScale: fontScale
                 )
             } else {
                 HackageEmptyDetailView(
-                    message: "未找到匹配的签名记录。",
+                    title: "无匹配签名",
+                    systemImage: "books.vertical",
                     palette: palette
                 )
             }
@@ -2604,13 +2570,14 @@ private struct HackagePackageDetailSlot: View {
                 }
             } else if !repository.isHackageIndexLoaded {
                 HackageLoadingDetailView(
-                    message: "正在后台载入 Hackage 热门生态包目录…",
+                    message: "载入生态包…",
                     palette: palette,
                     fontScale: fontScale
                 )
             } else {
                 HackageEmptyDetailView(
-                    message: "未找到匹配的 Hackage 生态包。",
+                    title: "无匹配生态包",
+                    systemImage: "shippingbox",
                     palette: palette
                 )
             }
@@ -2638,16 +2605,13 @@ private struct HackageLoadingDetailView: View {
 }
 
 private struct HackageEmptyDetailView: View {
-    let message: String
+    let title: String
+    let systemImage: String
     let palette: EditorialPalette
 
     var body: some View {
-        ContentUnavailableView {
-            Label("Hackage 参考手册", systemImage: "books.vertical")
-        } description: {
-            Text(message)
-        }
-        .foregroundStyle(palette.secondaryInk)
+        ContentUnavailableView(title, systemImage: systemImage)
+            .foregroundStyle(palette.secondaryInk)
     }
 }
 
@@ -2900,29 +2864,22 @@ private struct CuratedSignatureDocView: View {
                     )
                 }
 
-                // 语义直觉 (Open editorial prose on studio canvas)
-                VStack(alignment: .leading, spacing: 12) {
-                    EditorialSectionHeader(title: "语义直觉")
-
-                    EditorialInlineText(
-                        signature.summary,
-                        font: EditorialFonts.leadProse,
-                        color: palette.ink,
-                        codePointSize: 16,
-                        lineSpacing: 8
-                    )
-                    .textSelection(.enabled)
-                }
+                // Semantic intuition lead prose directly beneath hero declaration
+                EditorialInlineText(
+                    signature.summary,
+                    font: EditorialFonts.leadProse,
+                    color: palette.ink,
+                    codePointSize: 16,
+                    lineSpacing: 8
+                )
+                .textSelection(.enabled)
 
                 // 范式示例
                 if let example = signature.example, !example.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         EditorialSectionHeader(title: "范式示例")
 
-                        CodePlateView(
-                            title: "\(signature.name) 使用范式",
-                            code: example
-                        )
+                        CodePlateView(code: example)
                     }
                 }
 
@@ -2931,17 +2888,38 @@ private struct CuratedSignatureDocView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         EditorialSectionHeader(title: "工程避坑")
 
-                        PitfallCalloutView(
-                            title: signature.name,
-                            body: pitfall
+                        HStack(alignment: .top, spacing: 0) {
+                            Rectangle()
+                                .fill(palette.vermilion)
+                                .frame(width: 2.5)
+                                .accessibilityHidden(true)
+
+                            EditorialInlineText(
+                                pitfall,
+                                font: EditorialFonts.scaledBody(fontScale),
+                                color: palette.ink.opacity(palette.isDark ? 0.90 : 0.88),
+                                codePointSize: 14.5,
+                                lineSpacing: 6
+                            )
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 15)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .background(palette.antiPatternSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: EditorialMetrics.plateCornerRadius, style: .continuous)
+                                .strokeBorder(palette.antiPatternBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
                         )
+                        .accessibilityElement(children: .combine)
                     }
                 }
 
                 // 代数定律 (Clean hairline-ruled Swiss specification table)
                 if let laws = signature.laws, !laws.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
-                        EditorialSectionHeader(title: "代数定律（\(laws.count) 条）")
+                        EditorialSectionHeader(title: "代数定律")
 
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(Array(laws.enumerated()), id: \.element.id) { index, law in
@@ -3036,17 +3014,13 @@ private struct CuratedSignatureDocView: View {
                 // Quiet Cross-Navigation Footer
                 HairlineDivider(structural: true)
 
-                HStack(spacing: 12) {
-                    Text("在 13,000+ 全量索引中查看同名符号与模块导出")
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.mutedInk)
-
-                    Spacer(minLength: 8)
+                HStack {
+                    Spacer(minLength: 0)
 
                     Button {
                         onExploreFullIndex()
                     } label: {
-                        Label("检索 \(signature.name)", systemImage: "magnifyingglass")
+                        Label("全量索引检索 \(signature.name)", systemImage: "magnifyingglass")
                     }
                     .buttonStyle(EditorialGhostButtonStyle(tint: palette.accent))
                 }
@@ -3139,18 +3113,14 @@ private struct IndexSignatureDocView: View {
                 }
 
                 if let doc = item.docSummary, !doc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        EditorialSectionHeader(title: "文档摘要")
-
-                        EditorialInlineText(
-                            doc,
-                            font: EditorialFonts.leadProse,
-                            color: palette.ink,
-                            codePointSize: 15.5,
-                            lineSpacing: 8
-                        )
-                        .textSelection(.enabled)
-                    }
+                    EditorialInlineText(
+                        doc,
+                        font: EditorialFonts.leadProse,
+                        color: palette.ink,
+                        codePointSize: 15.5,
+                        lineSpacing: 8
+                    )
+                    .textSelection(.enabled)
                 }
 
                 HackageReverseLinksSection(
@@ -3162,17 +3132,13 @@ private struct IndexSignatureDocView: View {
 
                 HairlineDivider(structural: true)
 
-                HStack(spacing: 12) {
-                    Text("所属包：\(item.packageName)")
-                        .font(EditorialFonts.scaledFootnote(fontScale))
-                        .foregroundStyle(palette.mutedInk)
-
-                    Spacer(minLength: 8)
+                HStack {
+                    Spacer(minLength: 0)
 
                     Button {
                         onFilterPackage(item.packageName)
                     } label: {
-                        Label("筛选 \(item.packageName) 全部签名", systemImage: "line.3.horizontal.decrease.circle")
+                        Label("查看 \(item.packageName) 全部签名", systemImage: "line.3.horizontal.decrease.circle")
                     }
                     .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
                 }
@@ -3210,12 +3176,7 @@ private struct IndexPackageDocView: View {
     }
 
     private var metadataLine: String {
-        var parts = ["v\(package.version)", package.category]
-        if package.reverseDeps > 0 {
-            parts.append("\(package.reverseDeps) 反向依赖")
-        }
-        parts.append(package.license.isEmpty ? "BSD / MIT" : package.license)
-        return parts.joined(separator: "  ·  ")
+        "\(package.category)  ·  v\(package.version)"
     }
 
     private var heroPackageSize: CGFloat {
@@ -3300,22 +3261,17 @@ private struct IndexPackageDocView: View {
                 }
 
                 if !package.synopsis.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        EditorialSectionHeader(title: "包简介")
-
-                        EditorialInlineText(
-                            package.synopsis,
-                            font: EditorialFonts.leadProse,
-                            color: palette.ink,
-                            codePointSize: 16,
-                            lineSpacing: 8
-                        )
-                        .textSelection(.enabled)
-                    }
+                    EditorialInlineText(
+                        package.synopsis,
+                        font: EditorialFonts.leadProse,
+                        color: palette.ink,
+                        codePointSize: 16,
+                        lineSpacing: 8
+                    )
+                    .textSelection(.enabled)
                 }
 
                 CodePlateView(
-                    title: "Cabal 依赖声明",
                     code: "build-depends:\n    base >= 4.18,\n    \(cabalDependency)",
                     languageLabel: "Cabal"
                 )
@@ -3419,21 +3375,15 @@ private struct HeroDeclarationPlate: View {
 
             HairlineDivider()
 
-            HStack(spacing: 12) {
-                Text("IMPORT")
-                    .font(EditorialFonts.scaledCode(10.5, weight: .semibold, scale: fontScale))
-                    .tracking(0.8)
-                    .foregroundStyle(palette.mutedInk)
-                    .accessibilityLabel("导入语句")
-
-                ScrollView(.horizontal, showsIndicators: false) {
-                    Text(importLine)
-                        .font(EditorialFonts.scaledCodeCaption(fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(importLine)
+                    .font(EditorialFonts.scaledCodeCaption(fontScale))
+                    .foregroundStyle(palette.secondaryInk)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityLabel("导入语句：\(importLine)")
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.vertical, 11)
             .background(palette.codeHeader.opacity(0.60))

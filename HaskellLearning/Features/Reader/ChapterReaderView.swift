@@ -1497,6 +1497,15 @@ private enum PreparedChapterBuilder {
             )
         }
 
+        let shortStageLabel: String = {
+            let trimmed = chapter.stageLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let range = trimmed.range(of: "·") {
+                let suffix = trimmed[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !suffix.isEmpty { return suffix }
+            }
+            return trimmed
+        }()
+
         blocks.append(
             PreparedReaderBlock(
                 id: "ch\(chapter.id)-opener",
@@ -1507,7 +1516,7 @@ private enum PreparedChapterBuilder {
                         formattedNumber: chapter.formattedNumber,
                         chapterNumberLabel: "第 \(chapter.formattedNumber) 章",
                         rawTitle: chapter.title,
-                        stageLabel: chapter.stageLabel.trimmingCharacters(in: .whitespacesAndNewlines),
+                        stageLabel: shortStageLabel,
                         difficulty: chapter.difficulty.trimmingCharacters(in: .whitespacesAndNewlines),
                         readingMinutesLabel: "\(chapter.readingMinutes) 分钟",
                         title: openerTitle,
@@ -1530,36 +1539,36 @@ private enum PreparedChapterBuilder {
                 let kind: InteractivePlaygroundKind = .cubeComposer
                 return PreparedPlaygroundBridge(
                     kind: kind,
-                    badgeText: "交互工坊 · \(kind.indexNumber)",
-                    subtitleTag: "伴读实验 · \(kind.shortLabel)",
+                    badgeText: "交互工坊",
+                    subtitleTag: "",
                     title: "Cube Composer · 高阶函数流水线",
                     description: "亲手拼接 map / filter / reverse 流水线，直观观察每步中间状态",
                     highlightedSample: highlight("reverse . filter even . map (+1) $ [1..5]"),
-                    ctaLabel: "进入交互工坊",
+                    ctaLabel: "进入工坊",
                     iconName: kind.iconName
                 )
             case 11, 12:
                 let kind: InteractivePlaygroundKind = .ensoDataflow
                 return PreparedPlaygroundBridge(
                     kind: kind,
-                    badgeText: "交互工坊 · \(kind.indexNumber)",
-                    subtitleTag: "伴读实验 · \(kind.shortLabel)",
+                    badgeText: "交互工坊",
+                    subtitleTag: "",
                     title: "Enso · 类型自适应数据流",
                     description: "调节 Maybe / Either 输入，观察短路效应沿连线实时传播",
                     highlightedSample: highlight("Just 12 >>= pure . (* 2) >>= safeDiv 2"),
-                    ctaLabel: "进入交互工坊",
+                    ctaLabel: "进入工坊",
                     iconName: kind.iconName
                 )
             case 7, 13:
                 let kind: InteractivePlaygroundKind = .strudelRhythm
                 return PreparedPlaygroundBridge(
                     kind: kind,
-                    badgeText: "交互工坊 · \(kind.indexNumber)",
-                    subtitleTag: "伴读实验 · \(kind.shortLabel)",
+                    badgeText: "交互工坊",
+                    subtitleTag: "",
                     title: "Strudel · 纯函数节奏工坊",
                     description: "用 fast / rev / every 2 纯函数变换实时编排循环节拍",
                     highlightedSample: highlight("every 2 rev . fast 2 $ sound \"bd ~ sn ~\""),
-                    ctaLabel: "进入交互工坊",
+                    ctaLabel: "进入工坊",
                     iconName: kind.iconName
                 )
             default:
@@ -2053,7 +2062,7 @@ private enum PreparedChapterBuilder {
                         anchorId: "chapter-\(chapter.id)-appendix",
                         indexLabel: "附",
                         title: "延伸典籍与生态联动",
-                        subtitle: "结合 GHC 语言扩展、HaskellWiki 讨论与站内工具深化本章抽象。"
+                        subtitle: nil
                     )
                 )
             )
@@ -2122,7 +2131,7 @@ private enum PreparedChapterBuilder {
                                         codeSize: smallCodeSize,
                                         widthInset: 0
                                     ),
-                                    example: buildCodePlate(title: "\(ext.name) 示例", code: ext.example)
+                                    example: buildCodePlate(title: nil, code: ext.example)
                                 )
                             )
                         )
@@ -2336,7 +2345,7 @@ private enum PreparedChapterBuilder {
                                     widthInset: 76
                                 ),
                                 hint: inline(exercise.hint, codeSize: smallCodeSize),
-                                solutionPlate: buildCodePlate(title: "参考解答", code: exercise.solution, prewarm: false)
+                                solutionPlate: buildCodePlate(title: nil, code: exercise.solution, prewarm: false)
                             )
                         )
                     )
@@ -6894,7 +6903,7 @@ private struct AppleBooksReadingFolioLivePill: View, Equatable {
                     .foregroundStyle(palette.mutedInk)
                     .accessibilityHidden(true)
 
-                Text("剩余约 \(remainingMinutes) 分钟")
+                Text("\(remainingMinutes) 分钟")
                     .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale).monospacedDigit())
                     .foregroundStyle(palette.secondaryInk)
                     .lineLimit(1)
@@ -7093,72 +7102,29 @@ private struct AppleBooksSectionScrubberPopover: View {
         let isFocused = store.isFocusReadingMode
 
         VStack(alignment: .leading, spacing: 12) {
-            // 1. Header Folio Summary + Interactive Archival Highlights Pill
-            HStack(alignment: .center, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("第 \(prepared.formattedNumber) 章 · 阅读定位")
-                        .font(
-                            EditorialFonts.scaled(
-                                13,
-                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                                scale: fontScale
-                            )
+            // 1. Quiet 1-Line Folio Header (segmented switch below handles 目录 | 书摘与笔记 directly)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("第 \(prepared.formattedNumber) 章")
+                    .font(
+                        EditorialFonts.scaled(
+                            13.5,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
                         )
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-
-                    Text("进度 \(percent)% · 共 \(prepared.sectionsMeta.count) 节")
-                        .font(EditorialFonts.scaledCode(11, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.mutedInk)
-                        .contentTransition(.numericText())
-                        .animation(
-                            EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                            value: percent
-                        )
-                }
+                    )
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
 
                 Spacer(minLength: 8)
 
-                Button {
-                    StudioHaptics.selection()
-                    EditorialMotion.perform(EditorialMotion.segmentedGlide, reduceMotion: reduceMotion) {
-                        if activeTab == .annotations {
-                            activeTab = .outline
-                        } else {
-                            if chapterHighlightsCount == 0 && !chapterHasNote && totalAnnotationsCount > 0 {
-                                annotationScope = .allChapters
-                            }
-                            activeTab = .annotations
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "highlighter")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.mutedInk)
-                            .accessibilityHidden(true)
-
-                        Text("\(chapterHighlightsCount) 处书摘")
-                            .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale).monospacedDigit())
-                            .foregroundStyle(chapterHighlightsCount > 0 ? archival.icon : palette.secondaryInk)
-                            .contentTransition(.numericText())
-                            .animation(
-                                EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
-                                value: chapterHighlightsCount
-                            )
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(chapterHighlightsCount > 0 ? archival.wash : palette.linen)
+                Text("\(percent)% · \(prepared.sectionsMeta.count) 节")
+                    .font(EditorialFonts.scaledCode(11.5, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.mutedInk)
+                    .contentTransition(.numericText())
+                    .animation(
+                        EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                        value: percent
                     )
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel("本章已保存 \(chapterHighlightsCount) 处要点高亮")
-                .accessibilityHint("轻点查看书摘与笔记索引")
             }
 
             // 2. Clean Segmented Switch: 目录 | 书摘与笔记 (Zero Extra Top-Bar Buttons)
@@ -7292,19 +7258,12 @@ private struct AppleBooksSectionScrubberPopover: View {
                                 .foregroundStyle(palette.accent)
                                 .frame(minWidth: 20, alignment: .leading)
 
-                            Text("节中主动检查点")
+                            Text("主动检查点")
                                 .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
                                 .foregroundStyle(palette.ink)
                                 .lineLimit(1)
 
                             Spacer(minLength: 6)
-
-                            Text("自测")
-                                .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.secondaryInk)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(palette.linen, in: Capsule())
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
@@ -7405,8 +7364,8 @@ private struct AppleBooksSectionScrubberPopover: View {
                         Image(systemName: doodleStore.isInkHidden ? "eye" : "eye.slash")
                             .font(.caption.weight(.semibold))
                             .accessibilityHidden(true)
-                        Text(doodleStore.isInkHidden ? "显示本章涂鸦（\(doodleStore.strokeCount) 笔）" : "隐藏本章涂鸦（\(doodleStore.strokeCount) 笔）")
-                            .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale).monospacedDigit())
+                        Text(doodleStore.isInkHidden ? "显示涂鸦" : "隐藏涂鸦")
+                            .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
                             .lineLimit(1)
                     }
                     .foregroundStyle(palette.secondaryInk)
@@ -7468,15 +7427,9 @@ private struct AppleBooksSectionScrubberPopover: View {
                     .foregroundStyle(palette.mutedInk.opacity(0.65))
                     .accessibilityHidden(true)
 
-                Text(annotationScope == .currentChapter ? "本章暂无书摘或笔记" : "尚未保存书摘与章节笔记")
+                Text(annotationScope == .currentChapter ? "本章暂无书摘或笔记" : "暂无书摘与笔记")
                     .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.secondaryInk)
-
-                Text("阅读时轻点题记或核心要点右侧的高亮按钮，或在文末记录批注，即可在此一键回跳。")
-                    .font(EditorialFonts.scaledFootnote(fontScale))
-                    .foregroundStyle(palette.mutedInk)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3)
 
                 if annotationScope == .currentChapter && totalAnnotationsCount > 0 {
                     Button("查看全部章节（\(totalAnnotationsCount) 条）") {
@@ -8154,38 +8107,16 @@ private struct MonographObjectivesIndexView: View {
                 showDividerWhenExpanded: false,
                 accessibilityExpandLabel: "展开本章 \(goals.count) 项研读目标",
                 accessibilityCollapseLabel: "收起本章研读目标"
-            ) { expanded in
-                HStack(spacing: 10) {
-                    Text("研读目标")
-                        .font(
-                            EditorialFonts.scaled(
-                                13,
-                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                                scale: fontScale
-                            )
+            ) { _ in
+                Text("研读目标")
+                    .font(
+                        EditorialFonts.scaled(
+                            13,
+                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                            scale: fontScale
                         )
-                        .foregroundStyle(palette.ink)
-
-                    Text("·")
-                        .font(EditorialFonts.scaledCode(12, scale: fontScale))
-                        .foregroundStyle(palette.mutedInk)
-                        .accessibilityHidden(true)
-
-                    Text("\(goals.count) 项核心脉络")
-                        .font(EditorialFonts.scaledCode(12, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.mutedInk)
-
-                    Spacer(minLength: 8)
-
-                    Text(expanded ? "收起" : "展开")
-                        .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                        .contentTransition(.opacity)
-                        .animation(
-                            EditorialMotion.resolve(EditorialMotion.quick, reduceMotion: reduceMotion),
-                            value: expanded
-                        )
-                }
+                    )
+                    .foregroundStyle(palette.ink)
             } content: {
                 VStack(alignment: .leading, spacing: 13) {
                     ForEach(goals) { goal in
@@ -8223,71 +8154,28 @@ private struct MonographConceptMediaBlockView: View {
     let fontScale: ReaderFontScale
     let canShowDiptych: Bool
 
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.legibilityWeight) private var legibilityWeight
-
-    private var plateHeading: String {
-        "概念精讲短片"
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("短片")
-                    .font(EditorialFonts.scaled(11.5, weight: .semibold, design: .serif, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(palette.linen, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(palette.hairline, lineWidth: 0.5)
+        if media.items.count >= 2 && canShowDiptych {
+            HStack(alignment: .top, spacing: 16) {
+                ForEach(media.items) { entry in
+                    EditorialConceptMediaCard(
+                        item: entry.item,
+                        mediaURL: entry.mediaURL,
+                        showDescription: false,
+                        compact: true
                     )
-                    .accessibilityHidden(true)
-
-                Text(plateHeading)
-                    .font(
-                        EditorialFonts.scaled(
-                            13.5,
-                            weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                            scale: fontScale
-                        )
-                    )
-                    .foregroundStyle(palette.ink)
-                    .lineLimit(2)
-
-                Spacer(minLength: 8)
-
-                if canShowDiptych {
-                    Text("默认静止 · 轻点播放")
-                        .font(EditorialFonts.scaledCode(11.5, scale: fontScale))
-                        .foregroundStyle(palette.mutedInk)
-                        .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .top)
                 }
             }
-
-            if media.items.count >= 2 && canShowDiptych {
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(media.items) { entry in
-                        EditorialConceptMediaCard(
-                            item: entry.item,
-                            mediaURL: entry.mediaURL,
-                            showDescription: false,
-                            compact: true
-                        )
-                        .frame(maxWidth: .infinity, alignment: .top)
-                    }
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(media.items) { entry in
-                        EditorialConceptMediaCard(
-                            item: entry.item,
-                            mediaURL: entry.mediaURL,
-                            showDescription: media.items.count == 1,
-                            compact: true
-                        )
-                    }
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(media.items) { entry in
+                    EditorialConceptMediaCard(
+                        item: entry.item,
+                        mediaURL: entry.mediaURL,
+                        showDescription: media.items.count == 1,
+                        compact: true
+                    )
                 }
             }
         }
@@ -8648,11 +8536,6 @@ private struct MonographCodePlateLeaf: View, Equatable {
                         .accessibilityLabel("在 Hackage 中查询 \(query) 的类型签名")
                         .accessibilityHint("轻点跳转至 Hackage 速查对应签名")
                     }
-
-                    Text("Haskell")
-                        .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.codeMuted)
-                        .lineLimit(1)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -9096,7 +8979,7 @@ private struct MonographReductionBridgeView: View {
                         Image(systemName: "arrow.triangle.branch")
                             .font(.caption2.weight(.semibold))
                             .accessibilityHidden(true)
-                        Text("归约推演 · \(handoff.num)")
+                        Text("归约推演")
                             .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                     }
                     .foregroundStyle(palette.accent)
@@ -9146,7 +9029,7 @@ private struct MonographReductionBridgeView: View {
                         store.jumpToReduction(handoff.scenarioId)
                     } label: {
                         HStack(spacing: 6) {
-                            Text("在归约步进中推演")
+                            Text("步进推演")
                             Image(systemName: "arrow.right")
                                 .font(.caption.weight(.semibold))
                                 .accessibilityHidden(true)
@@ -9218,11 +9101,6 @@ private struct MonographPlaygroundBridgeView: View {
                         .foregroundStyle(palette.accent)
 
                         Spacer(minLength: 8)
-
-                        Text(bridge.subtitleTag)
-                            .font(EditorialFonts.scaledCode(11.5, scale: fontScale))
-                            .foregroundStyle(palette.mutedInk)
-                            .lineLimit(1)
                     }
 
                     VStack(alignment: .leading, spacing: 5) {
@@ -9874,11 +9752,11 @@ private struct MonographQuizHeaderLeaf: View {
         let leadBg: Color = solved ? palette.jadeTint : (quiz.isInlinePulse ? palette.accentTint : palette.linen)
         let leadBorder: Color = (quiz.isInlinePulse || solved) ? Color.clear : palette.hairline
 
-        let statusIcon: String? = solved ? "checkmark.seal.fill" : (lastAttemptWasWrong ? "lightbulb.fill" : nil)
-        let statusLabel: String = solved ? "已掌握" : (lastAttemptWasWrong ? "换个角度再试" : "随堂自测")
-        let statusFg: Color = solved ? palette.jade : (lastAttemptWasWrong ? palette.vermilion : palette.secondaryInk)
-        let statusBg: Color = solved ? palette.jadeTint : (lastAttemptWasWrong ? palette.vermilionTint : palette.linen)
-        let statusBorder: Color = (solved || lastAttemptWasWrong) ? Color.clear : palette.hairline
+        let showStatusPill = solved || lastAttemptWasWrong
+        let statusIcon: String = solved ? "checkmark.seal.fill" : "lightbulb.fill"
+        let statusLabel: String = solved ? "已掌握" : "再试一次"
+        let statusFg: Color = solved ? palette.jade : palette.vermilion
+        let statusBg: Color = solved ? palette.jadeTint : palette.vermilionTint
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 8) {
@@ -9888,15 +9766,13 @@ private struct MonographQuizHeaderLeaf: View {
                             .font(.system(size: 10.5, weight: .semibold))
                             .accessibilityHidden(true)
                     }
-                    Text(quiz.isInlinePulse ? "节中主动检查点" : "检查点 \(quiz.numberLabel)")
+                    Text(quiz.isInlinePulse ? "主动检查点" : "检查点")
                         .font(
-                            quiz.isInlinePulse
-                                ? EditorialFonts.scaled(
-                                    11.5,
-                                    weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
-                                    scale: fontScale
-                                )
-                                : EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit()
+                            EditorialFonts.scaled(
+                                11.5,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
                         )
                 }
                 .foregroundStyle(leadFg)
@@ -9911,24 +9787,23 @@ private struct MonographQuizHeaderLeaf: View {
 
                 Spacer(minLength: 8)
 
-                HStack(spacing: 4) {
-                    if let statusIcon {
+                if showStatusPill {
+                    HStack(spacing: 4) {
                         Image(systemName: statusIcon)
                             .font(.caption2)
                             .accessibilityHidden(true)
+                        Text(statusLabel)
+                            .font(
+                                lastAttemptWasWrong && !solved
+                                    ? EditorialFonts.scaled(11, weight: .semibold, scale: fontScale)
+                                    : EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale)
+                            )
                     }
-                    Text(statusLabel)
-                        .font(
-                            lastAttemptWasWrong && !solved
-                                ? EditorialFonts.scaled(11, weight: .semibold, scale: fontScale)
-                                : EditorialFonts.scaledCode(11, weight: solved ? .semibold : .medium, scale: fontScale)
-                        )
+                    .foregroundStyle(statusFg)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(statusBg))
                 }
-                .foregroundStyle(statusFg)
-                .padding(.horizontal, (solved || lastAttemptWasWrong) ? 9 : 8)
-                .padding(.vertical, (solved || lastAttemptWasWrong) ? 4 : 3.5)
-                .background(Capsule().fill(statusBg))
-                .overlay(Capsule().strokeBorder(statusBorder, lineWidth: 0.5))
             }
 
             ReaderSegmentedProgressStrip(
@@ -10047,7 +9922,7 @@ private struct MonographQuizHintLeaf: View {
                     .font(.caption)
                     .foregroundStyle(palette.accent)
                     .accessibilityHidden(true)
-                Text(lastAttemptWasWrong ? "思考引导 · 再试一次" : "渐进思考提示")
+                Text("思路提示")
                     .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.accent)
             }
@@ -10089,16 +9964,8 @@ private struct MonographQuizDebriefLeaf: View {
                     Image(systemName: "checkmark.seal.fill")
                         .font(.caption)
                         .accessibilityHidden(true)
-                    Text("已掌握本检查点")
+                    Text("已掌握")
                         .font(EditorialFonts.scaled(14.5, weight: .semibold, scale: fontScale))
-
-                    Spacer(minLength: 4)
-
-                    Text("验证通过")
-                        .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(palette.jade.opacity(0.14), in: Capsule())
                 }
                 .foregroundStyle(palette.jade)
 
@@ -10630,7 +10497,7 @@ private struct MonographNotesSectionView: View {
                             .accessibilityLabel("第 \(chapterId) 章学习笔记输入框")
 
                         if draftNote.isEmpty {
-                            Text("在此记录你的类型推导笔记或批注（支持 Apple Pencil Scribble 手写输入）…")
+                            Text("记录本章笔记…")
                                 .font(EditorialFonts.scaledCaption(fontScale))
                                 .foregroundStyle(palette.mutedInk)
                                 .padding(.horizontal, 19)
@@ -10647,7 +10514,7 @@ private struct MonographNotesSectionView: View {
                     } label: {
                         Group {
                             if draftNote.isEmpty {
-                                Text("在此记录你的类型推导笔记或批注（支持 Apple Pencil Scribble 手写输入）…")
+                                Text("记录本章笔记…")
                                     .font(EditorialFonts.scaledCaption(fontScale))
                                     .foregroundStyle(palette.mutedInk)
                             } else {
@@ -10679,23 +10546,9 @@ private struct MonographNotesSectionView: View {
                     )
             )
 
-            HStack(spacing: 8) {
-                Image(systemName: hasSavedScratchpad ? "checkmark.circle.fill" : "applepencil")
-                    .font(.caption)
-                    .foregroundStyle(hasSavedScratchpad ? palette.jade : palette.mutedInk)
-                    .accessibilityHidden(true)
-
-                Text(
-                    hasSavedScratchpad
-                        ? "本章已保存 Apple Pencil 手写草稿"
-                        : "草稿纸按章节独立持久保存，支持导出 PNG"
-                )
-                .font(EditorialFonts.scaledFootnote(fontScale))
-                .foregroundStyle(palette.mutedInk)
-
-                Spacer(minLength: 4)
-
-                if !draftNote.isEmpty {
+            if !draftNote.isEmpty {
+                HStack {
+                    Spacer(minLength: 4)
                     Text("\(draftNote.count) 字")
                         .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
                         .foregroundStyle(palette.mutedInk)

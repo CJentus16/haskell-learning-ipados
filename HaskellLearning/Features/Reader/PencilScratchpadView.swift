@@ -1964,8 +1964,6 @@ public struct ReaderDoodleFloatingDock: View {
                 doodleStore.clearAll()
             }
             Button("取消", role: .cancel) {}
-        } message: {
-            Text("清空后可使用撤销恢复，或直接继续书写。")
         }
     }
 
@@ -2170,26 +2168,15 @@ public struct PencilScratchpadView: View {
                 .accessibilityLabel("第 \(chapterId) 章 Apple Pencil 推导草稿画布")
                 .accessibilityHint("支持 Apple Pencil 与手指书写，双击 Apple Pencil 可快速切换画笔与橡皮擦")
 
-                // Subtle empty canvas guide
+                // Whisper-quiet empty canvas watermark (dot-grid + PKToolPicker speak for themselves)
                 if strokeCount == 0 {
-                    VStack(spacing: 8) {
-                        Image(systemName: "applepencil.and.scribble")
-                            .font(.title2)
-                            .foregroundStyle(palette.secondaryInk.opacity(0.75))
-                        Text("在此自由演算类型签名、λ 归约树或草图")
-                            .font(EditorialFonts.scaledCaption(fontScale))
-                            .foregroundStyle(palette.secondaryInk.opacity(0.88))
-                        Text("支持 Apple Pencil（双击切换橡皮擦）· 自动按章节本地保存")
-                            .font(EditorialFonts.scaledFootnote(fontScale))
-                            .foregroundStyle(palette.mutedInk)
-                    }
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 16)
-                    .padding(.top, 32)
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    Image(systemName: "applepencil.and.scribble")
+                        .font(.title2)
+                        .foregroundStyle(palette.mutedInk.opacity(0.45))
+                        .padding(.top, 44)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
 
                 // Ephemeral native material/glass status toast
@@ -2342,8 +2329,6 @@ public struct PencilScratchpadView: View {
                     showToast("已清空本章草稿纸")
                 }
                 Button("取消", role: .cancel) {}
-            } message: {
-                Text("此操作会清除当前章节已保存的手写笔迹。")
             }
             .sheet(item: $shareImageItem) { payload in
                 ActivityShareSheet(items: [payload.image])

@@ -8410,13 +8410,8 @@ public struct StudioSidebarRow<Leading: View, Trailing: View>: View {
                     .fill(isSelected ? palette.accentTint : Color.clear)
             )
             .overlay(alignment: .leading) {
-                if isSelected {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(width: 2.5, height: 18)
-                        .padding(.leading, 2.5)
-                        .accessibilityHidden(true)
-                }
+                StudioSidebarSelectionRail(isSelected: isSelected, reduceMotion: reduceMotion)
+                    .padding(.leading, 2.5)
             }
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         }
@@ -8536,6 +8531,7 @@ public struct StudioSidebarIndexBadge: View {
 /// Unified empty state for sidebar search/filter misses.
 public struct StudioSidebarEmptyState: View {
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
 
     public let systemImage: String
     public let title: String
@@ -8560,19 +8556,19 @@ public struct StudioSidebarEmptyState: View {
     public var body: some View {
         VStack(spacing: 10) {
             Image(systemName: systemImage)
-                .font(.title3)
+                .font(.system(size: fontScale.scaledPoints(20), weight: .regular))
                 .foregroundStyle(palette.mutedInk)
                 .accessibilityHidden(true)
 
             Text(title)
-                .font(EditorialFonts.captionProse)
-                .fontWeight(.semibold)
-                .foregroundStyle(palette.ink)
+                .font(EditorialFonts.scaled(13.5, weight: .semibold, scale: fontScale))
+                .foregroundStyle(palette.secondaryInk)
+                .multilineTextAlignment(.center)
 
             if !message.isEmpty {
                 Text(message)
-                    .font(EditorialFonts.footnote)
-                    .foregroundStyle(palette.secondaryInk)
+                    .font(EditorialFonts.scaled(12, scale: fontScale))
+                    .foregroundStyle(palette.mutedInk)
                     .multilineTextAlignment(.center)
             }
 
@@ -8588,6 +8584,749 @@ public struct StudioSidebarEmptyState: View {
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
     }
+}
+
+// MARK: - Wave 29 Unified Sidebar Motion Primitives (Rail, Pure-GPU Pulse, Filter Settle)
+
+/// Constant-topology `2.5×18pt` sidebar selection rail that blooms vertically (`scaleY: 0.2→1.0`)
+/// with a crisp `spring(0.28, 0.84)` — zero structural insert/remove churn across all 5 sidebars.
+public struct StudioSidebarSelectionRail: View {
+    @Environment(\.editorialPalette) private var palette
+
+    public let isSelected: Bool
+    public let reduceMotion: Bool
+    public var accentColor: Color?
+
+    public init(
+        isSelected: Bool,
+        reduceMotion: Bool = false,
+        accentColor: Color? = nil
+    ) {
+        self.isSelected = isSelected
+        self.reduceMotion = reduceMotion
+        self.accentColor = accentColor
+    }
+
+    public var body: some View {
+        Capsule(style: .continuous)
+            .fill(accentColor ?? palette.accent)
+            .frame(width: 2.5, height: 18)
+            .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
+            .opacity(isSelected ? 1.0 : 0.0)
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.84),
+                value: isSelected
+            )
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct StudioSidebarPulseKeyframe {
+    var innerScale: CGFloat = 0.65
+    var innerOpacity: Double = 0.0
+    var outerScale: CGFloat = 0.82
+    var outerOpacity: Double = 0.0
+}
+
+/// Unified one-shot ~280ms pure-GPU dual-ring selection pulse (0% idle CPU, zero Lottie overhead).
+public struct StudioSidebarSelectPulse: View {
+    @Environment(\.editorialPalette) private var palette
+
+    public let trigger: Int
+    public let reduceMotion: Bool
+    public var accentColor: Color?
+    public var baseSize: CGFloat
+
+    public init(
+        trigger: Int,
+        reduceMotion: Bool = false,
+        accentColor: Color? = nil,
+        baseSize: CGFloat = 9
+    ) {
+        self.trigger = trigger
+        self.reduceMotion = reduceMotion
+        self.accentColor = accentColor
+        self.baseSize = baseSize
+    }
+
+    public var body: some View {
+        let color = accentColor ?? palette.accent
+        let effectiveTrigger = reduceMotion ? 0 : trigger
+
+        ZStack {
+            Circle()
+                .strokeBorder(color, lineWidth: 1.1)
+                .frame(width: baseSize, height: baseSize)
+                .keyframeAnimator(
+                    initialValue: StudioSidebarPulseKeyframe(),
+                    trigger: effectiveTrigger
+                ) { view, frame in
+                    view
+                        .scaleEffect(frame.innerScale)
+                        .opacity(frame.innerOpacity)
+                } keyframes: { _ in
+                    KeyframeTrack(\.innerScale) {
+                        CubicKeyframe(1.92, duration: 0.26)
+                    }
+                    KeyframeTrack(\.innerOpacity) {
+                        LinearKeyframe(0.56, duration: 0.045)
+                        CubicKeyframe(0.0, duration: 0.215)
+                    }
+                }
+
+            Circle()
+                .strokeBorder(color, lineWidth: 0.75)
+                .frame(width: baseSize, height: baseSize)
+                .keyframeAnimator(
+                    initialValue: StudioSidebarPulseKeyframe(),
+                    trigger: effectiveTrigger
+                ) { view, frame in
+                    view
+                        .scaleEffect(frame.outerScale)
+                        .opacity(frame.outerOpacity)
+                } keyframes: { _ in
+                    KeyframeTrack(\.outerScale) {
+                        LinearKeyframe(0.82, duration: 0.035)
+                        CubicKeyframe(2.15, duration: 0.245)
+                    }
+                    KeyframeTrack(\.outerOpacity) {
+                        LinearKeyframe(0.0, duration: 0.035)
+                        LinearKeyframe(0.30, duration: 0.045)
+                        CubicKeyframe(0.0, duration: 0.20)
+                    }
+                }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct StudioSidebarFilterSettleKeyframe {
+    var opacity: Double = 1.0
+    var offsetY: CGFloat = 0.0
+}
+
+/// Reusable pure-GPU 240ms editorial cross-fade (`0.78→1.0`) + `4pt` vertical spring settle
+/// when switching sidebar filter chips, categories, or scopes (0% idle CPU after completion).
+public struct StudioSidebarFilterSettleModifier<Trigger: Equatable>: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+
+    public let trigger: Trigger
+    public let reduceMotion: Bool
+
+    @State private var settleNonce: Int = 0
+
+    public init(trigger: Trigger, reduceMotion: Bool = false) {
+        self.trigger = trigger
+        self.reduceMotion = reduceMotion
+    }
+
+    public func body(content: Content) -> some View {
+        let disabled = reduceMotion || envReduceMotion
+
+        content
+            .keyframeAnimator(
+                initialValue: StudioSidebarFilterSettleKeyframe(),
+                trigger: disabled ? 0 : settleNonce
+            ) { view, frame in
+                view
+                    .opacity(frame.opacity)
+                    .offset(y: frame.offsetY)
+            } keyframes: { _ in
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(0.78, duration: 0.001)
+                    CubicKeyframe(1.0, duration: 0.20)
+                }
+                KeyframeTrack(\.offsetY) {
+                    LinearKeyframe(4.0, duration: 0.001)
+                    SpringKeyframe(0.0, duration: 0.24, spring: Spring(response: 0.24, dampingRatio: 0.88))
+                }
+            }
+            .onChange(of: trigger) { _, _ in
+                guard !disabled else { return }
+                settleNonce &+= 1
+            }
+    }
+}
+
+public extension View {
+    /// Applies the unified pure-GPU 240ms sidebar filter settle whenever `trigger` changes.
+    func studioSidebarFilterSettle<Trigger: Equatable>(
+        trigger: Trigger,
+        reduceMotion: Bool = false
+    ) -> some View {
+        modifier(StudioSidebarFilterSettleModifier(trigger: trigger, reduceMotion: reduceMotion))
+    }
+}
+
+// MARK: - Wave 29 Unified Signature Bookmark System (`精读` & `Hackage`)
+
+/// Shared bookmark choreography tokens (`scale 1.28→0.90→1.05→1.0`, `rotation -8°→+4°→0°`, 0.30s).
+public enum StudioBookmarkMotion {
+    public static let duration: Double = 0.30
+    public static let peakScale: CGFloat = 1.28
+    public static let squashScale: CGFloat = 0.90
+    public static let settleScale: CGFloat = 1.05
+    public static let leftTiltDegrees: Double = -8.0
+    public static let rightTiltDegrees: Double = 4.0
+    public static let stateSpring: Animation = .spring(response: 0.28, dampingFraction: 0.80)
+}
+
+private struct StudioBookmarkPopKeyframe {
+    var scale: CGFloat = 1.0
+    var rotationDegrees: Double = 0.0
+}
+
+private struct StudioBookmarkPopModifier: ViewModifier {
+    let trigger: Int
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(
+            initialValue: StudioBookmarkPopKeyframe(),
+            trigger: reduceMotion ? 0 : trigger
+        ) { view, frame in
+            view
+                .scaleEffect(frame.scale)
+                .rotationEffect(.degrees(frame.rotationDegrees))
+        } keyframes: { _ in
+            KeyframeTrack(\.scale) {
+                CubicKeyframe(StudioBookmarkMotion.peakScale, duration: 0.09)
+                CubicKeyframe(StudioBookmarkMotion.squashScale, duration: 0.08)
+                CubicKeyframe(StudioBookmarkMotion.settleScale, duration: 0.07)
+                CubicKeyframe(1.0, duration: 0.06)
+            }
+            KeyframeTrack(\.rotationDegrees) {
+                CubicKeyframe(StudioBookmarkMotion.leftTiltDegrees, duration: 0.09)
+                CubicKeyframe(StudioBookmarkMotion.rightTiltDegrees, duration: 0.08)
+                CubicKeyframe(0.0, duration: 0.13)
+            }
+        }
+    }
+}
+
+public extension View {
+    /// Applies the unified 4-keyframe pure-GPU bookmark pop + tilt (`0.30s`) whenever `trigger` increments.
+    func studioBookmarkPop(trigger: Int, reduceMotion: Bool = false) -> some View {
+        modifier(StudioBookmarkPopModifier(trigger: trigger, reduceMotion: reduceMotion))
+    }
+}
+
+/// Unified bookmark HUD helper guaranteeing `.vermilion` tone, `bookmark.fill` on add, and `bookmark.slash` on remove.
+@MainActor
+public enum StudioBookmarkFeedback {
+    public static func showHud(
+        store: AppStateStore,
+        isBookmarked: Bool,
+        addedMessage: String = "已加入收藏",
+        removedMessage: String = "已取消收藏",
+        badge: String? = nil
+    ) {
+        store.showHud(
+            icon: isBookmarked ? "bookmark.fill" : "bookmark.slash",
+            message: isBookmarked ? addedMessage : removedMessage,
+            badge: badge,
+            tone: .vermilion
+        )
+    }
+}
+
+/// Shared vermilion bookmark glyph with pure-GPU 4-keyframe pop+tilt on `false → true` (for Reader & Hackage sidebar rows).
+public struct StudioBookmarkGlyph: View {
+    @Environment(\.editorialPalette) private var palette
+
+    public let isBookmarked: Bool
+    public var size: CGFloat
+    public var reduceMotion: Bool
+    public var showWhenUnbookmarked: Bool
+    public var bounceTrigger: Int
+
+    @State private var popNonce: Int = 0
+
+    public init(
+        isBookmarked: Bool = true,
+        size: CGFloat = 11,
+        reduceMotion: Bool = false,
+        showWhenUnbookmarked: Bool = false,
+        bounceTrigger: Int = 0
+    ) {
+        self.isBookmarked = isBookmarked
+        self.size = size
+        self.reduceMotion = reduceMotion
+        self.showWhenUnbookmarked = showWhenUnbookmarked
+        self.bounceTrigger = bounceTrigger
+    }
+
+    public var body: some View {
+        if isBookmarked || showWhenUnbookmarked {
+            Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                .font(.system(size: size, weight: .semibold))
+                .foregroundStyle(isBookmarked ? palette.vermilion : palette.secondaryInk)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffectsRemoved(reduceMotion)
+                .studioBookmarkPop(trigger: popNonce &+ bounceTrigger, reduceMotion: reduceMotion)
+                .onChange(of: isBookmarked) { oldValue, newValue in
+                    if !oldValue && newValue {
+                        popNonce &+= 1
+                    }
+                }
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Presentation style for `StudioBookmarkButton`.
+public enum StudioBookmarkButtonStyle: Equatable, Sendable {
+    /// `36×36pt` circle inside a `44×44pt` HIG hit target (Hackage detail headers).
+    case circle
+    /// Compact capsule pill with label (Reader folio popover).
+    case pill(title: String)
+}
+
+/// Unified vermilion bookmark button with 4-keyframe pop+tilt on `false → true`, `.symbolEffect(.replace)`,
+/// and built-in `StudioHaptics.tap()`.
+public struct StudioBookmarkButton: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+
+    public let isBookmarked: Bool
+    public let style: StudioBookmarkButtonStyle
+    public var accessibilityItemName: String?
+    public var reduceMotion: Bool?
+    public let action: () -> Void
+
+    @State private var popNonce: Int = 0
+
+    public init(
+        isBookmarked: Bool,
+        style: StudioBookmarkButtonStyle = .circle,
+        accessibilityItemName: String? = nil,
+        reduceMotion: Bool? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.isBookmarked = isBookmarked
+        self.style = style
+        self.accessibilityItemName = accessibilityItemName
+        self.reduceMotion = reduceMotion
+        self.action = action
+    }
+
+    private var resolvedAccessibilityLabel: String {
+        if let name = accessibilityItemName, !name.isEmpty {
+            return isBookmarked ? "取消收藏 \(name)" : "收藏 \(name)"
+        }
+        switch style {
+        case .circle:
+            return isBookmarked ? "取消收藏" : "收藏"
+        case .pill(let title):
+            return title
+        }
+    }
+
+    public var body: some View {
+        let effectiveReduceMotion = reduceMotion ?? envReduceMotion
+        let toggleSpring: Animation? = effectiveReduceMotion ? nil : StudioBookmarkMotion.stateSpring
+        let activeBorder = palette.vermilion.opacity(palette.isHighContrast ? 0.72 : 0.34)
+
+        Button {
+            StudioHaptics.tap()
+            action()
+        } label: {
+            switch style {
+            case .circle:
+                Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(isBookmarked ? palette.vermilion : palette.secondaryInk)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffectsRemoved(effectiveReduceMotion)
+                    .studioBookmarkPop(trigger: popNonce, reduceMotion: effectiveReduceMotion)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        Circle()
+                            .fill(isBookmarked ? palette.vermilionTint : palette.folio)
+                            .animation(toggleSpring, value: isBookmarked)
+                    )
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                isBookmarked ? activeBorder : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                                lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                            )
+                            .animation(toggleSpring, value: isBookmarked)
+                    )
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Circle())
+
+            case .pill(let title):
+                HStack(spacing: 6) {
+                    Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffectsRemoved(effectiveReduceMotion)
+                        .studioBookmarkPop(trigger: popNonce, reduceMotion: effectiveReduceMotion)
+
+                    Text(title)
+                        .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(isBookmarked ? palette.vermilion : palette.secondaryInk)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .frame(minHeight: 36)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(isBookmarked ? palette.vermilionTint : palette.folio)
+                        .animation(toggleSpring, value: isBookmarked)
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            isBookmarked ? activeBorder : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                        )
+                        .animation(toggleSpring, value: isBookmarked)
+                )
+                .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                .contentShape(Capsule())
+            }
+        }
+        .buttonStyle(
+            StudioLiteTactileButtonStyle(
+                reduceMotion: effectiveReduceMotion,
+                pressedScale: style == .circle ? 0.92 : 0.96,
+                pressedOpacity: style == .circle ? 0.86 : 0.88
+            )
+        )
+        .hoverEffect(.highlight)
+        .onChange(of: isBookmarked) { oldValue, newValue in
+            if !oldValue && newValue {
+                popNonce &+= 1
+            }
+        }
+        .accessibilityLabel(resolvedAccessibilityLabel)
+        .accessibilityAddTraits(isBookmarked ? .isSelected : [])
+    }
+}
+
+// MARK: - Wave 29 Unified Reset, Disclosure Chip, Cross-Link Pill & Share Sheet Primitives
+
+/// Unified reset button across all 5 workspaces (`EditorialOutlineButtonStyle(compact: true)`,
+/// `.symbolEffect(.bounce)`, unified `0.42` disabled opacity, and `StudioHaptics.tap()`).
+public struct StudioResetButton: View {
+    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+
+    public let title: String?
+    public let isDisabled: Bool
+    public let reduceMotion: Bool
+    public var tint: Color?
+    public var accessibilityLabelText: String?
+    public let action: () -> Void
+
+    @State private var bounceNonce: Int = 0
+
+    public init(
+        title: String? = nil,
+        isDisabled: Bool = false,
+        reduceMotion: Bool = false,
+        tint: Color? = nil,
+        accessibilityLabel: String? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.isDisabled = isDisabled
+        self.reduceMotion = reduceMotion
+        self.tint = tint
+        self.accessibilityLabelText = accessibilityLabel
+        self.action = action
+    }
+
+    public var body: some View {
+        let effectiveReduceMotion = reduceMotion || envReduceMotion
+
+        Button {
+            StudioHaptics.tap()
+            bounceNonce &+= 1
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .symbolEffect(.bounce, value: bounceNonce)
+                    .symbolEffectsRemoved(effectiveReduceMotion)
+
+                if let title, !title.isEmpty {
+                    Text(title)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: tint))
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.42 : 1.0)
+        .accessibilityLabel(accessibilityLabelText ?? ((title?.isEmpty == false) ? title! : "重置"))
+    }
+}
+
+/// Unified Capsule disclosure chip (`minHeight: 44`, `StudioLiteTactileButtonStyle`,
+/// rotating `EditorialDisclosureChevron`, and `StudioHaptics.selection()`).
+public struct StudioDisclosureChip: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+
+    public let title: String
+    public var expandedTitle: String?
+    public var systemImage: String?
+    @Binding public var isExpanded: Bool
+    public var tint: Color?
+    public var reduceMotion: Bool?
+    public var onToggle: ((Bool) -> Void)?
+
+    public init(
+        title: String,
+        expandedTitle: String? = nil,
+        systemImage: String? = nil,
+        isExpanded: Binding<Bool>,
+        tint: Color? = nil,
+        reduceMotion: Bool? = nil,
+        onToggle: ((Bool) -> Void)? = nil
+    ) {
+        self.title = title
+        self.expandedTitle = expandedTitle
+        self.systemImage = systemImage
+        self._isExpanded = isExpanded
+        self.tint = tint
+        self.reduceMotion = reduceMotion
+        self.onToggle = onToggle
+    }
+
+    public var body: some View {
+        let effectiveReduceMotion = reduceMotion ?? envReduceMotion
+        let activeTint = tint ?? palette.accent
+        let fg = isExpanded ? activeTint : (tint ?? palette.secondaryInk)
+        let fillColor = isExpanded
+            ? activeTint.opacity(palette.isDark ? 0.16 : 0.10)
+            : palette.folio
+        let borderColor = isExpanded
+            ? activeTint.opacity(palette.isHighContrast ? 0.68 : 0.30)
+            : (palette.isHighContrast ? palette.structuralRule : palette.hairline)
+        let displayTitle = (isExpanded ? expandedTitle : nil) ?? title
+
+        Button {
+            StudioHaptics.selection()
+            if effectiveReduceMotion {
+                isExpanded.toggle()
+            } else {
+                withAnimation(EditorialMotion.disclosure) {
+                    isExpanded.toggle()
+                }
+            }
+            onToggle?(isExpanded)
+        } label: {
+            HStack(spacing: 6) {
+                if let systemImage, !systemImage.isEmpty {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+
+                Text(displayTitle)
+                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                    .lineLimit(1)
+
+                EditorialDisclosureChevron(isExpanded: isExpanded, tint: fg)
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(minHeight: 36)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(fillColor)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+            )
+            .frame(minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(
+            StudioLiteTactileButtonStyle(
+                reduceMotion: effectiveReduceMotion,
+                pressedScale: 0.96,
+                pressedOpacity: 0.88
+            )
+        )
+        .hoverEffect(.highlight)
+        .accessibilityAddTraits(isExpanded ? .isSelected : [])
+    }
+}
+
+/// Destination workspace category for `StudioCrossLinkPill`.
+public enum StudioCrossLinkDestination: String, CaseIterable, Equatable, Hashable, Sendable {
+    case chapter
+    case hackage
+    case typeclass
+    case reduction
+    case playground
+    case pattern
+
+    public var systemImage: String {
+        switch self {
+        case .chapter: return "book.closed"
+        case .hackage: return "books.vertical"
+        case .typeclass: return "point.3.connected.trianglepath.dotted"
+        case .reduction: return "arrow.triangle.branch"
+        case .playground: return "slider.horizontal.3"
+        case .pattern: return "square.stack.3d.up"
+        }
+    }
+}
+
+/// Visual hierarchy level for `StudioCrossLinkPill`.
+public enum StudioCrossLinkProminence: String, Equatable, Hashable, Sendable {
+    case primary
+    case secondary
+    case subtle
+}
+
+/// Unified cross-module navigation pill (leading destination glyph, consistent trailing `arrow.up.right`,
+/// guaranteed `44pt` HIG hit target, and built-in `StudioHaptics.tap()`).
+public struct StudioCrossLinkPill: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+
+    public let destination: StudioCrossLinkDestination
+    public let title: String
+    public let prominence: StudioCrossLinkProminence
+    public let reduceMotion: Bool
+    public var tint: Color?
+    public let action: () -> Void
+
+    public init(
+        destination: StudioCrossLinkDestination,
+        title: String,
+        prominence: StudioCrossLinkProminence = .secondary,
+        reduceMotion: Bool = false,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) {
+        self.destination = destination
+        self.title = title
+        self.prominence = prominence
+        self.reduceMotion = reduceMotion
+        self.tint = tint
+        self.action = action
+    }
+
+    public var body: some View {
+        let effectiveReduceMotion = reduceMotion || envReduceMotion
+
+        switch prominence {
+        case .primary:
+            Button {
+                StudioHaptics.tap()
+                action()
+            } label: {
+                pillLabel(arrowOpacity: 0.90)
+            }
+            .buttonStyle(EditorialPrimaryButtonStyle(compact: true))
+
+        case .secondary:
+            Button {
+                StudioHaptics.tap()
+                action()
+            } label: {
+                pillLabel(arrowOpacity: 0.72)
+            }
+            .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: tint))
+
+        case .subtle:
+            let fg = tint ?? palette.secondaryInk
+            Button {
+                StudioHaptics.tap()
+                action()
+            } label: {
+                pillLabel(arrowOpacity: 0.68)
+                    .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
+                    .foregroundStyle(fg)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .frame(minHeight: 36)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(tint?.opacity(0.11) ?? palette.folio)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                palette.isHighContrast ? (tint ?? palette.structuralRule) : palette.hairline,
+                                lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                            )
+                    )
+                    .frame(minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(
+                StudioLiteTactileButtonStyle(
+                    reduceMotion: effectiveReduceMotion,
+                    pressedScale: 0.96,
+                    pressedOpacity: 0.88
+                )
+            )
+            .hoverEffect(.highlight)
+        }
+    }
+
+    private func pillLabel(arrowOpacity: Double) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: destination.systemImage)
+                .font(.system(size: 12, weight: .semibold))
+                .accessibilityHidden(true)
+
+            Text(title)
+                .font(EditorialFonts.scaled(12.5, weight: prominence == .primary ? .semibold : .medium, scale: fontScale))
+                .lineLimit(1)
+
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 10, weight: .semibold))
+                .opacity(arrowOpacity)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Unified UIKit `UIActivityViewController` wrapper replacing feature-local `ActivityShareSheet` and `StudioWAVShareSheet`.
+public struct StudioActivityShareSheet: UIViewControllerRepresentable {
+    public let items: [Any]
+    public var excludedActivityTypes: [UIActivity.ActivityType]?
+
+    public init(
+        items: [Any],
+        excludedActivityTypes: [UIActivity.ActivityType]? = nil
+    ) {
+        self.items = items
+        self.excludedActivityTypes = excludedActivityTypes
+    }
+
+    public init(
+        url: URL,
+        excludedActivityTypes: [UIActivity.ActivityType]? = nil
+    ) {
+        self.items = [url]
+        self.excludedActivityTypes = excludedActivityTypes
+    }
+
+    public func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        controller.excludedActivityTypes = excludedActivityTypes
+        return controller
+    }
+
+    public func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - Quiet 3-Tone Editorial Monograph Haskell Syntax Palette & Highlighter
@@ -9655,7 +10394,8 @@ public struct EditorialFluidReveal<Content: View>: View {
 }
 
 /// Reusable Apple-grade fluid disclosure combining a tactile >=44pt header button, smoothly rotating chevron,
-/// and masked `.clipped()` spring height/opacity/offset reveal (zero jarring pop inside scrolling containers).
+/// built-in `StudioHaptics.selection()`, and masked `.clipped()` spring height/opacity/offset reveal
+/// (with optional `instantBodySwap` for heavy video/Lottie drawers like `原理动态演示`).
 public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -9666,6 +10406,7 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
     public var headerPadding: EdgeInsets
     public var contentSpacing: CGFloat
     public var showDividerWhenExpanded: Bool
+    public var instantBodySwap: Bool
     public var accessibilityExpandLabel: String?
     public var accessibilityCollapseLabel: String?
 
@@ -9679,6 +10420,7 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
         headerPadding: EdgeInsets = EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
         contentSpacing: CGFloat = 0,
         showDividerWhenExpanded: Bool = false,
+        instantBodySwap: Bool = false,
         accessibilityExpandLabel: String? = nil,
         accessibilityCollapseLabel: String? = nil,
         @ViewBuilder header: @escaping (Bool) -> Header,
@@ -9690,6 +10432,7 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
         self.headerPadding = headerPadding
         self.contentSpacing = contentSpacing
         self.showDividerWhenExpanded = showDividerWhenExpanded
+        self.instantBodySwap = instantBodySwap
         self.accessibilityExpandLabel = accessibilityExpandLabel
         self.accessibilityCollapseLabel = accessibilityCollapseLabel
         self.header = header
@@ -9703,6 +10446,7 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
         headerPadding: EdgeInsets = EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 14),
         contentSpacing: CGFloat = 0,
         showDividerWhenExpanded: Bool = false,
+        instantBodySwap: Bool = false,
         accessibilityExpandLabel: String? = nil,
         accessibilityCollapseLabel: String? = nil,
         @ViewBuilder header: @escaping () -> Header,
@@ -9715,6 +10459,7 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
             headerPadding: headerPadding,
             contentSpacing: contentSpacing,
             showDividerWhenExpanded: showDividerWhenExpanded,
+            instantBodySwap: instantBodySwap,
             accessibilityExpandLabel: accessibilityExpandLabel,
             accessibilityCollapseLabel: accessibilityCollapseLabel,
             header: { _ in header() },
@@ -9725,7 +10470,8 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: contentSpacing) {
             Button {
-                if reduceMotion {
+                StudioHaptics.selection()
+                if reduceMotion || instantBodySwap {
                     isExpanded.toggle()
                 } else {
                     withAnimation(EditorialMotion.disclosure) {
@@ -9756,17 +10502,32 @@ public struct EditorialFluidDisclosure<Header: View, Content: View>: View {
                 collapseLabel: accessibilityCollapseLabel
             ))
 
-            EditorialFluidReveal(isExpanded: isExpanded) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if showDividerWhenExpanded {
-                        HairlineDivider()
+            if instantBodySwap {
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if showDividerWhenExpanded {
+                            HairlineDivider()
+                        }
+                        content()
                     }
-                    content()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transaction { tx in
+                        tx.animation = nil
+                    }
+                }
+            } else {
+                EditorialFluidReveal(isExpanded: isExpanded) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if showDividerWhenExpanded {
+                            HairlineDivider()
+                        }
+                        content()
+                    }
                 }
             }
         }
         .animation(
-            EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
+            instantBodySwap ? nil : EditorialMotion.resolve(EditorialMotion.disclosure, reduceMotion: reduceMotion),
             value: isExpanded
         )
     }

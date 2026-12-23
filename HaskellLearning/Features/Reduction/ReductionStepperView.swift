@@ -418,7 +418,7 @@ public struct ReductionStepperView: View {
             onCanResetChange?(false)
         }
         .onChange(of: resetNonce) { _, _ in
-            resetSteps()
+            resetSteps(fireHaptics: false)
         }
         .onChange(of: currentStepIndex) { _, newValue in
             if newValue > revealedMaxStepIndex {
@@ -552,7 +552,9 @@ public struct ReductionStepperView: View {
                 showButtonTitles: showTransportButtonTitles,
                 palette: palette,
                 reduceMotion: reduceMotion,
-                onReset: resetSteps,
+                onReset: {
+                    resetSteps(fireHaptics: false)
+                },
                 onPrevious: stepBackward,
                 onTogglePlay: toggleAutoPlay,
                 onNext: stepForward,
@@ -839,54 +841,32 @@ public struct ReductionStepperView: View {
     private var quietCrossLinksFooter: some View {
         HStack(spacing: 10) {
             if let onJumpToChapter {
-                Button {
+                StudioCrossLinkPill(
+                    destination: .chapter,
+                    title: relatedChapterTitle ?? scenario.relatedChapterLabel,
+                    prominence: .secondary,
+                    reduceMotion: reduceMotion
+                ) {
                     onJumpToChapter(scenario.relatedChapterId)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "book.closed")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .accessibilityHidden(true)
-                        Text(relatedChapterTitle ?? scenario.relatedChapterLabel)
-                            .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.mutedInk)
-                            .accessibilityHidden(true)
-                    }
                 }
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                 .accessibilityLabel("延伸精读：\(relatedChapterTitle ?? scenario.relatedChapterLabel)")
             }
 
             if let typeclassId = relatedTypeclassId, let onJumpToTypeclass {
-                Button {
-                    onJumpToTypeclass(typeclassId)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "point.3.connected.trianglepath.dotted")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .accessibilityHidden(true)
-                        Text(typeclassId)
-                            .font(EditorialFonts.scaledCode(12.5, weight: .semibold, scale: fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                            .lineLimit(1)
-                        if let kind = relatedTypeclassKind, !kind.isEmpty {
-                            Text(kind)
-                                .font(EditorialFonts.scaledCode(11, weight: .medium, scale: fontScale))
-                                .foregroundStyle(palette.mutedInk)
-                                .lineLimit(1)
-                        }
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.mutedInk)
-                            .accessibilityHidden(true)
+                let typeclassLabel: String = {
+                    if let kind = relatedTypeclassKind, !kind.isEmpty {
+                        return "\(typeclassId) · \(kind)"
                     }
+                    return typeclassId
+                }()
+                StudioCrossLinkPill(
+                    destination: .typeclass,
+                    title: typeclassLabel,
+                    prominence: .secondary,
+                    reduceMotion: reduceMotion
+                ) {
+                    onJumpToTypeclass(typeclassId)
                 }
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                 .accessibilityLabel("在类型类图谱中查看 \(typeclassId)")
             }
 
@@ -1063,12 +1043,14 @@ public struct ReductionStepperView: View {
         }
     }
 
-    private func resetSteps() {
+    private func resetSteps(fireHaptics: Bool = true) {
         stopAutoPlay()
         cancelAutoAdvance()
         let needsPredictionReset = !wrongOptionIdsForCurrentStep.isEmpty || solvedCurrentStepInSession || activeMisconceptionHint != nil
         guard safeStepIndex != 0 || needsPredictionReset else { return }
-        StudioHaptics.tap()
+        if fireHaptics {
+            StudioHaptics.tap()
+        }
         stepDirection = -1
         if reduceMotion {
             var tx = Transaction()
@@ -5137,8 +5119,6 @@ private struct ReductionTransportBar: View, Equatable {
     let onNext: () -> Void
     let onSelectSpeed: (PlaybackSpeed) -> Void
 
-    @State private var resetBounceCount: Int = 0
-
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.isAtFirstStep == rhs.isAtFirstStep
             && lhs.isAtLastStep == rhs.isAtLastStep
@@ -5154,21 +5134,13 @@ private struct ReductionTransportBar: View, Equatable {
     var body: some View {
         HStack(spacing: compact ? 8 : 10) {
             // Reset
-            Button {
-                resetBounceCount &+= 1
-                onReset()
-            } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.subheadline.weight(.medium))
-                    .symbolEffect(.bounce, value: resetBounceCount)
-                    .symbolEffectsRemoved(reduceMotion)
-                    .frame(width: 20, height: 20)
-            }
-            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
+            StudioResetButton(
+                isDisabled: isAtFirstStep && !isAutoPlaying,
+                reduceMotion: reduceMotion,
+                accessibilityLabel: "重置到第 1 步",
+                action: onReset
+            )
             .fixedSize()
-            .disabled(isAtFirstStep && !isAutoPlaying)
-            .opacity((isAtFirstStep && !isAutoPlaying) ? 0.42 : 1.0)
-            .accessibilityLabel("重置到第 1 步")
 
             // Previous
             Button(action: onPrevious) {

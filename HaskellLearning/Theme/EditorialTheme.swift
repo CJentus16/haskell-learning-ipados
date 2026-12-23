@@ -2013,6 +2013,33 @@ public struct StudioSidebarRowButtonStyle: ButtonStyle {
     }
 }
 
+/// Zero-`@Environment` 120fps scroll-safe tactile press detent for Reader & high-density buttons.
+public struct StudioLiteTactileButtonStyle: ButtonStyle {
+    public let reduceMotion: Bool
+    public let pressedScale: CGFloat
+    public let pressedOpacity: Double
+
+    public init(
+        reduceMotion: Bool = false,
+        pressedScale: CGFloat = 0.96,
+        pressedOpacity: Double = 0.88
+    ) {
+        self.reduceMotion = reduceMotion
+        self.pressedScale = pressedScale
+        self.pressedOpacity = pressedOpacity
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? pressedScale : 1.0))
+            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
+                value: configuration.isPressed
+            )
+    }
+}
+
 /// Reusable GPU-composited tactile spring press style (zero layout shift, Reduce-Motion aware).
 public struct StudioTactileButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

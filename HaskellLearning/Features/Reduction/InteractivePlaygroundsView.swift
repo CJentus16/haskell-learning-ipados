@@ -920,19 +920,16 @@ public struct CubeComposerLabView: View {
                         .accessibilityLabel("显示或隐藏解题提示")
                     }
 
-                    Button {
-                        StudioHaptics.tap()
+                    StudioResetButton(
+                        isDisabled: stages.isEmpty,
+                        reduceMotion: reduceMotion,
+                        accessibilityLabel: "清空已拼接函数"
+                    ) {
                         EditorialMotion.perform(Self.choreographySpring, reduceMotion: reduceMotion) {
                             stages.removeAll()
                         }
                         triggerPipelineFlow()
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                    .disabled(stages.isEmpty)
-                    .accessibilityLabel("清空已拼接函数")
                 }
             }
 
@@ -3468,22 +3465,16 @@ public struct StrudelRhythmLabView: View {
                 Spacer(minLength: 4)
 
                 if isPatternCustomized {
-                    Button {
-                        StudioHaptics.tap()
+                    StudioResetButton(
+                        title: "重置",
+                        reduceMotion: reduceMotion,
+                        accessibilityLabel: "重置为默认基础节拍"
+                    ) {
                         EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
                             baseSteps = StrudelSignaturePattern.baseSteps
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.caption2.weight(.semibold))
-                            Text("重置")
-                                .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
-                        }
                     }
-                    .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
-                    .accessibilityLabel("重置为默认基础节拍")
                 }
             }
             .animation(EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion), value: isPatternCustomized)
@@ -6086,6 +6077,77 @@ private final class SongPlaybackClock {
 
 // MARK: - Instrument 04 Main Workspace View
 
+private enum StrudelStudioLoopMode: String, CaseIterable, Identifiable, Hashable {
+    case fullSong
+    case singleBar
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .fullSong: return "整曲循环"
+        case .singleBar: return "单节精修"
+        }
+    }
+}
+
+private struct StrudelDestructiveDialogsModifier: ViewModifier {
+    @Binding var showClearWholeSong: Bool
+    @Binding var pendingClearSlot: StudioDraftSlot?
+    let onConfirmClearWholeSong: () -> Void
+    let onConfirmClearSlot: (StudioDraftSlot) -> Void
+
+    private var slotDialogPresented: Binding<Bool> {
+        Binding(
+            get: { pendingClearSlot != nil },
+            set: { presented in
+                if !presented {
+                    pendingClearSlot = nil
+                }
+            }
+        )
+    }
+
+    private var slotDialogTitle: String {
+        if let slot = pendingClearSlot {
+            return "清空\(slot.title)已保存的草稿？"
+        }
+        return "清空槽位草稿？"
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                "清空整首 4 小节曲目？",
+                isPresented: $showClearWholeSong,
+                titleVisibility: .visible
+            ) {
+                Button("清空整曲", role: .destructive) {
+                    onConfirmClearWholeSong()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将清空当前全部 4 小节的音符与鼓点编排，此操作无法撤销。")
+            }
+            .confirmationDialog(
+                slotDialogTitle,
+                isPresented: slotDialogPresented,
+                titleVisibility: .visible,
+                presenting: pendingClearSlot
+            ) { slot in
+                Button("清空\(slot.title)", role: .destructive) {
+                    onConfirmClearSlot(slot)
+                    pendingClearSlot = nil
+                }
+                Button("取消", role: .cancel) {
+                    pendingClearSlot = nil
+                }
+            } message: { slot in
+                Text("将永久删除\(slot.title)中保存的编曲草稿。")
+            }
+    }
+}
+
 public struct StrudelSongStudioView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
@@ -6119,6 +6181,8 @@ public struct StrudelSongStudioView: View {
     @State private var draftSaveTask: Task<Void, Never>? = nil
     @State private var highlightedStrudelCode: AttributedString = AttributedString("")
     @State private var highlightDebounceTask: Task<Void, Never>? = nil
+    @State private var showClearWholeSongConfirmation: Bool = false
+    @State private var pendingClearSlot: StudioDraftSlot? = nil
 
     private static let bpmPresets: [Int] = [88, 104, 118, 132]
 
@@ -6259,9 +6323,17 @@ public struct StrudelSongStudioView: View {
             flushPendingDraftSave()
         }
         .sheet(item: $exportedWAVItem) { item in
-            StudioWAVShareSheet(url: item.url)
+            StudioActivityShareSheet(url: item.url)
                 .ignoresSafeArea()
         }
+        .modifier(
+            StrudelDestructiveDialogsModifier(
+                showClearWholeSong: $showClearWholeSongConfirmation,
+                pendingClearSlot: $pendingClearSlot,
+                onConfirmClearWholeSong: clearWholeSong,
+                onConfirmClearSlot: clearSlot
+            )
+        )
         .background(ReductionActiveModeAudioGuard {
             playbackClock.stop()
             flushPendingDraftSave()
@@ -6412,7 +6484,8 @@ public struct StrudelSongStudioView: View {
                         }
                         if hasSaved {
                             Button(role: .destructive) {
-                                clearSlot(slot)
+                                StudioHaptics.tap()
+                                pendingClearSlot = slot
                             } label: {
                                 Label("清空\(slot.title)", systemImage: "trash")
                             }
@@ -6506,41 +6579,25 @@ public struct StrudelSongStudioView: View {
     }
 
     private var loopModeToggle: some View {
-        HStack(spacing: 2) {
-            loopModeButton(title: "整曲循环", singleBar: false)
-            loopModeButton(title: "单节精修", singleBar: true)
-        }
-        .padding(3)
-        .background(Capsule(style: .continuous).fill(palette.linen))
-        .overlay(Capsule(style: .continuous).strokeBorder(palette.hairline, lineWidth: 0.65))
-    }
-
-    private func loopModeButton(title: String, singleBar: Bool) -> some View {
-        let selected = loopSingleBar == singleBar
-        return Button {
-            guard loopSingleBar != singleBar else { return }
-            StudioHaptics.selection()
-            EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
-                loopSingleBar = singleBar
+        StudioLiquidSegmentedControl(
+            options: StrudelStudioLoopMode.allCases,
+            selection: loopSingleBar ? .singleBar : .fullSong,
+            style: .compact,
+            accessibilityTitle: "播放循环模式",
+            title: \.title,
+            accessibilityId: { mode in
+                mode == .fullSong ? "strudel_loop_full" : "strudel_loop_single"
+            },
+            onSelect: { newMode in
+                let targetSingleBar = (newMode == .singleBar)
+                guard loopSingleBar != targetSingleBar else { return }
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    loopSingleBar = targetSingleBar
+                }
             }
-        } label: {
-            Text(title)
-                .font(EditorialFonts.scaled(11.5, weight: selected ? .bold : .medium, scale: fontScale))
-                .foregroundStyle(selected ? palette.tintedSelectionInk : palette.secondaryInk)
-                .padding(.horizontal, 11)
-                .frame(minHeight: 34)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(selected ? palette.tintedSelectionFill : Color.clear)
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(selected ? palette.tintedSelectionBorder : Color.clear, lineWidth: 1.0)
-                )
-        }
-        .buttonStyle(StudioTactileButtonStyle())
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        )
     }
 
     private var studioBpmStepper: some View {
@@ -6742,21 +6799,17 @@ public struct StrudelSongStudioView: View {
             .buttonStyle(EditorialOutlineButtonStyle(compact: true))
             .accessibilityLabel("清空当前小节全部乐器")
 
-            Button {
-                loadStarter(.preludeDMinor)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.caption2.weight(.semibold))
-                    Text("重置默认模板")
-                        .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
-                }
+            StudioResetButton(
+                title: "重置默认模板",
+                reduceMotion: reduceMotion,
+                accessibilityLabel: "重置默认示范曲模板"
+            ) {
+                loadStarter(.preludeDMinor, fireHaptics: false)
             }
-            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-            .accessibilityLabel("重置默认示范曲模板")
 
             Button {
-                clearWholeSong()
+                StudioHaptics.tap()
+                showClearWholeSongConfirmation = true
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "trash")
@@ -7250,8 +7303,10 @@ public struct StrudelSongStudioView: View {
         store.showHud(icon: "sparkles", message: "已清空整曲，自由从零编曲", tone: .neutral)
     }
 
-    private func loadStarter(_ starter: StudioSongStarter) {
-        StudioHaptics.impact()
+    private func loadStarter(_ starter: StudioSongStarter, fireHaptics: Bool = true) {
+        if fireHaptics {
+            StudioHaptics.impact()
+        }
         if starter == .preludeDMinor {
             // Resetting to the default 《λ 晨光回响》 template immediately clears any saved custom draft
             draftSaveTask?.cancel()
@@ -8172,17 +8227,6 @@ private enum StrudelOfflineWAVRenderer {
     }
 }
 
-private struct StudioWAVShareSheet: UIViewControllerRepresentable {
-    let url: URL
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-        return vc
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
 // MARK: - ====================================================================
 // MARK: - INSTRUMENT 5: OPTICS / LENS 焦点镜 (Immutable Lens / Prism / Traversal)
 // MARK: - ====================================================================
@@ -8796,20 +8840,17 @@ public struct OpticsLensLabView: View {
                 .accessibilityLabel("提交不可变更新生成新版本")
             }
 
-            Button {
-                StudioHaptics.tap()
+            StudioResetButton(
+                isDisabled: user == OpticsUserRecord() && revision == 1,
+                reduceMotion: reduceMotion,
+                accessibilityLabel: "重置不可变数据结构"
+            ) {
                 EditorialMotion.perform(EditorialMotion.snappy, reduceMotion: reduceMotion) {
                     user = OpticsUserRecord()
                     revision = 1
                 }
                 triggerBeamSweep()
-            } label: {
-                Image(systemName: "arrow.counterclockwise")
-                    .font(.caption.weight(.semibold))
             }
-            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-            .disabled(user == OpticsUserRecord() && revision == 1)
-            .accessibilityLabel("重置不可变数据结构")
         }
     }
 

@@ -1756,9 +1756,10 @@ public struct ReaderDoodleFloatingDock: View {
                                             : Color.clear
                                     )
                             )
+                            .frame(minHeight: EditorialMetrics.minTapTarget)
                             .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                     .hoverEffect(.highlight)
                     .accessibilityLabel(tool.label)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1793,10 +1794,10 @@ public struct ReaderDoodleFloatingDock: View {
                                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                                 )
                         }
-                        .frame(width: isCompactWidth ? 26 : 30, height: 34)
+                        .frame(width: isCompactWidth ? 26 : 30, height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                     .hoverEffect(.highlight)
                     .opacity(doodleStore.selectedTool == .eraser ? 0.45 : 1.0)
                     .accessibilityLabel(color.label)
@@ -1811,11 +1812,15 @@ public struct ReaderDoodleFloatingDock: View {
             // 3. Hand Input Toggle: 手绘 <-> 翻页 (Apple Pencil ALWAYS draws!)
             Button {
                 StudioHaptics.selection()
-                doodleStore.allowsFingerDrawing.toggle()
+                EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
+                    doodleStore.allowsFingerDrawing.toggle()
+                }
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: doodleStore.allowsFingerDrawing ? "hand.draw" : "hand.point.up.left")
                         .font(.system(size: 12.5, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityHidden(true)
                     if !isCompactWidth {
                         Text(doodleStore.allowsFingerDrawing ? "书写" : "翻页")
@@ -1830,9 +1835,10 @@ public struct ReaderDoodleFloatingDock: View {
                     Capsule(style: .continuous)
                         .fill(doodleStore.allowsFingerDrawing ? palette.linen : palette.accentTint)
                 )
+                .frame(minHeight: EditorialMetrics.minTapTarget)
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.88))
             .hoverEffect(.highlight)
             .accessibilityLabel(doodleStore.allowsFingerDrawing ? "当前手指书写，轻点切换为手指翻页" : "当前手指翻页，Apple Pencil 仍可直接书写")
 
@@ -1847,10 +1853,10 @@ public struct ReaderDoodleFloatingDock: View {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(doodleStore.canUndo ? palette.ink : palette.mutedInk.opacity(0.38))
-                        .frame(width: isCompactWidth ? 30 : 34, height: 34)
+                        .frame(width: isCompactWidth ? 30 : 34, height: EditorialMetrics.minTapTarget)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .disabled(!doodleStore.canUndo)
                 .hoverEffect(.highlight)
                 .accessibilityLabel("撤销上一笔")
@@ -1862,10 +1868,10 @@ public struct ReaderDoodleFloatingDock: View {
                     Image(systemName: "arrow.uturn.forward")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(doodleStore.canRedo ? palette.ink : palette.mutedInk.opacity(0.38))
-                        .frame(width: isCompactWidth ? 30 : 34, height: 34)
+                        .frame(width: isCompactWidth ? 30 : 34, height: EditorialMetrics.minTapTarget)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .disabled(!doodleStore.canRedo)
                 .hoverEffect(.highlight)
                 .accessibilityLabel("重做上一笔")
@@ -1877,10 +1883,10 @@ public struct ReaderDoodleFloatingDock: View {
                     Image(systemName: "trash")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(doodleStore.hasStrokes ? palette.vermilion : palette.mutedInk.opacity(0.38))
-                        .frame(width: isCompactWidth ? 30 : 34, height: 34)
+                        .frame(width: isCompactWidth ? 30 : 34, height: EditorialMetrics.minTapTarget)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .disabled(!doodleStore.hasStrokes)
                 .hoverEffect(.highlight)
                 .accessibilityLabel("清空本章涂鸦")
@@ -1898,15 +1904,16 @@ public struct ReaderDoodleFloatingDock: View {
                     .padding(.horizontal, isCompactWidth ? 10 : 14)
                     .frame(height: 32)
                     .background(palette.accent, in: Capsule())
+                    .frame(minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
             .hoverEffect(.highlight)
             .accessibilityLabel("完成")
             .accessibilityHint("保存当前涂鸦并返回正常精读模式")
         }
         .padding(.horizontal, isCompactWidth ? 8 : 12)
-        .padding(.vertical, 6)
+        .padding(.vertical, 2)
 
         ZStack(alignment: .bottom) {
             LinearGradient(
@@ -2118,6 +2125,7 @@ public enum ScratchpadStorage {
 public struct PencilScratchpadView: View {
     public let chapterId: Int
 
+    @Environment(AppStateStore.self) private var store: AppStateStore?
     @Environment(\.editorialPalette) private var palette
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.studioFontScale) private var fontScale
@@ -2125,7 +2133,6 @@ public struct PencilScratchpadView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var canvasController = PencilCanvasController()
     @State private var paperStyle: ScratchpadPaperStyle = .dotGrid
@@ -2135,8 +2142,6 @@ public struct PencilScratchpadView: View {
     @State private var canRedo: Bool = false
     @State private var strokeCount: Int = 0
     @State private var showClearConfirmation: Bool = false
-    @State private var toastMessage: String? = nil
-    @State private var toastDismissTask: Task<Void, Never>? = nil
     @State private var shareImageItem: ShareImagePayload? = nil
 
     public init(chapterId: Int) {
@@ -2182,14 +2187,19 @@ public struct PencilScratchpadView: View {
                         .accessibilityHidden(true)
                 }
 
-                // Ephemeral native material/glass status toast
-                if let toastMessage {
-                    scratchpadToast(toastMessage)
+                // Unified global HUD toast overlay rendered cleanly inside the modal sheet
+                if let toast = store?.activeHudToast {
+                    StudioHudToastView(toast: toast)
+                        .id(toast.id)
                         .padding(.top, 14)
+                        .allowsHitTesting(false)
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                        .accessibilityLabel(toastMessage)
                 }
             }
+            .animation(
+                EditorialMotion.resolve(EditorialMotion.hudPop, reduceMotion: reduceMotion),
+                value: store?.activeHudToast
+            )
             .navigationTitle("第 \(String(format: "%02d", chapterId)) 章 · 草稿纸")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2234,7 +2244,11 @@ public struct PencilScratchpadView: View {
                         EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
                             pencilOnlyInput.toggle()
                         }
-                        showToast(pencilOnlyInput ? "已开启仅 Apple Pencil 书写" : "已允许手指与 Apple Pencil 共同书写")
+                        store?.showHud(
+                            icon: pencilOnlyInput ? "applepencil" : "hand.draw",
+                            message: pencilOnlyInput ? "已开启仅 Apple Pencil 书写" : "已允许手指与 Apple Pencil 共同书写",
+                            tone: .accent
+                        )
                     } label: {
                         Image(systemName: pencilOnlyInput ? "applepencil" : "hand.draw")
                             .foregroundStyle(pencilOnlyInput ? palette.accent : palette.secondaryInk)
@@ -2329,46 +2343,21 @@ public struct PencilScratchpadView: View {
                 Button("清空全部笔迹", role: .destructive) {
                     StudioHaptics.tap()
                     canvasController.clear(for: chapterId)
-                    showToast("已清空本章草稿纸")
+                    store?.showHud(
+                        icon: "trash",
+                        message: "已清空本章草稿纸",
+                        tone: .neutral
+                    )
                 }
                 Button("取消", role: .cancel) {}
             }
             .sheet(item: $shareImageItem) { payload in
-                ActivityShareSheet(items: [payload.image])
+                StudioActivityShareSheet(items: [payload.image])
                     .presentationDetents([.medium, .large])
             }
             .onDisappear {
-                toastDismissTask?.cancel()
                 canvasController.saveNow(for: chapterId)
             }
-        }
-    }
-
-    @ViewBuilder
-    private func scratchpadToast(_ message: String) -> some View {
-        let label = HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(palette.verified)
-                .accessibilityHidden(true)
-            Text(message)
-                .font(
-                    EditorialFonts.scaled(
-                        14.5,
-                        weight: EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .bold),
-                        scale: fontScale
-                    )
-                )
-                .foregroundStyle(palette.ink)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-
-        if #available(iOS 26.0, *) {
-            label.glassEffect(.regular, in: Capsule())
-        } else {
-            label
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
         }
     }
 
@@ -2384,44 +2373,22 @@ public struct PencilScratchpadView: View {
 
     private func prepareSharePNG() {
         guard let image = renderCurrentDrawingImage() else {
-            showToast("当前画布为空")
+            store?.showHud(
+                icon: "scribble.variable",
+                message: "当前画布为空",
+                tone: .neutral
+            )
             return
         }
         shareImageItem = ShareImagePayload(image: image)
     }
-
-    private func showToast(_ message: String) {
-        toastDismissTask?.cancel()
-        EditorialMotion.perform(EditorialMotion.hudPop, reduceMotion: reduceMotion) {
-            toastMessage = message
-        }
-        toastDismissTask = Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                EditorialMotion.perform(EditorialMotion.quick, reduceMotion: reduceMotion) {
-                    toastMessage = nil
-                }
-            }
-        }
-    }
 }
 
-// MARK: - Share Payload & UIKit Share Sheet
+// MARK: - Share Payload
 
 private struct ShareImagePayload: Identifiable {
     let id = UUID()
     let image: UIImage
-}
-
-private struct ActivityShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
 // MARK: - Paper / Ink Grid Background (Equatable Async Canvas — Zero Redundant Metal Backing)

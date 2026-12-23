@@ -522,6 +522,7 @@ public final class AppStateStore {
     public var hackageJumpNonce: Int = 0
     public var selectedCuratedSignatureId: String? = nil
     public var selectedIndexSignature: HackageIndexSignature? = nil
+    public var pendingDirectIndexSignature: HackageIndexSignature? = nil
     public var selectedIndexPackage: HackageIndexPackage? = nil
 
     // MARK: FP Patterns State
@@ -859,6 +860,7 @@ public final class AppStateStore {
     }
 
     public func jumpToHackage(query: String) {
+        pendingDirectIndexSignature = nil
         hackageSearchQuery = query
         hackageScope = .curated
         hackageJumpNonce &+= 1
@@ -901,6 +903,7 @@ public final class AppStateStore {
     }
 
     public func jumpToHackageCurated(id: String) {
+        pendingDirectIndexSignature = nil
         hackageScope = .curated
         hackageSearchQuery = ""
         selectedCuratedSignatureId = id
@@ -908,7 +911,17 @@ public final class AppStateStore {
         activeMode = .hackage
     }
 
+    public func jumpToHackageIndexSignature(_ signature: HackageIndexSignature) {
+        hackageScope = .indexSignatures
+        selectedIndexSignature = signature
+        pendingDirectIndexSignature = signature
+        hackageSearchQuery = ""
+        hackageJumpNonce &+= 1
+        activeMode = .hackage
+    }
+
     public func jumpToHackagePackage(name: String) {
+        pendingDirectIndexSignature = nil
         hackageScope = .packages
         hackageSearchQuery = name
         hackageJumpNonce &+= 1

@@ -121,8 +121,10 @@ public final class CurriculumRepository {
     @ObservationIgnored private var typeclassLayoutsByFilter: [String: PrecomputedTypeclassLayout] = [:]
     @ObservationIgnored private var hackageSignaturesById: [String: HackageSignature] = [:]
     @ObservationIgnored private var curatedHackageByExactSymbol: [String: HackageSignature] = [:]
+    @ObservationIgnored private var curatedHackageByExactSymbolBucket: [String: [HackageSignature]] = [:]
     @ObservationIgnored private var curatedHackageByLowerSymbol: [String: HackageSignature] = [:]
     @ObservationIgnored private var indexSignatureByExactSymbol: [String: HackageIndexSignature] = [:]
+    @ObservationIgnored private var indexSignaturesByExactSymbolBucket: [String: [HackageIndexSignature]] = [:]
     @ObservationIgnored private var indexSignatureByLowerSymbol: [String: HackageIndexSignature] = [:]
     @ObservationIgnored private var typeclassNodesByLowerId: [String: TypeclassNode] = [:]
     @ObservationIgnored private var relatedChaptersByHackageId: [String: [Chapter]] = [:]
@@ -240,7 +242,7 @@ public final class CurriculumRepository {
                     chapters: chapters,
                     hackageSignaturesById: hackageSignaturesById
                 )
-                let (curatedByExactSymbol, curatedByLowerSymbol) = Self.buildCuratedSymbolLookupMaps(
+                let (curatedByExactSymbol, curatedByExactBucket, curatedByLowerSymbol) = Self.buildCuratedSymbolLookupMaps(
                     signatures: hackageSignatures
                 )
 
@@ -299,6 +301,7 @@ public final class CurriculumRepository {
                     reductionsById: reductionsById,
                     hackageSignaturesById: hackageSignaturesById,
                     curatedHackageByExactSymbol: curatedByExactSymbol,
+                    curatedHackageByExactSymbolBucket: curatedByExactBucket,
                     curatedHackageByLowerSymbol: curatedByLowerSymbol,
                     relatedChaptersByHackageId: relatedById,
                     relatedChaptersByHackageToken: relatedByToken,
@@ -329,6 +332,7 @@ public final class CurriculumRepository {
             self.reductionsById = loaded.reductionsById
             self.hackageSignaturesById = loaded.hackageSignaturesById
             self.curatedHackageByExactSymbol = loaded.curatedHackageByExactSymbol
+            self.curatedHackageByExactSymbolBucket = loaded.curatedHackageByExactSymbolBucket
             self.curatedHackageByLowerSymbol = loaded.curatedHackageByLowerSymbol
             self.relatedChaptersByHackageId = loaded.relatedChaptersByHackageId
             self.relatedChaptersByHackageToken = loaded.relatedChaptersByHackageToken
@@ -610,9 +614,9 @@ public final class CurriculumRepository {
         guard !isHackageIndexLoaded, hackageIndexLoadTask == nil else { return }
         backgroundHackagePrewarmTask?.cancel()
         backgroundHackagePrewarmTask = Task(priority: .utility) { [weak self] in
-            // Defer 2.7 MB `hackage_index.json` decode past Ch.01 first-second scroll & staggered tab pre-mount (> 2.5s idle).
-            // Tapping the Hackage tab earlier cancels this sleep immediately and loads on demand.
-            try? await Task.sleep(nanoseconds: 2_800_000_000)
+            // Calm 0.9s settle pause after Frame-0 so Ch.01 first paint is uncontested while
+            // ensuring full-index symbol taps resolve cleanly almost immediately after launch.
+            try? await Task.sleep(nanoseconds: 900_000_000)
             guard !Task.isCancelled, let self else { return }
             await self.loadHackageIndexIfNeeded()
         }
@@ -647,7 +651,7 @@ public final class CurriculumRepository {
 
                 let indexedSigs = PreindexedHackageSearch.buildIndexSignatureEntries(from: decoded.signatures)
                 let indexedPkgs = PreindexedHackageSearch.buildIndexPackageEntries(from: decoded.packages)
-                let (indexByExactSymbol, indexByLowerSymbol) = Self.buildIndexSymbolLookupMaps(
+                let (indexByExactSymbol, indexByExactBucket, indexByLowerSymbol) = Self.buildIndexSymbolLookupMaps(
                     signatures: decoded.signatures
                 )
 
@@ -656,6 +660,7 @@ public final class CurriculumRepository {
                     indexedSignatures: indexedSigs,
                     indexedPackages: indexedPkgs,
                     indexSignatureByExactSymbol: indexByExactSymbol,
+                    indexSignaturesByExactSymbolBucket: indexByExactBucket,
                     indexSignatureByLowerSymbol: indexByLowerSymbol,
                     warnings: localWarnings
                 )
@@ -664,6 +669,7 @@ public final class CurriculumRepository {
             guard let self else { return }
             self.hackageIndex = payload.dataset
             self.indexSignatureByExactSymbol = payload.indexSignatureByExactSymbol
+            self.indexSignaturesByExactSymbolBucket = payload.indexSignaturesByExactSymbolBucket
             self.indexSignatureByLowerSymbol = payload.indexSignatureByLowerSymbol
             self.hackageSearchBox.updateFullIndex(
                 signatures: payload.indexedSignatures,
@@ -910,63 +916,122 @@ public final class CurriculumRepository {
         return matched
     }
 
+    /// Returns the highest-priority exact-symbol full-index signature (Prelude > base > core > other).
+    public func bestExactIndexSignature(for token: String) -> HackageIndexSignature? {
+        if let direct = indexSignatureByExactSymbol[token] {
+            return direct
+        }
+        let stripped = Self.stripOuterParens(token)
+        if stripped != token, let byBare = indexSignatureByExactSymbol[stripped] {
+            return byBare
+        }
+        return nil
+    }
+
     /// O(1) Tap-to-Inspect lookup across curated `hackageSignatures`, `typeclassGraph.nodes`,
     /// and loaded `hackageIndex.signatures` (supporting operators with/without parens, backtick infix,
-    /// and qualified names such as `Map.lookup`).
+    /// and module-disambiguated qualified names such as `M.fromList`, `T.toUpper`, `TIO.readFile`, `Gen.list`).
     @MainActor
     public func lookupSymbolForTap(_ rawToken: String) -> ReaderSymbolInspectionResult? {
         let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let candidates = Self.normalizeTapTokenCandidates(trimmed)
-        guard !candidates.isEmpty else { return nil }
+        // If user taps a symbol during the brief cold-launch prewarm window, trigger index loading immediately.
+        if !isHackageIndexLoaded {
+            Task { [weak self] in
+                await self?.loadHackageIndexIfNeeded()
+            }
+        }
 
         func primaryTypeclassId(for token: String) -> String? {
             if let exact = typeclassNodesById[token] {
                 return exact.id
             }
             let lower = token.lowercased()
-            if let exactLower = typeclassNodesByLowerId[lower] {
+            if let exactLower = typeclassNodesByLowerId[lower],
+               Self.sharesLeadingCaseClass(token, exactLower.id) {
                 return exactLower.id
             }
-            return relatedTypeclassesByToken[Self.normalizeReverseLookupKey(token)]?.first?.id
-        }
-
-        // 1. Exact Typeclass match (e.g. Functor, Monad, Applicative, Comonad, MonadFix)
-        for token in candidates {
-            if let node = typeclassNodesById[token] {
-                let curated = curatedHackageByExactSymbol[token] ?? curatedHackageByLowerSymbol[token.lowercased()]
-                let signatureText = node.coreSignature.trimmingCharacters(in: .whitespacesAndNewlines)
-                return ReaderSymbolInspectionResult(
-                    symbol: node.id,
-                    moduleName: node.module,
-                    signature: signatureText.isEmpty ? node.minimalDefinition : signatureText,
-                    summary: node.intuition,
-                    hackageCuratedId: curated?.id,
-                    typeclassId: node.id
-                )
+            // Avoid falsely binding `Data.Char.ord` to `Ord` typeclass while preserving methods like `show`, `==`, `compare`.
+            if let related = relatedTypeclassesByToken[Self.normalizeReverseLookupKey(token)]?.first {
+                if related.id.lowercased() == lower && !Self.sharesLeadingCaseClass(token, related.id) {
+                    let isDeclaredMethod = related.minimalDefinition.contains(token)
+                        || related.coreSignature.contains("\(token) ::")
+                    if !isDeclaredMethod {
+                        return nil
+                    }
+                }
+                return related.id
             }
+            return nil
         }
 
-        // 2. Exact curated Hackage match (e.g. map, fmap, <$>, >>=, foldr, foldl', pure, <*>, ., $)
-        for token in candidates {
-            if let sig = curatedHackageByExactSymbol[token] {
-                let tcId = primaryTypeclassId(for: token) ?? primaryTypeclassId(for: sig.name)
-                return ReaderSymbolInspectionResult(
-                    symbol: token,
-                    moduleName: sig.module,
-                    signature: sig.signature,
-                    summary: sig.summary,
-                    hackageCuratedId: sig.id,
-                    typeclassId: tcId
-                )
+        func moduleMatches(_ moduleName: String, prefixes: [String]) -> Int? {
+            for (idx, prefix) in prefixes.enumerated() {
+                if moduleName == prefix {
+                    return idx * 2
+                }
+                if moduleName.hasPrefix(prefix + ".") {
+                    return idx * 2 + 1
+                }
             }
+            return nil
         }
 
-        // 3. Exact loaded Hackage full-index match (13,336 symbols, base/Prelude prioritized)
-        for token in candidates {
-            if let sig = indexSignatureByExactSymbol[token] {
-                let tcId = primaryTypeclassId(for: token)
+        func curatedModuleMatches(_ curatedModule: String, prefixes: [String]) -> Bool {
+            for prefix in prefixes {
+                if curatedModule == prefix
+                    || curatedModule.hasPrefix(prefix + " ")
+                    || curatedModule.hasPrefix(prefix + ".")
+                    || curatedModule.hasPrefix(prefix + "/")
+                    || curatedModule.contains(prefix) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        // 0. Disambiguate qualified tokens (`M.fromList`, `Map.fromList`, `T.toUpper`, `TIO.readFile`, `Gen.list`, etc.)
+        // against the exact-symbol index bucket and curated module metadata BEFORE bare symbol fallback.
+        if let (qualifier, bare) = Self.splitQualifiedTapToken(trimmed) {
+            let mappedPrefixes = Self.qualifiedModulePrefixMap[qualifier]
+            let targetPrefixes = mappedPrefixes ?? [qualifier]
+            let bareStripped = Self.stripOuterParens(bare)
+            let lookupKeys = bareStripped == bare ? [bare] : [bare, bareStripped]
+
+            var bestQualifiedIndexSig: HackageIndexSignature? = nil
+            var bestMatchRank = Int.max
+            for key in lookupKeys {
+                if let bucket = indexSignaturesByExactSymbolBucket[key] {
+                    for sig in bucket {
+                        if let rank = moduleMatches(sig.moduleName, prefixes: targetPrefixes), rank < bestMatchRank {
+                            bestMatchRank = rank
+                            bestQualifiedIndexSig = sig
+                            if rank == 0 { break }
+                        }
+                    }
+                }
+                if bestMatchRank == 0 { break }
+            }
+
+            var matchingCurated: HackageSignature? = nil
+            for key in lookupKeys {
+                if let curatedBucket = curatedHackageByExactSymbolBucket[key],
+                   let hit = curatedBucket.first(where: { curatedModuleMatches($0.module, prefixes: targetPrefixes) }) {
+                    matchingCurated = hit
+                    break
+                }
+            }
+
+            if let sig = bestQualifiedIndexSig {
+                let tcId: String? = {
+                    guard let candidateId = primaryTypeclassId(for: bare),
+                          let tcNode = typeclassNodesById[candidateId],
+                          tcNode.module.contains(sig.moduleName) || sig.moduleName == "Prelude" else {
+                        return nil
+                    }
+                    return candidateId
+                }()
                 let doc = sig.docSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let summary = (doc?.isEmpty == false) ? doc! : "\(sig.packageName) · \(sig.moduleName)"
                 let signature = sig.typeSignature.isEmpty ? "\(sig.kind) \(sig.symbolName)" : sig.typeSignature
@@ -975,38 +1040,75 @@ public final class CurriculumRepository {
                     moduleName: sig.moduleName,
                     signature: signature,
                     summary: summary,
-                    hackageCuratedId: curatedHackageByLowerSymbol[token.lowercased()]?.id,
-                    typeclassId: tcId
+                    hackageCuratedId: matchingCurated?.id,
+                    typeclassId: tcId,
+                    hackageIndexSignature: sig
                 )
+            }
+
+            if let curated = matchingCurated {
+                let tcId = primaryTypeclassId(for: bare) ?? primaryTypeclassId(for: curated.name)
+                return ReaderSymbolInspectionResult(
+                    symbol: bare,
+                    moduleName: curated.module,
+                    signature: curated.signature,
+                    summary: curated.summary,
+                    hackageCuratedId: curated.id,
+                    typeclassId: tcId,
+                    hackageIndexSignature: nil
+                )
+            }
+
+            // If qualifier is a known module alias (e.g. M/T/TIO/Gen/Range) and the full index is already loaded
+            // without a matching symbol in that module, do NOT fall back to an unrelated module's bare symbol.
+            if mappedPrefixes != nil && isHackageIndexLoaded {
+                return nil
             }
         }
 
-        // 4. Case-insensitive fallback across curated -> typeclass -> full index
+        let candidates = Self.normalizeTapTokenCandidates(trimmed)
+        guard !candidates.isEmpty else { return nil }
+
+        // 1. Exact Typeclass match (e.g. Functor, Monad, Show, Eq, Ord, Foldable)
+        // Always attaches `bestExactIndexSignature(for:)` so Show/Eq/Ord/Foldable get direct Hackage jump!
         for token in candidates {
-            let lower = token.lowercased()
-            if let sig = curatedHackageByLowerSymbol[lower] {
-                let tcId = primaryTypeclassId(for: token) ?? primaryTypeclassId(for: sig.name)
-                return ReaderSymbolInspectionResult(
-                    symbol: token,
-                    moduleName: sig.module,
-                    signature: sig.signature,
-                    summary: sig.summary,
-                    hackageCuratedId: sig.id,
-                    typeclassId: tcId
-                )
-            }
-            if let node = typeclassNodesByLowerId[lower] {
+            if let node = typeclassNodesById[token] {
+                let curated = curatedHackageByExactSymbol[token]
+                let indexSig = bestExactIndexSignature(for: token)
                 let signatureText = node.coreSignature.trimmingCharacters(in: .whitespacesAndNewlines)
                 return ReaderSymbolInspectionResult(
                     symbol: node.id,
                     moduleName: node.module,
                     signature: signatureText.isEmpty ? node.minimalDefinition : signatureText,
                     summary: node.intuition,
-                    hackageCuratedId: curatedHackageByLowerSymbol[lower]?.id,
-                    typeclassId: node.id
+                    hackageCuratedId: curated?.id,
+                    typeclassId: node.id,
+                    hackageIndexSignature: indexSig
                 )
             }
-            if let sig = indexSignatureByLowerSymbol[lower] {
+        }
+
+        // 2. Exact curated Hackage match (e.g. map, fmap, <$>, >>=, foldr, foldl', pure, <*>, ., $)
+        for token in candidates {
+            if let sig = curatedHackageByExactSymbol[token] {
+                let tcId = primaryTypeclassId(for: token) ?? primaryTypeclassId(for: sig.name)
+                let indexSig = bestExactIndexSignature(for: token)
+                return ReaderSymbolInspectionResult(
+                    symbol: token,
+                    moduleName: sig.module,
+                    signature: sig.signature,
+                    summary: sig.summary,
+                    hackageCuratedId: sig.id,
+                    typeclassId: tcId,
+                    hackageIndexSignature: indexSig
+                )
+            }
+        }
+
+        // 3. Exact loaded Hackage full-index match (13,336 symbols, Prelude/base prioritized).
+        // Never attach case-mismatched curated IDs (e.g. `Maybe` must NEVER wire to curated `maybe`).
+        for token in candidates {
+            if let sig = bestExactIndexSignature(for: token) {
                 let tcId = primaryTypeclassId(for: token)
                 let doc = sig.docSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let summary = (doc?.isEmpty == false) ? doc! : "\(sig.packageName) · \(sig.moduleName)"
@@ -1017,7 +1119,56 @@ public final class CurriculumRepository {
                     signature: signature,
                     summary: summary,
                     hackageCuratedId: nil,
-                    typeclassId: tcId
+                    typeclassId: tcId,
+                    hackageIndexSignature: sig
+                )
+            }
+        }
+
+        // 4. Same-case-class case-insensitive fallback ONLY (upper↔upper or lower↔lower).
+        // Eliminates bogus local-var cards (`bs→BS`, `rs→RS`, `d1→D1`, `num→Num`).
+        for token in candidates {
+            let lower = token.lowercased()
+            if let sig = curatedHackageByLowerSymbol[lower],
+               Self.sharesLeadingCaseClass(token, sig.name) {
+                let tcId = primaryTypeclassId(for: token) ?? primaryTypeclassId(for: sig.name)
+                return ReaderSymbolInspectionResult(
+                    symbol: token,
+                    moduleName: sig.module,
+                    signature: sig.signature,
+                    summary: sig.summary,
+                    hackageCuratedId: sig.id,
+                    typeclassId: tcId,
+                    hackageIndexSignature: bestExactIndexSignature(for: token)
+                )
+            }
+            if let node = typeclassNodesByLowerId[lower],
+               Self.sharesLeadingCaseClass(token, node.id) {
+                let signatureText = node.coreSignature.trimmingCharacters(in: .whitespacesAndNewlines)
+                return ReaderSymbolInspectionResult(
+                    symbol: node.id,
+                    moduleName: node.module,
+                    signature: signatureText.isEmpty ? node.minimalDefinition : signatureText,
+                    summary: node.intuition,
+                    hackageCuratedId: curatedHackageByExactSymbol[node.id]?.id,
+                    typeclassId: node.id,
+                    hackageIndexSignature: bestExactIndexSignature(for: node.id)
+                )
+            }
+            if let sig = indexSignatureByLowerSymbol[lower],
+               Self.sharesLeadingCaseClass(token, Self.stripOuterParens(sig.symbolName)) {
+                let tcId = primaryTypeclassId(for: token)
+                let doc = sig.docSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let summary = (doc?.isEmpty == false) ? doc! : "\(sig.packageName) · \(sig.moduleName)"
+                let signature = sig.typeSignature.isEmpty ? "\(sig.kind) \(sig.symbolName)" : sig.typeSignature
+                return ReaderSymbolInspectionResult(
+                    symbol: sig.symbolName,
+                    moduleName: sig.moduleName,
+                    signature: signature,
+                    summary: summary,
+                    hackageCuratedId: nil,
+                    typeclassId: tcId,
+                    hackageIndexSignature: sig
                 )
             }
         }
@@ -1272,6 +1423,85 @@ public final class CurriculumRepository {
         return tokens
     }
 
+    private nonisolated static let qualifiedModulePrefixMap: [String: [String]] = [
+        "M": ["Data.Map.Strict", "Data.Map", "Data.Map.Lazy"],
+        "Map": ["Data.Map.Strict", "Data.Map", "Data.Map.Lazy"],
+        "IM": ["Data.IntMap.Strict", "Data.IntMap", "Data.IntMap.Lazy"],
+        "IntMap": ["Data.IntMap.Strict", "Data.IntMap", "Data.IntMap.Lazy"],
+        "S": ["Data.Set"],
+        "Set": ["Data.Set"],
+        "IS": ["Data.IntSet"],
+        "IntSet": ["Data.IntSet"],
+        "Seq": ["Data.Sequence"],
+        "T": ["Data.Text"],
+        "TL": ["Data.Text.Lazy"],
+        "TIO": ["Data.Text.IO"],
+        "TLIO": ["Data.Text.Lazy.IO"],
+        "TE": ["Data.Text.Encoding"],
+        "BS": ["Data.ByteString"],
+        "B": ["Data.ByteString"],
+        "BL": ["Data.ByteString.Lazy"],
+        "BSC": ["Data.ByteString.Char8"],
+        "V": ["Data.Vector"],
+        "VU": ["Data.Vector.Unboxed"],
+        "VS": ["Data.Vector.Storable"],
+        "L": ["Data.List"],
+        "List": ["Data.List"],
+        "NE": ["Data.List.NonEmpty"],
+        "NonEmpty": ["Data.List.NonEmpty"],
+        "C": ["Data.Char"],
+        "Char": ["Data.Char"],
+        "F": ["Data.Foldable"],
+        "Foldable": ["Data.Foldable"],
+        "Gen": ["Hedgehog.Gen"],
+        "Range": ["Hedgehog.Range"],
+        "QC": ["Test.QuickCheck"],
+        "A": ["Data.Aeson"],
+        "Aeson": ["Data.Aeson"],
+        "STM": ["Control.Concurrent.STM"],
+        "Async": ["Control.Concurrent.Async"],
+    ]
+
+    private nonisolated static func stripOuterParens(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count >= 2 && trimmed.first == "(" && trimmed.last == ")" {
+            let inner = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !inner.isEmpty && !inner.contains(" ") {
+                return inner
+            }
+        }
+        return trimmed
+    }
+
+    private nonisolated static func sharesLeadingCaseClass(_ lhs: String, _ rhs: String) -> Bool {
+        guard let lChar = lhs.first, let rChar = rhs.first else { return false }
+        let lIsLetter = lChar.isLetter
+        let rIsLetter = rChar.isLetter
+        if !lIsLetter && !rIsLetter { return true }
+        guard lIsLetter && rIsLetter else { return false }
+        return lChar.isUppercase == rChar.isUppercase
+    }
+
+    private nonisolated static func splitQualifiedTapToken(_ raw: String) -> (qualifier: String, bare: String)? {
+        var working = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if working.count >= 2 && working.first == "`" && working.last == "`" {
+            working = String(working.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        working = stripOuterParens(working)
+        guard working.count > 2,
+              let first = working.first,
+              first.isUppercase,
+              let dotIdx = working.lastIndex(of: "."),
+              dotIdx > working.startIndex,
+              dotIdx < working.index(before: working.endIndex) else {
+            return nil
+        }
+        let qualifier = String(working[..<dotIdx])
+        let bare = String(working[working.index(after: dotIdx)...])
+        guard !qualifier.isEmpty, !bare.isEmpty else { return nil }
+        return (qualifier, bare)
+    }
+
     private nonisolated static func normalizeTapTokenCandidates(_ raw: String) -> [String] {
         var result: [String] = []
         var seen: Set<String> = []
@@ -1290,12 +1520,10 @@ public final class CurriculumRepository {
             working = String(working.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
             push(working)
         }
-        if working.count >= 2 && working.first == "(" && working.last == ")" {
-            let inner = String(working.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !inner.isEmpty && !inner.contains(" ") {
-                push(inner)
-                working = inner
-            }
+        let stripped = stripOuterParens(working)
+        if stripped != working {
+            push(stripped)
+            working = stripped
         }
         // Handle qualified names like `Map.lookup` or `Data.Text.pack` (while keeping `.` operator intact)
         if working.count > 1, let dotIdx = working.lastIndex(of: "."), dotIdx < working.index(before: working.endIndex) {
@@ -1309,10 +1537,17 @@ public final class CurriculumRepository {
 
     private nonisolated static func buildCuratedSymbolLookupMaps(
         signatures: [HackageSignature]
-    ) -> (exact: [String: HackageSignature], lower: [String: HackageSignature]) {
+    ) -> (
+        exact: [String: HackageSignature],
+        exactBucket: [String: [HackageSignature]],
+        lower: [String: HackageSignature]
+    ) {
         var exact: [String: HackageSignature] = [:]
+        var exactBucket: [String: [HackageSignature]] = [:]
+        var exactBucketSeen: [String: Set<String>] = [:]
         var lower: [String: HackageSignature] = [:]
         exact.reserveCapacity(signatures.count * 2)
+        exactBucket.reserveCapacity(signatures.count * 2)
         lower.reserveCapacity(signatures.count * 2)
 
         func register(_ token: String, sig: HackageSignature, overwrite: Bool = false) {
@@ -1320,6 +1555,9 @@ public final class CurriculumRepository {
             guard !clean.isEmpty else { return }
             if overwrite || exact[clean] == nil {
                 exact[clean] = sig
+            }
+            if exactBucketSeen[clean, default: []].insert(sig.id).inserted {
+                exactBucket[clean, default: []].append(sig)
             }
             let lc = clean.lowercased()
             if overwrite || lower[lc] == nil {
@@ -1331,11 +1569,9 @@ public final class CurriculumRepository {
         for sig in signatures {
             let trimmedName = sig.name.trimmingCharacters(in: .whitespacesAndNewlines)
             register(trimmedName, sig: sig, overwrite: true)
-            if trimmedName.count >= 2 && trimmedName.first == "(" && trimmedName.last == ")" {
-                let inner = String(trimmedName.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !inner.isEmpty && !inner.contains(" ") {
-                    register(inner, sig: sig, overwrite: true)
-                }
+            let stripped = stripOuterParens(trimmedName)
+            if stripped != trimmedName {
+                register(stripped, sig: sig, overwrite: true)
             }
             for piece in trimmedName.components(separatedBy: separators) {
                 let clean = piece.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1344,7 +1580,7 @@ public final class CurriculumRepository {
             }
         }
 
-        return (exact, lower)
+        return (exact, exactBucket, lower)
     }
 
     private nonisolated static func indexSymbolPriority(_ sig: HackageIndexSignature) -> Int {
@@ -1352,7 +1588,8 @@ public final class CurriculumRepository {
         if sig.packageName == "base" {
             score += 100
         } else if sig.packageName == "containers" || sig.packageName == "text" || sig.packageName == "mtl"
-                    || sig.packageName == "transformers" || sig.packageName == "stm" || sig.packageName == "bytestring" {
+                    || sig.packageName == "transformers" || sig.packageName == "stm" || sig.packageName == "bytestring"
+                    || sig.packageName == "vector" {
             score += 45
         }
         if sig.moduleName == "Prelude" {
@@ -1364,7 +1601,7 @@ public final class CurriculumRepository {
         }
         if sig.kind == "function" {
             score += 12
-        } else if sig.kind == "typeclass" {
+        } else if sig.kind == "class" || sig.kind == "typeclass" {
             score += 10
         }
         if !sig.typeSignature.isEmpty {
@@ -1378,13 +1615,19 @@ public final class CurriculumRepository {
 
     private nonisolated static func buildIndexSymbolLookupMaps(
         signatures: [HackageIndexSignature]
-    ) -> (exact: [String: HackageIndexSignature], lower: [String: HackageIndexSignature]) {
+    ) -> (
+        exact: [String: HackageIndexSignature],
+        exactBucket: [String: [HackageIndexSignature]],
+        lower: [String: HackageIndexSignature]
+    ) {
         var exact: [String: HackageIndexSignature] = [:]
         var exactScores: [String: Int] = [:]
+        var exactBucketScored: [String: [(sig: HackageIndexSignature, score: Int)]] = [:]
         var lower: [String: HackageIndexSignature] = [:]
         var lowerScores: [String: Int] = [:]
 
         exact.reserveCapacity(min(signatures.count, 8192))
+        exactBucketScored.reserveCapacity(min(signatures.count, 8192))
         lower.reserveCapacity(min(signatures.count, 8192))
 
         for sig in signatures {
@@ -1393,14 +1636,14 @@ public final class CurriculumRepository {
             let priority = indexSymbolPriority(sig)
 
             var keys: [String] = [name]
-            if name.count >= 2 && name.first == "(" && name.last == ")" {
-                let inner = String(name.dropFirst().dropLast())
-                if !inner.isEmpty {
-                    keys.append(inner)
-                }
+            let stripped = stripOuterParens(name)
+            if stripped != name {
+                keys.append(stripped)
             }
 
             for key in keys {
+                exactBucketScored[key, default: []].append((sig, priority))
+
                 if let prev = exactScores[key] {
                     if priority > prev {
                         exact[key] = sig
@@ -1424,7 +1667,22 @@ public final class CurriculumRepository {
             }
         }
 
-        return (exact, lower)
+        var exactBucket: [String: [HackageIndexSignature]] = [:]
+        exactBucket.reserveCapacity(exactBucketScored.count)
+        for (key, list) in exactBucketScored {
+            if list.count <= 1 {
+                exactBucket[key] = list.map(\.sig)
+            } else {
+                exactBucket[key] = list
+                    .sorted { lhs, rhs in
+                        if lhs.score != rhs.score { return lhs.score > rhs.score }
+                        return lhs.sig.moduleName.count < rhs.sig.moduleName.count
+                    }
+                    .map(\.sig)
+            }
+        }
+
+        return (exact, exactBucket, lower)
     }
 
     private nonisolated static func buildHackageReverseChapterMaps(
@@ -2158,6 +2416,9 @@ public struct PreindexedHackageSearch: Sendable {
 
     fileprivate struct IndexSignatureEntry: Sendable {
         let item: HackageIndexSignature
+        let symbolBare: String
+        let symbolLower: String
+        let symbolBareLower: String
         let kindLower: String
         let searchUTF8: [UInt8]
         let normalizedSigUTF8: [UInt8]
@@ -2226,10 +2487,21 @@ public struct PreindexedHackageSearch: Sendable {
             } else {
                 priority = 20
             }
-            let kindBonus = sig.kind == "function" ? 15 : (sig.kind == "typeclass" ? 8 : 0)
+            let kindBonus = sig.kind == "function" ? 15 : ((sig.kind == "class" || sig.kind == "typeclass") ? 10 : 0)
+            let symBare: String = {
+                let s = sig.symbolName
+                if s.count >= 2 && s.first == "(" && s.last == ")" {
+                    let inner = String(s.dropFirst().dropLast())
+                    if !inner.isEmpty && !inner.contains(" ") { return inner }
+                }
+                return s
+            }()
             result.append(
                 IndexSignatureEntry(
                     item: sig,
+                    symbolBare: symBare,
+                    symbolLower: sig.symbolName.lowercased(),
+                    symbolBareLower: symBare.lowercased(),
                     kindLower: sig.kind.lowercased(),
                     searchUTF8: Array(text.utf8),
                     normalizedSigUTF8: Array(normSig.utf8),
@@ -2483,9 +2755,59 @@ public struct PreindexedHackageSearch: Sendable {
             : nil
 
         guard let queryCanonical else {
-            var results: [HackageIndexSignature] = []
-            results.reserveCapacity(min(effectiveLimit, 128))
+            // Fast path for empty query: preserve natural catalog browse order.
+            if trimmed.isEmpty {
+                var results: [HackageIndexSignature] = []
+                results.reserveCapacity(min(effectiveLimit, 128))
+                var total = 0
+
+                for idx in indexSignatures.indices {
+                    if (idx & 255) == 0 && Task.isCancelled {
+                        return ([], [:], 0)
+                    }
+                    let entry = indexSignatures[idx]
+                    if filterPackage && entry.item.packageName != package { continue }
+                    if filterKind && !(entry.kindLower == normalizedKind || (normalizedKind == "typeclass" && entry.kindLower == "class")) { continue }
+                    total += 1
+                    if results.count < effectiveLimit {
+                        results.append(entry.item)
+                    }
+                }
+                return (results, [:], total)
+            }
+
+            // 4-Tier Symbol-Name Ranking (single-pass <1ms over all 13,336 entries):
+            //   Tier 0a: Case-sensitive exact symbolName (or stripped parens `"(+)"` == `"+"`)
+            //   Tier 0b: Case-insensitive exact symbolName
+            //   Tier 1:  symbolName prefix match
+            //   Tier 2:  symbolName substring match
+            //   Tier 3:  signature / module / doc substring match
+            // Within each tier: packagePriority (Prelude 300 > Data.List/Control.Monad 240 > base 180 > core 90 > other 20)
+            //                   + shorter symbolName + originalIndex.
+            struct RankedNameHit {
+                let item: HackageIndexSignature
+                let priority: Int
+                let originalIndex: Int
+            }
+
+            let queryBare: String = {
+                if trimmed.count >= 2 && trimmed.first == "(" && trimmed.last == ")" {
+                    let inner = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !inner.isEmpty && !inner.contains(" ") { return inner }
+                }
+                return trimmed
+            }()
+            let queryLower = trimmed.lowercased()
+            let queryBareLower = queryBare.lowercased()
+
+            var tier0a: [RankedNameHit] = []
+            var tier0b: [RankedNameHit] = []
+            var tier1: [RankedNameHit] = []
+            var tier2: [RankedNameHit] = []
+            var tier3: [RankedNameHit] = []
             var total = 0
+
+            let lowerTierCap = max(effectiveLimit * 6, 360)
 
             for idx in indexSignatures.indices {
                 if (idx & 255) == 0 && Task.isCancelled {
@@ -2493,13 +2815,61 @@ public struct PreindexedHackageSearch: Sendable {
                 }
                 let entry = indexSignatures[idx]
                 if filterPackage && entry.item.packageName != package { continue }
-                if filterKind && entry.kindLower != normalizedKind { continue }
+                if filterKind && !(entry.kindLower == normalizedKind || (normalizedKind == "typeclass" && entry.kindLower == "class")) { continue }
                 if !matcher.matches(utf8: entry.searchUTF8, normalizedSigUTF8: entry.normalizedSigUTF8) { continue }
+
                 total += 1
-                if results.count < effectiveLimit {
-                    results.append(entry.item)
+                let hit = RankedNameHit(item: entry.item, priority: entry.packagePriority, originalIndex: idx)
+
+                if entry.item.symbolName == trimmed || entry.symbolBare == queryBare {
+                    tier0a.append(hit)
+                } else if entry.symbolLower == queryLower || entry.symbolBareLower == queryBareLower {
+                    tier0b.append(hit)
+                } else if entry.symbolLower.hasPrefix(queryLower) || entry.symbolBareLower.hasPrefix(queryBareLower) {
+                    if tier1.count < lowerTierCap || entry.packagePriority >= 180 {
+                        tier1.append(hit)
+                    }
+                } else if entry.symbolLower.contains(queryLower) || entry.symbolBareLower.contains(queryBareLower) {
+                    if (tier0a.count + tier0b.count + tier1.count < effectiveLimit) && (tier2.count < lowerTierCap || entry.packagePriority >= 180) {
+                        tier2.append(hit)
+                    }
+                } else {
+                    if (tier0a.count + tier0b.count + tier1.count + tier2.count < effectiveLimit) && (tier3.count < lowerTierCap || entry.packagePriority >= 180) {
+                        tier3.append(hit)
+                    }
                 }
             }
+
+            let sortNameHits: (RankedNameHit, RankedNameHit) -> Bool = { lhs, rhs in
+                if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+                if lhs.item.symbolName.count != rhs.item.symbolName.count {
+                    return lhs.item.symbolName.count < rhs.item.symbolName.count
+                }
+                return lhs.originalIndex < rhs.originalIndex
+            }
+
+            tier0a.sort(by: sortNameHits)
+            tier0b.sort(by: sortNameHits)
+            tier1.sort(by: sortNameHits)
+            tier2.sort(by: sortNameHits)
+            tier3.sort(by: sortNameHits)
+
+            var results: [HackageIndexSignature] = []
+            results.reserveCapacity(min(effectiveLimit, total))
+
+            func appendBucket(_ bucket: [RankedNameHit]) {
+                for hit in bucket {
+                    guard results.count < effectiveLimit else { return }
+                    results.append(hit.item)
+                }
+            }
+
+            appendBucket(tier0a)
+            if results.count < effectiveLimit { appendBucket(tier0b) }
+            if results.count < effectiveLimit { appendBucket(tier1) }
+            if results.count < effectiveLimit { appendBucket(tier2) }
+            if results.count < effectiveLimit { appendBucket(tier3) }
+
             return (results, [:], total)
         }
 
@@ -2533,7 +2903,7 @@ public struct PreindexedHackageSearch: Sendable {
             }
             let entry = indexSignatures[idx]
             if filterPackage && entry.item.packageName != package { continue }
-            if filterKind && entry.kindLower != normalizedKind { continue }
+            if filterKind && !(entry.kindLower == normalizedKind || (normalizedKind == "typeclass" && entry.kindLower == "class")) { continue }
 
             if let candidate = entry.canonicalType {
                 if candidate.alphaSkeleton == querySkel {
@@ -2822,6 +3192,7 @@ private struct HackageIndexLoadPayload: Sendable {
     let indexedSignatures: [PreindexedHackageSearch.IndexSignatureEntry]
     let indexedPackages: [PreindexedHackageSearch.IndexPackageEntry]
     let indexSignatureByExactSymbol: [String: HackageIndexSignature]
+    let indexSignaturesByExactSymbolBucket: [String: [HackageIndexSignature]]
     let indexSignatureByLowerSymbol: [String: HackageIndexSignature]
     let warnings: [String]
 }
@@ -2841,6 +3212,7 @@ private struct PrimaryCoreLoadPayload: Sendable {
     let reductionsById: [String: ReductionScenario]
     let hackageSignaturesById: [String: HackageSignature]
     let curatedHackageByExactSymbol: [String: HackageSignature]
+    let curatedHackageByExactSymbolBucket: [String: [HackageSignature]]
     let curatedHackageByLowerSymbol: [String: HackageSignature]
     let relatedChaptersByHackageId: [String: [Chapter]]
     let relatedChaptersByHackageToken: [String: [Chapter]]

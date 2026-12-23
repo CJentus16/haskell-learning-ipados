@@ -26,6 +26,7 @@ private final class ReaderBlockActionRouter {
     var onScrollToAnchor: (Int, String) -> Void = { _, _ in }
     var onLookupTypeQuery: (String) -> Void = { _ in }
     var onInspectCodeSymbol: (String, CGRect) -> Bool = { _, _ in false }
+    var onScrollStarted: () -> Void = {}
 
     func openScratchpad(chapterId: Int) {
         ReaderInteractiveTapGate.markHandled()
@@ -49,6 +50,10 @@ private final class ReaderBlockActionRouter {
 
     func inspectCodeSymbol(_ rawToken: String, anchorWindowRect: CGRect) -> Bool {
         onInspectCodeSymbol(rawToken, anchorWindowRect)
+    }
+
+    func notifyScrollStarted() {
+        onScrollStarted()
     }
 }
 
@@ -3550,6 +3555,10 @@ public struct ChapterReaderView: View {
                         dismissSymbolInspector()
                         store.jumpToHackageCurated(id: curatedId)
                     },
+                    onOpenHackageIndexSignature: { indexSig in
+                        dismissSymbolInspector()
+                        store.jumpToHackageIndexSignature(indexSig)
+                    },
                     onOpenHackageQuery: { query in
                         dismissSymbolInspector()
                         store.jumpToHackage(query: query)
@@ -3610,6 +3619,10 @@ public struct ChapterReaderView: View {
             if chapterIdOverride == nil && store.isReaderActivelyScrolling {
                 store.isReaderActivelyScrolling = false
             }
+            if inspectedSymbol != nil {
+                inspectedSymbol = nil
+                inspectedSymbolAnchorWindowRect = .zero
+            }
             doodleStore.cancelPendingWork()
             sectionHighlightState.reset()
         }
@@ -3619,6 +3632,22 @@ public struct ChapterReaderView: View {
                     exitDoodleMode()
                 }
             }
+            if inspectedSymbol != nil {
+                if chapterIdOverride == nil {
+                    WorkspaceActiveModeGuard(owningMode: .reader) {
+                        dismissSymbolInspector()
+                    }
+                }
+                ReaderSymbolInspectorScrollGuard {
+                    dismissSymbolInspector()
+                }
+            }
+        }
+        .onChange(of: quantizedViewportWidth) { _, _ in
+            dismissSymbolInspector()
+        }
+        .onChange(of: studioFontScale) { _, _ in
+            dismissSymbolInspector()
         }
         .onChange(of: effectiveChapterId) { _, _ in
             prewarmTask?.cancel()
@@ -4009,6 +4038,9 @@ public struct ChapterReaderView: View {
             }
             return true
         }
+        blockActionRouter.onScrollStarted = {
+            dismissSymbolInspector()
+        }
     }
 
     private func dismissSymbolInspector() {
@@ -4129,7 +4161,10 @@ private enum ReaderTypeMetadataPrewarmer {
                 MonographDivisionHeaderLeaf.Body.self,
                 MonographMinorSubheadingLeaf.Body.self,
                 MonographCrossLinksView.Body.self,
-                MonographCrossLinkChipLeaf.Body.self,
+                StudioCrossLinkPill.Body.self,
+                StudioDisclosureChip.Body.self,
+                StudioResetButton.Body.self,
+                StudioBookmarkButton.Body.self,
                 MonographGhcExtensionLeaf.Body.self,
                 MonographDeepInsightLeaf.Body.self,
                 MonographPitfallSummaryLeaf.Body.self,
@@ -7215,6 +7250,9 @@ private struct ReaderScrollCanvasView: View {
                         isDoodleMode: isDoodleMode,
                         canvasUIColor: UIColor(palette.canvas),
                         onActiveScrollingChanged: { isScrolling in
+                            if isScrolling {
+                                actionRouter.notifyScrollStarted()
+                            }
                             guard !isStandalone else { return }
                             if store.isReaderActivelyScrolling != isScrolling {
                                 store.isReaderActivelyScrolling = isScrolling
@@ -7858,6 +7896,7 @@ private struct ReaderAnchoredSymbolInspectorOverlay: View {
     let fontScale: ReaderFontScale
     let onDismiss: () -> Void
     let onOpenHackageCurated: (String) -> Void
+    let onOpenHackageIndexSignature: (HackageIndexSignature) -> Void
     let onOpenHackageQuery: (String) -> Void
     let onOpenTypeclass: (String) -> Void
 
@@ -7886,6 +7925,7 @@ private struct ReaderAnchoredSymbolInspectorOverlay: View {
                 height: anchorWindowRect.height
             )
             let horizontalMargin: CGFloat = 16
+            let safeTopInset: CGFloat = 56
             let cardWidth = min(468, max(260, viewportSize.width - horizontalMargin * 2))
             let rawCardX = localAnchor.midX - cardWidth * 0.5
             let cardOriginX = min(
@@ -7895,10 +7935,12 @@ private struct ReaderAnchoredSymbolInspectorOverlay: View {
             let caretWidth: CGFloat = 16
             let caretHeight: CGFloat = 8
             let caretCenterX = min(max(localAnchor.midX - cardOriginX, 24), max(24, cardWidth - 24))
-            // Place directly below tapped code line unless it sits in the bottom 38% of the viewport (or lacks room below)
-            let placeAbove = (localAnchor.midY > viewportSize.height * 0.62)
-                || ((viewportSize.height - localAnchor.maxY) < 228)
             let tokenGap: CGFloat = 7
+            let spaceBelow = viewportSize.height - localAnchor.maxY
+            // Place directly below tapped code line unless it sits in the bottom 38% (or lacks room below)
+            // AND there is strictly more vertical space above than below, keeping tall A+ cards below the nav bar.
+            let placeAbove = (localAnchor.midY > viewportSize.height * 0.62 || (spaceBelow - tokenGap) < 228)
+                && (localAnchor.minY > spaceBelow)
             let borderColor = palette.isHighContrast ? palette.structuralRule : palette.hairline
             let borderWidth: CGFloat = palette.isHighContrast ? 1.25 : 0.6
 
@@ -7907,6 +7949,7 @@ private struct ReaderAnchoredSymbolInspectorOverlay: View {
                 fontScale: fontScale,
                 onDismiss: onDismiss,
                 onOpenHackageCurated: onOpenHackageCurated,
+                onOpenHackageIndexSignature: onOpenHackageIndexSignature,
                 onOpenHackageQuery: onOpenHackageQuery,
                 onOpenTypeclass: onOpenTypeclass
             )
@@ -7938,9 +7981,9 @@ private struct ReaderAnchoredSymbolInspectorOverlay: View {
                     }
 
                     if placeAbove {
-                        let availableAboveHeight = max(140, localAnchor.minY - tokenGap)
+                        let availableAboveHeight = max(safeTopInset + 140, localAnchor.minY - tokenGap)
                         VStack(spacing: 0) {
-                            Spacer(minLength: 16)
+                            Spacer(minLength: safeTopInset)
                             VStack(alignment: .leading, spacing: 0) {
                                 cardView
                                     .frame(width: cardWidth, alignment: .leading)
@@ -7958,13 +8001,13 @@ private struct ReaderAnchoredSymbolInspectorOverlay: View {
                             }
                             .frame(width: cardWidth, alignment: .leading)
                         }
-                        .frame(width: cardWidth, height: availableAboveHeight, alignment: .bottom)
+                        .frame(width: cardWidth, height: availableAboveHeight, alignment: .top)
                         .offset(x: cardOriginX, y: 0)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
                     } else {
                         let topY = min(
-                            max(localAnchor.maxY + tokenGap, 16),
-                            max(16, viewportSize.height - 216)
+                            max(localAnchor.maxY + tokenGap, safeTopInset),
+                            max(safeTopInset, viewportSize.height - 228)
                         )
                         VStack(alignment: .leading, spacing: 0) {
                             caret(
@@ -7987,7 +8030,7 @@ private struct ReaderAnchoredSymbolInspectorOverlay: View {
                     }
                 } else {
                     VStack(spacing: 0) {
-                        Spacer(minLength: 0)
+                        Spacer(minLength: safeTopInset)
                         cardView
                             .padding(.horizontal, 20)
                             .padding(.bottom, 64)
@@ -8023,11 +8066,13 @@ private struct ReaderSymbolInspectorCard: View {
     let fontScale: ReaderFontScale
     let onDismiss: () -> Void
     let onOpenHackageCurated: (String) -> Void
+    let onOpenHackageIndexSignature: (HackageIndexSignature) -> Void
     let onOpenHackageQuery: (String) -> Void
     let onOpenTypeclass: (String) -> Void
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let adaptiveCardShadow = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
@@ -8037,8 +8082,9 @@ private struct ReaderSymbolInspectorCard: View {
 
     var body: some View {
         let cardShape = RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
-        let hasCurated = result.hackageCuratedId != nil
-        let hasTypeclass = result.typeclassId != nil
+        let canOpenHackage = result.hackageCuratedId != nil
+            || result.hackageIndexSignature != nil
+            || result.typeclassId == nil
 
         VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -8072,7 +8118,7 @@ private struct ReaderSymbolInspectorCard: View {
                         .background(palette.linen, in: Circle())
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .hoverEffect(.highlight)
                 .accessibilityLabel("关闭符号速查卡")
             }
@@ -8101,88 +8147,35 @@ private struct ReaderSymbolInspectorCard: View {
             }
 
             HStack(spacing: 8) {
-                if let curatedId = result.hackageCuratedId {
-                    Button {
+                if canOpenHackage {
+                    StudioCrossLinkPill(
+                        destination: .hackage,
+                        title: "在 Hackage 查看",
+                        prominence: .subtle,
+                        reduceMotion: reduceMotion,
+                        tint: palette.accent
+                    ) {
                         ReaderInteractiveTapGate.markHandled()
-                        StudioHaptics.selection()
-                        onOpenHackageCurated(curatedId)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "books.vertical")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                            Text("在 Hackage 查看")
+                        if let curatedId = result.hackageCuratedId {
+                            onOpenHackageCurated(curatedId)
+                        } else if let indexSig = result.hackageIndexSignature {
+                            onOpenHackageIndexSignature(indexSig)
+                        } else {
+                            onOpenHackageQuery(result.symbol)
                         }
-                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .frame(minHeight: 34)
-                        .background(palette.accentTint, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(palette.accent.opacity(0.26), lineWidth: 0.5)
-                        )
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
                 }
 
                 if let typeclassId = result.typeclassId {
-                    Button {
+                    StudioCrossLinkPill(
+                        destination: .typeclass,
+                        title: "在图谱中定位",
+                        prominence: .subtle,
+                        reduceMotion: reduceMotion
+                    ) {
                         ReaderInteractiveTapGate.markHandled()
-                        StudioHaptics.selection()
                         onOpenTypeclass(typeclassId)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "point.3.connected.trianglepath.dotted")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                            Text("在图谱中定位")
-                        }
-                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.ink)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .frame(minHeight: 34)
-                        .background(palette.linen, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(palette.hairline, lineWidth: 0.5)
-                        )
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
-                }
-
-                if !hasCurated && !hasTypeclass {
-                    Button {
-                        ReaderInteractiveTapGate.markHandled()
-                        StudioHaptics.selection()
-                        onOpenHackageQuery(result.symbol)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                            Text("在 Hackage 查看")
-                        }
-                        .font(EditorialFonts.scaled(12.5, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .frame(minHeight: 34)
-                        .background(palette.accentTint, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(palette.accent.opacity(0.26), lineWidth: 0.5)
-                        )
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .hoverEffect(.highlight)
                 }
 
                 Spacer(minLength: 0)
@@ -8710,43 +8703,20 @@ private struct AppleBooksSectionScrubberPopover: View {
                     .hoverEffect(.highlight)
                 }
 
-                Button {
-                    StudioHaptics.tap()
-                    var nowBookmarked = false
-                    EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
-                        nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
-                    }
-                    store.showHud(
-                        icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
-                        message: nowBookmarked ? "已收藏第 \(prepared.formattedNumber) 章" : "已取消收藏第 \(prepared.formattedNumber) 章",
-                        tone: nowBookmarked ? .vermilion : .neutral
+                StudioBookmarkButton(
+                    isBookmarked: isBookmarked,
+                    style: .pill(title: isBookmarked ? "已收藏" : "收藏本章"),
+                    accessibilityItemName: "第 \(prepared.formattedNumber) 章",
+                    reduceMotion: reduceMotion
+                ) {
+                    let nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
+                    StudioBookmarkFeedback.showHud(
+                        store: store,
+                        isBookmarked: nowBookmarked,
+                        addedMessage: "已收藏第 \(prepared.formattedNumber) 章",
+                        removedMessage: "已取消收藏第 \(prepared.formattedNumber) 章"
                     )
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                            .font(.caption.weight(.semibold))
-                            .contentTransition(.symbolEffect(.replace))
-                            .symbolEffect(.bounce, value: isBookmarked)
-                            .symbolEffectsRemoved(reduceMotion)
-                            .accessibilityHidden(true)
-                        Text(isBookmarked ? "已收藏" : "收藏本章")
-                            .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isBookmarked ? palette.vermilion : palette.ink)
-                    .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
-                    .background(
-                        RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
-                            .fill(isBookmarked ? palette.vermilionTint : palette.linen)
-                    )
-                    .animation(
-                        EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                        value: isBookmarked
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 }
-                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                .hoverEffect(.highlight)
             }
 
             if UIDevice.current.userInterfaceIdiom == .pad {
@@ -8764,14 +8734,14 @@ private struct AppleBooksSectionScrubberPopover: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(palette.ink)
-                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                     .background(
                         RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .fill(palette.linen)
                     )
                     .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .hoverEffect(.highlight)
                 .accessibilityLabel("在独立分屏窗口中打开第 \(prepared.chapterId) 章")
             }
@@ -8790,14 +8760,14 @@ private struct AppleBooksSectionScrubberPopover: View {
                             .lineLimit(1)
                     }
                     .foregroundStyle(palette.secondaryInk)
-                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
                     .background(
                         RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                             .fill(palette.linen)
                     )
                     .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .hoverEffect(.highlight)
                 .accessibilityLabel(doodleStore.isInkHidden ? "显示本章手写涂鸦" : "暂时隐藏本章手写涂鸦")
             }
@@ -8827,7 +8797,7 @@ private struct AppleBooksSectionScrubberPopover: View {
                         )
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .hoverEffect(.highlight)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
@@ -8860,7 +8830,7 @@ private struct AppleBooksSectionScrubberPopover: View {
                     .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
                     .foregroundStyle(palette.accent)
                     .padding(.top, 2)
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 }
             }
             .frame(maxWidth: .infinity)
@@ -9324,6 +9294,8 @@ private struct BookmarkRibbonShape: InsettableShape {
 }
 
 /// Tactile animated Apple Books Bookmark Ribbon pinned to the top-trailing folio rule.
+/// Shares the exact unified `StudioBookmarkMotion` pop+tilt glyph impulse, `.symbolEffect(.replace)`,
+/// `StudioHaptics.tap()`, and `StudioBookmarkFeedback.showHud(...)` with Hackage while preserving its ribbon silhouette.
 private struct AppleBooksBookmarkRibbonButton: View {
     let chapterId: Int
     let formattedNumber: String
@@ -9332,11 +9304,13 @@ private struct AppleBooksBookmarkRibbonButton: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var popNonce: Int = 0
+
     var body: some View {
         let isBookmarked = store.isBookmarked(chapterId)
         let ribbonSpring: Animation = isBookmarked
             ? .spring(response: 0.42, dampingFraction: 0.58)
-            : .spring(response: 0.34, dampingFraction: 0.82)
+            : StudioBookmarkMotion.stateSpring
 
         Button {
             ReaderInteractiveTapGate.markHandled()
@@ -9345,10 +9319,11 @@ private struct AppleBooksBookmarkRibbonButton: View {
             EditorialMotion.perform(ribbonSpring, reduceMotion: reduceMotion) {
                 nowBookmarked = store.toggleChapterBookmarked(chapterId)
             }
-            store.showHud(
-                icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
-                message: nowBookmarked ? "已收藏第 \(formattedNumber) 章" : "已取消收藏第 \(formattedNumber) 章",
-                tone: nowBookmarked ? .vermilion : .neutral
+            StudioBookmarkFeedback.showHud(
+                store: store,
+                isBookmarked: nowBookmarked,
+                addedMessage: "已收藏第 \(formattedNumber) 章",
+                removedMessage: "已取消收藏第 \(formattedNumber) 章"
             )
         } label: {
             ZStack(alignment: .top) {
@@ -9367,6 +9342,9 @@ private struct AppleBooksBookmarkRibbonButton: View {
                 Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
                     .font(.system(size: isBookmarked ? 10.5 : 9.5, weight: .semibold))
                     .foregroundStyle(isBookmarked ? palette.accentForeground : palette.mutedInk)
+                    .contentTransition(.symbolEffect(.replace))
+                    .symbolEffectsRemoved(reduceMotion)
+                    .studioBookmarkPop(trigger: popNonce, reduceMotion: reduceMotion)
                     .padding(.top, isBookmarked ? 11 : 5)
                     .accessibilityHidden(true)
             }
@@ -9377,8 +9355,13 @@ private struct AppleBooksBookmarkRibbonButton: View {
             .frame(width: EditorialMetrics.minTapTarget, height: 50, alignment: .topTrailing)
             .contentShape(Rectangle())
         }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.93, pressedOpacity: 0.90))
+        .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion, pressedScale: 0.93, pressedOpacity: 0.90))
         .hoverEffect(.highlight)
+        .onChange(of: isBookmarked) { oldValue, newValue in
+            if !oldValue && newValue {
+                popNonce &+= 1
+            }
+        }
         .accessibilityLabel(isBookmarked ? "取消第 \(chapterId) 章书签" : "为第 \(chapterId) 章夹入书签")
         .accessibilityAddTraits(isBookmarked ? .isSelected : [])
     }
@@ -9445,7 +9428,7 @@ private struct MonographEpigraphBlockView: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
             .hoverEffect(.highlight)
             .accessibilityLabel(isHighlighted ? "取消高亮本章题记" : "高亮收藏本章题记")
             .accessibilityAddTraits(isHighlighted ? .isSelected : [])
@@ -9609,9 +9592,11 @@ private struct MonographChapterCompletionBadge: View {
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if store.completedChapterIds.contains(chapterId) {
+        let isCompleted = store.completedChapterIds.contains(chapterId)
+        if isCompleted {
             HStack(spacing: 4) {
                 Text("·")
                     .font(EditorialFonts.scaledCode(12, scale: fontScale))
@@ -9620,12 +9605,14 @@ private struct MonographChapterCompletionBadge: View {
 
                 Image(systemName: "checkmark.circle.fill")
                     .font(.caption2)
-                    .foregroundStyle(palette.jade)
+                    .foregroundStyle(palette.verified)
+                    .symbolEffect(.bounce, value: isCompleted)
+                    .symbolEffectsRemoved(reduceMotion)
                     .accessibilityHidden(true)
 
                 Text("已精读")
                     .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(palette.jade)
+                    .foregroundStyle(palette.verified)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("本章已精读完成")
@@ -9885,7 +9872,7 @@ private struct MonographKeyPointRow: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
             .accessibilityLabel(isHighlighted ? "取消高亮要点 \(item.indexLabel)" : "高亮要点 \(item.indexLabel)")
             .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         }
@@ -9954,7 +9941,7 @@ private struct MonographCodePlateLeaf: View, Equatable {
                                 )
                                 .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StudioLiteTactileButtonStyle())
                         .accessibilityLabel("在 Hackage 中查询 \(query) 的类型签名")
                         .accessibilityHint("轻点跳转至 Hackage 速查对应签名")
                     }
@@ -10388,6 +10375,7 @@ private struct MonographReductionBridgeView: View {
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -10449,26 +10437,15 @@ private struct MonographReductionBridgeView: View {
 
                 HStack {
                     Spacer()
-                    Button {
+                    StudioCrossLinkPill(
+                        destination: .reduction,
+                        title: "步进推演",
+                        prominence: .primary,
+                        reduceMotion: reduceMotion
+                    ) {
                         ReaderInteractiveTapGate.markHandled()
                         store.jumpToReduction(handoff.scenarioId)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text("步进推演")
-                            Image(systemName: "arrow.right")
-                                .font(.caption.weight(.semibold))
-                                .accessibilityHidden(true)
-                        }
-                        .font(EditorialFonts.scaled(15, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(palette.accentForeground)
-                        .lineLimit(1)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 10)
-                        .frame(minHeight: EditorialMetrics.minTapTarget)
-                        .background(Capsule().fill(palette.accent))
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                     .accessibilityLabel("在归约步进实验台推演 \(handoff.rawTitle)")
                 }
             }
@@ -10502,7 +10479,7 @@ private struct MonographPlaygroundBridgeView: View {
     var body: some View {
         Button {
             ReaderInteractiveTapGate.markHandled()
-            StudioHaptics.impact()
+            StudioHaptics.tap()
             EditorialMotion.perform(EditorialMotion.smooth, reduceMotion: reduceMotion) {
                 store.jumpToPlayground(bridge.kind)
             }
@@ -10573,7 +10550,7 @@ private struct MonographPlaygroundBridgeView: View {
             .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         }
-        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.99, pressedOpacity: 0.92))
+        .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion, pressedScale: 0.99, pressedOpacity: 0.92))
         .hoverEffect(.highlight)
         .accessibilityLabel("\(bridge.title)。\(bridge.description)。\(bridge.ctaLabel)")
     }
@@ -10619,14 +10596,15 @@ private struct MonographPlaygroundBridgeView: View {
                     )
                 )
                 .lineLimit(1)
-            Image(systemName: "arrow.right")
-                .font(.caption.weight(.semibold))
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 10.5, weight: .semibold))
+                .opacity(0.90)
                 .accessibilityHidden(true)
         }
         .foregroundStyle(palette.accentForeground)
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
-        .frame(minHeight: 38)
+        .frame(minHeight: 40)
         .background(Capsule().fill(palette.accent))
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -10695,51 +10673,13 @@ private struct MonographMinorSubheadingLeaf: View, Equatable {
     }
 }
 
-private struct MonographCrossLinkChipLeaf: View {
-    let text: String
-    let systemImage: String?
-    let tint: Color?
-    let isMonospaced: Bool
-    let fontScale: ReaderFontScale
-    let palette: EditorialPalette
-    let accessibilityText: String?
-    let onTap: () -> Void
-
-    var body: some View {
-        let fg = tint ?? palette.ink
-        let bg = tint.map { $0.opacity(0.11) } ?? palette.folio
-        let border = palette.isHighContrast ? (tint ?? palette.structuralRule) : palette.hairline
-
-        Button(action: onTap) {
-            HStack(spacing: 5) {
-                if let systemImage {
-                    Image(systemName: systemImage)
-                        .font(.caption)
-                        .accessibilityHidden(true)
-                }
-                Text(text)
-                    .font(isMonospaced ? EditorialFonts.scaledCodeCaption(fontScale) : EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(fg)
-            .padding(.horizontal, 13)
-            .padding(.vertical, 8)
-            .frame(minHeight: 38)
-            .background(Capsule().fill(bg))
-            .overlay(Capsule().strokeBorder(border, lineWidth: palette.isHighContrast ? 1.25 : 0.5))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityText ?? text)
-    }
-}
-
 private struct MonographCrossLinksView: View {
     let links: PreparedCrossLinks
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -10748,24 +10688,21 @@ private struct MonographCrossLinksView: View {
                     Text("归约步进")
                         .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                         .foregroundStyle(palette.mutedInk)
-                    HStack(spacing: 8) {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                         ForEach(links.reductions) { item in
-                            MonographCrossLinkChipLeaf(
-                                text: item.label,
-                                systemImage: "arrow.triangle.branch",
-                                tint: palette.accent,
-                                isMonospaced: false,
-                                fontScale: fontScale,
-                                palette: palette,
-                                accessibilityText: nil
+                            StudioCrossLinkPill(
+                                destination: .reduction,
+                                title: item.label,
+                                prominence: .subtle,
+                                reduceMotion: reduceMotion,
+                                tint: palette.accent
                             ) {
                                 ReaderInteractiveTapGate.markHandled()
-                                StudioHaptics.selection()
                                 store.jumpToReduction(item.target)
                             }
                         }
-                        Spacer(minLength: 0)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
@@ -10774,24 +10711,21 @@ private struct MonographCrossLinksView: View {
                     Text("交互工坊")
                         .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                         .foregroundStyle(palette.mutedInk)
-                    HStack(spacing: 8) {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                         ForEach(links.playgrounds) { item in
-                            MonographCrossLinkChipLeaf(
-                                text: item.label,
-                                systemImage: item.iconName,
-                                tint: palette.accent,
-                                isMonospaced: false,
-                                fontScale: fontScale,
-                                palette: palette,
-                                accessibilityText: nil
+                            StudioCrossLinkPill(
+                                destination: .playground,
+                                title: item.label,
+                                prominence: .subtle,
+                                reduceMotion: reduceMotion,
+                                tint: palette.accent
                             ) {
                                 ReaderInteractiveTapGate.markHandled()
-                                StudioHaptics.selection()
                                 store.jumpToPlayground(item.kind)
                             }
                         }
-                        Spacer(minLength: 0)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
@@ -10800,24 +10734,21 @@ private struct MonographCrossLinksView: View {
                     Text("类型类图谱")
                         .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                         .foregroundStyle(palette.mutedInk)
-                    HStack(spacing: 8) {
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                         ForEach(links.typeclasses) { item in
-                            MonographCrossLinkChipLeaf(
-                                text: item.label,
-                                systemImage: "point.3.connected.trianglepath.dotted",
-                                tint: palette.accent,
-                                isMonospaced: false,
-                                fontScale: fontScale,
-                                palette: palette,
-                                accessibilityText: nil
+                            StudioCrossLinkPill(
+                                destination: .typeclass,
+                                title: item.label,
+                                prominence: .subtle,
+                                reduceMotion: reduceMotion,
+                                tint: palette.accent
                             ) {
                                 ReaderInteractiveTapGate.markHandled()
-                                StudioHaptics.selection()
                                 store.jumpToTypeclass(item.target)
                             }
                         }
-                        Spacer(minLength: 0)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
 
@@ -10829,19 +10760,16 @@ private struct MonographCrossLinksView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(links.hackageRefs) { item in
-                                MonographCrossLinkChipLeaf(
-                                    text: item.label,
-                                    systemImage: nil,
-                                    tint: nil,
-                                    isMonospaced: true,
-                                    fontScale: fontScale,
-                                    palette: palette,
-                                    accessibilityText: "在 Hackage 中查看 \(item.label) 签名"
+                                StudioCrossLinkPill(
+                                    destination: .hackage,
+                                    title: item.label,
+                                    prominence: .subtle,
+                                    reduceMotion: reduceMotion
                                 ) {
                                     ReaderInteractiveTapGate.markHandled()
-                                    StudioHaptics.selection()
                                     store.jumpToHackageCurated(id: item.target)
                                 }
+                                .accessibilityLabel("在 Hackage 中查看 \(item.label) 签名")
                             }
                         }
                     }
@@ -11064,7 +10992,7 @@ private struct MonographTakeawaysView: View {
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion, pressedScale: 0.99, pressedOpacity: 0.90))
                     .accessibilityLabel("收获项 \(item.index + 1)：\(item.rawText)，\(isChecked ? "已勾选掌握" : "未勾选")")
                     .accessibilityAddTraits(isChecked ? .isSelected : [])
 
@@ -11322,7 +11250,7 @@ private struct MonographQuizOptionRow: View {
             )
             .contentShape(rowShape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioLiteTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
         .disabled(solved)
         .accessibilityLabel(
             "选项 \(option.letter)：\(option.rawText)" +
@@ -11512,62 +11440,39 @@ private struct MonographQuizBlockView: View {
                     }
                 }
 
-                // Flat native HStack with lightweight .plain chips (0 ButtonStyle/@Environment/UIPointerInteraction mount cost!)
-                HStack(spacing: 8) {
+                // Unified disclosure chips & reset control (44pt hit targets, tactile detent, rotating chevron)
+                EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                     if !solved {
-                        Button {
+                        StudioDisclosureChip(
+                            title: "思路引导",
+                            expandedTitle: "收起引导",
+                            systemImage: showHint ? "lightbulb.fill" : "lightbulb",
+                            isExpanded: $showHint,
+                            reduceMotion: reduceMotion
+                        ) { _ in
                             ReaderInteractiveTapGate.markHandled()
-                            StudioHaptics.tap()
-                            toggleAnimated { showHint.toggle() }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
-                                    .font(.caption)
-                                    .accessibilityHidden(true)
-                                Text(showHint ? "收起引导" : "思路引导")
-                                Image(systemName: showHint ? "chevron.up" : "chevron.down")
-                                    .font(.caption2.weight(.semibold))
-                                    .accessibilityHidden(true)
-                            }
-                            .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(minHeight: EditorialMetrics.minTapTarget)
-                            .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
 
                     if quiz.codeCheckSurface != nil {
-                        Button {
+                        StudioDisclosureChip(
+                            title: "心算表达式",
+                            expandedTitle: "收起推演式",
+                            systemImage: "function",
+                            isExpanded: $showCodeCheck,
+                            tint: palette.accent,
+                            reduceMotion: reduceMotion
+                        ) { _ in
                             ReaderInteractiveTapGate.markHandled()
-                            StudioHaptics.tap()
-                            toggleAnimated { showCodeCheck.toggle() }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "function")
-                                    .font(.caption)
-                                    .accessibilityHidden(true)
-                                Text(showCodeCheck ? "收起推演式" : "心算表达式")
-                                Image(systemName: showCodeCheck ? "chevron.up" : "chevron.down")
-                                    .font(.caption2.weight(.semibold))
-                                    .accessibilityHidden(true)
-                            }
-                            .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.accent)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(minHeight: EditorialMetrics.minTapTarget)
-                            .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
 
                     if solved || !wrongAttemptOptionIds.isEmpty {
-                        Button {
+                        StudioResetButton(
+                            title: "重新作答",
+                            reduceMotion: reduceMotion
+                        ) {
                             ReaderInteractiveTapGate.markHandled()
-                            StudioHaptics.tap()
                             toggleAnimated {
                                 wrongAttemptOptionIds.removeAll()
                                 lastAttemptWasWrong = false
@@ -11575,25 +11480,10 @@ private struct MonographQuizBlockView: View {
                                 store.quizAnswers.removeValue(forKey: quiz.quizId)
                                 store.solvedCheckpointIds.remove(quiz.quizId)
                             }
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "arrow.counterclockwise")
-                                    .font(.caption)
-                                    .accessibilityHidden(true)
-                                Text("重新作答")
-                            }
-                            .font(EditorialFonts.scaled(13.5, weight: .medium, scale: fontScale))
-                            .foregroundStyle(palette.secondaryInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .frame(minHeight: EditorialMetrics.minTapTarget)
-                            .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                     }
-
-                    Spacer(minLength: 0)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 if showHint && !solved {
                     MonographQuizHintLeaf(
@@ -11682,6 +11572,7 @@ private struct MonographExercisePracticeLeaf: View {
     let isCompleted: Bool
     let fontScale: ReaderFontScale
     let palette: EditorialPalette
+    let reduceMotion: Bool
     let onVerified: () -> Void
 
     @State private var filledChoiceIds: [String?]
@@ -11698,12 +11589,14 @@ private struct MonographExercisePracticeLeaf: View {
         isCompleted: Bool,
         fontScale: ReaderFontScale,
         palette: EditorialPalette,
+        reduceMotion: Bool,
         onVerified: @escaping () -> Void
     ) {
         self.exercise = exercise
         self.isCompleted = isCompleted
         self.fontScale = fontScale
         self.palette = palette
+        self.reduceMotion = reduceMotion
         self.onVerified = onVerified
         self._filledChoiceIds = State(initialValue: Array(repeating: nil, count: exercise.practice.expectedTokens.count))
     }
@@ -11797,7 +11690,7 @@ private struct MonographExercisePracticeLeaf: View {
                             )
                             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                     .disabled(isUsed || verificationState == .verified)
                     .accessibilityLabel("候选符号 \(choice.text)\(isUsed ? "，已填入" : "")")
                 }
@@ -11842,26 +11735,13 @@ private struct MonographExercisePracticeLeaf: View {
                 Spacer(minLength: 4)
 
                 if filledChoiceIds.contains(where: { $0 != nil }) {
-                    Button {
+                    StudioResetButton(
+                        title: "重置",
+                        reduceMotion: reduceMotion
+                    ) {
                         ReaderInteractiveTapGate.markHandled()
-                        StudioHaptics.tap()
                         resetPractice()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.counterclockwise")
-                                .font(.caption2.weight(.semibold))
-                                .accessibilityHidden(true)
-                            Text("重置")
-                                .font(EditorialFonts.scaled(12, weight: .medium, scale: fontScale))
-                        }
-                        .foregroundStyle(palette.secondaryInk)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .frame(minHeight: 30)
-                        .background(palette.linen, in: Capsule())
-                        .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -11922,7 +11802,7 @@ private struct MonographExercisePracticeLeaf: View {
                 )
                 .contentShape(slotShape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
         .disabled(filledText == nil)
         .accessibilityLabel("空位 \(index + 1)：\(filledText ?? "待填")")
         .accessibilityHint(filledText != nil ? "轻点清除当前空位" : "")
@@ -12004,8 +11884,6 @@ private struct MonographExerciseBlockView: View {
 
     var body: some View {
         let isCompleted = store.isExerciseCompleted(exercise.exerciseId)
-        let outlineBorder = palette.isHighContrast ? palette.structuralRule : palette.hairline
-        let accentBorder = palette.isHighContrast ? palette.accent : palette.hairline
         let cardShape = RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
 
         VStack(alignment: .leading, spacing: 14) {
@@ -12013,11 +11891,11 @@ private struct MonographExerciseBlockView: View {
                 VStack(spacing: 4) {
                     Text(exercise.numberLabel)
                         .font(EditorialFonts.scaledCode(12.5, weight: .bold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(isCompleted ? palette.jade : palette.accent)
+                        .foregroundStyle(isCompleted ? palette.verified : palette.accent)
                     if isCompleted {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(palette.jade)
+                            .foregroundStyle(palette.verified)
                             .accessibilityLabel("已验证完成")
                     }
                 }
@@ -12029,87 +11907,39 @@ private struct MonographExerciseBlockView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            HStack(spacing: 8) {
-                Button {
+            EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
+                StudioDisclosureChip(
+                    title: "交互填空验证",
+                    expandedTitle: "收起填空",
+                    systemImage: isCompleted ? "checkmark.circle.fill" : "pencil.and.outline",
+                    isExpanded: $showPractice,
+                    tint: isCompleted ? palette.verified : palette.accent,
+                    reduceMotion: reduceMotion
+                ) { _ in
                     ReaderInteractiveTapGate.markHandled()
-                    StudioHaptics.tap()
-                    toggleAnimated { showPractice.toggle() }
-                } label: {
-                    let practiceFg = isCompleted ? palette.jade : (showPractice ? palette.accentForeground : palette.accent)
-                    let practiceBg = isCompleted
-                        ? palette.jadeTint
-                        : (showPractice ? palette.accent : palette.accentTint)
-                    HStack(spacing: 5) {
-                        Image(systemName: isCompleted ? "checkmark.circle.fill" : (showPractice ? "square.and.pencil" : "pencil.and.outline"))
-                            .font(.caption)
-                            .accessibilityHidden(true)
-                        Text(showPractice ? "收起填空" : "交互填空验证")
-                            .lineLimit(1)
-                    }
-                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
-                    .foregroundStyle(practiceFg)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 38)
-                    .background(practiceBg, in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(
-                            isCompleted ? palette.jade.opacity(0.32) : accentBorder,
-                            lineWidth: palette.isHighContrast ? 1.25 : 0.5
-                        )
-                    )
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
-                Button {
+                StudioDisclosureChip(
+                    title: "思路提示",
+                    expandedTitle: "隐藏思路",
+                    systemImage: showHint ? "lightbulb.fill" : "lightbulb",
+                    isExpanded: $showHint,
+                    reduceMotion: reduceMotion
+                ) { _ in
                     ReaderInteractiveTapGate.markHandled()
-                    StudioHaptics.tap()
-                    toggleAnimated { showHint.toggle() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: showHint ? "lightbulb.fill" : "lightbulb")
-                            .font(.caption)
-                            .accessibilityHidden(true)
-                        Text(showHint ? "隐藏思路" : "思路提示")
-                            .lineLimit(1)
-                    }
-                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.ink)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 38)
-                    .background(palette.folio, in: Capsule())
-                    .overlay(Capsule().strokeBorder(outlineBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5))
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
 
-                Button {
+                StudioDisclosureChip(
+                    title: "参考解答",
+                    expandedTitle: "收起解答",
+                    systemImage: showSolution ? "doc.text.fill" : "doc.text.magnifyingglass",
+                    isExpanded: $showSolution,
+                    reduceMotion: reduceMotion
+                ) { _ in
                     ReaderInteractiveTapGate.markHandled()
-                    StudioHaptics.tap()
-                    toggleAnimated { showSolution.toggle() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: showSolution ? "doc.text.fill" : "doc.text.magnifyingglass")
-                            .font(.caption)
-                            .accessibilityHidden(true)
-                        Text(showSolution ? "收起解答" : "参考解答")
-                            .lineLimit(1)
-                    }
-                    .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 38)
-                    .background(palette.linen, in: Capsule())
-                    .overlay(Capsule().strokeBorder(outlineBorder, lineWidth: palette.isHighContrast ? 1.25 : 0.5))
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 36)
 
             if showPractice {
@@ -12118,6 +11948,7 @@ private struct MonographExerciseBlockView: View {
                     isCompleted: isCompleted,
                     fontScale: fontScale,
                     palette: palette,
+                    reduceMotion: reduceMotion,
                     onVerified: {
                         store.markExerciseCompleted(exercise.exerciseId)
                     }
@@ -12139,21 +11970,11 @@ private struct MonographExerciseBlockView: View {
         .background(palette.folio, in: cardShape)
         .overlay(
             cardShape.strokeBorder(
-                isCompleted ? palette.jade.opacity(palette.isHighContrast ? 0.50 : 0.25) : palette.hairline,
+                isCompleted ? palette.verified.opacity(palette.isHighContrast ? 0.50 : 0.25) : palette.hairline,
                 lineWidth: palette.isHighContrast ? 1.25 : 0.5
             )
         )
         .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
-    }
-
-    private func toggleAnimated(_ action: () -> Void) {
-        if reduceMotion {
-            action()
-        } else {
-            withAnimation(EditorialMotion.disclosure) {
-                action()
-            }
-        }
     }
 }
 
@@ -12222,7 +12043,8 @@ private struct MonographNotesSectionView: View {
                         )
                         .contentShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioLiteTactileButtonStyle())
+                    .hoverEffect(.highlight)
                     .accessibilityLabel("打开第 \(chapterId) 章 Apple Pencil 草稿纸")
                 }
             }
@@ -12274,7 +12096,7 @@ private struct MonographNotesSectionView: View {
                         .padding(.vertical, 22)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(StudioLiteTactileButtonStyle(pressedScale: 0.995, pressedOpacity: 0.94))
                     .accessibilityLabel("第 \(chapterId) 章学习笔记输入框")
                     .accessibilityHint("轻点开始编辑学习笔记或使用 Apple Pencil 随手写")
                 }
@@ -12479,7 +12301,7 @@ private struct MonographFooterSpreadCell: View {
                 .frame(maxWidth: .infinity, minHeight: 84)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(StudioLiteTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
             .accessibilityLabel("\(isNext ? "下一章" : "上一章")：第 \(target.id) 章 \(target.rawTitle)")
         } else {
             Color.clear
@@ -12511,18 +12333,26 @@ private struct MonographChapterFooterView: View {
 
             HStack {
                 Spacer()
-                let btnTint = isCompleted ? palette.jade : palette.accent
+                let btnTint = isCompleted ? palette.verified : palette.accent
                 Button {
                     ReaderInteractiveTapGate.markHandled()
-                    StudioHaptics.success()
+                    let willBeCompleted = !isCompleted
+                    if willBeCompleted {
+                        StudioHaptics.success()
+                    } else {
+                        StudioHaptics.tap()
+                    }
                     EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
                         store.toggleChapterCompleted(footer.chapterId, chapterTitle: footer.chapterTitle)
                     }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: isCompleted ? "checkmark.circle.fill" : "checkmark.circle")
+                            .contentTransition(.symbolEffect(.replace))
+                            .symbolEffect(.bounce, value: isCompleted)
+                            .symbolEffectsRemoved(reduceMotion)
                             .accessibilityHidden(true)
-                        Text(isCompleted ? "已完成本章精读" : "标记本章已精读")
+                        Text(isCompleted ? "已精读" : "标记本章已精读")
                     }
                     .font(EditorialFonts.scaled(15, weight: .medium, scale: fontScale))
                     .foregroundStyle(btnTint)
@@ -12539,8 +12369,9 @@ private struct MonographChapterFooterView: View {
                     )
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isCompleted ? "取消本章完成标记" : "标记第 \(footer.chapterId) 章精读完成")
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
+                .hoverEffect(.highlight)
+                .accessibilityLabel(isCompleted ? "取消本章已精读标记" : "标记第 \(footer.chapterId) 章已精读")
                 Spacer()
             }
 
@@ -12678,6 +12509,25 @@ private struct ReaderModeDoodleGuard: View {
             .onChange(of: store.activeMode) { _, newMode in
                 if newMode != .reader {
                     onExitDoodle()
+                }
+            }
+    }
+}
+
+/// Mounted only while the Anchored Symbol Inspector is visible; dismisses it the instant Reader scrolling begins
+/// without registering an `@Observable` scroll dependency on `ChapterReaderView.body` during normal 120fps reading.
+private struct ReaderSymbolInspectorScrollGuard: View {
+    @Environment(AppStateStore.self) private var store
+    let onScrollStarted: () -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: store.isReaderActivelyScrolling) { _, isScrolling in
+                if isScrolling {
+                    onScrollStarted()
                 }
             }
     }

@@ -62,13 +62,6 @@ public struct ReductionSidebarView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(palette.sidebarBackground.ignoresSafeArea())
-        .onAppear {
-            if LottieCache.shared.cachedAnimation(named: "sidebar_select_pulse") == nil {
-                Task.detached(priority: .utility) {
-                    _ = LottieCache.shared.animation(named: "sidebar_select_pulse")
-                }
-            }
-        }
     }
 }
 
@@ -145,10 +138,6 @@ private struct ReductionEquationalSidebarPane: View {
     @Binding var searchQuery: String
     @State private var selectedCategory: ReductionScenarioCategory = .all
 
-    // Pure-GPU category-switch settle state (never animates `List` layout diffing)
-    @State private var listFilterOffsetY: CGFloat = 0
-    @State private var listFilterOpacity: Double = 1.0
-
     // Cached index & pre-bucketed category groups rebuilt ONLY when dataset changes (never inside `body`)
     @State private var indexedScenarios: [IndexedReductionScenario] = []
     @State private var groupsByCategory: [ReductionScenarioCategory: [ReductionScenarioGroup]] = [:]
@@ -157,7 +146,7 @@ private struct ReductionEquationalSidebarPane: View {
 
     /// Decouples 120fps liquid category chip glide from `List` updates via an O(1) pre-indexed lookup
     /// committed inside a single non-animated `Transaction` (<0.05ms, zero `List` row diff animation),
-    /// paired with a subtle pure-GPU compositor settle glide on the `List` wrapper.
+    /// paired with the unified pure-GPU `StudioSidebarFilterSettleModifier` on the `List` wrapper.
     private func selectCategory(_ category: ReductionScenarioCategory) {
         guard selectedCategory != category else { return }
         var tx = Transaction()
@@ -165,16 +154,6 @@ private struct ReductionEquationalSidebarPane: View {
         withTransaction(tx) {
             selectedCategory = category
             rebuildFilteredGroups(for: category, disableAnimation: false)
-            if !reduceMotion {
-                listFilterOffsetY = 6
-                listFilterOpacity = 0.84
-            }
-        }
-        if !reduceMotion {
-            withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
-                listFilterOffsetY = 0
-                listFilterOpacity = 1.0
-            }
         }
     }
 
@@ -256,8 +235,7 @@ private struct ReductionEquationalSidebarPane: View {
                 equationalDirectorySections
             }
             .studioSidebarStyle()
-            .offset(y: reduceMotion ? 0 : listFilterOffsetY)
-            .opacity(reduceMotion ? 1.0 : listFilterOpacity)
+            .studioSidebarFilterSettle(trigger: selectedCategory, reduceMotion: reduceMotion)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
@@ -539,8 +517,8 @@ private struct ReductionPlaygroundSidebarRowCell: View {
 
 /// Studio-grade pure-GPU Reduction sidebar row matching `StudioSidebarRow` metrics 1:1 while adding:
 /// - Smooth press-down detent (`scaleEffect(0.985)`, spring `response: 0.18, dampingFraction: 0.82`)
-/// - Fluid GPU selection highlight fill & leading accent rail bloom (`scaleY` + `opacity`, spring `response: 0.28, dampingFraction: 0.84`)
-/// - One-shot custom vector Lottie architectural node ring (`sidebar_select_pulse.json`, ~283ms, 0% idle CPU!)
+/// - Fluid GPU selection highlight fill & unified `StudioSidebarSelectionRail` bloom (`scaleY` + `opacity`)
+/// - Unified pure-GPU `StudioSidebarSelectPulse` dual-ring keyframe impulse (~280ms, 0% idle CPU, zero Lottie overhead)
 /// - Local `visualSelected` state so disabled-animation store transactions never flatten row motion.
 private struct ReductionFluidSidebarRow: View, Equatable {
     let rowId: String
@@ -557,8 +535,6 @@ private struct ReductionFluidSidebarRow: View, Equatable {
 
     @State private var visualSelected: Bool
     @State private var pulsePlayId: Int = 0
-    @State private var showSelectPulse: Bool = false
-    @State private var pulseDismissTask: Task<Void, Never>? = nil
 
     init(
         rowId: String,
@@ -603,7 +579,7 @@ private struct ReductionFluidSidebarRow: View, Equatable {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .center, spacing: 8) {
-                // Index badge + optional subtle one-shot vector Lottie architectural node ring on selection
+                // Index badge + unified pure-GPU dual-ring selection pulse
                 Text(indexText)
                     .font(EditorialFonts.monoNumeral)
                     .fontWeight(.semibold)
@@ -616,20 +592,12 @@ private struct ReductionFluidSidebarRow: View, Equatable {
                     )
                     .scaleEffect(reduceMotion ? 1.0 : (visualSelected ? 1.0 : 0.965))
                     .overlay {
-                        if showSelectPulse && !reduceMotion {
-                            LottieAnimationView(
-                                name: "sidebar_select_pulse",
-                                loopMode: .playOnce,
-                                speed: 1.0,
-                                isPlaying: true,
-                                isDarkTheme: palette.isDark,
-                                targetFPS: 60.0
-                            )
-                            .id(pulsePlayId)
-                            .frame(width: 34, height: 34)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        }
+                        StudioSidebarSelectPulse(
+                            trigger: pulsePlayId,
+                            reduceMotion: reduceMotion,
+                            accentColor: palette.accent,
+                            baseSize: 16
+                        )
                     }
 
                 VStack(alignment: .leading, spacing: 2.5) {
@@ -684,13 +652,11 @@ private struct ReductionFluidSidebarRow: View, Equatable {
                     .opacity(visualSelected ? 1.0 : 0.0)
             }
             .overlay(alignment: .leading) {
-                Capsule()
-                    .fill(palette.accent)
-                    .frame(width: 2.5, height: 18)
-                    .padding(.leading, 2.5)
-                    .scaleEffect(x: 1.0, y: (reduceMotion || visualSelected) ? 1.0 : 0.20, anchor: .center)
-                    .opacity(visualSelected ? 1.0 : 0.0)
-                    .accessibilityHidden(true)
+                StudioSidebarSelectionRail(
+                    isSelected: visualSelected,
+                    reduceMotion: reduceMotion
+                )
+                .padding(.leading, 2.5)
             }
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
         }
@@ -715,40 +681,15 @@ private struct ReductionFluidSidebarRow: View, Equatable {
                 tx.disablesAnimations = true
                 withTransaction(tx) {
                     visualSelected = newValue
-                    showSelectPulse = false
                 }
-                pulseDismissTask?.cancel()
-                pulseDismissTask = nil
                 return
             }
             withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                 visualSelected = newValue
             }
             if newValue {
-                triggerSelectPulse()
-            } else {
-                pulseDismissTask?.cancel()
-                pulseDismissTask = nil
-                showSelectPulse = false
+                pulsePlayId &+= 1
             }
-        }
-        .onDisappear {
-            pulseDismissTask?.cancel()
-            pulseDismissTask = nil
-            showSelectPulse = false
-        }
-    }
-
-    private func triggerSelectPulse() {
-        pulsePlayId &+= 1
-        showSelectPulse = true
-        pulseDismissTask?.cancel()
-        pulseDismissTask = Task { @MainActor in
-            // Cleanly unmount right after the 17-frame (283ms) one-shot animation completes -> 0% idle CPU
-            try? await Task.sleep(nanoseconds: 310_000_000)
-            guard !Task.isCancelled else { return }
-            showSelectPulse = false
-            pulseDismissTask = nil
         }
     }
 }
@@ -1242,11 +1183,9 @@ private struct ReductionEquationalDetailPane: View {
                             onCanResetChange(resettable)
                         },
                         onJumpToChapter: { chapterId in
-                            StudioHaptics.tap()
                             store.jumpToChapter(chapterId)
                         },
                         onJumpToTypeclass: { typeclassId in
-                            StudioHaptics.tap()
                             store.jumpToTypeclass(typeclassId)
                         }
                     )
@@ -1616,7 +1555,6 @@ private struct ReductionConceptMediaDrawer: View {
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let scenarioId: String
     let animations: [AnimationManifestItem]
@@ -1651,11 +1589,17 @@ private struct ReductionConceptMediaDrawer: View {
         VStack(alignment: .leading, spacing: 0) {
             HairlineDivider()
 
-            Button(action: toggleExpanded) {
+            EditorialFluidDisclosure(
+                isExpanded: $isExpanded,
+                headerPadding: EdgeInsets(top: 12, leading: 2, bottom: 12, trailing: 2),
+                instantBodySwap: true,
+                accessibilityExpandLabel: "展开原理动态演示",
+                accessibilityCollapseLabel: "收起原理动态演示"
+            ) { expanded in
                 HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: isExpanded ? "play.circle.fill" : "play.circle")
+                    Image(systemName: expanded ? "play.circle.fill" : "play.circle")
                         .font(EditorialFonts.scaled(16, weight: .semibold, scale: fontScale))
-                        .foregroundStyle(isExpanded ? palette.accent : palette.secondaryInk)
+                        .foregroundStyle(expanded ? palette.accent : palette.secondaryInk)
                         .accessibilityHidden(true)
 
                     Text("原理动态演示")
@@ -1666,25 +1610,8 @@ private struct ReductionConceptMediaDrawer: View {
                         ))
                         .foregroundStyle(palette.ink)
                         .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(palette.mutedInk)
-                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isExpanded)
-                        .accessibilityHidden(true)
                 }
-                .padding(.vertical, 12)
-                .padding(.horizontal, 2)
-                .frame(minHeight: EditorialMetrics.minTapTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.88))
-            .hoverEffect(.highlight)
-            .accessibilityLabel(isExpanded ? "收起原理动态演示" : "展开原理动态演示")
-
-            if isExpanded {
+            } content: {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(animations) { item in
                         ReductionConceptMediaCard(

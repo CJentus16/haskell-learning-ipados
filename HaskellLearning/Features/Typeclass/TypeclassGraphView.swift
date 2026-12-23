@@ -516,190 +516,6 @@ private enum TypeclassSidebarMotion {
 
     /// Subtle editorial settle spring for cluster filter swaps and sub-tab cross-glides.
     static let filterSettleSpring: Animation = .spring(response: 0.26, dampingFraction: 0.88)
-
-    /// One-shot concentric ring expansion curve (~300ms, 0% idle CPU after completion).
-    static let pulseEase: Animation = .easeOut(duration: 0.30)
-}
-
-/// Lightweight pure-GPU one-shot concentric expanding ring wave mounted only during the ~300ms pulse
-/// so settled rows retain zero running animations and 0% idle CPU.
-private struct TypeclassOneShotRingWave: View {
-    let color: Color
-    let baseSize: CGFloat
-
-    @State private var expanded: Bool = false
-
-    var body: some View {
-        Circle()
-            .strokeBorder(color, lineWidth: expanded ? 0.5 : 1.5)
-            .frame(width: baseSize, height: baseSize)
-            .scaleEffect(expanded ? 2.35 : 0.65)
-            .opacity(expanded ? 0.0 : 0.68)
-            .onAppear {
-                withAnimation(TypeclassSidebarMotion.pulseEase) {
-                    expanded = true
-                }
-            }
-    }
-}
-
-/// Architectural one-shot selection pulse around the active Typeclass node dot.
-/// Uses optional bundled `sidebar_select_pulse.json` via `LottieAnimationView` when present,
-/// with an automatic zero-dependency pure-GPU concentric ring fallback. Strictly 0% idle CPU when settled.
-private struct TypeclassSelectionPulseRing: View {
-    let pulseToken: Int
-    let color: Color
-    let baseSize: CGFloat
-    let reduceMotion: Bool
-
-    @State private var activeWaveId: Int = 0
-    @State private var isVisible: Bool = false
-    @State private var cleanupTask: Task<Void, Never>? = nil
-
-    static let hasBundledPulseLottie: Bool = {
-        let bundle = Bundle.main
-        return bundle.url(forResource: "sidebar_select_pulse", withExtension: "json", subdirectory: "Lottie") != nil
-            || bundle.url(forResource: "sidebar_select_pulse", withExtension: "json", subdirectory: "Resources/Lottie") != nil
-            || bundle.url(forResource: "sidebar_select_pulse", withExtension: "json") != nil
-    }()
-
-    var body: some View {
-        ZStack {
-            if isVisible && !reduceMotion {
-                if Self.hasBundledPulseLottie {
-                    LottieAnimationView(
-                        name: "sidebar_select_pulse",
-                        loopMode: .playOnce,
-                        speed: 1.0,
-                        isPlaying: true,
-                        targetFPS: 60
-                    )
-                    .id(activeWaveId)
-                    .frame(width: baseSize * 2.2, height: baseSize * 2.2)
-                } else {
-                    TypeclassOneShotRingWave(color: color, baseSize: baseSize)
-                        .id(activeWaveId)
-                }
-            }
-        }
-        .frame(width: baseSize, height: baseSize)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onChange(of: pulseToken) { _, newToken in
-            guard newToken > 0, !reduceMotion else { return }
-            triggerPulse(token: newToken)
-        }
-        .onDisappear {
-            cleanupTask?.cancel()
-            cleanupTask = nil
-            isVisible = false
-        }
-    }
-
-    private func triggerPulse(token: Int) {
-        cleanupTask?.cancel()
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            activeWaveId = token
-            isVisible = true
-        }
-        let teardownNanoseconds: UInt64 = Self.hasBundledPulseLottie ? 360_000_000 : 340_000_000
-        cleanupTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: teardownNanoseconds)
-            guard !Task.isCancelled, activeWaveId == token else { return }
-            var clearTx = Transaction()
-            clearTx.disablesAnimations = true
-            withTransaction(clearTx) {
-                isVisible = false
-            }
-            cleanupTask = nil
-        }
-    }
-}
-
-/// Pure-GPU one-shot rounded halo behind `StudioSidebarIndexBadge` on Typed Hole selection.
-/// Adapts automatically to `StudioSidebarIndexBadge` bounds across all `studioFontScale` settings
-/// and unmounts immediately after ~340ms for strictly 0% idle CPU when settled.
-private struct TypedHoleOneShotHaloWave: View {
-    let color: Color
-
-    @State private var expanded: Bool = false
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: StudioRadius.xs, style: .continuous)
-            .strokeBorder(color, lineWidth: expanded ? 0.5 : 1.4)
-            .scaleEffect(expanded ? 1.26 : 0.96)
-            .opacity(expanded ? 0.0 : 0.56)
-            .onAppear {
-                withAnimation(TypeclassSidebarMotion.pulseEase) {
-                    expanded = true
-                }
-            }
-    }
-}
-
-private struct TypedHoleSelectionPulseHalo: View {
-    let pulseToken: Int
-    let color: Color
-    let reduceMotion: Bool
-
-    @State private var activeWaveId: Int = 0
-    @State private var isVisible: Bool = false
-    @State private var cleanupTask: Task<Void, Never>? = nil
-
-    var body: some View {
-        ZStack {
-            if isVisible && !reduceMotion {
-                if TypeclassSelectionPulseRing.hasBundledPulseLottie {
-                    LottieAnimationView(
-                        name: "sidebar_select_pulse",
-                        loopMode: .playOnce,
-                        speed: 1.0,
-                        isPlaying: true,
-                        targetFPS: 60
-                    )
-                    .id(activeWaveId)
-                    .frame(width: 48, height: 44)
-                } else {
-                    TypedHoleOneShotHaloWave(color: color)
-                        .id(activeWaveId)
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onChange(of: pulseToken) { _, newToken in
-            guard newToken > 0, !reduceMotion else { return }
-            triggerPulse(token: newToken)
-        }
-        .onDisappear {
-            cleanupTask?.cancel()
-            cleanupTask = nil
-            isVisible = false
-        }
-    }
-
-    private func triggerPulse(token: Int) {
-        cleanupTask?.cancel()
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            activeWaveId = token
-            isVisible = true
-        }
-        let teardownNanoseconds: UInt64 = TypeclassSelectionPulseRing.hasBundledPulseLottie ? 360_000_000 : 340_000_000
-        cleanupTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: teardownNanoseconds)
-            guard !Task.isCancelled, activeWaveId == token else { return }
-            var clearTx = Transaction()
-            clearTx.disablesAnimations = true
-            withTransaction(clearTx) {
-                isVisible = false
-            }
-            cleanupTask = nil
-        }
-    }
 }
 
 // MARK: - Unified Native Sidebar (`TypeclassSidebarView`)
@@ -721,8 +537,7 @@ public struct TypeclassSidebarView: View {
     @State private var localClusterFilter: String = TypeclassStudioCoordinator.shared.selectedClusterFilter
     @State private var graphSearchQuery: String = ""
     @State private var holeSearchQuery: String = ""
-    @State private var graphListFilterSettled: Bool = true
-    @State private var filterSettleTask: Task<Void, Never>? = nil
+    @State private var graphFilterSettleToken: Int = 0
 
     // Pre-indexed sidebar caches updated strictly once on mount & on debounced search changes
     // (NEVER filtered inside `var body`; cluster chip switching is O(1) dictionary lookup < 0.05ms)
@@ -949,30 +764,6 @@ public struct TypeclassSidebarView: View {
         }
     }
 
-    private func triggerGraphListFilterSettle() {
-        filterSettleTask?.cancel()
-        filterSettleTask = nil
-        guard !reduceMotion else {
-            if !graphListFilterSettled {
-                graphListFilterSettled = true
-            }
-            return
-        }
-        var instant = Transaction()
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            graphListFilterSettled = false
-        }
-        filterSettleTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 12_000_000)
-            guard !Task.isCancelled else { return }
-            withAnimation(TypeclassSidebarMotion.filterSettleSpring) {
-                graphListFilterSettled = true
-            }
-            filterSettleTask = nil
-        }
-    }
-
     private func selectClusterFilter(_ newFilter: String) {
         guard localClusterFilter != newFilter else { return }
         let result = fastGraphGroups(forClusterFilter: newFilter, query: graphSearchQuery)
@@ -986,7 +777,7 @@ public struct TypeclassSidebarView: View {
             lastAppliedGraphQuery = graphSearchQuery
             lastAppliedGraphTaskKey = nextTaskKey
         }
-        triggerGraphListFilterSettle()
+        graphFilterSettleToken &+= 1
         switchController.scheduleClusterFilter(newFilter, studio: studio)
     }
 
@@ -1123,8 +914,7 @@ public struct TypeclassSidebarView: View {
                         List {
                             graphDirectorySections(groups: filteredNodeGroups)
                         }
-                        .opacity(reduceMotion ? 1.0 : (graphListFilterSettled ? 1.0 : 0.35))
-                        .offset(y: reduceMotion ? 0 : (graphListFilterSettled ? 0 : 4))
+                        .studioSidebarFilterSettle(trigger: graphFilterSettleToken, reduceMotion: reduceMotion)
                     }
                 }
 
@@ -1156,18 +946,9 @@ public struct TypeclassSidebarView: View {
         }
         .onAppear {
             rebuildInitialSidebarCache()
-            if TypeclassSelectionPulseRing.hasBundledPulseLottie,
-               LottieCache.shared.cachedAnimation(named: "sidebar_select_pulse") == nil {
-                Task.detached(priority: .utility) {
-                    _ = LottieCache.shared.animation(named: "sidebar_select_pulse")
-                }
-            }
         }
         .onDisappear {
             switchController.cancelAll()
-            filterSettleTask?.cancel()
-            filterSettleTask = nil
-            graphListFilterSettled = true
         }
         .task(id: graphFilterTaskKey) {
             await applyDebouncedGraphFilter()
@@ -1188,7 +969,7 @@ public struct TypeclassSidebarView: View {
                 lastAppliedGraphQuery = graphSearchQuery
                 lastAppliedGraphTaskKey = nextTaskKey
             }
-            triggerGraphListFilterSettle()
+            graphFilterSettleToken &+= 1
         }
     }
 
@@ -1241,7 +1022,7 @@ public struct TypeclassSidebarView: View {
                         lastAppliedGraphQuery = ""
                         lastAppliedGraphTaskKey = "|ALL|\(dataset.nodes.count)"
                     }
-                    triggerGraphListFilterSettle()
+                    graphFilterSettleToken &+= 1
                 }
             }
         } else {
@@ -1390,13 +1171,13 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
         let selectionAnimation: Animation? = reduceMotion ? nil : TypeclassSidebarMotion.selectionSpring
 
         HStack(alignment: .center, spacing: 9) {
-            // Fixed-frame architectural node dot + one-shot concentric pulse ring (pure GPU, zero relayout)
+            // Fixed-frame architectural node dot + unified pure-GPU dual-ring pulse (0% idle CPU)
             ZStack {
-                TypeclassSelectionPulseRing(
-                    pulseToken: selectionPulseToken,
-                    color: palette.accent,
-                    baseSize: 11,
-                    reduceMotion: reduceMotion
+                StudioSidebarSelectPulse(
+                    trigger: selectionPulseToken,
+                    reduceMotion: reduceMotion,
+                    accentColor: palette.accent,
+                    baseSize: 11
                 )
 
                 Circle()
@@ -1484,15 +1265,12 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                 .animation(selectionAnimation, value: isSelected)
         )
         .overlay(alignment: .leading) {
-            // Always mounted pure-GPU vertical rail bloom: smooth scaleY + opacity, zero layout diff
-            Capsule()
-                .fill(palette.accent)
-                .frame(width: 2.5, height: 18)
-                .padding(.leading, 4)
-                .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
-                .opacity(isSelected ? 1 : 0)
-                .animation(selectionAnimation, value: isSelected)
-                .accessibilityHidden(true)
+            StudioSidebarSelectionRail(
+                isSelected: isSelected,
+                reduceMotion: reduceMotion,
+                accentColor: palette.accent
+            )
+            .padding(.leading, 4)
         }
         .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
     }
@@ -1519,7 +1297,7 @@ private struct TypeclassGraphSidebarRow: View {
         let relationLabel = relation.label
 
         Button {
-            StudioHaptics.tap()
+            StudioHaptics.selection()
             selectionStore.syncGraphSelection(
                 to: node.id,
                 animated: !reduceMotion,
@@ -1581,10 +1359,11 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
             .animation(selectionAnimation, value: isSelected)
             .animation(selectionAnimation, value: isSolved)
             .background {
-                TypedHoleSelectionPulseHalo(
-                    pulseToken: selectionPulseToken,
-                    color: palette.accent,
-                    reduceMotion: reduceMotion
+                StudioSidebarSelectPulse(
+                    trigger: selectionPulseToken,
+                    reduceMotion: reduceMotion,
+                    accentColor: palette.accent,
+                    baseSize: 16
                 )
             }
 
@@ -1634,15 +1413,12 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
                 .animation(selectionAnimation, value: isSelected)
         )
         .overlay(alignment: .leading) {
-            // Always mounted pure-GPU vertical rail bloom: smooth scaleY + opacity
-            Capsule()
-                .fill(palette.accent)
-                .frame(width: 2.5, height: 18)
-                .padding(.leading, 4)
-                .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
-                .opacity(isSelected ? 1 : 0)
-                .animation(selectionAnimation, value: isSelected)
-                .accessibilityHidden(true)
+            StudioSidebarSelectionRail(
+                isSelected: isSelected,
+                reduceMotion: reduceMotion,
+                accentColor: palette.accent
+            )
+            .padding(.leading, 4)
         }
         .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
     }
@@ -1666,7 +1442,7 @@ private struct TypedHoleSidebarRow: View {
 
         Button {
             guard !isSelected else { return }
-            StudioHaptics.tap()
+            StudioHaptics.selection()
             selectionStore.syncHoleSelection(
                 to: item.holeId,
                 solvedIds: store.solvedTypedHoleIds,
@@ -3648,23 +3424,14 @@ private struct TypedHolesWorkbenchView: View {
             .textSelection(.enabled)
 
             if candidate != nil {
-                Button {
+                StudioResetButton(
+                    title: "重置",
+                    reduceMotion: reduceMotion,
+                    accessibilityLabel: "重置表达式为空洞占位符"
+                ) {
                     onResetWithScroll(hole)
-                } label: {
-                    Label("重置", systemImage: "arrow.counterclockwise")
-                        .font(EditorialFonts.scaledCode(12, weight: .medium, scale: fontScale))
-                        .foregroundStyle(palette.secondaryInk)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.canvas.opacity(palette.isDark ? 0.50 : 0.85), in: Capsule())
-                        .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
-                        .frame(minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
-                .hoverEffect(.highlight)
                 .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel("重置表达式为空洞占位符")
             }
         }
         .padding(.horizontal, 18)
@@ -4638,65 +4405,50 @@ private struct TypeclassSpecimenSheetView: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 sheetSectionHeader("深入探索", count: nil)
 
-                                HStack(spacing: 10) {
-                                    Button {
+                                TypeclassChipFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
+                                    StudioCrossLinkPill(
+                                        destination: .chapter,
+                                        title: "第 \(node.chapterId) 章",
+                                        prominence: .primary,
+                                        reduceMotion: reduceMotion
+                                    ) {
                                         onOpenChapter(node.chapterId)
-                                    } label: {
-                                        Label("第 \(node.chapterId) 章", systemImage: "book.closed")
-                                            .frame(maxWidth: .infinity)
                                     }
-                                    .buttonStyle(EditorialPrimaryButtonStyle())
                                     .accessibilityLabel("跳转至\(node.chapterLabel)")
 
-                                    Button {
+                                    StudioCrossLinkPill(
+                                        destination: .hackage,
+                                        title: "Hackage",
+                                        prominence: .secondary,
+                                        reduceMotion: reduceMotion,
+                                        tint: palette.accent
+                                    ) {
                                         onOpenHackage(node.id)
-                                    } label: {
-                                        Label("Hackage", systemImage: "books.vertical")
-                                            .frame(maxWidth: .infinity)
                                     }
-                                    .buttonStyle(EditorialOutlineButtonStyle(tint: palette.accent))
                                     .accessibilityLabel("在 Hackage 中检索 \(node.id)")
-                                }
 
-                                if let firstHole = relatedHoles.first {
-                                    Button {
-                                        onOpenTypedHole(firstHole.id)
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            Image(systemName: "questionmark.square.dashed")
-                                                .font(.caption.weight(.semibold))
-                                                .accessibilityHidden(true)
-                                            Text(firstHole.title)
-                                                .font(EditorialFonts.scaledCaption(fontScale))
-                                                .lineLimit(1)
-                                            Spacer(minLength: 4)
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption2.weight(.semibold))
-                                                .accessibilityHidden(true)
+                                    if let firstHole = relatedHoles.first {
+                                        StudioCrossLinkPill(
+                                            destination: .typeclass,
+                                            title: firstHole.title,
+                                            prominence: .secondary,
+                                            reduceMotion: reduceMotion
+                                        ) {
+                                            onOpenTypedHole(firstHole.id)
                                         }
-                                        .frame(maxWidth: .infinity)
+                                        .accessibilityLabel("前往 Typed Hole 推导题：\(firstHole.title)")
                                     }
-                                    .buttonStyle(EditorialOutlineButtonStyle())
-                                }
 
-                                if !relatedPatterns.isEmpty {
-                                    TypeclassChipFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                                        ForEach(relatedPatterns) { pattern in
-                                            Button {
-                                                onOpenPattern(pattern.id)
-                                            } label: {
-                                                EditorialBadge(
-                                                    pattern.title,
-                                                    tone: .neutral,
-                                                    systemImage: "square.stack.3d.up"
-                                                )
-                                                .padding(.vertical, 3)
-                                            }
-                                            .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.955, pressedOpacity: 0.80))
-                                            .hoverEffect(.highlight)
+                                    ForEach(relatedPatterns) { pattern in
+                                        StudioCrossLinkPill(
+                                            destination: .pattern,
+                                            title: pattern.title,
+                                            prominence: .secondary,
+                                            reduceMotion: reduceMotion
+                                        ) {
+                                            onOpenPattern(pattern.id)
                                         }
                                     }
-                                    .padding(.top, 2)
                                 }
                             }
                         }

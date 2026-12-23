@@ -25,9 +25,9 @@ private struct PatternCategoryGroup: Identifiable, Hashable {
 @Observable
 private final class PatternSidebarRowState {
     var isSelected: Bool
-    /// Incremented strictly on live interactive selection (`false -> true`) so the one-shot
-    /// `sidebar_select_pulse` plays on tap without re-triggering on scroll cell reuse.
-    var selectionPulseToken: UInt64 = 0
+    /// Incremented strictly on live interactive selection (`false -> true`) so the unified
+    /// pure-GPU `StudioSidebarSelectPulse` plays on tap without re-triggering on scroll cell reuse.
+    var selectionPulseToken: Int = 0
 
     init(isSelected: Bool = false) {
         self.isSelected = isSelected
@@ -119,40 +119,6 @@ private struct PatternsSidebarSelectionBridge: View {
     }
 }
 
-private struct PatternFilterSettleKeyframe {
-    var opacity: Double = 1.0
-    var offsetY: CGFloat = 0.0
-}
-
-/// Pure-GPU editorial cross-fade + 4pt vertical settle triggered strictly on category switch/reset
-/// (matches Hackage & Reduction unified 5-sidebar cadence; 0% idle CPU once settled).
-private struct PatternFilterSettleModifier: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let trigger: UInt64
-
-    func body(content: Content) -> some View {
-        content
-            .keyframeAnimator(
-                initialValue: PatternFilterSettleKeyframe(),
-                trigger: reduceMotion ? 0 : trigger
-            ) { view, frame in
-                view
-                    .opacity(frame.opacity)
-                    .offset(y: frame.offsetY)
-            } keyframes: { _ in
-                KeyframeTrack(\.opacity) {
-                    LinearKeyframe(0.78, duration: 0.001)
-                    CubicKeyframe(1.0, duration: 0.20)
-                }
-                KeyframeTrack(\.offsetY) {
-                    LinearKeyframe(4.0, duration: 0.001)
-                    SpringKeyframe(0.0, duration: 0.24, spring: Spring(response: 0.24, dampingRatio: 0.88))
-                }
-            }
-    }
-}
-
 // MARK: - Patterns Sidebar View (Zero-Lag Pinned Header + Flat Virtualized List)
 
 public struct PatternsSidebarView: View {
@@ -160,6 +126,7 @@ public struct PatternsSidebarView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectionStore = PatternsSidebarSelectionStore()
     @State private var searchText: String = ""
@@ -262,7 +229,11 @@ public struct PatternsSidebarView: View {
             List {
                 if groupedSections.isEmpty {
                     Section {
-                        PatternsSidebarEmptyView {
+                        StudioSidebarEmptyState(
+                            systemImage: "square.stack.3d.up",
+                            title: "无匹配模式",
+                            message: "请尝试清空关键词或切换回“全部”分类。"
+                        ) {
                             searchText = ""
                             selectedCategory = "ALL"
                             filterSettleToken &+= 1
@@ -307,7 +278,7 @@ public struct PatternsSidebarView: View {
                 }
             }
             .studioSidebarStyle()
-            .modifier(PatternFilterSettleModifier(trigger: filterSettleToken))
+            .studioSidebarFilterSettle(trigger: filterSettleToken, reduceMotion: reduceMotion)
         }
         .background(palette.sidebarBackground.ignoresSafeArea())
         .background(
@@ -317,11 +288,6 @@ public struct PatternsSidebarView: View {
             )
         )
         .onAppear {
-            if LottieCache.shared.cachedAnimation(named: "sidebar_select_pulse") == nil {
-                Task.detached(priority: .utility) {
-                    _ = LottieCache.shared.animation(named: "sidebar_select_pulse")
-                }
-            }
             let didRebuild = rebuildIndexIfNeeded()
             if didRebuild || lastAppliedFilterKey != filterTaskKey {
                 rebuildGroups()
@@ -366,7 +332,7 @@ public struct PatternsSidebarView: View {
     }
 
     private func selectPattern(_ pattern: FPPatternItem) {
-        StudioHaptics.tap()
+        StudioHaptics.selection()
         selectionStore.syncSelection(id: pattern.id, emitPulse: true)
         guard store.selectedPatternId != pattern.id else { return }
         store.selectedPatternId = pattern.id
@@ -507,44 +473,13 @@ public struct PatternsSidebarView: View {
     }
 }
 
-private struct PatternsSidebarEmptyView: View {
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-
-    let onReset: () -> Void
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.up")
-                .font(.title3)
-                .foregroundStyle(palette.mutedInk)
-                .accessibilityHidden(true)
-
-            Text("无匹配模式")
-                .font(EditorialFonts.scaledCaption(fontScale))
-                .fontWeight(.semibold)
-                .foregroundStyle(palette.secondaryInk)
-
-            Button("重置筛选", action: onReset)
-                .buttonStyle(EditorialOutlineButtonStyle(compact: true))
-                .padding(.top, 2)
-        }
-        .padding(.vertical, 28)
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity)
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
-    }
-}
-
 // MARK: - Isolated Fluid Tactile Pattern Sidebar Row
 
 private struct PatternSidebarRowContent: View, Equatable {
     let num: String
     let title: String
     let isSelected: Bool
-    let showSelectPulse: Bool
-    let pulsePlayId: Int
+    let selectionPulseToken: Int
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
     let legibilityWeight: LegibilityWeight?
@@ -568,21 +503,13 @@ private struct PatternSidebarRowContent: View, Equatable {
                 )
                 .scaleEffect(reduceMotion ? 1.0 : (isSelected ? 1.0 : 0.965))
                 .animation(selectionSpring, value: isSelected)
-                .overlay {
-                    if showSelectPulse && !reduceMotion {
-                        LottieAnimationView(
-                            name: "sidebar_select_pulse",
-                            loopMode: .playOnce,
-                            speed: 1.0,
-                            isPlaying: true,
-                            isDarkTheme: palette.isDark,
-                            targetFPS: 60.0
-                        )
-                        .id(pulsePlayId)
-                        .frame(width: 34, height: 34)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
+                .background {
+                    StudioSidebarSelectPulse(
+                        trigger: selectionPulseToken,
+                        reduceMotion: reduceMotion,
+                        accentColor: palette.accent,
+                        baseSize: 16
+                    )
                 }
 
             Text(title)
@@ -620,15 +547,12 @@ private struct PatternSidebarRowContent: View, Equatable {
                 .animation(selectionSpring, value: isSelected)
         )
         .overlay(alignment: .leading) {
-            // Always mounted for invariant cell topology; pure-GPU vertical rail bloom (scaleY 0.20 -> 1.0)
-            Capsule()
-                .fill(palette.accent)
-                .frame(width: 2.5, height: 18)
-                .padding(.leading, 4)
-                .scaleEffect(x: 1.0, y: (reduceMotion || isSelected) ? 1.0 : 0.20, anchor: .center)
-                .opacity(isSelected ? 1 : 0)
-                .animation(selectionSpring, value: isSelected)
-                .accessibilityHidden(true)
+            StudioSidebarSelectionRail(
+                isSelected: isSelected,
+                reduceMotion: reduceMotion,
+                accentColor: palette.accent
+            )
+            .padding(.leading, 4)
         }
         .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
     }
@@ -647,39 +571,16 @@ private struct PatternSidebarRow: View {
     let rowState: PatternSidebarRowState
     let action: () -> Void
 
-    @State private var lastPlayedPulseToken: UInt64
-    @State private var pulsePlayId: Int = 0
-    @State private var showSelectPulse: Bool = false
-    @State private var pulseDismissTask: Task<Void, Never>? = nil
-
-    init(
-        num: String,
-        title: String,
-        category: String,
-        difficulty: String,
-        rowState: PatternSidebarRowState,
-        action: @escaping () -> Void
-    ) {
-        self.num = num
-        self.title = title
-        self.category = category
-        self.difficulty = difficulty
-        self.rowState = rowState
-        self.action = action
-        self._lastPlayedPulseToken = State(initialValue: rowState.selectionPulseToken)
-    }
-
     var body: some View {
         let isSelected = rowState.isSelected
-        let pulseToken = rowState.selectionPulseToken
+        let selectionPulseToken = rowState.selectionPulseToken
 
         Button(action: action) {
             PatternSidebarRowContent(
                 num: num,
                 title: title,
                 isSelected: isSelected,
-                showSelectPulse: showSelectPulse,
-                pulsePlayId: pulsePlayId,
+                selectionPulseToken: selectionPulseToken,
                 palette: palette,
                 fontScale: fontScale,
                 legibilityWeight: legibilityWeight,
@@ -694,37 +595,6 @@ private struct PatternSidebarRow: View {
         .listRowSeparator(.hidden)
         .accessibilityLabel("模式 \(num)，\(title)，\(category)，难度\(difficulty)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .onChange(of: pulseToken) { _, newToken in
-            guard newToken > lastPlayedPulseToken else { return }
-            lastPlayedPulseToken = newToken
-            guard isSelected, !reduceMotion else { return }
-            triggerSelectPulse()
-        }
-        .onChange(of: isSelected) { _, newValue in
-            if !newValue {
-                pulseDismissTask?.cancel()
-                pulseDismissTask = nil
-                showSelectPulse = false
-            }
-        }
-        .onDisappear {
-            pulseDismissTask?.cancel()
-            pulseDismissTask = nil
-            showSelectPulse = false
-        }
-    }
-
-    private func triggerSelectPulse() {
-        pulsePlayId &+= 1
-        showSelectPulse = true
-        pulseDismissTask?.cancel()
-        pulseDismissTask = Task { @MainActor in
-            // Auto-unmount right after 17-frame (~283ms) one-shot animation completes -> 0% idle CPU
-            try? await Task.sleep(nanoseconds: 310_000_000)
-            guard !Task.isCancelled else { return }
-            showSelectPulse = false
-            pulseDismissTask = nil
-        }
     }
 }
 
@@ -1008,6 +878,7 @@ private struct PatternEditorialArticleView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isWideCanvas: Bool {
         canvasWidth >= 720
@@ -1364,23 +1235,26 @@ private struct PatternEditorialArticleView: View {
                     HStack(spacing: 10) {
                         ForEach(pattern.relatedChapterIds, id: \.self) { chapterId in
                             let title = repository.chapter(id: chapterId)?.title ?? "第 \(String(format: "%02d", chapterId)) 章"
-                            Button {
-                                StudioHaptics.tap()
+                            StudioCrossLinkPill(
+                                destination: .chapter,
+                                title: "Ch.\(String(format: "%02d", chapterId)) · \(title)",
+                                prominence: .secondary,
+                                reduceMotion: reduceMotion,
+                                tint: palette.accent
+                            ) {
                                 store.jumpToChapter(chapterId)
-                            } label: {
-                                Label("Ch.\(String(format: "%02d", chapterId)) · \(title)", systemImage: "book.closed")
                             }
-                            .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.accent))
                         }
 
                         ForEach(relatedTypeclasses) { node in
-                            Button {
-                                StudioHaptics.tap()
+                            StudioCrossLinkPill(
+                                destination: .typeclass,
+                                title: node.id,
+                                prominence: .secondary,
+                                reduceMotion: reduceMotion
+                            ) {
                                 store.jumpToTypeclass(node.id)
-                            } label: {
-                                Label(node.id, systemImage: "point.3.connected.trianglepath.dotted")
                             }
-                            .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                         }
                     }
                 }

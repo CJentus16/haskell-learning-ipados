@@ -1811,6 +1811,7 @@ public struct ReaderSymbolInspectionResult: Equatable, Sendable {
     public let summary: String
     public let hackageCuratedId: String?
     public let typeclassId: String?
+    public let hackageIndexSignature: HackageIndexSignature?
 
     public init(
         symbol: String,
@@ -1818,7 +1819,8 @@ public struct ReaderSymbolInspectionResult: Equatable, Sendable {
         signature: String,
         summary: String,
         hackageCuratedId: String? = nil,
-        typeclassId: String? = nil
+        typeclassId: String? = nil,
+        hackageIndexSignature: HackageIndexSignature? = nil
     ) {
         self.symbol = symbol
         self.moduleName = moduleName
@@ -1826,6 +1828,7 @@ public struct ReaderSymbolInspectionResult: Equatable, Sendable {
         self.summary = summary
         self.hackageCuratedId = hackageCuratedId
         self.typeclassId = typeclassId
+        self.hackageIndexSignature = hackageIndexSignature
     }
 }
 

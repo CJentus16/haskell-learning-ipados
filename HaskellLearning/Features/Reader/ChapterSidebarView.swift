@@ -278,6 +278,7 @@ private enum ChapterSidebarPreparedIndexCache {
 private final class ChapterRowState {
     var isSelected: Bool
     var isExpanded: Bool
+    var selectPulseTrigger: Int = 0
 
     init(isSelected: Bool = false, isExpanded: Bool = false) {
         self.isSelected = isSelected
@@ -437,6 +438,9 @@ private final class ChapterSidebarSelectionStore {
             let targetBox = chapterState(for: chapterId, hasSections: hasSections)
             if !targetBox.isSelected { targetBox.isSelected = true }
             if targetBox.isExpanded != hasSections { targetBox.isExpanded = hasSections }
+            if !reduceMotion {
+                targetBox.selectPulseTrigger &+= 1
+            }
         }
 
         if reduceMotion {
@@ -475,7 +479,7 @@ private final class ChapterSidebarSelectionStore {
 
     func toggleExpanded(for chapterId: Int, hasSections: Bool, reduceMotion: Bool) {
         guard hasSections else { return }
-        StudioHaptics.tap()
+        StudioHaptics.selection()
 
         let box = chapterState(for: chapterId, hasSections: hasSections)
         let nextExpanded = !box.isExpanded
@@ -795,18 +799,25 @@ private final class ChapterSidebarActionRouter {
     }
 
     func toggleCompleted(chapterId: Int, title: String) {
-        StudioHaptics.tap()
-        store?.toggleChapterCompleted(chapterId, chapterTitle: title)
+        guard let store else { return }
+        let willBeCompleted = !store.completedChapterIds.contains(chapterId)
+        if willBeCompleted {
+            StudioHaptics.success()
+        } else {
+            StudioHaptics.tap()
+        }
+        store.toggleChapterCompleted(chapterId, chapterTitle: title)
     }
 
     func toggleBookmarked(chapterId: Int, numberText: String) {
         guard let store else { return }
         StudioHaptics.tap()
         let nowBookmarked = store.toggleChapterBookmarked(chapterId)
-        store.showHud(
-            icon: nowBookmarked ? "bookmark.fill" : "bookmark.slash",
-            message: nowBookmarked ? "已收藏第 \(numberText) 章" : "已取消收藏第 \(numberText) 章",
-            tone: nowBookmarked ? .vermilion : .neutral
+        StudioBookmarkFeedback.showHud(
+            store: store,
+            isBookmarked: nowBookmarked,
+            addedMessage: "已收藏第 \(numberText) 章",
+            removedMessage: "已取消收藏第 \(numberText) 章"
         )
     }
 
@@ -987,6 +998,7 @@ public struct ChapterSidebarView: View {
                 }
                 .padding(.top, 4)
                 .padding(.bottom, 24)
+                .studioSidebarFilterSettle(trigger: activeFilterId, reduceMotion: reduceMotion)
                 .background {
                     SidebarScrollViewProbe(
                         helper: selectionStore.scrollHelper,
@@ -1422,12 +1434,14 @@ private struct ChapterSidebarChapterBlock: View {
     var body: some View {
         let isSelected = rowState.isSelected
         let isExpanded = rowState.isExpanded
+        let selectPulseTrigger = rowState.selectPulseTrigger
 
         VStack(alignment: .leading, spacing: 0) {
             ChapterSidebarChapterRow(
                 meta: meta,
                 isSelected: isSelected,
                 isExpanded: isExpanded,
+                selectPulseTrigger: selectPulseTrigger,
                 statusState: statusState,
                 actionRouter: actionRouter,
                 palette: palette,
@@ -1465,6 +1479,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
     let meta: PreparedSidebarChapterMeta
     let isSelected: Bool
     let isExpanded: Bool
+    let selectPulseTrigger: Int
     let statusState: ChapterStatusState
     let actionRouter: ChapterSidebarActionRouter
     let palette: EditorialPalette
@@ -1476,6 +1491,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
         lhs.meta == rhs.meta
             && lhs.isSelected == rhs.isSelected
             && lhs.isExpanded == rhs.isExpanded
+            && lhs.selectPulseTrigger == rhs.selectPulseTrigger
             && lhs.statusState === rhs.statusState
             && lhs.actionRouter === rhs.actionRouter
             && lhs.palette == rhs.palette
@@ -1511,7 +1527,8 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                     ChapterSidebarStatusBadges(
                         chapterId: meta.id,
                         statusState: statusState,
-                        palette: palette
+                        palette: palette,
+                        reduceMotion: reduceMotion
                     )
                 }
                 .padding(.leading, 9)
@@ -1535,7 +1552,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                         .frame(width: 30, height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .accessibilityLabel(isExpanded ? "折叠本章小节目录" : "展开本章小节目录")
             }
         }
@@ -1546,13 +1563,19 @@ private struct ChapterSidebarChapterRow: View, Equatable {
             }
         }
         .overlay(alignment: .leading) {
-            if isSelected {
-                Capsule()
-                    .fill(palette.accent)
-                    .frame(width: 2.5, height: 18)
-                    .padding(.leading, 2.5)
-                    .accessibilityHidden(true)
+            ZStack {
+                StudioSidebarSelectionRail(
+                    isSelected: isSelected,
+                    reduceMotion: reduceMotion,
+                    accentColor: palette.accent
+                )
+                StudioSidebarSelectPulse(
+                    trigger: selectPulseTrigger,
+                    reduceMotion: reduceMotion,
+                    accentColor: palette.accent
+                )
             }
+            .padding(.leading, 2.5)
         }
         .contextMenu {
             ChapterSidebarContextMenuContent(
@@ -1636,6 +1659,7 @@ private struct ChapterSidebarStatusBadges: View {
     let chapterId: Int
     let statusState: ChapterStatusState
     let palette: EditorialPalette
+    let reduceMotion: Bool
 
     var body: some View {
         let isBookmarked = statusState.isBookmarked
@@ -1644,16 +1668,21 @@ private struct ChapterSidebarStatusBadges: View {
         if isBookmarked || isCompleted {
             HStack(spacing: 5) {
                 if isBookmarked {
-                    Image(systemName: "bookmark.fill")
-                        .font(.caption2)
-                        .foregroundStyle(palette.vermilion)
-                        .accessibilityLabel("已收藏")
+                    StudioBookmarkGlyph(
+                        isBookmarked: isBookmarked,
+                        size: 11,
+                        reduceMotion: reduceMotion
+                    )
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("已收藏")
                 }
 
                 if isCompleted {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(palette.verified)
+                        .symbolEffect(.bounce, value: isCompleted)
+                        .symbolEffectsRemoved(reduceMotion)
                         .accessibilityLabel("已精读")
                 }
             }
@@ -1674,7 +1703,7 @@ private struct ChapterSidebarContextMenuContent: View {
             actionRouter.toggleCompleted(chapterId: meta.id, title: meta.title)
         } label: {
             Label(
-                isCompleted ? "取消已读标记" : "标记本章已读",
+                isCompleted ? "取消已精读标记" : "标记本章已精读",
                 systemImage: isCompleted ? "xmark.circle" : "checkmark.circle"
             )
         }

@@ -552,8 +552,9 @@ public struct OpticsLensLabView: View {
 
     // MARK: Mode Bar (Pure-GPU StudioLiquidSegmentedControl, ZERO matchedGeometryEffect)
 
+    @ViewBuilder
     private func modeTopBar(eval: OpticsEvaluationResult) -> some View {
-        ViewThatFits(in: .horizontal) {
+        if isWideLandscape {
             HStack(alignment: .center, spacing: 12) {
                 StudioLiquidSegmentedControl(
                     options: OpticsLabMode.allCases,
@@ -573,7 +574,7 @@ public struct OpticsLensLabView: View {
 
                 actionButtons(eval: eval)
             }
-
+        } else {
             VStack(alignment: .leading, spacing: 10) {
                 StudioLiquidSegmentedControl(
                     options: OpticsLabMode.allCases,

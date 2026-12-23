@@ -109,7 +109,7 @@ public struct ChapterSidebarView: View {
         firstGroupId: String?
     ) -> some View {
         ScrollView(.vertical, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if !repository.isCoreLoaded && groups.isEmpty {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -132,22 +132,40 @@ public struct ChapterSidebarView: View {
                     }
                 } else {
                     ForEach(groups) { group in
-                        ChapterSidebarStageSection(
-                            group: group,
-                            isFirstGroup: group.id == firstGroupId,
-                            selectionStore: selectionStore,
-                            actionRouter: selectionStore.actionRouter,
+                        let isFirstGroup = (group.id == firstGroupId)
+                        ChapterSidebarStageHeaderLeaf(
+                            stageLabel: group.stageLabel,
+                            countText: group.countText,
                             palette: palette,
-                            fontScale: fontScale,
-                            legibilityWeight: legibilityWeight,
-                            reduceMotion: reduceMotion
+                            fontScale: fontScale
                         )
+                        .equatable()
+                        .padding(.horizontal, 14)
+                        .padding(.top, isFirstGroup ? 6 : 14)
+                        .padding(.bottom, 6)
+
+                        ForEach(group.chapters) { chapterMeta in
+                            ChapterSidebarChapterBlock(
+                                meta: chapterMeta,
+                                rowState: selectionStore.chapterState(
+                                    for: chapterMeta.id,
+                                    hasSections: chapterMeta.hasSections
+                                ),
+                                statusState: selectionStore.statusState(for: chapterMeta.id),
+                                selectionStore: selectionStore,
+                                actionRouter: selectionStore.actionRouter,
+                                palette: palette,
+                                fontScale: fontScale,
+                                legibilityWeight: legibilityWeight,
+                                reduceMotion: reduceMotion
+                            )
+                            .padding(.bottom, 2)
+                        }
                     }
                 }
             }
             .padding(.top, 4)
             .padding(.bottom, 24)
-            .studioSidebarFilterSettle(trigger: activeFilterId, reduceMotion: reduceMotion)
             .background {
                 SidebarScrollViewProbe(
                     helper: selectionStore.scrollHelper,
@@ -338,6 +356,9 @@ private struct SidebarScrollViewProbe: UIViewRepresentable {
             if !scrollView.isOpaque {
                 scrollView.isOpaque = true
             }
+            if scrollView.delaysContentTouches {
+                scrollView.delaysContentTouches = false
+            }
             if !scrollView.canCancelContentTouches {
                 scrollView.canCancelContentTouches = true
             }
@@ -351,6 +372,7 @@ private struct SidebarScrollViewProbe: UIViewRepresentable {
                     helper.scrollView = scrollView
                     scrollView.backgroundColor = backgroundUIColor
                     scrollView.isOpaque = true
+                    scrollView.delaysContentTouches = false
                     scrollView.canCancelContentTouches = true
                     DispatchQueue.main.async { [weak helper] in
                         helper?.flushPendingSnapIfReady()
@@ -469,49 +491,6 @@ private struct ChapterSidebarStageHeaderLeaf: View, Equatable {
     }
 }
 
-private struct ChapterSidebarStageSection: View {
-    let group: PreparedSidebarStageGroup
-    let isFirstGroup: Bool
-    let selectionStore: ChapterSidebarSelectionStore
-    let actionRouter: ChapterSidebarActionRouter
-    let palette: EditorialPalette
-    let fontScale: ReaderFontScale
-    let legibilityWeight: LegibilityWeight?
-    let reduceMotion: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ChapterSidebarStageHeaderLeaf(
-                stageLabel: group.stageLabel,
-                countText: group.countText,
-                palette: palette,
-                fontScale: fontScale
-            )
-            .equatable()
-            .padding(.horizontal, 14)
-            .padding(.top, isFirstGroup ? 6 : 16)
-            .padding(.bottom, 4)
-
-            ForEach(group.chapters) { chapterMeta in
-                ChapterSidebarChapterBlock(
-                    meta: chapterMeta,
-                    rowState: selectionStore.chapterState(
-                        for: chapterMeta.id,
-                        hasSections: chapterMeta.hasSections
-                    ),
-                    statusState: selectionStore.statusState(for: chapterMeta.id),
-                    selectionStore: selectionStore,
-                    actionRouter: actionRouter,
-                    palette: palette,
-                    fontScale: fontScale,
-                    legibilityWeight: legibilityWeight,
-                    reduceMotion: reduceMotion
-                )
-            }
-        }
-    }
-}
-
 /// Observes ONLY its own `ChapterRowState` leaf box (`isSelected`, `isExpanded`).
 /// Tapping another chapter never touches this block unless it is the outgoing or incoming chapter.
 private struct ChapterSidebarChapterBlock: View {
@@ -557,11 +536,7 @@ private struct ChapterSidebarChapterBlock: View {
                     legibilityWeight: legibilityWeight,
                     reduceMotion: reduceMotion
                 )
-                .transition(
-                    reduceMotion
-                        ? .identity
-                        : .opacity.combined(with: .scale(scale: 0.985, anchor: .top))
-                )
+                .transition(reduceMotion ? .identity : .opacity)
             }
         }
     }
@@ -631,7 +606,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                 .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
+            .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.78))
             .accessibilityHint("轻点阅读本章，长按或右键打开章节操作菜单")
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -646,7 +621,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                         .frame(width: 30, height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
+                .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.72))
                 .accessibilityLabel(isExpanded ? "折叠本章小节目录" : "展开本章小节目录")
             }
         }
@@ -661,13 +636,17 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                 StudioSidebarSelectionRail(
                     isSelected: isSelected,
                     reduceMotion: reduceMotion,
-                    accentColor: palette.accent
+                    accentColor: palette.accent,
+                    palette: palette
                 )
-                StudioSidebarSelectPulse(
-                    trigger: selectPulseTrigger,
-                    reduceMotion: reduceMotion,
-                    accentColor: palette.accent
-                )
+                if selectPulseTrigger > 0 && !reduceMotion {
+                    StudioSidebarSelectPulse(
+                        trigger: selectPulseTrigger,
+                        reduceMotion: reduceMotion,
+                        accentColor: palette.accent,
+                        palette: palette
+                    )
+                }
             }
             .padding(.leading, 2.5)
         }
@@ -883,7 +862,7 @@ private struct ChapterSidebarSectionRow: View {
             )
             .equatable()
         }
-        .buttonStyle(StudioSidebarRowButtonStyle(reduceMotion: reduceMotion))
+        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.78))
         .accessibilityLabel(section.accessibilityLabel)
         .accessibilityHint("轻点跳转至正文对应小节")
         .accessibilityAddTraits(isActive ? .isSelected : [])

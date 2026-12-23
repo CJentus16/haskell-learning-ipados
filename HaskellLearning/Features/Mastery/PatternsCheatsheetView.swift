@@ -67,59 +67,83 @@ struct PreparedPatternPresentation: Equatable, Sendable {
     }
 }
 
-enum PreparedPatternPresentationCache {
-    private final class Box: @unchecked Sendable {
-        let lock = NSLock()
-        var byId: [String: PreparedPatternPresentation] = [:]
-        var prewarmedPatternCount: Int = 0
-    }
+final class PreparedPatternPresentationCache: @unchecked Sendable {
+    static let shared = PreparedPatternPresentationCache()
 
-    private static let box = Box()
+    private let lock = NSLock()
+    private var byId: [String: PreparedPatternPresentation] = [:]
+    private var prewarmedPatternCount: Int = 0
+    private var prewarmedWithTypeclasses: Bool = false
 
-    static func cached(for patternId: String) -> PreparedPatternPresentation? {
-        box.lock.lock()
-        let hit = box.byId[patternId]
-        box.lock.unlock()
+    private init() {}
+
+    func cached(for patternId: String) -> PreparedPatternPresentation? {
+        lock.lock()
+        let hit = byId[patternId]
+        lock.unlock()
         return hit
     }
 
-    static func store(_ presentation: PreparedPatternPresentation) {
-        box.lock.lock()
-        if box.byId.count >= 64 && box.byId[presentation.patternId] == nil {
-            box.byId.removeAll(keepingCapacity: true)
+    func store(_ presentation: PreparedPatternPresentation) {
+        lock.lock()
+        if byId.count >= 64 && byId[presentation.patternId] == nil {
+            byId.removeAll(keepingCapacity: true)
         }
-        box.byId[presentation.patternId] = presentation
-        box.lock.unlock()
+        byId[presentation.patternId] = presentation
+        lock.unlock()
     }
 
-    /// Quietly pre-warms ALL 18 patterns' Anti-Pattern + Idiomatic syntax highlights,
-    /// column metrics, related typeclasses, and inline Markdown caches ONCE off-main-thread
-    /// (`< 3ms` total) so switching ANY category or pattern performs 0.0ms main-thread lexing.
-    static func prewarmAllIfNeeded(
+    /// Quietly pre-warms ALL patterns' Anti-Pattern + Idiomatic syntax highlights,
+    /// column metrics, related typeclasses, and inline Markdown caches off-main-thread
+    /// (`< 3ms` total) during Stage 1 startup or Patterns open so tapping ANY pattern
+    /// renders in 1 frame with 0.0ms main-thread lexing.
+    func prewarmAllIfNeeded(
         patterns: [FPPatternItem],
-        typeclassNodes: [TypeclassNode]
+        typeclassNodes: [TypeclassNode] = []
     ) {
         let total = patterns.count
         guard total > 0 else { return }
 
-        box.lock.lock()
-        let alreadyScheduled = box.prewarmedPatternCount >= total
-        if !alreadyScheduled {
-            box.prewarmedPatternCount = total
+        let hasTypeclasses = !typeclassNodes.isEmpty
+        lock.lock()
+        let alreadyWarmedCount = prewarmedPatternCount >= total
+        let needsTypeclassHydration = hasTypeclasses && !prewarmedWithTypeclasses
+        let shouldRun = !alreadyWarmedCount || needsTypeclassHydration
+        if shouldRun {
+            prewarmedPatternCount = max(prewarmedPatternCount, total)
+            if hasTypeclasses {
+                prewarmedWithTypeclasses = true
+            }
         }
-        box.lock.unlock()
+        lock.unlock()
 
-        guard !alreadyScheduled else { return }
+        guard shouldRun else { return }
 
-        Task.detached(priority: .utility) {
+        Task.detached(priority: .utility) { [self] in
             for pattern in patterns {
-                if cached(for: pattern.id) == nil {
-                    let built = PreparedPatternPresentation.build(
-                        pattern: pattern,
-                        typeclassNodes: typeclassNodes
-                    )
-                    store(built)
+                if let existing = self.cached(for: pattern.id) {
+                    if needsTypeclassHydration && existing.relatedTypeclasses.isEmpty {
+                        let matched = Self.matchRelatedTypeclasses(for: pattern, in: typeclassNodes)
+                        if !matched.isEmpty {
+                            let updated = PreparedPatternPresentation(
+                                patternId: existing.patternId,
+                                antiPattern: existing.antiPattern,
+                                idiomatic: existing.idiomatic,
+                                maxPatternCodeColumns: existing.maxPatternCodeColumns,
+                                relatedTypeclasses: matched
+                            )
+                            self.store(updated)
+                        }
+                    }
+                    continue
                 }
+
+                let built = PreparedPatternPresentation.build(
+                    pattern: pattern,
+                    typeclassNodes: typeclassNodes
+                )
+                self.store(built)
+
                 // Warm theme-invariant inline Markdown caches for zero main-thread tokenization on switch
                 _ = EditorialInlineMarkdown.attributedString(pattern.summary, codePointSize: 16)
                 _ = EditorialInlineMarkdown.attributedString(pattern.title, codePointSize: 26, showCodeBackground: false)
@@ -131,6 +155,38 @@ enum PreparedPatternPresentationCache {
             }
         }
     }
+
+    private static func matchRelatedTypeclasses(
+        for pattern: FPPatternItem,
+        in typeclassNodes: [TypeclassNode]
+    ) -> [TypeclassNode] {
+        guard !typeclassNodes.isEmpty else { return [] }
+        let searchable = "\(pattern.title) \(pattern.enTitle) \(pattern.summary) \(pattern.solutionExplanation) \(pattern.idiomaticCode)"
+        var matched: [TypeclassNode] = []
+        var seen: Set<String> = []
+        for node in typeclassNodes {
+            if searchable.contains(node.id), seen.insert(node.id).inserted {
+                matched.append(node)
+                if matched.count >= 4 { break }
+            }
+        }
+        return matched
+    }
+
+    static func cached(for patternId: String) -> PreparedPatternPresentation? {
+        shared.cached(for: patternId)
+    }
+
+    static func store(_ presentation: PreparedPatternPresentation) {
+        shared.store(presentation)
+    }
+
+    static func prewarmAllIfNeeded(
+        patterns: [FPPatternItem],
+        typeclassNodes: [TypeclassNode] = []
+    ) {
+        shared.prewarmAllIfNeeded(patterns: patterns, typeclassNodes: typeclassNodes)
+    }
 }
 
 // MARK: - Patterns Detail View (Sculptural Swiss-Japanese Editorial Contrast)
@@ -140,7 +196,6 @@ public struct PatternsDetailView: View {
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var preparedPresentation: PreparedPatternPresentation? = nil
     @State private var canvasWidth: CGFloat = 820
@@ -160,7 +215,7 @@ public struct PatternsDetailView: View {
         if let preparedPresentation, preparedPresentation.patternId == pattern.id {
             return preparedPresentation
         }
-        return PreparedPatternPresentationCache.cached(for: pattern.id)
+        return PreparedPatternPresentationCache.shared.cached(for: pattern.id)
     }
 
     public var body: some View {
@@ -183,15 +238,13 @@ public struct PatternsDetailView: View {
                                 .frame(height: 0)
                                 .id("patterns_detail_top")
 
-                            ZStack(alignment: .topLeading) {
+                            Group {
                                 if let presentation = resolvedPresentation {
                                     PatternEditorialArticleView(
                                         pattern: pattern,
                                         presentation: presentation,
                                         canvasWidth: canvasWidth
                                     )
-                                    .id(pattern.id)
-                                    .transition(.opacity)
                                 } else {
                                     // Cold-launch background pre-warm in flight (~1ms); keeps background pre-mount at 0ms main thread
                                     Color.clear
@@ -199,12 +252,8 @@ public struct PatternsDetailView: View {
                                 }
                             }
                             .transaction(value: pattern.id) { tx in
-                                if reduceMotion {
-                                    tx.animation = nil
-                                } else {
-                                    tx.disablesAnimations = false
-                                    tx.animation = .easeOut(duration: 0.15)
-                                }
+                                tx.disablesAnimations = true
+                                tx.animation = nil
                             }
                         }
                     }
@@ -219,7 +268,11 @@ public struct PatternsDetailView: View {
                         }
                     }
                     .onChange(of: pattern.id) { _, _ in
-                        proxy.scrollTo("patterns_detail_top", anchor: .top)
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        withTransaction(tx) {
+                            proxy.scrollTo("patterns_detail_top", anchor: .top)
+                        }
                     }
                 }
             } else {
@@ -227,9 +280,10 @@ public struct PatternsDetailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.canvas.ignoresSafeArea())
         .task(id: repository.fpPatterns.count) {
             guard !repository.fpPatterns.isEmpty else { return }
-            PreparedPatternPresentationCache.prewarmAllIfNeeded(
+            PreparedPatternPresentationCache.shared.prewarmAllIfNeeded(
                 patterns: repository.fpPatterns,
                 typeclassNodes: repository.typeclassGraph.nodes
             )
@@ -241,14 +295,7 @@ public struct PatternsDetailView: View {
 
     private func prepareActivePatternIfNeeded() async {
         guard let pattern = activePattern else { return }
-        if let hit = PreparedPatternPresentationCache.cached(for: pattern.id) {
-            if preparedPresentation?.patternId != hit.patternId {
-                var tx = Transaction()
-                tx.disablesAnimations = true
-                withTransaction(tx) {
-                    preparedPresentation = hit
-                }
-            }
+        if PreparedPatternPresentationCache.shared.cached(for: pattern.id) != nil {
             return
         }
 
@@ -259,7 +306,7 @@ public struct PatternsDetailView: View {
             PreparedPatternPresentation.build(pattern: pattern, typeclassNodes: nodes)
         }.value
 
-        PreparedPatternPresentationCache.store(built)
+        PreparedPatternPresentationCache.shared.store(built)
         guard !Task.isCancelled, activePattern?.id == pattern.id else { return }
 
         var tx = Transaction()

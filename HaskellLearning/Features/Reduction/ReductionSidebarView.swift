@@ -26,18 +26,18 @@ public struct ReductionSidebarView: View {
             .padding(.bottom, 10)
 
             // Keep-alive submode panes: BOTH equational (liquid category chip bar + List) and
-            // playgrounds (badge header + List) stay permanently mounted in isolated subviews so
-            // switching `等式归约 ↔ 交互工坊` triggers ZERO `List` teardown/rebuild, ZERO row diffing,
-            // and ZERO vertical list jumps — strictly a pure-GPU spring directional glide & crossfade!
+            // playgrounds (List) stay permanently mounted in isolated subviews so switching
+            // `等式归约 ↔ 交互工坊` triggers ZERO `List` teardown/rebuild, ZERO row diffing,
+            // and ZERO spring scale/translate rasterization — strictly a pure-GPU `.opacity` fade!
             ZStack {
                 ReductionEquationalSidebarPane(searchQuery: $searchQuery)
                     .modifier(
                         ReductionSubmodeVisibilityModifier(
                             owningSubmode: .equational,
-                            duration: 0.24,
-                            inactiveScale: 0.988,
-                            slideOffsetX: -10,
-                            useSpring: true,
+                            duration: 0.16,
+                            inactiveScale: 1.0,
+                            slideOffsetX: 0,
+                            useSpring: false,
                             scaleAnchor: .top,
                             fadeInOnAppear: false
                         )
@@ -47,10 +47,10 @@ public struct ReductionSidebarView: View {
                     .modifier(
                         ReductionSubmodeVisibilityModifier(
                             owningSubmode: .playgrounds,
-                            duration: 0.24,
-                            inactiveScale: 0.988,
-                            slideOffsetX: 10,
-                            useSpring: true,
+                            duration: 0.16,
+                            inactiveScale: 1.0,
+                            slideOffsetX: 0,
+                            useSpring: false,
                             scaleAnchor: .top,
                             fadeInOnAppear: false
                         )
@@ -875,22 +875,32 @@ internal struct ReductionResetToolbarContent: ToolbarContent {
     @Binding var resetNonce: Int
 
     var body: some ToolbarContent {
-        if store.activeMode == .reduction && store.reductionSubmode == .equational {
+        if store.activeMode == .reduction {
+            let isEquational = store.reductionSubmode == .equational
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    StudioHaptics.tap()
-                    resetNonce &+= 1
-                } label: {
-                    Label {
-                        Text("重置")
-                    } icon: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .symbolEffect(.bounce, value: resetNonce)
-                            .symbolEffectsRemoved(reduceMotion)
+                Group {
+                    if isEquational {
+                        Button {
+                            StudioHaptics.tap()
+                            resetNonce &+= 1
+                        } label: {
+                            Label {
+                                Text("重置")
+                            } icon: {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .symbolEffect(.bounce, value: resetNonce)
+                                    .symbolEffectsRemoved(reduceMotion)
+                            }
+                        }
+                        .disabled(isDisabled)
+                        .accessibilityLabel("重置当前归约步骤")
+                    } else {
+                        Color.clear
+                            .frame(width: 1, height: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
                 }
-                .disabled(isDisabled)
-                .accessibilityLabel("重置当前归约步骤")
             }
         }
     }

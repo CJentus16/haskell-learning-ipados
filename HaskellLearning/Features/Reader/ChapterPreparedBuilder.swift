@@ -251,7 +251,7 @@ enum PreparedChapterBuilder {
                         background: .canvas,
                         codeSize: optCodeSize,
                         usesBreakoutWidth: true,
-                        widthInset: 116.5
+                        widthInset: 128.5
                     ),
                     rawText: optText
                 )
@@ -629,7 +629,7 @@ enum PreparedChapterBuilder {
                         inkTone: .secondaryInk,
                         background: .folio,
                         codeSize: ctx.smallCodeSize,
-                        widthInset: 137.5
+                        widthInset: 141.5
                     ),
                     rawText: text
                 )
@@ -752,7 +752,7 @@ enum PreparedChapterBuilder {
                                     inkTone: .secondaryInk,
                                     background: .canvas,
                                     codeSize: noteCodeSize,
-                                    widthInset: 40
+                                    widthInset: 42
                                 ),
                                 rawNote: step.note,
                                 isLast: idx == lastStepIdx
@@ -1061,7 +1061,7 @@ enum PreparedChapterBuilder {
                                     inkTone: .secondaryInk,
                                     background: .canvas,
                                     codeSize: ctx.smallCodeSize,
-                                    widthInset: 36
+                                    widthInset: 38
                                 )
                             )
                         )
@@ -1206,7 +1206,7 @@ enum PreparedChapterBuilder {
                                     background: .folio,
                                     codeSize: ctx.bodyCodeSize,
                                     usesBreakoutWidth: true,
-                                    widthInset: 76
+                                    widthInset: 78
                                 ),
                                 hint: ctx.inline(exercise.hint, codeSize: ctx.smallCodeSize),
                                 solutionPlate: ctx.buildCodePlate(title: nil, code: exercise.solution, prewarm: false),

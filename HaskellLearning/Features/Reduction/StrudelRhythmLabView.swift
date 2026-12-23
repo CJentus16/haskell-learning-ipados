@@ -118,27 +118,54 @@ private enum StrudelTransform: String, CaseIterable, Identifiable, Hashable, Sen
 }
 
 /// Safe, zero-dependency pure-Swift procedural percussion synthesizer (`AVAudioEngine`).
-/// Strictly STOPPED by default, initialized lazily off-main-actor on a dedicated serial audio queue
-/// only when the user explicitly taps Play, and torn down immediately on Pause / disappear / background / workspace switch.
+/// Strictly STOPPED by default, shares `StudioSongSynthEngine.sharedAudioQueue` so lab switches never
+/// race `AVAudioSession`, uses `.playback` + 512-frame buffer at hardware sample rate, and automatically
+/// recovers from `AVAudioEngineConfigurationChange`, interruptions, route changes, and media resets.
 @MainActor
 private final class StudioRhythmAudioEngine {
-    /// Accessed exclusively on `audioQueue`.
+    /// Accessed exclusively on `StudioSongSynthEngine.sharedAudioQueue`.
     private final class AudioCore: @unchecked Sendable {
         var engine: AVAudioEngine?
         var playerNodes: [RhythmVoice: AVAudioPlayerNode] = [:]
         var buffers: [RhythmVoice: AVAudioPCMBuffer] = [:]
         var isRunning: Bool = false
+        var currentSampleRate: Double = 48_000
     }
 
-    private let audioQueue = DispatchQueue(label: "com.haskelllearning.audio.rhythm", qos: .userInitiated)
+    private final class ObserverTokenBox: @unchecked Sendable {
+        var tokens: [NSObjectProtocol] = []
+        deinit {
+            for token in tokens {
+                NotificationCenter.default.removeObserver(token)
+            }
+        }
+    }
+
+    private struct RuntimeSnapshot {
+        var engine: AVAudioEngine?
+        var isStarting: Bool = false
+        var isInterrupted: Bool = false
+        var sampleRate: Double = 48_000
+    }
+
     private let core = AudioCore()
     private let generationLock = OSAllocatedUnfairLock(initialState: UInt64(0))
+    private let runtimeLock = OSAllocatedUnfairLock(initialState: RuntimeSnapshot())
+    private let observerBox = ObserverTokenBox()
     private var isDesiredActive: Bool = false
+
+    init() {
+        installLifecycleObservers()
+    }
 
     deinit {
         generationLock.withLock { $0 &+= 1 }
+        runtimeLock.withLock { state in
+            state.engine = nil
+            state.isStarting = false
+        }
         let coreRef = core
-        audioQueue.async {
+        StudioSongSynthEngine.sharedAudioQueue.async {
             for node in coreRef.playerNodes.values {
                 node.stop()
             }
@@ -151,32 +178,185 @@ private final class StudioRhythmAudioEngine {
         }
     }
 
+    private func installLifecycleObservers() {
+        let nc = NotificationCenter.default
+
+        let interruptionToken = nc.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] notification in
+            let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            Task { @MainActor [weak self] in
+                self?.handleAudioSessionInterruption(rawType: rawType, rawOptions: rawOptions)
+            }
+        }
+
+        let routeToken = nc.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] notification in
+            let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            Task { @MainActor [weak self] in
+                self?.handleAudioRouteChange(rawReason: rawReason)
+            }
+        }
+
+        let mediaResetToken = nc.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleMediaServicesReset()
+            }
+        }
+
+        let configToken = nc.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] notification in
+            guard let self else { return }
+            let changedEngine = notification.object as AnyObject?
+            let matchesOwnEngine = self.runtimeLock.withLock { state in
+                guard let current = state.engine else { return false }
+                return changedEngine === current
+            }
+            guard matchesOwnEngine else { return }
+            Task { @MainActor [weak self] in
+                self?.handleEngineConfigurationChange()
+            }
+        }
+
+        observerBox.tokens = [interruptionToken, routeToken, mediaResetToken, configToken]
+    }
+
+    private func handleAudioSessionInterruption(rawType: UInt?, rawOptions: UInt?) {
+        guard let rawType, let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+        switch type {
+        case .began:
+            runtimeLock.withLock { $0.isInterrupted = true }
+            let coreRef = core
+            StudioSongSynthEngine.sharedAudioQueue.async {
+                for node in coreRef.playerNodes.values {
+                    node.stop()
+                }
+                coreRef.engine?.pause()
+                coreRef.isRunning = false
+            }
+
+        case .ended:
+            runtimeLock.withLock { $0.isInterrupted = false }
+            let options = rawOptions.map { AVAudioSession.InterruptionOptions(rawValue: $0) } ?? []
+            if isDesiredActive && (options.contains(.shouldResume) || options.isEmpty) {
+                rebuildAndStartEngine(forceRebuild: true)
+            }
+
+        @unknown default:
+            break
+        }
+    }
+
+    private func handleAudioRouteChange(rawReason: UInt?) {
+        guard isDesiredActive else { return }
+        let snapshot = runtimeLock.withLock { $0 }
+        guard !snapshot.isInterrupted else { return }
+
+        let reason = rawReason.flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) }
+        let sessionRate = AVAudioSession.sharedInstance().sampleRate
+        let engineStopped = !snapshot.isStarting && !(snapshot.engine?.isRunning ?? false)
+        let rateChanged = sessionRate.isFinite && sessionRate > 8_000 && abs(sessionRate - snapshot.sampleRate) > 1.0
+
+        switch reason {
+        case .newDeviceAvailable, .oldDeviceUnavailable, .routeConfigurationChange, .wakeFromSleep:
+            rebuildAndStartEngine(forceRebuild: true)
+        default:
+            if engineStopped || rateChanged {
+                rebuildAndStartEngine(forceRebuild: true)
+            }
+        }
+    }
+
+    private func handleMediaServicesReset() {
+        runtimeLock.withLock { state in
+            state.isInterrupted = false
+            state.engine = nil
+            state.isStarting = false
+        }
+        guard isDesiredActive else { return }
+        rebuildAndStartEngine(forceRebuild: true)
+    }
+
+    private func handleEngineConfigurationChange() {
+        guard isDesiredActive else { return }
+        let isInterrupted = runtimeLock.withLock { $0.isInterrupted }
+        guard !isInterrupted else { return }
+        rebuildAndStartEngine(forceRebuild: true)
+    }
+
     func prepareAndStartIfPossible() {
-        guard !isDesiredActive else { return }
+        if isDesiredActive {
+            let needsRecovery = runtimeLock.withLock { state in
+                !state.isInterrupted && !state.isStarting && !(state.engine?.isRunning ?? false)
+            }
+            if needsRecovery {
+                rebuildAndStartEngine(forceRebuild: true)
+            }
+            return
+        }
         isDesiredActive = true
+        rebuildAndStartEngine(forceRebuild: false)
+    }
+
+    private func rebuildAndStartEngine(forceRebuild: Bool) {
         let startGen = generationLock.withLock { gen -> UInt64 in
             gen &+= 1
             return gen
         }
+        runtimeLock.withLock { state in
+            state.isStarting = true
+            if forceRebuild {
+                state.engine = nil
+            }
+        }
 
         let coreRef = core
         let genLock = generationLock
-        audioQueue.async {
+        let rtLock = runtimeLock
+        StudioSongSynthEngine.sharedAudioQueue.async {
             guard genLock.withLock({ $0 }) == startGen else { return }
-            guard !coreRef.isRunning else { return }
 
-            do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.ambient, options: [.mixWithOthers])
-                try session.setActive(true, options: [])
-            } catch {
-                // Gracefully degrade on Simulator or restricted audio routes without stalling UI
+            if forceRebuild || (coreRef.engine != nil && coreRef.engine?.isRunning == false) {
+                for node in coreRef.playerNodes.values {
+                    node.stop()
+                }
+                coreRef.engine?.stop()
+                coreRef.engine?.reset()
+                coreRef.engine = nil
+                coreRef.playerNodes.removeAll()
+                coreRef.buffers.removeAll()
+                coreRef.isRunning = false
+            } else if coreRef.isRunning, coreRef.engine?.isRunning == true {
+                rtLock.withLock { state in
+                    state.engine = coreRef.engine
+                    state.isStarting = false
+                }
+                return
             }
 
+            let sessionRate = StudioSongSynthEngine.configureSharedAudioSession()
             guard genLock.withLock({ $0 }) == startGen else { return }
 
             let newEngine = AVAudioEngine()
-            guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1) else {
+            let resolvedRate = StudioSongSynthEngine.resolveHardwareSampleRate(
+                outputNode: newEngine.outputNode,
+                sessionSampleRate: sessionRate
+            )
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: resolvedRate, channels: 1) else {
+                rtLock.withLock { $0.isStarting = false }
                 return
             }
 
@@ -198,6 +378,7 @@ private final class StudioRhythmAudioEngine {
                 }
             }
 
+            newEngine.connect(newEngine.mainMixerNode, to: newEngine.outputNode, format: nil)
             newEngine.mainMixerNode.outputVolume = 0.55
 
             do {
@@ -221,6 +402,12 @@ private final class StudioRhythmAudioEngine {
                 coreRef.playerNodes = nodes
                 coreRef.buffers = synthesized
                 coreRef.isRunning = true
+                coreRef.currentSampleRate = resolvedRate
+                rtLock.withLock { state in
+                    state.engine = newEngine
+                    state.sampleRate = resolvedRate
+                    state.isStarting = false
+                }
             } catch {
                 // Simulator without audio device: release cleanly and allow visual-only playback
                 newEngine.stop()
@@ -229,18 +416,30 @@ private final class StudioRhythmAudioEngine {
                 coreRef.playerNodes.removeAll()
                 coreRef.buffers.removeAll()
                 coreRef.isRunning = false
+                rtLock.withLock { state in
+                    state.engine = nil
+                    state.isStarting = false
+                }
             }
         }
     }
 
     func trigger(_ voices: Set<RhythmVoice>) {
         guard isDesiredActive, !voices.isEmpty else { return }
+
+        let snapshot = runtimeLock.withLock { $0 }
+        if !snapshot.isInterrupted && !snapshot.isStarting && !(snapshot.engine?.isRunning ?? false) {
+            rebuildAndStartEngine(forceRebuild: true)
+        }
+
         let expectedGen = generationLock.withLock { $0 }
         let coreRef = core
         let genLock = generationLock
 
-        audioQueue.async {
-            guard genLock.withLock({ $0 }) == expectedGen, coreRef.isRunning else { return }
+        StudioSongSynthEngine.sharedAudioQueue.async {
+            guard genLock.withLock({ $0 }) == expectedGen,
+                  coreRef.isRunning,
+                  coreRef.engine?.isRunning == true else { return }
             for voice in voices {
                 guard let node = coreRef.playerNodes[voice], let buffer = coreRef.buffers[voice] else { continue }
                 if !node.isPlaying {
@@ -254,8 +453,12 @@ private final class StudioRhythmAudioEngine {
     func stopAndRelease() {
         isDesiredActive = false
         generationLock.withLock { $0 &+= 1 }
+        runtimeLock.withLock { state in
+            state.engine = nil
+            state.isStarting = false
+        }
         let coreRef = core
-        audioQueue.async {
+        StudioSongSynthEngine.sharedAudioQueue.async {
             for node in coreRef.playerNodes.values {
                 node.stop()
             }
@@ -777,7 +980,7 @@ public struct StrudelRhythmLabView: View {
                 .font(EditorialFonts.scaledCode(11.5, weight: .medium, scale: fontScale))
                 .foregroundStyle(palette.mutedInk)
 
-            Text(HaskellSyntaxHighlighter.highlight(tidalExpression, onDarkWell: true, bypassCache: true))
+            Text(HaskellSyntaxHighlighter.highlight(tidalExpression, onDarkWell: true))
                 .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 15)

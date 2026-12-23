@@ -122,7 +122,6 @@ enum W23PerfBenchmarkDriver {
         // Ensure deterministic starting state in Reader Ch.01 Light Standard.
         store.activeMode = .reader
         store.isAppearancePopoverPresented = false
-        store.isFocusReadingMode = false
         store.readerAppearance = .light
         store.readerFontScale = .standard
         store.activeChapterId = 1
@@ -619,7 +618,6 @@ enum W24PerfBenchmarkDriver {
         await repository.ensureCoreSecondaryLoaded()
 
         store.isAppearancePopoverPresented = false
-        store.isFocusReadingMode = false
         store.readerAppearance = .light
         store.readerFontScale = .standard
         store.activeMode = .reader

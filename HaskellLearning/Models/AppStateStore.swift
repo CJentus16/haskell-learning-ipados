@@ -470,7 +470,6 @@ public final class AppStateStore {
     // MARK: Root Navigation & Workspace State
     public var activeMode: AppMode = .reader
     public var initialHideSidebar: Bool = false
-    public var isFocusReadingMode: Bool = false
     public var isAppearancePopoverPresented: Bool = false
     public var isReaderActivelyScrolling: Bool = false
     public var readerScrollRequest: ReaderScrollRequest? = nil
@@ -835,28 +834,36 @@ public final class AppStateStore {
 
     // MARK: - Deep-Link Navigation Helpers
 
+    private func setActiveModeWithoutAnimation(_ mode: AppMode) {
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            activeMode = mode
+        }
+    }
+
     public func jumpToReduction(_ id: String) {
         reductionSubmode = .equational
         selectedReductionId = id
-        activeMode = .reduction
+        setActiveModeWithoutAnimation(.reduction)
     }
 
     public func jumpToPlayground(_ kind: InteractivePlaygroundKind) {
         reductionSubmode = .playgrounds
         selectedPlayground = kind
-        activeMode = .reduction
+        setActiveModeWithoutAnimation(.reduction)
     }
 
     public func jumpToTypeclass(_ id: String) {
         typeclassSubmode = .graph
         selectedTypeclassId = id
-        activeMode = .typeclass
+        setActiveModeWithoutAnimation(.typeclass)
     }
 
     public func jumpToTypedHole(_ id: String) {
         typeclassSubmode = .typedHoles
         selectedTypedHoleId = id
-        activeMode = .typeclass
+        setActiveModeWithoutAnimation(.typeclass)
     }
 
     public func jumpToHackage(query: String) {
@@ -864,7 +871,7 @@ public final class AppStateStore {
         hackageSearchQuery = query
         hackageScope = .curated
         hackageJumpNonce &+= 1
-        activeMode = .hackage
+        setActiveModeWithoutAnimation(.hackage)
     }
 
     public func requestReaderScroll(chapterId: Int, anchorId: String) {
@@ -892,14 +899,14 @@ public final class AppStateStore {
         activeChapterId = max(id, 1)
         pendingScrollSectionId = nil
         readerScrollRequest = nil
-        activeMode = .reader
+        setActiveModeWithoutAnimation(.reader)
     }
 
     public func jumpToSection(chapterId: Int, sectionId: String) {
         let targetChapterId = max(chapterId, 1)
         pendingScrollSectionId = sectionId
         requestReaderScroll(chapterId: targetChapterId, anchorId: sectionId)
-        activeMode = .reader
+        setActiveModeWithoutAnimation(.reader)
     }
 
     public func jumpToHackageCurated(id: String) {
@@ -908,7 +915,7 @@ public final class AppStateStore {
         hackageSearchQuery = ""
         selectedCuratedSignatureId = id
         hackageJumpNonce &+= 1
-        activeMode = .hackage
+        setActiveModeWithoutAnimation(.hackage)
     }
 
     public func jumpToHackageIndexSignature(_ signature: HackageIndexSignature) {
@@ -917,7 +924,7 @@ public final class AppStateStore {
         pendingDirectIndexSignature = signature
         hackageSearchQuery = ""
         hackageJumpNonce &+= 1
-        activeMode = .hackage
+        setActiveModeWithoutAnimation(.hackage)
     }
 
     public func jumpToHackagePackage(name: String) {
@@ -925,7 +932,7 @@ public final class AppStateStore {
         hackageScope = .packages
         hackageSearchQuery = name
         hackageJumpNonce &+= 1
-        activeMode = .hackage
+        setActiveModeWithoutAnimation(.hackage)
     }
 
     public func clearHackageSearchQuery() {
@@ -936,7 +943,7 @@ public final class AppStateStore {
 
     public func jumpToPattern(_ id: String) {
         selectedPatternId = id
-        activeMode = .patterns
+        setActiveModeWithoutAnimation(.patterns)
     }
 
     public func openReductionPredictChallenge(scenarioId: String? = nil) {
@@ -945,7 +952,7 @@ public final class AppStateStore {
         }
         reductionSubmode = .equational
         prefersReductionPredictMode = true
-        activeMode = .reduction
+        setActiveModeWithoutAnimation(.reduction)
     }
 
     // MARK: - Study Progress & Apple Books Reading Helpers
@@ -997,15 +1004,6 @@ public final class AppStateStore {
             showHud(icon: "highlighter", message: "已高亮要点", badge: "书摘", tone: .accent)
             return true
         }
-    }
-
-    public func toggleFocusReadingMode() {
-        isFocusReadingMode.toggle()
-        showHud(
-            icon: isFocusReadingMode ? "book.pages" : "sidebar.left",
-            message: isFocusReadingMode ? "专注阅读模式" : "已恢复常规工作区",
-            tone: isFocusReadingMode ? .accent : .neutral
-        )
     }
 
     public func markCheckpointSolved(_ id: String) {

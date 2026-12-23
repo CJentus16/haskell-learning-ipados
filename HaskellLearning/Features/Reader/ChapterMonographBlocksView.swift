@@ -282,8 +282,7 @@ private struct AppleBooksBookmarkRibbonButton: View {
             .frame(width: EditorialMetrics.minTapTarget, height: 50, alignment: .topTrailing)
             .contentShape(Rectangle())
         }
-        .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion, pressedScale: 0.93, pressedOpacity: 0.90))
-        .hoverEffect(.highlight)
+        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.84))
         .onChange(of: isBookmarked) { oldValue, newValue in
             if !oldValue && newValue {
                 popNonce &+= 1
@@ -355,8 +354,7 @@ struct MonographEpigraphBlockView: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
-            .hoverEffect(.highlight)
+            .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.78))
             .accessibilityLabel(isHighlighted ? "取消高亮本章题记" : "高亮收藏本章题记")
             .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         }
@@ -667,13 +665,14 @@ struct MonographKeyPointsHighlightPill: View {
 struct MonographKeyPointsView: View {
     let points: PreparedKeyPoints
     let fontScale: ReaderFontScale
+    let palette: EditorialPalette
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
 
-    init(points: PreparedKeyPoints, fontScale: ReaderFontScale) {
+    init(points: PreparedKeyPoints, fontScale: ReaderFontScale, palette: EditorialPalette) {
         self.points = points
         self.fontScale = fontScale
+        self.palette = palette
     }
 
     private var highlightedCount: Int {
@@ -738,7 +737,6 @@ struct MonographKeyPointsView: View {
             RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
-        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -767,7 +765,7 @@ struct MonographKeyPointRow: View {
                 Text(item.indexLabel)
                     .font(EditorialFonts.scaledCode(11.5, weight: .semibold, scale: fontScale).monospacedDigit())
                     .foregroundStyle(isHighlighted ? archival.icon : palette.accent)
-                    .frame(minWidth: 18, alignment: .leading)
+                    .frame(width: 22, alignment: .leading)
                     .padding(.top, 3)
                     .accessibilityHidden(true)
 
@@ -804,7 +802,7 @@ struct MonographKeyPointRow: View {
                     .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
+            .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.78))
             .accessibilityLabel(isHighlighted ? "取消高亮要点 \(item.indexLabel)" : "高亮要点 \(item.indexLabel)")
             .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         }
@@ -873,7 +871,7 @@ struct MonographCodePlateLeaf: View, Equatable {
                                 )
                                 .contentShape(Capsule())
                         }
-                        .buttonStyle(StudioLiteTactileButtonStyle())
+                        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.76))
                         .accessibilityLabel("在 Hackage 中查询 \(query) 的类型签名")
                         .accessibilityHint("轻点跳转至 Hackage 速查对应签名")
                     }
@@ -941,7 +939,6 @@ struct MonographCodePlateLeaf: View, Equatable {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
-        .studioTopHighlight(cornerRadius: cornerRadius, palette: palette)
     }
 }
 
@@ -996,7 +993,6 @@ struct MonographContrastPaneLeaf: View {
             RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
-        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -1138,7 +1134,7 @@ struct MonographDerivationStepLeaf: View, Equatable {
                     Text(step.indexLabel)
                         .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
                         .foregroundStyle(step.isLast ? palette.jade : palette.secondaryInk)
-                        .frame(minWidth: 24, alignment: .center)
+                        .frame(width: 26, alignment: .center)
                         .padding(.top, 10)
 
                     if !step.isLast {
@@ -1296,7 +1292,6 @@ struct MonographPitfallLeaf: View, Equatable {
             RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.vermilion.opacity(palette.isHighContrast ? 0.50 : 0.22), lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
-        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -1304,15 +1299,15 @@ struct MonographReductionBridgeView: View {
     let handoff: PreparedReductionHandoff
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
+    let palette: EditorialPalette
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(handoff: PreparedReductionHandoff, fontScale: ReaderFontScale, isWideDetail: Bool) {
+    init(handoff: PreparedReductionHandoff, fontScale: ReaderFontScale, isWideDetail: Bool, palette: EditorialPalette) {
         self.handoff = handoff
         self.fontScale = fontScale
         self.isWideDetail = isWideDetail
+        self.palette = palette
     }
 
     var body: some View {
@@ -1375,11 +1370,12 @@ struct MonographReductionBridgeView: View {
 
                 HStack {
                     Spacer()
-                    StudioCrossLinkPill(
+                    ReaderLightweightCrossLinkPill(
                         destination: .reduction,
                         title: "步进推演",
                         prominence: .primary,
-                        reduceMotion: reduceMotion
+                        palette: palette,
+                        fontScale: fontScale
                     ) {
                         ReaderInteractiveTapGate.markHandled()
                         store.jumpToReduction(handoff.scenarioId)
@@ -1400,7 +1396,6 @@ struct MonographReductionBridgeView: View {
             RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                 .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
         )
-        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -1408,25 +1403,23 @@ struct MonographPlaygroundBridgeView: View {
     let bridge: PreparedPlaygroundBridge
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
+    let palette: EditorialPalette
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    init(bridge: PreparedPlaygroundBridge, fontScale: ReaderFontScale, isWideDetail: Bool) {
+    init(bridge: PreparedPlaygroundBridge, fontScale: ReaderFontScale, isWideDetail: Bool, palette: EditorialPalette) {
         self.bridge = bridge
         self.fontScale = fontScale
         self.isWideDetail = isWideDetail
+        self.palette = palette
     }
 
     var body: some View {
         Button {
             ReaderInteractiveTapGate.markHandled()
             StudioHaptics.tap()
-            EditorialMotion.perform(EditorialMotion.smooth, reduceMotion: reduceMotion) {
-                store.jumpToPlayground(bridge.kind)
-            }
+            store.jumpToPlayground(bridge.kind)
         } label: {
             HStack(alignment: .top, spacing: 0) {
                 Capsule(style: .continuous)
@@ -1491,11 +1484,9 @@ struct MonographPlaygroundBridgeView: View {
                 RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous)
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.25 : 0.5)
             )
-            .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.md, style: .continuous))
         }
-        .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion, pressedScale: 0.99, pressedOpacity: 0.92))
-        .hoverEffect(.highlight)
+        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.88))
         .accessibilityLabel("\(bridge.title)。\(bridge.description)。\(bridge.ctaLabel)")
     }
 
@@ -1617,16 +1608,18 @@ struct MonographMinorSubheadingLeaf: View, Equatable {
     }
 }
 
+
 struct MonographCrossLinksView: View {
     let links: PreparedCrossLinks
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(links: PreparedCrossLinks) {
+    init(links: PreparedCrossLinks, palette: EditorialPalette, fontScale: ReaderFontScale) {
         self.links = links
+        self.palette = palette
+        self.fontScale = fontScale
     }
 
     var body: some View {
@@ -1638,12 +1631,13 @@ struct MonographCrossLinksView: View {
                         .foregroundStyle(palette.mutedInk)
                     EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                         ForEach(links.reductions) { item in
-                            StudioCrossLinkPill(
+                            ReaderLightweightCrossLinkPill(
                                 destination: .reduction,
                                 title: item.label,
                                 prominence: .subtle,
-                                reduceMotion: reduceMotion,
-                                tint: palette.accent
+                                tint: palette.accent,
+                                palette: palette,
+                                fontScale: fontScale
                             ) {
                                 ReaderInteractiveTapGate.markHandled()
                                 store.jumpToReduction(item.target)
@@ -1661,12 +1655,13 @@ struct MonographCrossLinksView: View {
                         .foregroundStyle(palette.mutedInk)
                     EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                         ForEach(links.playgrounds) { item in
-                            StudioCrossLinkPill(
+                            ReaderLightweightCrossLinkPill(
                                 destination: .playground,
                                 title: item.label,
                                 prominence: .subtle,
-                                reduceMotion: reduceMotion,
-                                tint: palette.accent
+                                tint: palette.accent,
+                                palette: palette,
+                                fontScale: fontScale
                             ) {
                                 ReaderInteractiveTapGate.markHandled()
                                 store.jumpToPlayground(item.kind)
@@ -1684,12 +1679,13 @@ struct MonographCrossLinksView: View {
                         .foregroundStyle(palette.mutedInk)
                     EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                         ForEach(links.typeclasses) { item in
-                            StudioCrossLinkPill(
+                            ReaderLightweightCrossLinkPill(
                                 destination: .typeclass,
                                 title: item.label,
                                 prominence: .subtle,
-                                reduceMotion: reduceMotion,
-                                tint: palette.accent
+                                tint: palette.accent,
+                                palette: palette,
+                                fontScale: fontScale
                             ) {
                                 ReaderInteractiveTapGate.markHandled()
                                 store.jumpToTypeclass(item.target)
@@ -1708,11 +1704,12 @@ struct MonographCrossLinksView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(links.hackageRefs) { item in
-                                StudioCrossLinkPill(
+                                ReaderLightweightCrossLinkPill(
                                     destination: .hackage,
                                     title: item.label,
                                     prominence: .subtle,
-                                    reduceMotion: reduceMotion
+                                    palette: palette,
+                                    fontScale: fontScale
                                 ) {
                                     ReaderInteractiveTapGate.markHandled()
                                     store.jumpToHackageCurated(id: item.target)
@@ -1775,6 +1772,7 @@ struct MonographGhcExtensionLeaf: View, Equatable {
     }
 }
 
+
 struct MonographDeepInsightLeaf: View, Equatable {
     let insight: PreparedDeepInsight
     let fontScale: ReaderFontScale
@@ -1814,6 +1812,7 @@ struct MonographDeepInsightLeaf: View, Equatable {
     }
 }
 
+
 struct MonographPitfallSummaryLeaf: View, Equatable {
     let item: PreparedPitfallSummaryItem
     let fontScale: ReaderFontScale
@@ -1824,7 +1823,7 @@ struct MonographPitfallSummaryLeaf: View, Equatable {
             Text(item.indexLabel)
                 .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
                 .foregroundStyle(palette.vermilion)
-                .frame(minWidth: 22, alignment: .leading)
+                .frame(width: 24, alignment: .leading)
                 .padding(.top, 2)
                 .accessibilityHidden(true)
 
@@ -1846,6 +1845,180 @@ struct MonographPitfallSummaryLeaf: View, Equatable {
                 .frame(height: 0.5)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+// MARK: - Zero-Overhead Scrolling Reader Interactive Leaves (Zero @Environment, Zero .hoverEffect, Zero Per-Row .animation)
+
+/// Opacity-only press feedback with ZERO AttributeGraph `.animation(...)` nodes and ZERO `.scaleEffect`
+/// gesture contention inside scrolled 120Hz `LazyVStack` rows and sidebar lists.
+struct ReaderQuietPressButtonStyle: ButtonStyle {
+    var pressedOpacity: Double = 0.78
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? pressedOpacity : 1.0)
+    }
+}
+
+/// Zero-`@Environment`, zero-`.hoverEffect`, zero-per-row-`.animation` disclosure chip for scrolled Reader quiz/exercise rows.
+struct ReaderLightweightDisclosureChip: View {
+    let title: String
+    var expandedTitle: String? = nil
+    var systemImage: String? = nil
+    @Binding var isExpanded: Bool
+    var tint: Color? = nil
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    var reduceMotion: Bool = false
+    var onToggle: ((Bool) -> Void)? = nil
+
+    var body: some View {
+        let activeTint = tint ?? palette.accent
+        let fg = isExpanded ? activeTint : (tint ?? palette.secondaryInk)
+        let fillColor = isExpanded
+            ? activeTint.opacity(palette.isDark ? 0.16 : 0.10)
+            : palette.folio
+        let borderColor = isExpanded
+            ? activeTint.opacity(palette.isHighContrast ? 0.68 : 0.30)
+            : (palette.isHighContrast ? palette.structuralRule : palette.hairline)
+        let displayTitle = (isExpanded ? expandedTitle : nil) ?? title
+
+        Button {
+            StudioHaptics.selection()
+            if reduceMotion {
+                isExpanded.toggle()
+            } else {
+                withAnimation(EditorialMotion.disclosure) {
+                    isExpanded.toggle()
+                }
+            }
+            onToggle?(isExpanded)
+        } label: {
+            HStack(spacing: 6) {
+                if let systemImage, !systemImage.isEmpty {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+
+                Text(displayTitle)
+                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                    .lineLimit(1)
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(fg)
+                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(minHeight: 36)
+            .background(Capsule(style: .continuous).fill(fillColor))
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
+            )
+            .frame(minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.72))
+        .accessibilityAddTraits(isExpanded ? .isSelected : [])
+    }
+}
+
+/// Zero-`@Environment`, zero-`.hoverEffect`, zero-`.symbolEffect` reset button for scrolled Reader quiz/exercise rows.
+struct ReaderLightweightResetButton: View {
+    let title: String
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            StudioHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.secondaryInk)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(minHeight: 36)
+            .background(Capsule(style: .continuous).fill(palette.canvas))
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                        lineWidth: palette.isHighContrast ? 1.0 : 0.6
+                    )
+            )
+            .frame(minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.72))
+        .accessibilityLabel(title)
+    }
+}
+
+/// Zero-`@Environment`, zero-`.hoverEffect` cross-module link pill for scrolled Reader rows.
+struct ReaderLightweightCrossLinkPill: View {
+    let destination: StudioCrossLinkDestination
+    let title: String
+    var prominence: StudioCrossLinkProminence = .subtle
+    var tint: Color? = nil
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
+    let action: () -> Void
+
+    var body: some View {
+        let isPrimary = (prominence == .primary)
+        let fg: Color = isPrimary ? palette.accentForeground : (tint ?? palette.secondaryInk)
+        let bg: Color = isPrimary ? (tint ?? palette.accent) : (tint?.opacity(0.11) ?? palette.folio)
+        let border: Color = isPrimary
+            ? Color.clear
+            : (palette.isHighContrast ? (tint ?? palette.structuralRule) : palette.hairline)
+
+        Button {
+            StudioHaptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: destination.systemImage)
+                    .font(.system(size: 12, weight: .semibold))
+                    .accessibilityHidden(true)
+
+                Text(title)
+                    .font(EditorialFonts.scaled(12.5, weight: isPrimary ? .semibold : .medium, scale: fontScale))
+                    .lineLimit(1)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .opacity(isPrimary ? 0.90 : 0.68)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(fg)
+            .padding(.horizontal, isPrimary ? 14 : 12)
+            .padding(.vertical, 7)
+            .frame(minHeight: 36)
+            .background(Capsule(style: .continuous).fill(bg))
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(border, lineWidth: isPrimary ? 0 : (palette.isHighContrast ? 1.0 : 0.5))
+            )
+            .frame(minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.76))
     }
 }
 

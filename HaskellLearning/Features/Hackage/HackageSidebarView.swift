@@ -13,7 +13,6 @@ public struct HackageSidebarView: View {
     @State private var jumpCoordinator = HackageJumpCoordinator.shared
     @State private var selectionStore = HackageSidebarSelectionStore()
     @State private var lastHandledSidebarSyncToken: Int = 0
-    @State private var mountedSidebarScopes: Set<HackageBrowseScope> = [.curated]
 
     // Local search & filter state (keeps keystrokes from invalidating the root store)
     @State private var searchText: String = ""
@@ -72,19 +71,13 @@ public struct HackageSidebarView: View {
 
     public init() {}
 
-    private func ensureScopeMounted(_ scope: HackageBrowseScope) {
-        guard !mountedSidebarScopes.contains(scope) else { return }
+    private func commitScopeChange(_ newValue: HackageBrowseScope) {
+        guard store.hackageScope != newValue else { return }
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
-            _ = mountedSidebarScopes.insert(scope)
+            store.hackageScope = newValue
         }
-    }
-
-    private func commitScopeChange(_ newValue: HackageBrowseScope) {
-        guard store.hackageScope != newValue else { return }
-        ensureScopeMounted(newValue)
-        store.hackageScope = newValue
     }
 
     private var searchPrompt: String {
@@ -125,7 +118,7 @@ public struct HackageSidebarView: View {
         let pkgPage = needsCacheBuild ? Array(allPkgs.prefix(Self.pageSize)) : defaultIndexPackagesPage
 
         if needsCacheBuild {
-            HackageSyntaxWarmTracker.prewarmIndexSignatureIfNeeded(sigPage.first)
+            HackageSyntaxWarmTracker.shared.prewarmIndexBatchIfNeeded(signatures: sigPage, limit: 20)
         }
 
         var tx = Transaction()
@@ -151,11 +144,6 @@ public struct HackageSidebarView: View {
                 lastAppliedIndexPackageKey = indexPackageTaskKey
                 lastAppliedIndexPackageBaseKey = indexPackageFilterBaseKey
             }
-
-            // Pre-mount both background scope lists immediately once default 60 rows are cached
-            // so switching 精选 ↔ 全量 ↔ 生态包 is a pure-GPU <1ms cross-fade with 0 UITableView creation!
-            mountedSidebarScopes.insert(.indexSignatures)
-            mountedSidebarScopes.insert(.packages)
         }
     }
 
@@ -294,9 +282,6 @@ public struct HackageSidebarView: View {
                 jumpCoordinator.clearPinnedIndexSignature()
             }
         }
-        .onChange(of: store.hackageScope) { _, newValue in
-            ensureScopeMounted(newValue)
-        }
         .onChange(of: indexSignatureFilterBaseKey) { _, _ in
             if indexSignatureVisibleLimit != Self.pageSize {
                 indexSignatureVisibleLimit = Self.pageSize
@@ -323,7 +308,7 @@ public struct HackageSidebarView: View {
         }
         .onChange(of: repository.hackageSignatures.count) { _, _ in
             if !repository.hackageSignatures.isEmpty {
-                HackageSyntaxWarmTracker.prewarmCuratedBatchIfNeeded(signatures: repository.hackageSignatures)
+                HackageSyntaxWarmTracker.shared.prewarmCuratedBatchIfNeeded(signatures: repository.hackageSignatures)
             }
         }
         .onChange(of: repository.hackageCuratedCategories.count) { _, _ in
@@ -385,21 +370,24 @@ public struct HackageSidebarView: View {
     }
 
     private var scopeListsStack: some View {
-        // Keep-alive 3-scope Lists: zero UITableView teardown/rebuild stutter, fluid pure-GPU cross-fade + editorial settle
-        ZStack {
-            if mountedSidebarScopes.contains(.curated) || store.hackageScope == .curated {
+        // Atomic single-active-scope List: zero dual-UICollectionView overlap on iPadOS 17,
+        // per-slot opaque sidebar backing, and instant 0ms scope switches.
+        Group {
+            switch store.hackageScope {
+            case .curated:
                 curatedScopeList
-            }
-
-            if mountedSidebarScopes.contains(.indexSignatures) || store.hackageScope == .indexSignatures {
+            case .indexSignatures:
                 indexSignaturesScopeList
-            }
-
-            if mountedSidebarScopes.contains(.packages) || store.hackageScope == .packages {
+            case .packages:
                 packagesScopeList
             }
         }
+        .transaction(value: store.hackageScope) { tx in
+            tx.disablesAnimations = true
+            tx.animation = nil
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.sidebarBackground.ignoresSafeArea())
     }
 
     private var curatedScopeList: some View {
@@ -423,7 +411,8 @@ public struct HackageSidebarView: View {
             },
             onSwitchToFullIndex: { commitScopeChange(.indexSignatures) }
         )
-        .modifier(HackageScopeVisibilityModifier(scope: .curated, isDetail: false))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.sidebarBackground.ignoresSafeArea())
     }
 
     private var indexSignaturesScopeList: some View {
@@ -462,7 +451,8 @@ public struct HackageSidebarView: View {
                 indexSignatureFilterSettleToken &+= 1
             }
         )
-        .modifier(HackageScopeVisibilityModifier(scope: .indexSignatures, isDetail: false))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.sidebarBackground.ignoresSafeArea())
     }
 
     private var packagesScopeList: some View {
@@ -494,11 +484,11 @@ public struct HackageSidebarView: View {
                 indexPackageFilterSettleToken &+= 1
             }
         )
-        .modifier(HackageScopeVisibilityModifier(scope: .packages, isDetail: false))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.sidebarBackground.ignoresSafeArea())
     }
 
     private func handleOnAppear() {
-        ensureScopeMounted(store.hackageScope)
         jumpCoordinator.consumeIfNeeded(store: store, repository: repository)
         applyPendingSidebarSyncIfNeeded()
         rebuildFilterOptions()
@@ -507,7 +497,7 @@ public struct HackageSidebarView: View {
             refreshCuratedResults(appliedKey: curatedTaskKey, shouldAutoSync: false)
         }
         if !repository.hackageSignatures.isEmpty {
-            HackageSyntaxWarmTracker.prewarmCuratedBatchIfNeeded(signatures: repository.hackageSignatures)
+            HackageSyntaxWarmTracker.shared.prewarmCuratedBatchIfNeeded(signatures: repository.hackageSignatures)
         }
     }
 
@@ -567,76 +557,53 @@ public struct HackageSidebarView: View {
     }
 
     private var contextualFilterStrip: some View {
-        ZStack {
-            StudioLiquidFilterChipBar(
-                items: cachedCuratedCategoryOptions,
-                selection: selectedCuratedCategory,
-                title: { $0.title },
-                badgeCount: { $0.count },
-                icon: { $0.systemImage },
-                accessibilityId: { "hackage_curated_filter_\($0.id)" },
-                onSelect: { option in
-                    guard selectedCuratedCategory != option.id else { return }
-                    selectedCuratedCategory = option.id
-                    curatedFilterSettleToken &+= 1
-                }
-            )
-            .opacity(store.hackageScope == .curated ? 1 : 0)
-            .offset(y: (!reduceMotion && store.hackageScope != .curated) ? 3 : 0)
-            .allowsHitTesting(store.hackageScope == .curated)
-            .accessibilityHidden(store.hackageScope != .curated)
-            .zIndex(store.hackageScope == .curated ? 1 : 0)
-
-            HStack(spacing: 6) {
-                StudioLiquidFilterChipBar(
-                    items: cachedCorePackageOptions,
-                    selection: selectedIndexPackage,
-                    title: { $0.title },
-                    badgeCount: { $0.count },
-                    icon: { $0.systemImage },
-                    accessibilityId: { "hackage_index_filter_\($0.id)" },
+        Group {
+            switch store.hackageScope {
+            case .curated:
+                HackageFilterChipBar(
+                    items: cachedCuratedCategoryOptions,
+                    selection: selectedCuratedCategory,
+                    accessibilityIdPrefix: "hackage_curated_filter_",
                     onSelect: { option in
-                        guard selectedIndexPackage != option.id else { return }
-                        jumpCoordinator.clearPinnedIndexSignature()
-                        selectedIndexPackage = option.id
-                        indexSignatureFilterSettleToken &+= 1
+                        guard selectedCuratedCategory != option.id else { return }
+                        selectedCuratedCategory = option.id
+                        curatedFilterSettleToken &+= 1
                     }
                 )
+            case .indexSignatures:
+                HStack(spacing: 6) {
+                    HackageFilterChipBar(
+                        items: cachedCorePackageOptions,
+                        selection: selectedIndexPackage,
+                        accessibilityIdPrefix: "hackage_index_filter_",
+                        onSelect: { option in
+                            guard selectedIndexPackage != option.id else { return }
+                            jumpCoordinator.clearPinnedIndexSignature()
+                            selectedIndexPackage = option.id
+                            indexSignatureFilterSettleToken &+= 1
+                        }
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                indexKindFilterMenu
-            }
-            .opacity(store.hackageScope == .indexSignatures ? 1 : 0)
-            .offset(y: (!reduceMotion && store.hackageScope != .indexSignatures) ? 3 : 0)
-            .allowsHitTesting(store.hackageScope == .indexSignatures)
-            .accessibilityHidden(store.hackageScope != .indexSignatures)
-            .zIndex(store.hackageScope == .indexSignatures ? 1 : 0)
-
-            StudioLiquidFilterChipBar(
-                items: cachedPackageCategoryOptions,
-                selection: selectedPackageCategory,
-                title: { $0.title },
-                badgeCount: { $0.count },
-                icon: { $0.systemImage },
-                accessibilityId: { "hackage_package_filter_\($0.id)" },
-                onSelect: { option in
-                    guard selectedPackageCategory != option.id else { return }
-                    selectedPackageCategory = option.id
-                    indexPackageFilterSettleToken &+= 1
+                    indexKindFilterMenu
                 }
-            )
-            .opacity(store.hackageScope == .packages ? 1 : 0)
-            .offset(y: (!reduceMotion && store.hackageScope != .packages) ? 3 : 0)
-            .allowsHitTesting(store.hackageScope == .packages)
-            .accessibilityHidden(store.hackageScope != .packages)
-            .zIndex(store.hackageScope == .packages ? 1 : 0)
-        }
-        .transaction(value: store.hackageScope) { tx in
-            if reduceMotion {
-                tx.animation = nil
-            } else {
-                tx.disablesAnimations = false
-                tx.animation = .spring(response: 0.24, dampingFraction: 0.88)
+            case .packages:
+                HackageFilterChipBar(
+                    items: cachedPackageCategoryOptions,
+                    selection: selectedPackageCategory,
+                    accessibilityIdPrefix: "hackage_package_filter_",
+                    onSelect: { option in
+                        guard selectedPackageCategory != option.id else { return }
+                        selectedPackageCategory = option.id
+                        indexPackageFilterSettleToken &+= 1
+                    }
+                )
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transaction(value: store.hackageScope) { tx in
+            tx.disablesAnimations = true
+            tx.animation = nil
         }
     }
 
@@ -646,7 +613,11 @@ public struct HackageSidebarView: View {
         StudioHaptics.selection()
         selectionStore.syncSelection(scope: .curated, id: id, emitPulse: true)
         guard store.selectedCuratedSignatureId != id else { return }
-        store.selectedCuratedSignatureId = id
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.selectedCuratedSignatureId = id
+        }
     }
 
     private func selectIndexSignature(_ item: HackageIndexSignature) {
@@ -656,14 +627,22 @@ public struct HackageSidebarView: View {
         }
         selectionStore.syncSelection(scope: .indexSignatures, id: item.id, emitPulse: true)
         guard store.selectedIndexSignature?.id != item.id else { return }
-        store.selectedIndexSignature = item
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.selectedIndexSignature = item
+        }
     }
 
     private func selectIndexPackage(_ pkg: HackageIndexPackage) {
         StudioHaptics.selection()
         selectionStore.syncSelection(scope: .packages, id: pkg.id, emitPulse: true)
         guard store.selectedIndexPackage?.id != pkg.id else { return }
-        store.selectedIndexPackage = pkg
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.selectedIndexPackage = pkg
+        }
     }
 
     private func toggleSidebarBookmark(key: String, displayName: String) {
@@ -686,11 +665,19 @@ public struct HackageSidebarView: View {
         let syncToken = jumpCoordinator.sidebarSyncToken
         lastHandledSidebarSyncToken = syncToken
 
-        let syncedTrimmed = jumpCoordinator.syncedSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let syncedQuery = jumpCoordinator.syncedSearchText
+        let syncedTrimmed = syncedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let syncedIndexItems = jumpCoordinator.syncedIndexSignatureItems
+        let syncedIndexTiers = jumpCoordinator.syncedIndexSignatureMatchTiers
+        let syncedIndexTotal = jumpCoordinator.syncedIndexSignatureTotalCount
+        let syncedIndexNeedsFullSearch = jumpCoordinator.syncedIndexSignatureNeedsFullSearch
+        let syncedPkgItems = jumpCoordinator.syncedIndexPackageItems
+        let syncedPkgTotal = jumpCoordinator.syncedIndexPackageTotalCount
+
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
-            searchText = jumpCoordinator.syncedSearchText
+            searchText = syncedQuery
             selectedCuratedCategory = jumpCoordinator.syncedCuratedCategory
             selectedIndexPackage = jumpCoordinator.syncedIndexPackage
             selectedIndexKind = jumpCoordinator.syncedIndexKind
@@ -701,6 +688,35 @@ public struct HackageSidebarView: View {
             lastAppliedIndexSignatureKey = ""
             lastAppliedIndexPackageKey = ""
             lastDebouncedSearchText = syncedTrimmed
+
+            if let syncedIndexItems {
+                indexSignatureResults = syncedIndexItems
+                indexSignatureResultsVersion &+= 1
+                indexSignatureMatchTiersById = syncedIndexTiers
+                indexSignatureTotalCount = syncedIndexTotal ?? syncedIndexItems.count
+                indexSignaturePaginationRevealRanks = [:]
+                if !syncedIndexNeedsFullSearch {
+                    let baseKey = "\(syncedQuery)|\(jumpCoordinator.syncedIndexPackage)|\(jumpCoordinator.syncedIndexKind)"
+                    let bookmarkToken = jumpCoordinator.syncedIndexPackage == HackageBookmarkKey.filterId
+                        ? store.bookmarkedHackageIds.count
+                        : 0
+                    lastAppliedIndexSignatureBaseKey = baseKey
+                    lastAppliedIndexSignatureKey = "\(baseKey)|\(repository.isHackageIndexLoaded)|\(Self.pageSize)|\(bookmarkToken)"
+                }
+            }
+
+            if let syncedPkgItems {
+                indexPackageResults = syncedPkgItems
+                indexPackageTotalCount = syncedPkgTotal ?? syncedPkgItems.count
+                indexPackagePaginationRevealRanks = [:]
+                let baseKey = "\(syncedQuery)|\(jumpCoordinator.syncedPackageCategory)"
+                let bookmarkToken = jumpCoordinator.syncedPackageCategory == HackageBookmarkKey.filterId
+                    ? store.bookmarkedHackageIds.count
+                    : 0
+                lastAppliedIndexPackageBaseKey = baseKey
+                lastAppliedIndexPackageKey = "\(baseKey)|\(repository.isHackageIndexLoaded)|\(Self.pageSize)|\(bookmarkToken)"
+            }
+
             if let curatedTargetId = jumpCoordinator.syncedCuratedTargetId {
                 curatedJumpScrollTargetId = curatedTargetId
                 curatedJumpScrollToken = syncToken
@@ -709,6 +725,9 @@ public struct HackageSidebarView: View {
                 indexSignatureJumpScrollTargetId = indexTargetId
                 indexSignatureJumpScrollToken = syncToken
             }
+        }
+        if let syncedIndexItems, !syncedIndexItems.isEmpty {
+            HackageSyntaxWarmTracker.shared.prewarmIndexBatchIfNeeded(signatures: syncedIndexItems, limit: 16)
         }
         rebuildFilterOptions()
     }
@@ -797,9 +816,12 @@ public struct HackageSidebarView: View {
             lastAppliedIndexSignatureKey = taskKey
             lastAppliedIndexSignatureBaseKey = baseKey
             lastDebouncedSearchText = trimmed
+            if let targetItem, store.selectedIndexSignature?.id != targetItem.id {
+                store.selectedIndexSignature = targetItem
+            }
         }
-        if let targetItem, store.selectedIndexSignature?.id != targetItem.id {
-            store.selectedIndexSignature = targetItem
+        if !finalItems.isEmpty {
+            HackageSyntaxWarmTracker.shared.prewarmIndexBatchIfNeeded(signatures: finalItems, limit: 16)
         }
     }
 
@@ -833,9 +855,9 @@ public struct HackageSidebarView: View {
             lastAppliedIndexSignatureKey = taskKey
             lastAppliedIndexSignatureBaseKey = indexSignatureFilterBaseKey
             lastDebouncedSearchText = ""
-        }
-        if let targetItem, store.selectedIndexSignature?.id != targetItem.id {
-            store.selectedIndexSignature = targetItem
+            if let targetItem, store.selectedIndexSignature?.id != targetItem.id {
+                store.selectedIndexSignature = targetItem
+            }
         }
         return true
     }
@@ -924,9 +946,9 @@ public struct HackageSidebarView: View {
             lastAppliedIndexPackageKey = taskKey
             lastAppliedIndexPackageBaseKey = baseKey
             lastDebouncedSearchText = trimmed
-        }
-        if let targetPkg, store.selectedIndexPackage?.id != targetPkg.id {
-            store.selectedIndexPackage = targetPkg
+            if let targetPkg, store.selectedIndexPackage?.id != targetPkg.id {
+                store.selectedIndexPackage = targetPkg
+            }
         }
     }
 
@@ -951,9 +973,9 @@ public struct HackageSidebarView: View {
             lastAppliedIndexPackageKey = taskKey
             lastAppliedIndexPackageBaseKey = indexPackageFilterBaseKey
             lastDebouncedSearchText = ""
-        }
-        if let targetPkg, store.selectedIndexPackage?.id != targetPkg.id {
-            store.selectedIndexPackage = targetPkg
+            if let targetPkg, store.selectedIndexPackage?.id != targetPkg.id {
+                store.selectedIndexPackage = targetPkg
+            }
         }
         return true
     }
@@ -1041,9 +1063,9 @@ public struct HackageSidebarView: View {
             curatedMatchTiersById = matchTiers
             lastAppliedCuratedKey = appliedKey
             lastDebouncedSearchText = trimmed
-        }
-        if let targetId, store.selectedCuratedSignatureId != targetId {
-            store.selectedCuratedSignatureId = targetId
+            if let targetId, store.selectedCuratedSignatureId != targetId {
+                store.selectedCuratedSignatureId = targetId
+            }
         }
     }
 
@@ -1062,7 +1084,6 @@ public struct HackageSidebarView: View {
 
 struct HackageScopeVisibilityModifier: ViewModifier {
     @Environment(AppStateStore.self) private var store
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let scope: HackageBrowseScope
     let isDetail: Bool
@@ -1077,21 +1098,281 @@ struct HackageScopeVisibilityModifier: ViewModifier {
 
         content
             .opacity(isActive ? 1 : 0)
-            .scaleEffect(isDetail && !reduceMotion ? (isActive ? 1.0 : 0.992) : 1.0)
-            .offset(y: (!isDetail && !reduceMotion) ? (isActive ? 0 : 4) : 0)
             .allowsHitTesting(isActive)
             .accessibilityHidden(!isActive)
             .zIndex(isActive ? 1 : 0)
             .transaction(value: isActive) { tx in
-                if reduceMotion {
-                    tx.animation = nil
-                } else {
-                    tx.disablesAnimations = false
-                    tx.animation = isDetail
-                        ? .easeOut(duration: 0.16)
-                        : .spring(response: 0.25, dampingFraction: 0.88)
+                tx.disablesAnimations = true
+                tx.animation = nil
+            }
+    }
+}
+
+/// Non-truncating pure-GPU horizontal filter chip bar for Hackage sidebars.
+/// Pins `.fixedSize(horizontal: true, vertical: false)` on every chip label, count badge, and strip
+/// inside a full-width horizontal `ScrollView` so `已收藏 1` and Chinese category titles never compress
+/// or truncate at 316pt sidebar widths (0 `matchedGeometryEffect`, 0 `.numericText()`).
+private struct HackageFilterChipBar: View {
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.legibilityWeight) private var legibilityWeight
+
+    let items: [StudioSidebarFilterOption]
+    let selection: String
+    let accessibilityIdPrefix: String
+    let onSelect: (StudioSidebarFilterOption) -> Void
+
+    private static var chipHeight: CGFloat { 28 }
+    private static var chipSpacing: CGFloat { 6 }
+    private static var chipSpring: Animation { .interactiveSpring(response: 0.28, dampingFraction: 0.82) }
+
+    @State private var visualSelection: String
+    @State private var chipSpaceId: UUID = UUID()
+    @State private var chipFrames: [String: CGRect] = [:]
+
+    init(
+        items: [StudioSidebarFilterOption],
+        selection: String,
+        accessibilityIdPrefix: String,
+        onSelect: @escaping (StudioSidebarFilterOption) -> Void
+    ) {
+        self.items = items
+        self.selection = selection
+        self.accessibilityIdPrefix = accessibilityIdPrefix
+        self.onSelect = onSelect
+        self._visualSelection = State(initialValue: selection)
+    }
+
+    private var itemIds: [String] {
+        items.map(\.id)
+    }
+
+    var body: some View {
+        ScrollViewReader { scrollProxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                ZStack(alignment: .leading) {
+                    // Layer 1: Resting chip capsules behind the sliding active pill.
+                    ForEach(items) { item in
+                        if let frame = chipFrames[item.id], frame.width > 1 {
+                            Capsule(style: .continuous)
+                                .fill(palette.linen)
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(
+                                            palette.isHighContrast ? palette.structuralRule : palette.hairline,
+                                            lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                        )
+                                )
+                                .frame(width: frame.width, height: Self.chipHeight)
+                                .offset(x: frame.minX)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+
+                    // Layer 2: Single pure-GPU sliding accent capsule (zero matchedGeometryEffect).
+                    if let activeFrame = chipFrames[visualSelection], activeFrame.width > 1 {
+                        Capsule(style: .continuous)
+                            .fill(palette.accent)
+                            .frame(width: activeFrame.width, height: Self.chipHeight)
+                            .offset(x: activeFrame.minX)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .animation(reduceMotion ? nil : Self.chipSpring, value: visualSelection)
+                    }
+
+                    // Layer 3: Intrinsic-width foreground interactive chips (never truncated).
+                    HStack(spacing: Self.chipSpacing) {
+                        ForEach(items) { item in
+                            chipButton(for: item, scrollProxy: scrollProxy)
+                                .id(item.id)
+                        }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.trailing, 24)
+                }
+                .padding(.vertical, 3)
+                .coordinateSpace(name: chipSpaceId)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mask(
+                HStack(spacing: 0) {
+                    Color.black
+                    LinearGradient(
+                        colors: [.black, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 22)
+                }
+            )
+            .onAppear {
+                if visualSelection != selection {
+                    var instant = Transaction()
+                    instant.disablesAnimations = true
+                    withTransaction(instant) {
+                        visualSelection = selection
+                    }
                 }
             }
+            .onChange(of: selection) { _, newSelection in
+                guard visualSelection != newSelection else { return }
+                if reduceMotion {
+                    visualSelection = newSelection
+                } else {
+                    withAnimation(Self.chipSpring) {
+                        visualSelection = newSelection
+                    }
+                }
+                scrollToActiveChip(newSelection, proxy: scrollProxy)
+            }
+            .onChange(of: itemIds) { _, newIds in
+                let valid = Set(newIds)
+                let pruned = chipFrames.filter { valid.contains($0.key) }
+                if pruned.count != chipFrames.count {
+                    var instant = Transaction()
+                    instant.disablesAnimations = true
+                    withTransaction(instant) {
+                        chipFrames = pruned
+                    }
+                }
+            }
+        }
+    }
+
+    private func chipButton(for item: StudioSidebarFilterOption, scrollProxy: ScrollViewProxy) -> some View {
+        let isSelected = visualSelection == item.id
+        let hasMeasuredFrame = (chipFrames[item.id]?.width ?? 0) > 1
+
+        return Button {
+            selectChip(item, scrollProxy: scrollProxy)
+        } label: {
+            HStack(spacing: 4) {
+                if let iconName = item.systemImage, !iconName.isEmpty {
+                    Image(systemName: iconName)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                }
+
+                ZStack {
+                    Text(item.title)
+                        .font(
+                            EditorialFonts.scaled(
+                                12,
+                                weight: EditorialFonts.weight(for: legibilityWeight, regular: .semibold, bold: .bold),
+                                scale: fontScale
+                            )
+                        )
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+
+                    Text(item.title)
+                        .font(
+                            EditorialFonts.scaled(
+                                12,
+                                weight: EditorialFonts.weight(
+                                    for: legibilityWeight,
+                                    regular: isSelected ? .semibold : .medium,
+                                    bold: .bold
+                                ),
+                                scale: fontScale
+                            )
+                        )
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+
+                if let count = item.count {
+                    Text("\(count)")
+                        .font(EditorialFonts.scaledCode(10.5, weight: .medium, scale: fontScale).monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .opacity(isSelected ? 0.90 : 0.72)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(isSelected ? palette.accentForeground : palette.secondaryInk)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isSelected)
+            .padding(.horizontal, 10.5)
+            .frame(height: Self.chipHeight)
+            .background {
+                if !hasMeasuredFrame {
+                    Capsule(style: .continuous)
+                        .fill(isSelected ? palette.accent : palette.linen)
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(
+                                    isSelected
+                                        ? Color.clear
+                                        : (palette.isHighContrast ? palette.structuralRule : palette.hairline),
+                                    lineWidth: palette.isHighContrast ? 1.0 : 0.5
+                                )
+                        )
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(chipSpaceId))
+            } action: { newFrame in
+                updateChipFrameIfNeeded(id: item.id, newFrame: newFrame)
+            }
+            .frame(minHeight: 34)
+            .contentShape(Rectangle())
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.92))
+        .hoverEffect(.highlight)
+        .accessibilityLabel(item.count.map { "\(item.title)，\($0) 项" } ?? item.title)
+        .accessibilityIdentifier("\(accessibilityIdPrefix)\(item.id)")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func selectChip(_ item: StudioSidebarFilterOption, scrollProxy: ScrollViewProxy) {
+        if visualSelection != item.id {
+            StudioHaptics.selection()
+            if reduceMotion {
+                visualSelection = item.id
+            } else {
+                withAnimation(Self.chipSpring) {
+                    visualSelection = item.id
+                }
+            }
+            scrollToActiveChip(item.id, proxy: scrollProxy)
+        }
+
+        guard selection != item.id else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            onSelect(item)
+        }
+    }
+
+    private func scrollToActiveChip(_ id: String, proxy: ScrollViewProxy) {
+        if reduceMotion {
+            proxy.scrollTo(id, anchor: .center)
+        } else {
+            withAnimation(.easeOut(duration: 0.22)) {
+                proxy.scrollTo(id, anchor: .center)
+            }
+        }
+    }
+
+    private func updateChipFrameIfNeeded(id: String, newFrame: CGRect) {
+        guard newFrame.width > 1 else { return }
+        if let existing = chipFrames[id],
+           abs(existing.minX - newFrame.minX) < 0.5 && abs(existing.width - newFrame.width) < 0.5 {
+            return
+        }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            chipFrames[id] = newFrame
+        }
     }
 }
 

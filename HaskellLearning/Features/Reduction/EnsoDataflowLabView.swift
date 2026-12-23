@@ -184,45 +184,47 @@ public struct EnsoDataflowLabView: View {
     // MARK: Header & Mode Switcher
 
     private var modeHeaderBar: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                StudioLiquidSegmentedControl(
-                    options: EnsoPipelineMode.allCases,
-                    selection: mode,
-                    title: \.title,
-                    accessibilityId: { "enso_mode_\($0.id)" },
-                    onSelect: { nextMode in
-                        guard mode != nextMode else { return }
-                        StudioHaptics.selection()
-                        mode = nextMode
-                    }
-                )
-                .frame(width: 268)
-                .accessibilityLabel("选择效应管道类型")
+        Group {
+            if isWideLandscape {
+                HStack(spacing: 12) {
+                    StudioLiquidSegmentedControl(
+                        options: EnsoPipelineMode.allCases,
+                        selection: mode,
+                        title: \.title,
+                        accessibilityId: { "enso_mode_\($0.id)" },
+                        onSelect: { nextMode in
+                            guard mode != nextMode else { return }
+                            StudioHaptics.selection()
+                            mode = nextMode
+                        }
+                    )
+                    .frame(width: 268)
+                    .accessibilityLabel("选择效应管道类型")
 
-                Spacer(minLength: 8)
+                    Spacer(minLength: 8)
 
-                ensoStatusBadge
-                quickExperimentButton
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                StudioLiquidSegmentedControl(
-                    options: EnsoPipelineMode.allCases,
-                    selection: mode,
-                    title: \.title,
-                    accessibilityId: { "enso_mode_\($0.id)" },
-                    onSelect: { nextMode in
-                        guard mode != nextMode else { return }
-                        StudioHaptics.selection()
-                        mode = nextMode
-                    }
-                )
-                .accessibilityLabel("选择效应管道类型")
-                HStack(spacing: 8) {
                     ensoStatusBadge
-                    Spacer(minLength: 4)
                     quickExperimentButton
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    StudioLiquidSegmentedControl(
+                        options: EnsoPipelineMode.allCases,
+                        selection: mode,
+                        title: \.title,
+                        accessibilityId: { "enso_mode_\($0.id)" },
+                        onSelect: { nextMode in
+                            guard mode != nextMode else { return }
+                            StudioHaptics.selection()
+                            mode = nextMode
+                        }
+                    )
+                    .accessibilityLabel("选择效应管道类型")
+                    HStack(spacing: 8) {
+                        ensoStatusBadge
+                        Spacer(minLength: 4)
+                        quickExperimentButton
+                    }
                 }
             }
         }
@@ -689,34 +691,35 @@ public struct EnsoDataflowLabView: View {
 
             let highlightedMonadic = HaskellSyntaxHighlighter.highlight(
                 monadicExpression,
-                onDarkWell: true,
-                bypassCache: true
+                onDarkWell: true
             )
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    Text(highlightedMonadic)
-                        .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
-                        .fixedSize(horizontal: true, vertical: false)
+            Group {
+                if isWideLandscape {
+                    HStack(spacing: 10) {
+                        Text(highlightedMonadic)
+                            .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
+                            .fixedSize(horizontal: true, vertical: false)
 
-                    Text("-- => \(node3Value.formatted(mode: mode))")
-                        .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(node3Value.isValid ? palette.verified : palette.fault)
-                        .fixedSize(horizontal: true, vertical: false)
+                        Text("-- => \(node3Value.formatted(mode: mode))")
+                            .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(node3Value.isValid ? palette.verified : palette.fault)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .padding(.vertical, 2)
+                } else {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(highlightedMonadic)
+                            .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text("-- => \(node3Value.formatted(mode: mode))")
+                            .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
+                            .foregroundStyle(node3Value.isValid ? palette.verified : palette.fault)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(highlightedMonadic)
-                        .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("-- => \(node3Value.formatted(mode: mode))")
-                        .font(EditorialFonts.scaledCode(13, weight: .bold, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(node3Value.isValid ? palette.verified : palette.fault)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 2)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 13)

@@ -1,3 +1,4 @@
+import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -7,7 +8,6 @@ struct RootShellView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -48,6 +48,11 @@ struct RootShellView: View {
                 compactTab: $compactTab,
                 compactMorePath: $compactMorePath
             )
+            StudioStagedStartupPrewarmObserver(
+                coordinator: keepAliveCoordinator,
+                latchStore: slotLatchStore,
+                isRegularWidth: sizeClass == .regular
+            )
         }
         .modifier(RootScratchpadSheetModifier())
         .onDisappear {
@@ -55,28 +60,10 @@ struct RootShellView: View {
             sidebarFontScaleHost.cancel()
             TypeclassGPUGraphPrewarmer.shared.cancel()
         }
-        .onChange(of: store.isFocusReadingMode) { _, isFocus in
-            let targetVisibility: NavigationSplitViewVisibility = isFocus ? .detailOnly : .all
-            if columnVisibility != targetVisibility {
-                if reduceMotion {
-                    columnVisibility = targetVisibility
-                } else {
-                    withAnimation(EditorialMotion.smooth) {
-                        columnVisibility = targetVisibility
-                    }
-                }
-            }
-        }
-        .onChange(of: columnVisibility) { _, newVisibility in
-            // If learner manually reopens sidebar via native iPadOS chrome, exit focus reading state cleanly.
-            if store.isFocusReadingMode && newVisibility != .detailOnly {
-                store.isFocusReadingMode = false
-            }
-        }
         .onAppear {
             if !didApplyInitialVisibility {
                 didApplyInitialVisibility = true
-                if store.initialHideSidebar || store.isFocusReadingMode {
+                if store.initialHideSidebar {
                     columnVisibility = .detailOnly
                 }
             }
@@ -154,7 +141,7 @@ struct RootShellView: View {
         }
         .background {
             SidebarFontScaleDelayObserver(host: sidebarFontScaleHost)
-            TypeclassIdlePrewarmObserver(coordinator: keepAliveCoordinator)
+            TypeclassIdlePrewarmGate(coordinator: keepAliveCoordinator)
         }
         .onAppear {
             sidebarFontScaleHost.syncImmediatelyIfUnset(store.readerFontScale)
@@ -380,6 +367,166 @@ private struct SidebarFontScaleDelayObserver: View {
     }
 }
 
+/// Short-circuit gate so `TypeclassIdlePrewarmObserver` unmounts completely once `.typeclass`
+/// is mounted, ensuring scrolling Reader never wakes it unnecessarily.
+private struct TypeclassIdlePrewarmGate: View {
+    let coordinator: RootKeepAliveCoordinator
+
+    var body: some View {
+        if !coordinator.isFullyMounted(.typeclass) {
+            TypeclassIdlePrewarmObserver(coordinator: coordinator)
+        }
+    }
+}
+
+/// Staged post-Frame-0 Startup Idle Prewarm Pipeline (zero splash/launch regression):
+/// - **Stage 1 (`+350ms`, `.utility`, yields while scrolling or Settings open)**:
+///   loads secondary core datasets + Hackage index, warms Patterns, Hackage curated, Reduction
+///   initial scenarios, Typeclass dual-theme GPU bitmaps, and off-main Swift generic metadata,
+///   then drops `RootKeepAliveCoordinator`'s cold pill delay from `220ms` → `16ms`.
+/// - **Stage 2 (`+1.8s` idle on Regular iPad, `!isLowPowerModeEnabled`, paused on scroll/popover,
+///   cancelled immediately on memory warning)**:
+///   stagger-mounts hidden keep-alive workspaces 1 slice per `350ms` idle beat
+///   (`.patterns` → `.hackage` → `.reduction` → `.typeclass`).
+private struct StudioStagedStartupPrewarmObserver: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(CurriculumRepository.self) private var repository
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    let coordinator: RootKeepAliveCoordinator
+    let latchStore: KeepAliveSlotLatchStore
+    let isRegularWidth: Bool
+
+    @State private var didStartPipeline: Bool = false
+    @State private var didReceiveMemoryWarning: Bool = false
+    @State private var pipelineTask: Task<Void, Never>?
+
+    private static let stage1InitialDelayNs: UInt64 = 350_000_000
+    private static let stage2InitialDelayNs: UInt64 = 1_800_000_000
+    private static let stage2SliceBeatNs: UInt64 = 350_000_000
+    private static let idlePollIntervalNs: UInt64 = 150_000_000
+    private static let stage2Order: [AppMode] = [.patterns, .hackage, .reduction, .typeclass]
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                startPipelineIfEligible()
+            }
+            .onChange(of: repository.isCoreLoaded) { _, loaded in
+                if loaded {
+                    startPipelineIfEligible()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                didReceiveMemoryWarning = true
+                pipelineTask?.cancel()
+                pipelineTask = nil
+            }
+            .onDisappear {
+                pipelineTask?.cancel()
+                pipelineTask = nil
+            }
+    }
+
+    @MainActor
+    private func startPipelineIfEligible() {
+        guard repository.isCoreLoaded, !didStartPipeline, !didReceiveMemoryWarning else { return }
+        didStartPipeline = true
+
+        pipelineTask = Task { @MainActor in
+            await runStagedPipeline()
+            pipelineTask = nil
+        }
+    }
+
+    @MainActor
+    private func waitUntilIdle() async -> Bool {
+        while !Task.isCancelled && !didReceiveMemoryWarning {
+            if !store.isReaderActivelyScrolling && !store.isAppearancePopoverPresented {
+                return true
+            }
+            try? await Task.sleep(nanoseconds: Self.idlePollIntervalNs)
+        }
+        return false
+    }
+
+    @MainActor
+    private func runStagedPipeline() async {
+        // MARK: Stage 1 (+350ms post-Frame-0, pure background data/cache/metadata warm)
+        try? await Task.sleep(nanoseconds: Self.stage1InitialDelayNs)
+        guard await waitUntilIdle() else { return }
+
+        if !repository.isCoreSecondaryLoaded {
+            await repository.ensureCoreSecondaryLoaded()
+            guard await waitUntilIdle() else { return }
+        }
+
+        if !repository.isHackageIndexLoaded && !repository.isLoadingHackageIndex {
+            await repository.loadHackageIndexIfNeeded()
+            guard await waitUntilIdle() else { return }
+        }
+
+        PreparedPatternPresentationCache.shared.prewarmAllIfNeeded(
+            patterns: repository.fpPatterns,
+            typeclassNodes: repository.typeclassGraph.nodes
+        )
+        HackageSyntaxWarmTracker.shared.prewarmCuratedBatchIfNeeded(
+            signatures: repository.hackageSignatures
+        )
+        PreparedReductionScenarioCache.shared.prewarmInitialScenariosIfNeeded(
+            scenarios: repository.reductionScenarios
+        )
+
+        guard await waitUntilIdle() else { return }
+        TypeclassGPUGraphPrewarmer.shared.prewarmDualTheme(repository: repository)
+
+        await Task.detached(priority: .utility) {
+            _ = String(reflecting: ReductionSidebarView.self)
+            _ = String(reflecting: ReductionDetailView.self)
+            _ = String(reflecting: HackageSidebarView.self)
+            _ = String(reflecting: HackageDetailView.self)
+            _ = String(reflecting: PatternsSidebarView.self)
+            _ = String(reflecting: PatternsDetailView.self)
+            _ = String(reflecting: TypeclassSidebarView.self)
+            _ = String(reflecting: TypeclassDetailView.self)
+        }.value
+
+        guard !Task.isCancelled else { return }
+        coordinator.markStage1PrewarmCompleted()
+
+        // MARK: Stage 2 (+1.8s idle on Regular iPad, staggered hidden workspace keep-alive mounts)
+        guard isRegularWidth,
+              !didReceiveMemoryWarning,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            return
+        }
+
+        try? await Task.sleep(nanoseconds: Self.stage2InitialDelayNs)
+
+        for mode in Self.stage2Order {
+            guard !Task.isCancelled,
+                  !didReceiveMemoryWarning,
+                  !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+                return
+            }
+            guard await waitUntilIdle() else { return }
+
+            if !coordinator.isFullyMounted(mode) && store.activeMode != mode {
+                coordinator.prewarmMountWorkspaceHidden(
+                    mode,
+                    store: store,
+                    latchStore: latchStore,
+                    isHighContrast: colorSchemeContrast == .increased
+                )
+                try? await Task.sleep(nanoseconds: Self.stage2SliceBeatNs)
+            }
+        }
+    }
+}
+
 /// Isolated zero-layout idle observer driving `TypeclassGPUGraphPrewarmer` off-peak in Reader
 /// (>= 2.8s idle, zero scrolling, zero Settings popover) without invalidating `RootShellView.body`.
 private struct TypeclassIdlePrewarmObserver: View {
@@ -442,11 +589,8 @@ private struct KeepAliveSlotAppearanceProvider: ViewModifier {
     let latch: KeepAliveSlotAppearanceLatch
     let sidebarFontScaleHost: SidebarDeferredFontScaleHost
 
-    func body(content: Content) -> some View {
+    private func resolveAppearance() -> (palette: EditorialPalette, fontScale: ReaderFontScale) {
         let isActive = (store.activeMode == mode)
-        let effectivePalette: EditorialPalette
-        let effectiveFontScale: ReaderFontScale
-
         if isActive {
             let isHC = (colorSchemeContrast == .increased)
             let livePalette: EditorialPalette = (mode == .reader)
@@ -457,16 +601,26 @@ private struct KeepAliveSlotAppearanceProvider: ViewModifier {
                 : store.readerFontScale
             latch.palette = livePalette
             latch.fontScale = liveFontScale
-            effectivePalette = livePalette
-            effectiveFontScale = liveFontScale
-        } else {
-            effectivePalette = latch.palette
-            effectiveFontScale = latch.fontScale
+            return (livePalette, liveFontScale)
         }
+        return (latch.palette, latch.fontScale)
+    }
 
-        return content
-            .environment(\.editorialPalette, effectivePalette)
-            .environment(\.studioFontScale, effectiveFontScale)
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let resolved = resolveAppearance()
+
+        if isSidebar {
+            content
+                .environment(\.editorialPalette, resolved.palette)
+                .environment(\.studioFontScale, resolved.fontScale)
+        } else {
+            // Opaque per-slot canvas backing guarantees underlying zIndex(0) slots can NEVER bleed through.
+            content
+                .background(resolved.palette.canvas.ignoresSafeArea())
+                .environment(\.editorialPalette, resolved.palette)
+                .environment(\.studioFontScale, resolved.fontScale)
+        }
     }
 }
 
@@ -541,76 +695,54 @@ private struct RootAppearancePopoverOverlay: View {
     }
 }
 
-/// Tiny outer visibility modifier: the ONLY node that observes `store.activeMode == mode`
-/// per keep-alive slot, flipping pure-GPU layer visibility with zero detail view-tree diffing.
-/// For sidebar slots, also disables inactive slots so hidden search fields cannot steal focus or AX navigation.
-private struct KeepAliveVisibilityModifier: ViewModifier {
-    @Environment(AppStateStore.self) private var store
+/// Hard UIKit container visibility bridge attached inside `KeepAliveVisibilityModifier`.
+/// Sets `slotContainer.isHidden = !isActive` and `slotContainer.layer.opacity = isActive ? 1 : 0`
+/// inside `CATransaction.setDisableActions(true)` so opaque UIKit platform views (`UIScrollView`,
+/// `MonographProseSurfaceUIView`, etc.) can NEVER paint over another active tab on iPadOS 17+.
+/// Strictly verifies that the target container is exclusive to this single slot (never a shared
+/// `_UIHostingView`, `UIViewController.view`, or ancestor of another mode's probe).
+private struct KeepAliveUIKitVisibilityBridge: UIViewRepresentable {
     let mode: AppMode
     let isSidebar: Bool
+    let isActive: Bool
 
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        let isActive = store.activeMode == mode
-        if isSidebar {
-            content
-                .opacity(isActive ? 1 : 0)
-                .allowsHitTesting(isActive)
-                .disabled(!isActive)
-                .accessibilityHidden(!isActive)
-                .zIndex(isActive ? 1 : 0)
-        } else {
-            content
-                .opacity(isActive ? 1 : 0)
-                .allowsHitTesting(isActive)
-                .accessibilityHidden(!isActive)
-                .zIndex(isActive ? 1 : 0)
-        }
+    @MainActor
+    private enum ProbeRegistry {
+        static let allProbes = NSHashTable<ProbeView>.weakObjects()
     }
-}
 
-/// Isolated zero-layout bridge keeping UIKit `UITextField` accessibility visibility synchronized
-/// with the single active sidebar slot (UIKit text fields bypass parent SwiftUI `.accessibilityHidden`).
-private struct SidebarAccessibilitySyncLeaf: View {
-    @Environment(AppStateStore.self) private var store
-    let mountedCount: Int
-
-    var body: some View {
-        SidebarTextFieldAccessibilityBridge(
-            activeMode: store.activeMode,
-            mountedCount: mountedCount
-        )
-        .frame(width: 0, height: 0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-private struct SidebarTextFieldAccessibilityBridge: UIViewRepresentable {
-    let activeMode: AppMode
-    let mountedCount: Int
-
-    private static let identifierByMode: [AppMode: String] = [
-        .reader: "chapter-sidebar-search",
-        .reduction: "reduction_sidebar_search",
-        .typeclass: "typeclass_sidebar_search_field",
-        .hackage: "hackage_sidebar_search",
-        .patterns: "patterns_sidebar_search",
-    ]
-    private static let knownIdentifiers: Set<String> = Set(identifierByMode.values)
-
+    @MainActor
     final class Coordinator {
-        var lastActiveMode: AppMode?
-        var lastMountedCount: Int = -1
+        weak var controlledContainer: UIView?
+
+        func restoreContainerIfNeeded() {
+            guard let container = controlledContainer else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            container.isHidden = false
+            container.layer.opacity = 1.0
+            CATransaction.commit()
+            controlledContainer = nil
+        }
     }
 
     final class ProbeView: UIView {
-        var onAttachToWindow: (() -> Void)?
+        var mode: AppMode = .reader
+        var isSidebar: Bool = false
+        var isActiveSlot: Bool = true
+        var onHierarchyChange: (@MainActor () -> Void)?
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            if superview != nil {
+                onHierarchyChange?()
+            }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window != nil {
-                onAttachToWindow?()
+                onHierarchyChange?()
             }
         }
     }
@@ -621,76 +753,170 @@ private struct SidebarTextFieldAccessibilityBridge: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ProbeView {
         let view = ProbeView(frame: .zero)
+        view.mode = mode
+        view.isSidebar = isSidebar
+        view.isActiveSlot = isActive
         view.isHidden = true
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
+        ProbeRegistry.allProbes.add(view)
         return view
     }
 
     func updateUIView(_ uiView: ProbeView, context: Context) {
         let coordinator = context.coordinator
-        let targetMode = activeMode
-        let targetMountedCount = mountedCount
+        uiView.mode = mode
+        uiView.isSidebar = isSidebar
+        uiView.isActiveSlot = isActive
 
-        uiView.onAttachToWindow = { [weak uiView, weak coordinator] in
+        let syncAction: @MainActor () -> Void = { [weak uiView, weak coordinator] in
             guard let uiView, let coordinator else { return }
-            Self.syncTextFields(from: uiView, activeMode: targetMode)
-            coordinator.lastActiveMode = targetMode
-            coordinator.lastMountedCount = targetMountedCount
+            Self.syncContainerVisibility(for: uiView, coordinator: coordinator)
         }
+        uiView.onHierarchyChange = syncAction
+        syncAction()
+    }
 
-        if uiView.window != nil,
-           coordinator.lastActiveMode == targetMode,
-           coordinator.lastMountedCount == targetMountedCount {
-            return
-        }
-
-        guard uiView.window != nil else { return }
-        Self.syncTextFields(from: uiView, activeMode: targetMode)
-        coordinator.lastActiveMode = targetMode
-        coordinator.lastMountedCount = targetMountedCount
+    static func dismantleUIView(_ uiView: ProbeView, coordinator: Coordinator) {
+        coordinator.restoreContainerIfNeeded()
+        ProbeRegistry.allProbes.remove(uiView)
     }
 
     @MainActor
-    private static func syncTextFields(from anchor: UIView, activeMode: AppMode) {
-        guard let activeId = identifierByMode[activeMode] else { return }
+    private static func syncContainerVisibility(for probe: ProbeView, coordinator: Coordinator) {
+        let active = probe.isActiveSlot
 
-        // Scope strictly to the enclosing sidebar hosting container — never walk the entire UIWindow.
-        var searchRoot: UIView = anchor
-        var steps = 0
-        while let parent = searchRoot.superview, steps < 8 {
-            if parent is UIWindow { break }
-            searchRoot = parent
-            steps += 1
-            if searchRoot.next is UIViewController {
-                break
+        if active {
+            coordinator.restoreContainerIfNeeded()
+            if let container = resolveExclusiveSlotContainer(for: probe) {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                if container.isHidden { container.isHidden = false }
+                if container.layer.opacity != 1.0 { container.layer.opacity = 1.0 }
+                CATransaction.commit()
+            }
+            return
+        }
+
+        guard let container = resolveExclusiveSlotContainer(for: probe) else {
+            return
+        }
+        if let previous = coordinator.controlledContainer, previous !== container {
+            coordinator.restoreContainerIfNeeded()
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if !container.isHidden {
+            container.isHidden = true
+        }
+        if container.layer.opacity != 0.0 {
+            container.layer.opacity = 0.0
+        }
+        CATransaction.commit()
+        coordinator.controlledContainer = container
+    }
+
+    @MainActor
+    private static func resolveExclusiveSlotContainer(for probe: ProbeView) -> UIView? {
+        // probe.superview is its own single-representable PlatformViewHost;
+        // the enclosing slot effect/opacity container sits immediately above it.
+        guard let platformHost = probe.superview,
+              let candidate = platformHost.superview else {
+            return nil
+        }
+
+        guard !(candidate is UIWindow),
+              !(candidate is UIScrollView),
+              !(candidate.next is UIViewController) else {
+            return nil
+        }
+
+        let className = NSStringFromClass(type(of: candidate))
+        if className.contains("HostingView")
+            || className.contains("SplitView")
+            || className.contains("Navigation")
+            || className.contains("WrapperView")
+            || className.contains("TransitionView") {
+            return nil
+        }
+
+        // Safety invariant: NEVER touch a container that also owns any sibling keep-alive slot.
+        for other in ProbeRegistry.allProbes.allObjects {
+            if other !== probe,
+               other.isSidebar == probe.isSidebar,
+               other.mode != probe.mode,
+               other.isDescendant(of: candidate) {
+                return nil
             }
         }
 
-        var stack: [UIView] = [searchRoot]
-        while let current = stack.popLast() {
-            if let textField = current as? UITextField,
-               let id = textField.accessibilityIdentifier,
-               knownIdentifiers.contains(id) {
-                let isActiveField = (id == activeId)
-                if textField.isAccessibilityElement != isActiveField {
-                    textField.isAccessibilityElement = isActiveField
-                }
-                if textField.accessibilityElementsHidden != !isActiveField {
-                    textField.accessibilityElementsHidden = !isActiveField
-                }
-                if textField.isUserInteractionEnabled != isActiveField {
-                    textField.isUserInteractionEnabled = isActiveField
-                }
-                if !isActiveField && textField.isFirstResponder {
-                    textField.resignFirstResponder()
-                }
-                continue
-            }
-            if !current.subviews.isEmpty {
-                stack.append(contentsOf: current.subviews)
-            }
+        return candidate
+    }
+}
+
+/// Tiny outer visibility modifier: the ONLY node that observes `store.activeMode == mode`
+/// per keep-alive slot, flipping pure-GPU layer visibility + hard UIKit `isHidden` isolation
+/// inside a strictly non-animated transaction (zero detail view-tree diffing, zero overlay bleed).
+/// For sidebar slots, also disables inactive slots so hidden search fields cannot steal focus or AX navigation.
+private struct KeepAliveVisibilityModifier: ViewModifier {
+    @Environment(AppStateStore.self) private var store
+    let mode: AppMode
+    let isSidebar: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let isActive = store.activeMode == mode
+        let isolatedContent = content.background {
+            KeepAliveUIKitVisibilityBridge(
+                mode: mode,
+                isSidebar: isSidebar,
+                isActive: isActive
+            )
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
+
+        if isSidebar {
+            isolatedContent
+                .opacity(isActive ? 1 : 0)
+                .allowsHitTesting(isActive)
+                .disabled(!isActive)
+                .accessibilityHidden(!isActive)
+                .zIndex(isActive ? 1 : 0)
+                .transaction { $0.animation = nil }
+        } else {
+            isolatedContent
+                .opacity(isActive ? 1 : 0)
+                .allowsHitTesting(isActive)
+                .accessibilityHidden(!isActive)
+                .zIndex(isActive ? 1 : 0)
+                .transaction { $0.animation = nil }
+        }
+    }
+}
+
+/// Isolated zero-layout bridge keeping registered sidebar `UITextField` accessibility visibility
+/// synchronized with the single active sidebar slot in O(5) time via `StudioSidebarSearchFieldRegistry`
+/// (zero `UIView` subtree walk across `UICollectionView` cells on mode switches!).
+private struct SidebarAccessibilitySyncLeaf: View {
+    @Environment(AppStateStore.self) private var store
+    let mountedCount: Int
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                StudioSidebarSearchFieldRegistry.shared.syncAccessibility(activeMode: store.activeMode)
+            }
+            .onChange(of: store.activeMode) { _, newMode in
+                StudioSidebarSearchFieldRegistry.shared.syncAccessibility(activeMode: newMode)
+            }
+            .onChange(of: mountedCount) { _, _ in
+                StudioSidebarSearchFieldRegistry.shared.syncAccessibility(activeMode: store.activeMode)
+            }
     }
 }
 

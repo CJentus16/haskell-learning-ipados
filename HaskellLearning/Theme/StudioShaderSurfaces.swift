@@ -258,13 +258,54 @@ public struct ConstellationShaderSurface: View {
 
 // MARK: - Dark-Mode Top Inner Specular Highlight
 
+private struct StudioAdaptiveTopHighlightModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    let cornerRadius: CGFloat
+    let highlightColor: Color
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        // Strict zero-cost no-op in adaptive Light mode (cardTopHighlight is clear in Light mode;
+        // avoids allocating unnecessary LinearGradient-stroked RoundedRectangle masks on A10X).
+        if colorScheme == .dark {
+            content.overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            stops: [
+                                .init(color: highlightColor, location: 0.0),
+                                .init(color: highlightColor.opacity(0.32), location: 0.14),
+                                .init(color: .clear, location: 0.36)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+            )
+        } else {
+            content
+        }
+    }
+}
+
 public extension View {
-    /// Renders a single crisp `0.5pt` top-edge inner specular hairline in Dark Mode (and dynamic `.adaptive` Dark Mode)
-    /// to separate elevated surfaces cleanly from the obsidian canvas; strict no-op in Light Mode.
+    /// Renders a single crisp `0.5pt` top-edge inner specular hairline strictly in Dark Mode
+    /// to separate elevated surfaces cleanly from the obsidian canvas; zero-cost no-op in Light Mode
+    /// (both concrete `.light` and adaptive Light mode).
     @ViewBuilder
     func studioTopHighlight(cornerRadius: CGFloat = StudioRadius.md, palette: EditorialPalette) -> some View {
         if !palette.isAdaptive && !palette.isDark {
             self
+        } else if palette.isAdaptive {
+            self.modifier(
+                StudioAdaptiveTopHighlightModifier(
+                    cornerRadius: cornerRadius,
+                    highlightColor: palette.cardTopHighlight
+                )
+            )
         } else {
             self.overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

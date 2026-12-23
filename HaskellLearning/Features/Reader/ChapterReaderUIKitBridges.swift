@@ -107,19 +107,16 @@ final class ReaderChapterTransitionController {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = Float(0.0)
             fade.toValue = Float(1.0)
-            fade.duration = reduceMotion ? 0.16 : 0.22
+            fade.duration = reduceMotion ? 0.09 : 0.11
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer.add(fade, forKey: "readerChapterFade")
 
             if !reduceMotion {
-                let drift = CASpringAnimation(keyPath: "transform.translation.y")
-                drift.fromValue = CGFloat(10.0 * dir)
+                let drift = CABasicAnimation(keyPath: "transform.translation.y")
+                drift.fromValue = CGFloat(6.0 * dir)
                 drift.toValue = CGFloat(0.0)
-                drift.mass = 1.0
-                drift.stiffness = 420.0
-                drift.damping = 37.7 // damping ratio ~0.92, ~0.24s Apple Books deceleration
-                drift.initialVelocity = 0.2
-                drift.duration = max(0.24, drift.settlingDuration)
+                drift.duration = 0.11
+                drift.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 layer.add(drift, forKey: "readerChapterDrift")
             }
         }
@@ -127,7 +124,7 @@ final class ReaderChapterTransitionController {
         guard let snapshot else { return }
         if reduceMotion {
             UIView.animate(
-                withDuration: 0.16,
+                withDuration: 0.09,
                 delay: 0,
                 options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
             ) {
@@ -140,14 +137,12 @@ final class ReaderChapterTransitionController {
             }
         } else {
             UIView.animate(
-                withDuration: 0.24,
+                withDuration: 0.11,
                 delay: 0,
-                usingSpringWithDamping: 0.92,
-                initialSpringVelocity: 0.2,
-                options: [.allowUserInteraction, .beginFromCurrentState]
+                options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
             ) {
                 snapshot.alpha = 0
-                snapshot.transform = CGAffineTransform(translationX: 0, y: -6.0 * dir)
+                snapshot.transform = CGAffineTransform(translationX: 0, y: -4.0 * dir)
             } completion: { [weak self, weak snapshot] _ in
                 snapshot?.removeFromSuperview()
                 if let self, self.activeSnapshotView === snapshot, self.activeToken == revealToken {
@@ -221,14 +216,18 @@ final class ReaderProgressHairlineUIView: UIView {
     private let trackLayer = CALayer()
     private let fillLayer = CALayer()
     private var progress: CGFloat = 0
+    private var canvasUIColor: UIColor = .systemBackground
     private var trackUIColor: UIColor = .separator
     private var fillUIColor: UIColor = .tintColor
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        backgroundColor = .clear
-        isOpaque = false
+        backgroundColor = .systemBackground
+        isOpaque = true
+        layer.isOpaque = true
+        trackLayer.isOpaque = true
+        fillLayer.isOpaque = true
         layer.addSublayer(trackLayer)
         fillLayer.anchorPoint = CGPoint(x: 0, y: 0.5)
         layer.addSublayer(fillLayer)
@@ -249,17 +248,37 @@ final class ReaderProgressHairlineUIView: UIView {
         }
     }
 
-    func updateColors(track: UIColor, fill: UIColor) {
+    func updateColors(canvas: UIColor, track: UIColor, fill: UIColor) {
+        canvasUIColor = canvas
         trackUIColor = track
         fillUIColor = fill
         applyResolvedLayerColors()
     }
 
+    private static func opaqueComposite(_ foreground: UIColor, alpha: CGFloat, over background: UIColor) -> CGColor {
+        var fr: CGFloat = 0, fg: CGFloat = 0, fb: CGFloat = 0, fa: CGFloat = 1
+        var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 1
+        foreground.getRed(&fr, green: &fg, blue: &fb, alpha: &fa)
+        background.getRed(&br, green: &bg, blue: &bb, alpha: &ba)
+        let eff = min(max(fa * alpha, 0), 1)
+        let inv = 1.0 - eff
+        return UIColor(
+            red: fr * eff + br * inv,
+            green: fg * eff + bg * inv,
+            blue: fb * eff + bb * inv,
+            alpha: 1.0
+        ).cgColor
+    }
+
     private func applyResolvedLayerColors() {
+        let resolvedCanvas = canvasUIColor.resolvedColor(with: traitCollection)
+        let resolvedTrack = trackUIColor.resolvedColor(with: traitCollection)
+        let resolvedFill = fillUIColor.resolvedColor(with: traitCollection)
+        backgroundColor = resolvedCanvas
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        trackLayer.backgroundColor = trackUIColor.resolvedColor(with: traitCollection).withAlphaComponent(0.55).cgColor
-        fillLayer.backgroundColor = fillUIColor.resolvedColor(with: traitCollection).cgColor
+        trackLayer.backgroundColor = Self.opaqueComposite(resolvedTrack, alpha: 0.55, over: resolvedCanvas)
+        fillLayer.backgroundColor = resolvedFill.cgColor
         CATransaction.commit()
     }
 
@@ -336,6 +355,7 @@ struct ReaderScrollViewBridge: UIViewRepresentable {
     let onActiveScrollingChanged: (Bool) -> Void
     let onRequestExpandDeferredPrefix: (CGFloat) -> Void
     let onRequestExpandDeferredTail: () -> Void
+    let onScrollViewWidthMeasured: (CGFloat) -> Void
 
     func makeUIView(context: Context) -> BridgeProbeView {
         let view = BridgeProbeView(
@@ -356,7 +376,8 @@ struct ReaderScrollViewBridge: UIViewRepresentable {
             canvasUIColor: canvasUIColor,
             onActiveScrollingChanged: onActiveScrollingChanged,
             onRequestExpandDeferredPrefix: onRequestExpandDeferredPrefix,
-            onRequestExpandDeferredTail: onRequestExpandDeferredTail
+            onRequestExpandDeferredTail: onRequestExpandDeferredTail,
+            onScrollViewWidthMeasured: onScrollViewWidthMeasured
         )
         return view
     }
@@ -373,7 +394,8 @@ struct ReaderScrollViewBridge: UIViewRepresentable {
             canvasUIColor: canvasUIColor,
             onActiveScrollingChanged: onActiveScrollingChanged,
             onRequestExpandDeferredPrefix: onRequestExpandDeferredPrefix,
-            onRequestExpandDeferredTail: onRequestExpandDeferredTail
+            onRequestExpandDeferredTail: onRequestExpandDeferredTail,
+            onScrollViewWidthMeasured: onScrollViewWidthMeasured
         )
         uiView.attachToEnclosingScrollViewIfNeeded()
     }
@@ -405,6 +427,8 @@ struct ReaderScrollViewBridge: UIViewRepresentable {
         private var onActiveScrollingChanged: ((Bool) -> Void)?
         private var onRequestExpandDeferredPrefix: ((CGFloat) -> Void)?
         private var onRequestExpandDeferredTail: (() -> Void)?
+        private var onScrollViewWidthMeasured: ((CGFloat) -> Void)?
+        private var lastReportedViewportWidth: CGFloat = 0
 
         // Strictly plain non-`@Observable` state -> ZERO `@Observable` reads/writes inside KVO `contentOffset`!
         private var lastTrackedOffsetY: CGFloat = 0
@@ -496,7 +520,8 @@ struct ReaderScrollViewBridge: UIViewRepresentable {
             canvasUIColor: UIColor,
             onActiveScrollingChanged: @escaping (Bool) -> Void,
             onRequestExpandDeferredPrefix: @escaping (CGFloat) -> Void,
-            onRequestExpandDeferredTail: @escaping () -> Void
+            onRequestExpandDeferredTail: @escaping () -> Void,
+            onScrollViewWidthMeasured: @escaping (CGFloat) -> Void
         ) {
             self.totalSections = totalSections
             self.sectionFractions = sectionFractions
@@ -509,6 +534,7 @@ struct ReaderScrollViewBridge: UIViewRepresentable {
             self.onActiveScrollingChanged = onActiveScrollingChanged
             self.onRequestExpandDeferredPrefix = onRequestExpandDeferredPrefix
             self.onRequestExpandDeferredTail = onRequestExpandDeferredTail
+            self.onScrollViewWidthMeasured = onScrollViewWidthMeasured
             if let sv = observedScrollView {
                 sv.backgroundColor = canvasUIColor
                 sv.isOpaque = true
@@ -565,7 +591,17 @@ struct ReaderScrollViewBridge: UIViewRepresentable {
             found.addGestureRecognizer(tap)
             chromeTapRecognizer = tap
 
+            reportViewportWidthIfNeeded(found.bounds.width)
             syncMetricsNow()
+        }
+
+        private func reportViewportWidthIfNeeded(_ width: CGFloat) {
+            guard width > 120, abs(width - lastReportedViewportWidth) >= 2 else { return }
+            lastReportedViewportWidth = width
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.onScrollViewWidthMeasured?(width)
+            }
         }
 
         func detach(unregisterWindowRouter: Bool = true) {
@@ -657,6 +693,10 @@ struct ReaderScrollViewBridge: UIViewRepresentable {
             let viewportH = sv.bounds.height
             let contentH = sv.contentSize.height
             let exactOffsetY = sv.contentOffset.y + topInset
+
+            if !isOffsetChange && !isContentSizeChange {
+                reportViewportWidthIfNeeded(viewportW)
+            }
 
             // 1. Imperative 120Hz ink notification (zero SwiftUI body diff!)
             inkScrollBridge.notifyImperativeScroll(

@@ -43,39 +43,38 @@ struct TypeclassCanvasViewport: View {
     let onTapNode: (String) -> Void
 
     var body: some View {
-        if store.activeMode == .typeclass {
-            let selectedId = store.selectedTypeclassId
-                ?? repository.typeclassNode(id: "Monad")?.id
-                ?? layout.nodes.first?.id
-            let ancestors = selectedId.map { repository.typeclassAncestors(for: $0) } ?? []
-            let descendants = selectedId.map { repository.typeclassDescendants(for: $0) } ?? []
-            let companions = selectedId.map { repository.typeclassCompanions(for: $0) } ?? []
+        let isTypeclassActive = store.activeMode == .typeclass
+        let selectedId = store.selectedTypeclassId
+            ?? repository.typeclassNode(id: "Monad")?.id
+            ?? layout.nodes.first?.id
+        let ancestors = selectedId.map { repository.typeclassAncestors(for: $0) } ?? []
+        let descendants = selectedId.map { repository.typeclassDescendants(for: $0) } ?? []
+        let companions = selectedId.map { repository.typeclassCompanions(for: $0) } ?? []
 
-            TypeclassGPUGraphViewportView(
-                layout: layout,
-                camera: camera,
-                selectedNodeId: selectedId,
-                ancestors: ancestors,
-                descendants: descendants,
-                companions: companions,
-                showConceptualEdges: showConceptualEdges,
-                palette: palette,
-                fontScale: fontScale,
-                reduceMotion: reduceMotion,
-                isGraphActive: isGraphActive,
-                isTypeclassModeActive: true,
-                onTapNode: onTapNode
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Haskell Typeclassopedia 代数图谱，共 \(layout.nodes.count) 个类型类节点")
-            .accessibilityValue(selectedId.map { "当前选中 \($0)" } ?? "未选中节点")
-            .accessibilityHint("轻点节点查看超类与子类谱系，双击节点打开定律与定义，双指缩放或拖动浏览，双击空白恢复全景")
-        } else {
-            // Strictly 0 GPU texture updates and 0 background work while off-tab!
-            Color.clear
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        // Keep the native UIScrollView + CAReplicatorLayer + baked CALayer textures permanently mounted
+        // inside keep-alive so tab switches are 0ms warm GPU flips; CADisplayLink & background tasks
+        // pause immediately at 0.0% CPU whenever `isTypeclassModeActive == false`.
+        TypeclassGPUGraphViewportView(
+            layout: layout,
+            camera: camera,
+            selectedNodeId: selectedId,
+            ancestors: ancestors,
+            descendants: descendants,
+            companions: companions,
+            showConceptualEdges: showConceptualEdges,
+            palette: palette,
+            fontScale: fontScale,
+            reduceMotion: reduceMotion,
+            isGraphActive: isGraphActive,
+            isTypeclassModeActive: isTypeclassActive,
+            onTapNode: onTapNode
+        )
+        .allowsHitTesting(isTypeclassActive)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Haskell Typeclassopedia 代数图谱，共 \(layout.nodes.count) 个类型类节点")
+        .accessibilityValue(selectedId.map { "当前选中 \($0)" } ?? "未选中节点")
+        .accessibilityHint("轻点节点查看超类与子类谱系，双击节点打开定律与定义，双指缩放或拖动浏览，双击空白恢复全景")
+        .accessibilityHidden(!isTypeclassActive)
     }
 }
 
@@ -190,13 +189,13 @@ private final class TypeclassWorldBitmapCache: @unchecked Sendable {
 
     private let staticCache: NSCache<NSString, TypeclassRenderedStaticBitmap> = {
         let c = NSCache<NSString, TypeclassRenderedStaticBitmap>()
-        c.totalCostLimit = 44 * 1024 * 1024 // ~44 MB cap (auto-evicts cleanly under memory pressure)
+        c.totalCostLimit = 64 * 1024 * 1024 // ~64 MB cap so Light + Dark @2x static worlds coexist without eviction
         return c
     }()
 
     private let overlayCache: NSCache<NSString, TypeclassRenderedOverlayBitmap> = {
         let c = NSCache<NSString, TypeclassRenderedOverlayBitmap>()
-        c.totalCostLimit = 28 * 1024 * 1024 // ~28 MB cap (~10-16 tightly cropped selection overlays)
+        c.totalCostLimit = 48 * 1024 * 1024 // ~48 MB cap so primary node + dual-theme selection overlays coexist
         return c
     }()
 
@@ -980,10 +979,14 @@ final class TypeclassGPUGraphPrewarmer {
 
     private static let initialIdleDelayNs: UInt64 = 2_800_000_000
     private static let sliceYieldDelayNs: UInt64 = 80_000_000
+    private static let dualThemeSliceYieldNs: UInt64 = 35_000_000
 
     private var prewarmTask: Task<Void, Never>?
+    private var dualThemePrewarmTask: Task<Void, Never>?
     private var inFlightSignature: String?
     private var completedSignature: String?
+    private var inFlightDualThemeKey: String?
+    private var completedDualThemeKey: String?
     private var didPrewarmRuntimeMetadata: Bool = false
 
     private init() {}
@@ -992,6 +995,197 @@ final class TypeclassGPUGraphPrewarmer {
         prewarmTask?.cancel()
         prewarmTask = nil
         inFlightSignature = nil
+    }
+
+    /// Stage 1 startup dual-theme pre-baker: pre-bakes BOTH `.light` and `.dark`
+    /// `TypeclassDraftingTileCache` tiles, Layer-2 `staticWorldImage`, Layer-3 `Monad`
+    /// `selectionOverlayImage`, and 28-node `TypeclassCanvasRenderCache` geometry in `.utility`
+    /// micro-slices so both first entry and `柔白 ↔ 墨夜` flips hit synchronous `<0.05ms` cache!
+    internal func prewarmDualTheme(repository: CurriculumRepository) {
+        let isHighContrast = UIAccessibility.isDarkerSystemColorsEnabled
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let displayScale: CGFloat = {
+            let sceneScale = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first?.screen.scale ?? 2.0
+            return (sceneScale.isFinite && sceneScale >= 1.0) ? max(sceneScale, 2.0) : 2.0
+        }()
+        let fontScale: ReaderFontScale = .standard
+        let scaleTag = Int((displayScale * 100).rounded())
+        let dualKey = "dual|\(fontScale.rawValue)|hc:\(isHighContrast ? 1 : 0)|rm:\(reduceMotion ? 1 : 0)|s:\(scaleTag)"
+
+        if completedDualThemeKey == dualKey {
+            return
+        }
+        if inFlightDualThemeKey == dualKey, dualThemePrewarmTask != nil {
+            return
+        }
+
+        dualThemePrewarmTask?.cancel()
+        inFlightDualThemeKey = dualKey
+
+        dualThemePrewarmTask = Task { @MainActor [weak self, weak repository] in
+            defer {
+                if self?.inFlightDualThemeKey == dualKey {
+                    self?.inFlightDualThemeKey = nil
+                    self?.dualThemePrewarmTask = nil
+                }
+            }
+            guard let self, let repository else { return }
+
+            if !repository.isCoreSecondaryLoaded {
+                await repository.ensureCoreSecondaryLoaded()
+                guard !Task.isCancelled else { return }
+            }
+
+            let dataset = repository.typeclassGraph
+            guard !dataset.nodes.isEmpty else { return }
+
+            let adjacencySnapshot: [String: TypeclassCanvasRenderCache.AdjacencySnapshot] = Dictionary(
+                uniqueKeysWithValues: dataset.nodes.map { node in
+                    (
+                        node.id,
+                        TypeclassCanvasRenderCache.AdjacencySnapshot(
+                            ancestors: repository.typeclassAncestors(for: node.id),
+                            descendants: repository.typeclassDescendants(for: node.id),
+                            companions: repository.typeclassCompanions(for: node.id)
+                        )
+                    )
+                }
+            )
+            TypeclassCanvasRenderCache.shared.registerAdjacency(adjacencySnapshot)
+
+            let targetSelectedId = repository.typeclassNode(id: "Monad")?.id ?? dataset.nodes.first?.id
+            let targetAdj = targetSelectedId.flatMap { adjacencySnapshot[$0] }
+                ?? TypeclassCanvasRenderCache.AdjacencySnapshot(ancestors: [], descendants: [], companions: [])
+
+            let lightPalette = EditorialPalette.forTheme(.light, highContrast: isHighContrast)
+            let darkPalette = EditorialPalette.forTheme(.dark, highContrast: isHighContrast)
+            let lightSnapshot = TypeclassBitmapPaletteSnapshot(concretePalette: lightPalette)
+            let darkSnapshot = TypeclassBitmapPaletteSnapshot(concretePalette: darkPalette)
+            let lightInk = UIColor(lightPalette.ink)
+            let darkInk = UIColor(darkPalette.ink)
+
+            // Slice 1: Warm "ALL" 28-node Sugiyama DAG layout
+            let allLayout = await Task.detached(priority: .utility) {
+                TypeclassLayoutCache.shared.layout(for: dataset, clusterFilter: "ALL")
+            }.value
+            guard !Task.isCancelled, !allLayout.nodes.isEmpty else { return }
+            try? await Task.sleep(nanoseconds: Self.dualThemeSliceYieldNs)
+            guard !Task.isCancelled else { return }
+
+            // Slice 2: Pre-bake Layer 1 drafting tiles for BOTH Light & Dark + Static World Geometry
+            let staticGeom = await Task.detached(priority: .utility) { () -> TypeclassCanvasRenderCache.StaticWorldGeometry in
+                TypeclassDraftingTileCache.shared.prewarmTiles(paletteKey: lightSnapshot.cacheKey, inkColor: lightInk)
+                TypeclassDraftingTileCache.shared.prewarmTiles(paletteKey: darkSnapshot.cacheKey, inkColor: darkInk)
+                return TypeclassCanvasRenderCache.shared.staticGeometry(for: allLayout, fontScale: fontScale)
+            }.value
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(nanoseconds: Self.dualThemeSliceYieldNs)
+            guard !Task.isCancelled else { return }
+
+            let staticGeomKey = "\(allLayout.layoutKey)|\(fontScale.rawValue)"
+            let hasSelection = (targetSelectedId != nil)
+
+            // Slice 3a & 3b: Pre-bake Layer 2 static world bitmaps for BOTH Light & Dark
+            for paletteSnapshot in [lightSnapshot, darkSnapshot] {
+                let sKey = TypeclassWorldBitmapCache.staticKey(
+                    staticGeometryKey: staticGeomKey,
+                    paletteKey: paletteSnapshot.cacheKey,
+                    hasSelection: hasSelection,
+                    showConceptualEdges: true,
+                    rasterScale: displayScale
+                )
+                await Task.detached(priority: .utility) {
+                    _ = TypeclassWorldBitmapCache.shared.staticWorldImage(
+                        key: sKey,
+                        canvasSize: allLayout.canvasSize,
+                        staticGeometry: staticGeom,
+                        palette: paletteSnapshot,
+                        hasSelection: hasSelection,
+                        showConceptualEdges: true,
+                        rasterScale: displayScale
+                    )
+                }.value
+                guard !Task.isCancelled else { return }
+                try? await Task.sleep(nanoseconds: Self.dualThemeSliceYieldNs)
+                guard !Task.isCancelled else { return }
+            }
+
+            // Slice 4a & 4b: Pre-bake Layer 3 `Monad` selection overlay for BOTH Light & Dark
+            if let targetSelectedId {
+                let monadBatch = await Task.detached(priority: .utility) {
+                    TypeclassCanvasRenderCache.shared.selectionOverlay(
+                        for: allLayout,
+                        staticGeometry: staticGeom,
+                        selectedNodeId: targetSelectedId,
+                        ancestors: targetAdj.ancestors,
+                        descendants: targetAdj.descendants,
+                        companions: targetAdj.companions,
+                        showConceptualEdges: true
+                    )
+                }.value
+                guard !Task.isCancelled else { return }
+
+                for paletteSnapshot in [lightSnapshot, darkSnapshot] {
+                    let oKey = TypeclassWorldBitmapCache.overlayKey(
+                        staticGeometryKey: staticGeomKey,
+                        paletteKey: paletteSnapshot.cacheKey,
+                        selectedNodeId: targetSelectedId,
+                        showConceptualEdges: true,
+                        reduceMotion: reduceMotion,
+                        rasterScale: displayScale
+                    )
+                    await Task.detached(priority: .utility) {
+                        _ = TypeclassWorldBitmapCache.shared.selectionOverlayImage(
+                            key: oKey,
+                            canvasSize: allLayout.canvasSize,
+                            staticGeometry: staticGeom,
+                            selectionOverlay: monadBatch,
+                            selectedNodeId: targetSelectedId,
+                            showConceptualEdges: true,
+                            reduceMotion: reduceMotion,
+                            palette: paletteSnapshot,
+                            rasterScale: displayScale
+                        )
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    try? await Task.sleep(nanoseconds: Self.dualThemeSliceYieldNs)
+                    guard !Task.isCancelled else { return }
+                }
+            }
+
+            // Slice 5: Pre-warm all 28 nodes' vector selection geometry immediately in Stage 1 (no 3.5s delay!)
+            await Task.detached(priority: .utility) {
+                TypeclassCanvasRenderCache.shared.prewarm(
+                    layout: allLayout,
+                    adjacencyById: adjacencySnapshot,
+                    fontScale: fontScale
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+
+            // Slice 6: Pre-warm Swift runtime generic metadata
+            if !self.didPrewarmRuntimeMetadata {
+                await Task.detached(priority: .utility) {
+                    _ = String(reflecting: TypeclassSidebarView.self)
+                    _ = String(reflecting: TypeclassDetailView.self)
+                    _ = String(reflecting: TypeclassGraphStageHost.self)
+                    _ = String(reflecting: TypeclassGraphStageView.self)
+                    _ = String(reflecting: TypeclassCanvasViewport.self)
+                    _ = String(reflecting: TypeclassGPUGraphViewportView.self)
+                    _ = String(reflecting: TypeclassGPUGraphHostView.self)
+                    _ = String(reflecting: TypeclassFloatingSpecimenCardHost.self)
+                    _ = String(reflecting: TypeclassFloatingCameraPill.self)
+                    _ = String(reflecting: TypeclassSpecimenSheetView.self)
+                    _ = String(reflecting: GeckoTypeSignatureDiagram.self)
+                }.value
+                guard !Task.isCancelled else { return }
+                self.didPrewarmRuntimeMetadata = true
+            }
+
+            self.completedDualThemeKey = dualKey
+        }
     }
 
     func scheduleIfEligible(
@@ -1131,54 +1325,52 @@ final class TypeclassGPUGraphPrewarmer {
         rasterScale: CGFloat,
         reduceMotion: Bool
     ) async -> Bool {
-        let paletteSnapshot = TypeclassBitmapPaletteSnapshot(concretePalette: concretePalette)
-        let tilePaletteKey = concretePalette.cacheKey
-        let tileInkColor = UIColor(concretePalette.ink)
+        let oppositeTheme: ReaderTheme = concretePalette.isDark ? .light : .dark
+        let oppositePalette = EditorialPalette.forTheme(oppositeTheme, highContrast: concretePalette.isHighContrast)
+        let primarySnapshot = TypeclassBitmapPaletteSnapshot(concretePalette: concretePalette)
+        let oppositeSnapshot = TypeclassBitmapPaletteSnapshot(concretePalette: oppositePalette)
+        let primaryInkColor = UIColor(concretePalette.ink)
+        let oppositeInkColor = UIColor(oppositePalette.ink)
 
-        // Slice 2a: Pre-bake Layer 1 (drafting dot tiles) + static world vector geometry
+        // Slice 2a: Pre-bake Layer 1 (drafting dot tiles for BOTH themes) + static world vector geometry
         let staticGeom = await Task.detached(priority: .utility) { () -> TypeclassCanvasRenderCache.StaticWorldGeometry in
-            TypeclassDraftingTileCache.shared.prewarmTiles(paletteKey: tilePaletteKey, inkColor: tileInkColor)
+            TypeclassDraftingTileCache.shared.prewarmTiles(paletteKey: primarySnapshot.cacheKey, inkColor: primaryInkColor)
+            TypeclassDraftingTileCache.shared.prewarmTiles(paletteKey: oppositeSnapshot.cacheKey, inkColor: oppositeInkColor)
             return TypeclassCanvasRenderCache.shared.staticGeometry(for: allLayout, fontScale: fontScale)
         }.value
         guard isStillIdle(store: store) else { return false }
         guard await yieldSlice(store: store) else { return false }
 
-        // Slice 2b: Pre-bake Layer 2 (static 28-node world GPU bitmap for current theme)
+        // Slice 2b: Pre-bake Layer 2 (static 28-node world GPU bitmap for active + opposite theme)
         let staticGeomKey = "\(allLayout.layoutKey)|\(fontScale.rawValue)"
         let hasSelection = (targetSelectedId != nil)
-        let sKey = TypeclassWorldBitmapCache.staticKey(
-            staticGeometryKey: staticGeomKey,
-            paletteKey: paletteSnapshot.cacheKey,
-            hasSelection: hasSelection,
-            showConceptualEdges: true,
-            rasterScale: rasterScale
-        )
-        await Task.detached(priority: .utility) {
-            _ = TypeclassWorldBitmapCache.shared.staticWorldImage(
-                key: sKey,
-                canvasSize: allLayout.canvasSize,
-                staticGeometry: staticGeom,
-                palette: paletteSnapshot,
+        for snapshot in [primarySnapshot, oppositeSnapshot] {
+            let sKey = TypeclassWorldBitmapCache.staticKey(
+                staticGeometryKey: staticGeomKey,
+                paletteKey: snapshot.cacheKey,
                 hasSelection: hasSelection,
                 showConceptualEdges: true,
                 rasterScale: rasterScale
             )
-        }.value
-        guard isStillIdle(store: store) else { return false }
-        guard await yieldSlice(store: store) else { return false }
-
-        // Slice 2c: Pre-bake Layer 3 (initial selected node `Monad` overlay GPU bitmap)
-        if let targetSelectedId {
-            let oKey = TypeclassWorldBitmapCache.overlayKey(
-                staticGeometryKey: staticGeomKey,
-                paletteKey: paletteSnapshot.cacheKey,
-                selectedNodeId: targetSelectedId,
-                showConceptualEdges: true,
-                reduceMotion: reduceMotion,
-                rasterScale: rasterScale
-            )
             await Task.detached(priority: .utility) {
-                let batch = TypeclassCanvasRenderCache.shared.selectionOverlay(
+                _ = TypeclassWorldBitmapCache.shared.staticWorldImage(
+                    key: sKey,
+                    canvasSize: allLayout.canvasSize,
+                    staticGeometry: staticGeom,
+                    palette: snapshot,
+                    hasSelection: hasSelection,
+                    showConceptualEdges: true,
+                    rasterScale: rasterScale
+                )
+            }.value
+            guard isStillIdle(store: store) else { return false }
+            guard await yieldSlice(store: store) else { return false }
+        }
+
+        // Slice 2c: Pre-bake Layer 3 (initial selected node `Monad` overlay GPU bitmap for active + opposite theme)
+        if let targetSelectedId {
+            let batch = await Task.detached(priority: .utility) {
+                TypeclassCanvasRenderCache.shared.selectionOverlay(
                     for: allLayout,
                     staticGeometry: staticGeom,
                     selectedNodeId: targetSelectedId,
@@ -1187,22 +1379,37 @@ final class TypeclassGPUGraphPrewarmer {
                     companions: companions,
                     showConceptualEdges: true
                 )
-                _ = TypeclassWorldBitmapCache.shared.selectionOverlayImage(
-                    key: oKey,
-                    canvasSize: allLayout.canvasSize,
-                    staticGeometry: staticGeom,
-                    selectionOverlay: batch,
+            }.value
+            guard isStillIdle(store: store) else { return false }
+
+            for snapshot in [primarySnapshot, oppositeSnapshot] {
+                let oKey = TypeclassWorldBitmapCache.overlayKey(
+                    staticGeometryKey: staticGeomKey,
+                    paletteKey: snapshot.cacheKey,
                     selectedNodeId: targetSelectedId,
                     showConceptualEdges: true,
                     reduceMotion: reduceMotion,
-                    palette: paletteSnapshot,
                     rasterScale: rasterScale
                 )
-            }.value
-            guard isStillIdle(store: store) else { return false }
+                await Task.detached(priority: .utility) {
+                    _ = TypeclassWorldBitmapCache.shared.selectionOverlayImage(
+                        key: oKey,
+                        canvasSize: allLayout.canvasSize,
+                        staticGeometry: staticGeom,
+                        selectionOverlay: batch,
+                        selectedNodeId: targetSelectedId,
+                        showConceptualEdges: true,
+                        reduceMotion: reduceMotion,
+                        palette: snapshot,
+                        rasterScale: rasterScale
+                    )
+                }.value
+                guard isStillIdle(store: store) else { return false }
+                guard await yieldSlice(store: store) else { return false }
+            }
         }
 
-        return await yieldSlice(store: store)
+        return true
     }
 
     private func prewarmRuntimeMetadataIfNeeded(store: AppStateStore) async -> Bool {
@@ -1295,11 +1502,30 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
     private var resolvedPalette: EditorialPalette = .light
     private var fontScale: ReaderFontScale = .standard
 
+    // Weak active instance for StudioWindowTransition dual-theme readiness barrier
+    private static weak var activeInstance: TypeclassGPUGraphHostView?
+
+    private static let primaryPrebakeNodeIds: [String] = [
+        "Monad", "Functor", "Applicative",
+        "Eq", "Ord", "Show", "Semigroup", "Monoid",
+        "Alternative", "Foldable", "Traversable", "MonadIO"
+    ]
+
     // Lifecycle & camera state
     var isDetailSheetOpen: Bool = false
     var reduceMotion: Bool = false
-    var isGraphActive: Bool = true
-    var isTypeclassModeActive: Bool = true
+    var isGraphActive: Bool = true {
+        didSet {
+            guard oldValue != isGraphActive else { return }
+            handleActiveVisibilityChanged()
+        }
+    }
+    var isTypeclassModeActive: Bool = true {
+        didSet {
+            guard oldValue != isTypeclassModeActive else { return }
+            handleActiveVisibilityChanged()
+        }
+    }
     var onTapNode: ((String) -> Void)?
     var onZoomPercentChanged: ((Int) -> Void)?
     private(set) var hasFittedInitial: Bool = false
@@ -1312,6 +1538,11 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
     private var currentRasterTier: Int = 1 // 1 = base displayScale (~2.0), 2 = high-zoom (~3.5)
     private var asyncRasterTask: Task<Void, Never>?
     private var inFlightBakeKey: String = ""
+    private var oppositeThemePrebakeTask: Task<Void, Never>?
+    private var inFlightOppositePrebakeKey: String = ""
+    private var primaryOverlaysPrebakeTask: Task<Void, Never>?
+    private var completedPrimaryOverlaysKey: String = ""
+    private var pendingThemeCommitWaiters: [(id: UUID, completion: @MainActor () -> Void, timeoutTask: Task<Void, Never>)] = []
     #if DEBUG
     private var pendingDebugSweepWaitTask: Task<Void, Never>?
     #endif
@@ -1342,10 +1573,124 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
 
     deinit {
         asyncRasterTask?.cancel()
+        oppositeThemePrebakeTask?.cancel()
+        primaryOverlaysPrebakeTask?.cancel()
         #if DEBUG
         pendingDebugSweepWaitTask?.cancel()
         #endif
         displayLink?.invalidate()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil && isTypeclassModeActive && isGraphActive {
+            Self.activeInstance = self
+        } else if window == nil {
+            cancelCameraAnimation()
+            cancelOppositeThemePrebake()
+            cancelPrimaryOverlaysPrebake()
+            flushThemeCommitWaiters()
+            if Self.activeInstance === self {
+                Self.activeInstance = nil
+            }
+        }
+    }
+
+    private func handleActiveVisibilityChanged() {
+        if isTypeclassModeActive && isGraphActive {
+            if window != nil {
+                Self.activeInstance = self
+            }
+        } else {
+            cancelCameraAnimation()
+            cancelOppositeThemePrebake()
+            cancelPrimaryOverlaysPrebake()
+            flushThemeCommitWaiters()
+            if Self.activeInstance === self {
+                Self.activeInstance = nil
+            }
+        }
+    }
+
+    /// Readiness barrier called by `StudioWindowTransition.crossDissolve` during `柔白 ↔ 墨夜` theme switches:
+    /// - If Typeclass is inactive, or the target theme bitmap is already cached / not baking, invokes `completion()` immediately.
+    /// - If a rare async bake is still in flight, holds the opaque snapshot until `commitBakedBitmaps` lands (capped at `maxWaitMs`).
+    internal static func waitForNextThemeCommitIfActive(
+        maxWaitMs: Int = 160,
+        completion: @escaping @MainActor () -> Void
+    ) {
+        guard let host = activeInstance,
+              host.isTypeclassModeActive,
+              host.isGraphActive,
+              host.window != nil,
+              !host.layout.nodes.isEmpty else {
+            completion()
+            return
+        }
+        host.waitForCurrentBakeCommitIfNeeded(maxWaitMs: maxWaitMs, completion: completion)
+    }
+
+    private func waitForCurrentBakeCommitIfNeeded(
+        maxWaitMs: Int,
+        completion: @escaping @MainActor () -> Void
+    ) {
+        if let style = window?.overrideUserInterfaceStyle, style != .unspecified {
+            let targetDark = (style == .dark)
+            if targetDark != resolvedPalette.isDark {
+                resolvedPalette = EditorialPalette.forTheme(
+                    targetDark ? .dark : .light,
+                    highContrast: sourcePalette.isHighContrast
+                )
+                syncDraftingGridTilesIfNeeded(cacheOnly: false)
+                syncBakedGraphLayersIfNeeded(
+                    rasterScale: activeRasterScale(forTier: currentRasterTier),
+                    allowAsyncBake: true
+                )
+                syncDraftingGridTransform()
+            }
+        }
+
+        guard asyncRasterTask != nil else {
+            completion()
+            return
+        }
+
+        let clampedWaitMs = max(maxWaitMs, 16)
+        let waiterId = UUID()
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(clampedWaitMs) * 1_000_000)
+            guard !Task.isCancelled else { return }
+            self?.completeThemeCommitWaiter(id: waiterId)
+        }
+        pendingThemeCommitWaiters.append((id: waiterId, completion: completion, timeoutTask: timeoutTask))
+    }
+
+    private func completeThemeCommitWaiter(id: UUID) {
+        guard let idx = pendingThemeCommitWaiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = pendingThemeCommitWaiters.remove(at: idx)
+        waiter.timeoutTask.cancel()
+        waiter.completion()
+    }
+
+    private func flushThemeCommitWaiters() {
+        guard !pendingThemeCommitWaiters.isEmpty else { return }
+        let waiters = pendingThemeCommitWaiters
+        pendingThemeCommitWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters {
+            waiter.timeoutTask.cancel()
+            waiter.completion()
+        }
+    }
+
+    private func cancelOppositeThemePrebake() {
+        oppositeThemePrebakeTask?.cancel()
+        oppositeThemePrebakeTask = nil
+        inFlightOppositePrebakeKey = ""
+    }
+
+    private func cancelPrimaryOverlaysPrebake() {
+        primaryOverlaysPrebakeTask?.cancel()
+        primaryOverlaysPrebakeTask = nil
     }
 
     private func commonInit() {
@@ -1474,6 +1819,10 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
         camera.layout = layout
         camera.attach(hostView: self)
 
+        if isTypeclassModeActive && isGraphActive && window != nil {
+            Self.activeInstance = self
+        }
+
         if layoutChanged {
             reconfigureWorldContainer(for: layout.canvasSize)
             if bounds.width > 40, bounds.height > 40 {
@@ -1482,7 +1831,7 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
                     focusNode(pending.nodeId, forceCenter: pending.forceCenter)
                 } else {
                     userHasManuallyTransformed = false
-                    fitToViewport(bounds.size, animated: hasFittedInitial && isGraphActive)
+                    fitToViewport(bounds.size, animated: hasFittedInitial && isGraphActive && isTypeclassModeActive)
                 }
             }
         } else if !hasFittedInitial && bounds.width > 40 && bounds.height > 40 {
@@ -1494,9 +1843,16 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
             }
         }
 
-        syncDraftingGridTilesIfNeeded()
-        syncBakedGraphLayersIfNeeded(rasterScale: activeRasterScale(forTier: currentRasterTier))
+        let allowWork = isTypeclassModeActive && isGraphActive
+        syncDraftingGridTilesIfNeeded(cacheOnly: !allowWork)
+        syncBakedGraphLayersIfNeeded(
+            rasterScale: activeRasterScale(forTier: currentRasterTier),
+            allowAsyncBake: allowWork || (staticWorldLayer.contents == nil)
+        )
         syncDraftingGridTransform()
+        if allowWork {
+            schedulePrimaryOverlaysPrebakeIfNeeded(rasterScale: activeRasterScale(forTier: currentRasterTier))
+        }
     }
 
     func applyLayoutChange(
@@ -1530,8 +1886,12 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
         let paletteChanged = (nextPalette.cacheKey != resolvedPalette.cacheKey)
         resolvedPalette = nextPalette
         if paletteChanged {
-            syncDraftingGridTilesIfNeeded()
-            syncBakedGraphLayersIfNeeded(rasterScale: activeRasterScale(forTier: currentRasterTier))
+            let allowWork = isTypeclassModeActive && isGraphActive
+            syncDraftingGridTilesIfNeeded(cacheOnly: !allowWork)
+            syncBakedGraphLayersIfNeeded(
+                rasterScale: activeRasterScale(forTier: currentRasterTier),
+                allowAsyncBake: allowWork
+            )
             syncDraftingGridTransform()
         }
     }
@@ -1679,9 +2039,12 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
 
     // MARK: - Layer 1 / 2 / 3 Sync (Zero Calls During Pan/Pinch!)
 
-    private func syncDraftingGridTilesIfNeeded() {
+    private func syncDraftingGridTilesIfNeeded(cacheOnly: Bool = false) {
         let key = resolvedPalette.cacheKey
         guard key != lastGridPaletteKey else { return }
+        if cacheOnly && !TypeclassDraftingTileCache.shared.hasCachedTiles(paletteKey: key) {
+            return
+        }
         lastGridPaletteKey = key
 
         let tiles = TypeclassDraftingTileCache.shared.tiles(for: resolvedPalette)
@@ -1762,7 +2125,7 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
     /// - Strictly asynchronous off-main-thread `Task.detached` geometry + `UIGraphicsImageRenderer` bake
     ///   on ANY cache miss (cold tab entry, first node tap, theme switch, or zoom-tier upgrade) so
     ///   `makeUIView` / `updateUIView` NEVER block the main thread or trigger entry hangs on A10X!
-    private func syncBakedGraphLayersIfNeeded(rasterScale: CGFloat) {
+    private func syncBakedGraphLayersIfNeeded(rasterScale: CGFloat, allowAsyncBake: Bool = true) {
         let currentLayout = layout
         guard !currentLayout.nodes.isEmpty else { return }
 
@@ -1788,7 +2151,12 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
 
         let needsStatic = (sKey != lastStaticRenderKey)
         let needsOverlay = (oKey != lastOverlayRenderKey)
-        guard needsStatic || needsOverlay else { return }
+        guard needsStatic || needsOverlay else {
+            if isTypeclassModeActive && isGraphActive {
+                scheduleOppositeThemePrebakeIfNeeded(rasterScale: rasterScale)
+            }
+            return
+        }
 
         let (staticSatisfied, overlaySatisfied) = applyCachedBitmapsIfAvailable(
             sKey: sKey,
@@ -1799,8 +2167,17 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
             rasterScale: rasterScale
         )
         if staticSatisfied && overlaySatisfied {
+            asyncRasterTask?.cancel()
+            asyncRasterTask = nil
+            inFlightBakeKey = ""
+            flushThemeCommitWaiters()
+            if isTypeclassModeActive && isGraphActive {
+                scheduleOppositeThemePrebakeIfNeeded(rasterScale: rasterScale)
+            }
             return
         }
+
+        guard allowAsyncBake else { return }
 
         let request = BakeRequest(
             layout: currentLayout,
@@ -1820,7 +2197,8 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
         scheduleAsyncBitmapBake(
             request: request,
             bakeStaticNeeded: !staticSatisfied,
-            bakeOverlayNeeded: !overlaySatisfied
+            bakeOverlayNeeded: !overlaySatisfied,
+            priority: (isTypeclassModeActive && isGraphActive) ? .userInitiated : .utility
         )
     }
 
@@ -1870,7 +2248,8 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
     private func scheduleAsyncBitmapBake(
         request: BakeRequest,
         bakeStaticNeeded: Bool,
-        bakeOverlayNeeded: Bool
+        bakeOverlayNeeded: Bool,
+        priority: TaskPriority = .userInitiated
     ) {
         // Never cancel and restart an already in-flight bake for the exact same `(sKey, oKey)` when SwiftUI
         // invokes `updateUIView` during initial geometry settlement.
@@ -1882,7 +2261,7 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
         asyncRasterTask?.cancel()
         inFlightBakeKey = targetBakeKey
         asyncRasterTask = Task { [weak self] in
-            let baked = await Task.detached(priority: .userInitiated) { () -> (CGImage?, TypeclassRenderedOverlayBitmap?) in
+            let baked = await Task.detached(priority: priority) { () -> (CGImage?, TypeclassRenderedOverlayBitmap?) in
                 let geom = TypeclassCanvasRenderCache.shared.staticGeometry(
                     for: request.layout,
                     fontScale: request.fontScale
@@ -1934,7 +2313,12 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
             guard self.layout.layoutKey == request.layout.layoutKey,
                   self.selectedNodeId == request.selectedNodeId,
                   self.showConceptualEdges == request.showConceptualEdges,
-                  self.resolvedPalette.cacheKey == request.snapshot.cacheKey else { return }
+                  self.resolvedPalette.cacheKey == request.snapshot.cacheKey else {
+                if self.asyncRasterTask == nil {
+                    self.flushThemeCommitWaiters()
+                }
+                return
+            }
 
             self.commitBakedBitmaps(
                 staticImg: baked.0,
@@ -1943,6 +2327,213 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
                 overlayKey: request.overlayKey,
                 rasterScale: request.rasterScale
             )
+            self.flushThemeCommitWaiters()
+            if self.isTypeclassModeActive && self.isGraphActive {
+                self.scheduleOppositeThemePrebakeIfNeeded(rasterScale: request.rasterScale)
+            }
+        }
+    }
+
+    /// Whenever `(layoutKey, selectedNodeId, rasterScale)` commits for theme `T`, schedules a `+180ms`
+    /// `.utility` background task to pre-bake the opposite theme `!T` for that exact tuple so any
+    /// `柔白 ↔ 墨夜` theme toggle hits `<0.05ms` synchronous cache on Frame 0!
+    private func scheduleOppositeThemePrebakeIfNeeded(rasterScale: CGFloat) {
+        guard isTypeclassModeActive, isGraphActive, !layout.nodes.isEmpty else { return }
+
+        let oppositeTheme: ReaderTheme = resolvedPalette.isDark ? .light : .dark
+        let oppositePalette = EditorialPalette.forTheme(oppositeTheme, highContrast: resolvedPalette.isHighContrast)
+        let oppSnapshot = TypeclassBitmapPaletteSnapshot(concretePalette: oppositePalette)
+        let oppInk = UIColor(oppositePalette.ink)
+
+        let currentLayout = layout
+        let currentFontScale = fontScale
+        let currentSelectedId = selectedNodeId
+        let hasSelection = (currentSelectedId != nil)
+        let currentConceptual = showConceptualEdges
+        let currentReduceMotion = reduceMotion
+        let currentAncestors = ancestors
+        let currentDescendants = descendants
+        let currentCompanions = companions
+
+        let staticGeomKey = "\(currentLayout.layoutKey)|\(currentFontScale.rawValue)"
+        let oppStaticKey = TypeclassWorldBitmapCache.staticKey(
+            staticGeometryKey: staticGeomKey,
+            paletteKey: oppSnapshot.cacheKey,
+            hasSelection: hasSelection,
+            showConceptualEdges: currentConceptual,
+            rasterScale: rasterScale
+        )
+        let oppOverlayKey = TypeclassWorldBitmapCache.overlayKey(
+            staticGeometryKey: staticGeomKey,
+            paletteKey: oppSnapshot.cacheKey,
+            selectedNodeId: currentSelectedId,
+            showConceptualEdges: currentConceptual,
+            reduceMotion: currentReduceMotion,
+            rasterScale: rasterScale
+        )
+
+        let tilesReady = TypeclassDraftingTileCache.shared.hasCachedTiles(paletteKey: oppSnapshot.cacheKey)
+        let staticReady = TypeclassWorldBitmapCache.shared.cachedStaticWorld(key: oppStaticKey) != nil
+        let overlayReady = (currentSelectedId == nil)
+            || (TypeclassWorldBitmapCache.shared.cachedSelectionOverlay(key: oppOverlayKey) != nil)
+        if tilesReady && staticReady && overlayReady {
+            return
+        }
+
+        let jobKey = "\(oppStaticKey)||\(oppOverlayKey)"
+        if oppositeThemePrebakeTask != nil && inFlightOppositePrebakeKey == jobKey {
+            return
+        }
+
+        oppositeThemePrebakeTask?.cancel()
+        inFlightOppositePrebakeKey = jobKey
+        oppositeThemePrebakeTask = Task { @MainActor [weak self] in
+            defer {
+                if self?.inFlightOppositePrebakeKey == jobKey {
+                    self?.inFlightOppositePrebakeKey = ""
+                    self?.oppositeThemePrebakeTask = nil
+                }
+            }
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            guard !Task.isCancelled, let self, self.isTypeclassModeActive, self.isGraphActive else { return }
+
+            await Task.detached(priority: .utility) {
+                if !tilesReady {
+                    TypeclassDraftingTileCache.shared.prewarmTiles(paletteKey: oppSnapshot.cacheKey, inkColor: oppInk)
+                }
+                guard !Task.isCancelled else { return }
+                let geom = TypeclassCanvasRenderCache.shared.staticGeometry(
+                    for: currentLayout,
+                    fontScale: currentFontScale
+                )
+                if !staticReady {
+                    _ = TypeclassWorldBitmapCache.shared.staticWorldImage(
+                        key: oppStaticKey,
+                        canvasSize: currentLayout.canvasSize,
+                        staticGeometry: geom,
+                        palette: oppSnapshot,
+                        hasSelection: hasSelection,
+                        showConceptualEdges: currentConceptual,
+                        rasterScale: rasterScale
+                    )
+                }
+                guard !Task.isCancelled else { return }
+                if let currentSelectedId, !overlayReady {
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                    guard !Task.isCancelled else { return }
+                    let batch = TypeclassCanvasRenderCache.shared.selectionOverlay(
+                        for: currentLayout,
+                        staticGeometry: geom,
+                        selectedNodeId: currentSelectedId,
+                        ancestors: currentAncestors,
+                        descendants: currentDescendants,
+                        companions: currentCompanions,
+                        showConceptualEdges: currentConceptual
+                    )
+                    _ = TypeclassWorldBitmapCache.shared.selectionOverlayImage(
+                        key: oppOverlayKey,
+                        canvasSize: currentLayout.canvasSize,
+                        staticGeometry: geom,
+                        selectionOverlay: batch,
+                        selectedNodeId: currentSelectedId,
+                        showConceptualEdges: currentConceptual,
+                        reduceMotion: currentReduceMotion,
+                        palette: oppSnapshot,
+                        rasterScale: rasterScale
+                    )
+                }
+            }.value
+        }
+    }
+
+    /// Micro-sliced `.utility` background pre-bake of Layer-3 `selectionOverlayImage` entries for the
+    /// primary sidebar nodes so tapping sidebar rows hits synchronous `<0.05ms` `CALayer.contents` swaps!
+    private func schedulePrimaryOverlaysPrebakeIfNeeded(rasterScale: CGFloat) {
+        guard isTypeclassModeActive, isGraphActive, !layout.nodes.isEmpty else { return }
+
+        let currentLayout = layout
+        let currentFontScale = fontScale
+        let currentConceptual = showConceptualEdges
+        let currentReduceMotion = reduceMotion
+        let snapshot = TypeclassBitmapPaletteSnapshot(concretePalette: resolvedPalette)
+        let staticGeomKey = "\(currentLayout.layoutKey)|\(currentFontScale.rawValue)"
+        let scaleTag = Int((rasterScale * 100).rounded())
+        let batchKey = "\(staticGeomKey)|\(snapshot.cacheKey)|con:\(currentConceptual ? 1 : 0)|rm:\(currentReduceMotion ? 1 : 0)|s:\(scaleTag)"
+
+        guard completedPrimaryOverlaysKey != batchKey else { return }
+
+        let targetIds = Self.primaryPrebakeNodeIds.filter { id in
+            guard currentLayout.nodesById[id] != nil else { return false }
+            let oKey = TypeclassWorldBitmapCache.overlayKey(
+                staticGeometryKey: staticGeomKey,
+                paletteKey: snapshot.cacheKey,
+                selectedNodeId: id,
+                showConceptualEdges: currentConceptual,
+                reduceMotion: currentReduceMotion,
+                rasterScale: rasterScale
+            )
+            return TypeclassWorldBitmapCache.shared.cachedSelectionOverlay(key: oKey) == nil
+        }
+
+        if targetIds.isEmpty {
+            completedPrimaryOverlaysKey = batchKey
+            return
+        }
+
+        primaryOverlaysPrebakeTask?.cancel()
+        primaryOverlaysPrebakeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            guard !Task.isCancelled, let self, self.isTypeclassModeActive, self.isGraphActive else { return }
+
+            for nodeId in targetIds {
+                guard !Task.isCancelled, self.isTypeclassModeActive, self.isGraphActive else { return }
+                guard let adj = TypeclassCanvasRenderCache.shared.adjacency(for: nodeId) else { continue }
+                let oKey = TypeclassWorldBitmapCache.overlayKey(
+                    staticGeometryKey: staticGeomKey,
+                    paletteKey: snapshot.cacheKey,
+                    selectedNodeId: nodeId,
+                    showConceptualEdges: currentConceptual,
+                    reduceMotion: currentReduceMotion,
+                    rasterScale: rasterScale
+                )
+                if TypeclassWorldBitmapCache.shared.cachedSelectionOverlay(key: oKey) != nil {
+                    continue
+                }
+
+                await Task.detached(priority: .utility) {
+                    let geom = TypeclassCanvasRenderCache.shared.staticGeometry(
+                        for: currentLayout,
+                        fontScale: currentFontScale
+                    )
+                    let batch = TypeclassCanvasRenderCache.shared.selectionOverlay(
+                        for: currentLayout,
+                        staticGeometry: geom,
+                        selectedNodeId: nodeId,
+                        ancestors: adj.ancestors,
+                        descendants: adj.descendants,
+                        companions: adj.companions,
+                        showConceptualEdges: currentConceptual
+                    )
+                    _ = TypeclassWorldBitmapCache.shared.selectionOverlayImage(
+                        key: oKey,
+                        canvasSize: currentLayout.canvasSize,
+                        staticGeometry: geom,
+                        selectionOverlay: batch,
+                        selectedNodeId: nodeId,
+                        showConceptualEdges: currentConceptual,
+                        reduceMotion: currentReduceMotion,
+                        palette: snapshot,
+                        rasterScale: rasterScale
+                    )
+                }.value
+
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+
+            if !Task.isCancelled {
+                self.completedPrimaryOverlaysKey = batchKey
+            }
+            self.primaryOverlaysPrebakeTask = nil
         }
     }
 
@@ -2022,7 +2613,7 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
         let fromScale = scrollView.zoomScale
         let fromOffset = scrollView.contentOffset
 
-        if reduceMotion || duration <= 0.01 ||
+        if reduceMotion || !isTypeclassModeActive || !isGraphActive || duration <= 0.01 ||
             (abs(clampedScale - fromScale) < 0.001 && hypot(targetOffset.x - fromOffset.x, targetOffset.y - fromOffset.y) < 0.5) {
             applyCameraImmediately(scale: clampedScale, contentOffset: targetOffset)
             scheduleZoomAdaptiveRasterCheck(for: clampedScale)
@@ -2067,6 +2658,10 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
     }
 
     func handleDisplayLinkTick(_ link: CADisplayLink) {
+        guard isTypeclassModeActive else {
+            cancelCameraAnimation()
+            return
+        }
         let now = CACurrentMediaTime()
 
         #if DEBUG

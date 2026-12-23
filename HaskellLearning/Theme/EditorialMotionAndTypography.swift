@@ -92,14 +92,20 @@ public enum StudioWindowTransition {
         }
     }
 
+    private final class RevealGate {
+        var didStart: Bool = false
+    }
+
     private static weak var activeOverlay: UIView?
     private static var activeTrigger: NextFrameTrigger?
+    private static var activeBarrierTimeoutTask: Task<Void, Never>?
     private static var transitionGeneration: UInt64 = 0
 
     public static func crossDissolve(
         duration: TimeInterval,
         reduceMotion: Bool,
         overrideUserInterfaceStyle: UIUserInterfaceStyle? = nil,
+        prepareBeforeReveal: (@MainActor (@escaping @MainActor () -> Void) -> Void)? = nil,
         commit: @escaping @MainActor () -> Void
     ) {
         transitionGeneration &+= 1
@@ -107,6 +113,8 @@ public enum StudioWindowTransition {
 
         activeTrigger?.cancel()
         activeTrigger = nil
+        activeBarrierTimeoutTask?.cancel()
+        activeBarrierTimeoutTask = nil
 
         let commitAtomically: @MainActor (UIWindow?) -> Void = { window in
             UIView.performWithoutAnimation {
@@ -176,17 +184,47 @@ public enum StudioWindowTransition {
                     return
                 }
                 activeTrigger = nil
-                UIView.animate(
-                    withDuration: duration,
-                    delay: 0,
-                    options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
-                ) {
-                    snapshot.alpha = 0.0
-                } completion: { _ in
-                    snapshot.removeFromSuperview()
-                    if activeOverlay === snapshot {
-                        activeOverlay = nil
+
+                let revealGate = RevealGate()
+                let startReveal: @MainActor () -> Void = {
+                    guard !revealGate.didStart else { return }
+                    revealGate.didStart = true
+                    activeBarrierTimeoutTask?.cancel()
+                    activeBarrierTimeoutTask = nil
+
+                    guard transitionGeneration == generation, snapshot.superview != nil else {
+                        snapshot.removeFromSuperview()
+                        if activeOverlay === snapshot { activeOverlay = nil }
+                        return
                     }
+
+                    UIView.animate(
+                        withDuration: duration,
+                        delay: 0,
+                        options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+                    ) {
+                        snapshot.alpha = 0.0
+                    } completion: { _ in
+                        snapshot.removeFromSuperview()
+                        if activeOverlay === snapshot {
+                            activeOverlay = nil
+                        }
+                    }
+                }
+
+                if let prepareBeforeReveal {
+                    // Safety ceiling (160ms): guarantees the opaque window snapshot can never hang
+                    // while waiting for an async GPU texture commit (e.g. Typeclass dual-theme miss).
+                    activeBarrierTimeoutTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 160_000_000)
+                        guard !Task.isCancelled else { return }
+                        startReveal()
+                    }
+                    prepareBeforeReveal {
+                        startReveal()
+                    }
+                } else {
+                    startReveal()
                 }
             }
         }

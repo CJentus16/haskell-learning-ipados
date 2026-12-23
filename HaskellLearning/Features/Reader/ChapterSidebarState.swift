@@ -318,7 +318,7 @@ final class SectionRowState {
 @MainActor
 @Observable
 final class ChapterSidebarSelectionStore {
-    static let accordionSpring: Animation = .spring(response: 0.24, dampingFraction: 0.86)
+    static let accordionSpring: Animation = .easeOut(duration: 0.14)
 
     @ObservationIgnored private var chapterStates: [Int: ChapterRowState] = [:]
     @ObservationIgnored private var statusStates: [Int: ChapterStatusState] = [:]
@@ -334,8 +334,6 @@ final class ChapterSidebarSelectionStore {
     @ObservationIgnored private var syncedBookmarkedIds: Set<Int> = []
     @ObservationIgnored private var didInitialSync: Bool = false
 
-    @ObservationIgnored private var pendingCommitToken: UInt64 = 0
-    @ObservationIgnored private var pendingCommitWorkItem: DispatchWorkItem? = nil
     @ObservationIgnored private var pendingExternalSyncToken: UInt64 = 0
     @ObservationIgnored private var pendingExternalSyncWorkItem: DispatchWorkItem? = nil
     @ObservationIgnored private var chapterOrderIndexById: [Int: Int] = [:]
@@ -398,7 +396,7 @@ final class ChapterSidebarSelectionStore {
         return created
     }
 
-    // MARK: Frame 0 Tactile Chapter Tap + Frame 1 Decoupled Reader Commit
+    // MARK: Frame 0 Synchronous Chapter Tap & Instant Store Commit (Zero DispatchQueue.main.async Hop)
 
     func handleChapterTap(
         chapterId: Int,
@@ -422,8 +420,11 @@ final class ChapterSidebarSelectionStore {
         expandedChapterId = hasSections ? chapterId : nil
 
         // Frame 0 (synchronous, < 1ms): flip ONLY the 2 affected leaf `ChapterRowState` boxes
-        // so highlight & 4-6 lightweight section rows glide at 120fps on the very first vsync.
-        let applyVisualTransition = { [self] in
+        // AND commit `store.activeChapterId` atomically inside a non-animated transaction so
+        // warm chapter switches begin rendering on Frame 0 with zero extra runloop hops.
+        var instantTx = Transaction()
+        instantTx.disablesAnimations = true
+        withTransaction(instantTx) {
             if let prevBox = chapterStates[previousChapterId] {
                 if prevBox.isSelected { prevBox.isSelected = false }
                 if prevBox.isExpanded { prevBox.isExpanded = false }
@@ -441,40 +442,16 @@ final class ChapterSidebarSelectionStore {
             if !reduceMotion {
                 targetBox.selectPulseTrigger &+= 1
             }
-        }
 
-        if reduceMotion {
-            var instant = Transaction()
-            instant.disablesAnimations = true
-            withTransaction(instant, applyVisualTransition)
-        } else {
-            withAnimation(Self.accordionSpring, applyVisualTransition)
-        }
-
-        // Frame 1 (next runloop turn): commit `store.activeChapterId` asynchronously so sidebar
-        // feedback never competes with Reader's transition; supersedes prior tokens on rapid taps.
-        pendingCommitWorkItem?.cancel()
-        pendingCommitToken &+= 1
-        let token = pendingCommitToken
-        let targetId = chapterId
-
-        let work = DispatchWorkItem { [weak self, weak store] in
-            guard let self, self.pendingCommitToken == token else { return }
-            self.pendingCommitWorkItem = nil
-            guard let store else { return }
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                if store.activeChapterId != targetId {
-                    store.activeChapterId = targetId
+            if let store {
+                if store.activeChapterId != chapterId {
+                    store.activeChapterId = chapterId
                 }
                 if store.activeMode != .reader {
                     store.activeMode = .reader
                 }
             }
         }
-        pendingCommitWorkItem = work
-        DispatchQueue.main.async(execute: work)
     }
 
     func toggleExpanded(for chapterId: Int, hasSections: Bool, reduceMotion: Bool) {
@@ -508,14 +485,10 @@ final class ChapterSidebarSelectionStore {
     ) {
         StudioHaptics.selection()
 
-        // Cancel any in-flight deferred chapter commit or external sync since section tap commits immediately.
         cancelPendingExternalSync()
-        pendingCommitWorkItem?.cancel()
-        pendingCommitWorkItem = nil
-        pendingCommitToken &+= 1
 
         if currentChapterId != chapterId {
-            applyChapterSelection(to: chapterId, expandIfPossible: true, reduceMotion: reduceMotion)
+            applyChapterSelection(to: chapterId, expandIfPossible: true, reduceMotion: true)
         }
 
         setActiveSection(sectionId, for: chapterId, animated: !reduceMotion)
@@ -563,21 +536,17 @@ final class ChapterSidebarSelectionStore {
     }
 
     func syncExternalActiveChapter(_ newChapterId: Int) {
-        // Ignore stale notifications while a newer user sidebar tap commit is in flight.
-        guard pendingCommitWorkItem == nil else { return }
         guard newChapterId != currentChapterId else {
             cancelPendingExternalSync()
             return
         }
 
-        // Defer sidebar accordion update & off-screen snap until AFTER Reader's 240ms GPU
-        // chapter-switch transition settles, preventing main-thread layout collision on Frame 0
-        // and canceling superseded updates during rapid switching.
+        // Defer sidebar accordion update & off-screen snap slightly until Reader's 110ms GPU
+        // chapter-switch transition settles, coalescing rapid keyboard/external jumps cleanly.
         scheduleDeferredExternalSync(chapterId: newChapterId, sectionId: nil)
     }
 
     func syncExternalScrollRequest(_ request: ReaderScrollRequest) {
-        guard pendingCommitWorkItem == nil else { return }
         if request.chapterId == currentChapterId && activeSectionIdByChapter[request.chapterId] == request.anchorId {
             return
         }
@@ -598,7 +567,6 @@ final class ChapterSidebarSelectionStore {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.pendingExternalSyncToken == token else { return }
             self.pendingExternalSyncWorkItem = nil
-            guard self.pendingCommitWorkItem == nil else { return }
 
             let chapterChanged = (chapterId != self.currentChapterId)
             if chapterChanged {
@@ -613,9 +581,8 @@ final class ChapterSidebarSelectionStore {
             }
         }
         pendingExternalSyncWorkItem = work
-        // 450ms settle debounce coalesces rapid external/keyboard switches cleanly so only the
-        // final resting chapter expands & snaps with zero mid-switch accordion reflows.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        // 220ms settle debounce coalesces rapid external/keyboard switches cleanly after the 110ms Reader dissolve.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
     }
 
     private func scheduleExternalScrollIfNeeded(for chapterId: Int) {

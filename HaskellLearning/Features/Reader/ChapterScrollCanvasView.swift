@@ -12,7 +12,6 @@ struct ReaderScrollCanvasView: View {
     let breakoutMaxWidth: CGFloat
     let isRegularWidth: Bool
     let isWideDetail: Bool
-    let isFocusReadingMode: Bool
     let canShowMediaDiptych: Bool
     let isStandalone: Bool
     let isDoodleMode: Bool
@@ -31,6 +30,7 @@ struct ReaderScrollCanvasView: View {
 
     @Environment(AppStateStore.self) private var store
     @State private var tailExpandTask: Task<Void, Never>? = nil
+    @State private var attachedScrollViewWidth: CGFloat = 0
 
     init(
         prepared: PreparedChapterContent,
@@ -40,7 +40,6 @@ struct ReaderScrollCanvasView: View {
         breakoutMaxWidth: CGFloat,
         isRegularWidth: Bool,
         isWideDetail: Bool,
-        isFocusReadingMode: Bool,
         canShowMediaDiptych: Bool,
         isStandalone: Bool,
         isDoodleMode: Bool,
@@ -64,7 +63,6 @@ struct ReaderScrollCanvasView: View {
         self.breakoutMaxWidth = breakoutMaxWidth
         self.isRegularWidth = isRegularWidth
         self.isWideDetail = isWideDetail
-        self.isFocusReadingMode = isFocusReadingMode
         self.canShowMediaDiptych = canShowMediaDiptych
         self.isStandalone = isStandalone
         self.isDoodleMode = isDoodleMode
@@ -83,21 +81,15 @@ struct ReaderScrollCanvasView: View {
     }
 
     private var proseHorizontalPadding: CGFloat {
-        if isFocusReadingMode && isRegularWidth {
-            return 56
-        }
-        return isRegularWidth ? 44 : 20
+        isRegularWidth ? 44 : 20
     }
 
     private var breakoutHorizontalPadding: CGFloat {
-        if isFocusReadingMode && isRegularWidth {
-            return 44
-        }
-        return isRegularWidth ? 32 : 16
+        isRegularWidth ? 32 : 16
     }
 
     private var topContentPadding: CGFloat {
-        isFocusReadingMode ? (isRegularWidth ? 42 : 24) : (isRegularWidth ? 32 : 18)
+        isRegularWidth ? 32 : 18
     }
 
     private struct ProsePrewarmKey: Hashable {
@@ -106,6 +98,7 @@ struct ReaderScrollCanvasView: View {
         let breakoutMaxW: Int
         let prosePad: Int
         let breakoutPad: Int
+        let scrollViewWidthBucket: Int
     }
 
     private var prosePrewarmKey: ProsePrewarmKey {
@@ -114,7 +107,10 @@ struct ReaderScrollCanvasView: View {
             proseMaxW: Int(proseMaxWidth),
             breakoutMaxW: Int(breakoutMaxWidth),
             prosePad: Int(proseHorizontalPadding),
-            breakoutPad: Int(breakoutHorizontalPadding)
+            breakoutPad: Int(breakoutHorizontalPadding),
+            scrollViewWidthBucket: attachedScrollViewWidth > 120
+                ? ReaderProseRasterCache.quantizedWidthBucket(for: attachedScrollViewWidth)
+                : 0
         )
     }
 
@@ -282,6 +278,15 @@ struct ReaderScrollCanvasView: View {
                 withTransaction(tx) {
                     renderedBlockLimit = prepared.blocks.count
                 }
+            },
+            onScrollViewWidthMeasured: { measuredWidth in
+                let newBucket = ReaderProseRasterCache.quantizedWidthBucket(for: measuredWidth)
+                let oldBucket = attachedScrollViewWidth > 120
+                    ? ReaderProseRasterCache.quantizedWidthBucket(for: attachedScrollViewWidth)
+                    : 0
+                if newBucket != oldBucket {
+                    attachedScrollViewWidth = measuredWidth
+                }
             }
         )
     }
@@ -321,7 +326,8 @@ struct ReaderScrollCanvasView: View {
         try? await Task.sleep(nanoseconds: 24_000_000)
         guard !Task.isCancelled else { return }
         let (isDark, scale) = resolveActiveDisplayMetrics()
-        let svWidth = scrollBridgeController.currentScrollView?.bounds.width ?? 0
+        let liveWidth = scrollBridgeController.currentScrollView?.bounds.width ?? 0
+        let svWidth = liveWidth > 120 ? liveWidth : attachedScrollViewWidth
         let proseColW = svWidth > 120
             ? min(proseMaxWidth, max(200, svWidth - 2 * proseHorizontalPadding))
             : proseMaxWidth
@@ -376,10 +382,8 @@ struct ReaderScrollCanvasView: View {
         scrollBridgeController.isInitialPositionRestoreComplete = true
         scrollBridgeController.isSuppressingScrollCallbacks = false
 
-        // Lift the opaque GPU snapshot immediately on the next display commit
-        DispatchQueue.main.async {
-            transitionController.revealIncoming()
-        }
+        // Lift the opaque GPU snapshot immediately without an extra DispatchQueue.main.async hop!
+        transitionController.revealIncoming()
 
         await consumeDebugScrollToCheckpointIfNeeded(using: proxy)
     }
@@ -641,7 +645,7 @@ struct ReaderFlatBlockRow: View, Equatable {
                 .equatable()
 
         case .keyPoints(let points):
-            MonographKeyPointsView(points: points, fontScale: fontScale)
+            MonographKeyPointsView(points: points, fontScale: fontScale, palette: palette)
 
         default:
             EmptyView()
@@ -696,14 +700,16 @@ struct ReaderFlatBlockRow: View, Equatable {
             MonographReductionBridgeView(
                 handoff: handoff,
                 fontScale: fontScale,
-                isWideDetail: isWideDetail
+                isWideDetail: isWideDetail,
+                palette: palette
             )
 
         case .playgroundBridge(let bridge):
             MonographPlaygroundBridgeView(
                 bridge: bridge,
                 fontScale: fontScale,
-                isWideDetail: isWideDetail
+                isWideDetail: isWideDetail,
+                palette: palette
             )
 
         default:
@@ -725,7 +731,7 @@ struct ReaderFlatBlockRow: View, Equatable {
             .equatable()
 
         case .crossLinks(let links):
-            MonographCrossLinksView(links: links)
+            MonographCrossLinksView(links: links, palette: palette, fontScale: fontScale)
 
         case .minorSubheading(let title):
             MonographMinorSubheadingLeaf(title: title, fontScale: fontScale, palette: palette)
@@ -762,16 +768,17 @@ struct ReaderFlatBlockRow: View, Equatable {
     private var interactiveBlockView: some View {
         switch block.kind {
         case .takeaways(let takeaways):
-            MonographTakeawaysView(takeaways: takeaways, fontScale: fontScale)
+            MonographTakeawaysView(takeaways: takeaways, fontScale: fontScale, palette: palette)
 
         case .quizzesHeader(let header):
-            MonographQuizzesHeaderView(header: header)
+            MonographQuizzesHeaderView(header: header, palette: palette, fontScale: fontScale)
 
         case .quiz(let quiz):
             MonographQuizBlockView(
                 quiz: quiz,
                 fontScale: fontScale,
                 isWideDetail: isWideDetail,
+                palette: palette,
                 actionRouter: actionRouter
             )
 
@@ -779,13 +786,15 @@ struct ReaderFlatBlockRow: View, Equatable {
             MonographExerciseBlockView(
                 exercise: exercise,
                 fontScale: fontScale,
-                isWideDetail: isWideDetail
+                isWideDetail: isWideDetail,
+                palette: palette
             )
 
         case .notes(let notesChapterId):
             MonographNotesSectionView(
                 chapterId: notesChapterId,
                 fontScale: fontScale,
+                palette: palette,
                 actionRouter: actionRouter,
                 scratchpadRefreshSignal: scratchpadRefreshSignal
             )
@@ -794,6 +803,8 @@ struct ReaderFlatBlockRow: View, Equatable {
             MonographChapterFooterView(
                 footer: footer,
                 isWideDetail: isWideDetail,
+                palette: palette,
+                fontScale: fontScale,
                 actionRouter: actionRouter
             )
 
@@ -807,12 +818,13 @@ struct ReaderFlatBlockRow: View, Equatable {
 
 private struct ReaderProgressHairlineRepresentable: UIViewRepresentable {
     let controller: ReaderProgressBarController
+    let canvasUIColor: UIColor
     let trackUIColor: UIColor
     let fillUIColor: UIColor
 
     func makeUIView(context: Context) -> ReaderProgressHairlineUIView {
         let view = ReaderProgressHairlineUIView(frame: .zero)
-        view.updateColors(track: trackUIColor, fill: fillUIColor)
+        view.updateColors(canvas: canvasUIColor, track: trackUIColor, fill: fillUIColor)
         controller.barView = view
         view.applyProgress(controller.currentProgress)
         return view
@@ -822,7 +834,7 @@ private struct ReaderProgressHairlineRepresentable: UIViewRepresentable {
         if controller.barView !== uiView {
             controller.barView = uiView
         }
-        uiView.updateColors(track: trackUIColor, fill: fillUIColor)
+        uiView.updateColors(canvas: canvasUIColor, track: trackUIColor, fill: fillUIColor)
         uiView.applyProgress(controller.currentProgress)
     }
 
@@ -831,12 +843,14 @@ private struct ReaderProgressHairlineRepresentable: UIViewRepresentable {
 
 struct ReaderProgressHairlineView: View {
     let controller: ReaderProgressBarController
+    let canvasUIColor: UIColor
     let trackUIColor: UIColor
     let fillUIColor: UIColor
 
     var body: some View {
         ReaderProgressHairlineRepresentable(
             controller: controller,
+            canvasUIColor: canvasUIColor,
             trackUIColor: trackUIColor,
             fillUIColor: fillUIColor
         )

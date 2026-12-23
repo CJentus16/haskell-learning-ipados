@@ -36,6 +36,7 @@ public struct ChapterReaderView: View {
     @State private var blockActionRouter = ReaderBlockActionRouter()
     @State private var scratchpadRefreshSignal = ReaderScratchpadRefreshSignal()
     @State private var displayContentBox = ReaderDisplayContentBox()
+    @State private var frameZeroBox = ReaderFrameZeroWindowBox()
 
     // Quantized viewport metrics (rounded to 20pt buckets so zero layout churn)
     @State private var quantizedViewportWidth: CGFloat = 960
@@ -91,13 +92,7 @@ public struct ChapterReaderView: View {
     }
 
     private var proseMaxWidth: CGFloat {
-        if store.isFocusReadingMode && isRegularWidth {
-            return min(
-                EditorialMetrics.proseSpaciousWidth,
-                max(EditorialMetrics.proseFocusedWidth, quantizedViewportWidth - 180)
-            )
-        }
-        return EditorialMetrics.adaptiveReadingWidth(for: quantizedViewportWidth)
+        EditorialMetrics.adaptiveReadingWidth(for: quantizedViewportWidth)
     }
 
     private var breakoutMaxWidth: CGFloat {
@@ -156,6 +151,9 @@ public struct ChapterReaderView: View {
         .task(id: preparationKey) {
             await prepareChapterContent(for: preparationKey)
         }
+        .onChange(of: preparationKey) { _, newKey in
+            syncWarmFrameZeroStateIfNeeded(for: newKey)
+        }
         .onAppear {
             handleReaderAppear()
         }
@@ -184,6 +182,21 @@ public struct ChapterReaderView: View {
     @ViewBuilder
     private func readerStageContent(activePrepared: PreparedChapterContent?) -> some View {
         if let prepared = activePrepared {
+            let usesFrameZeroWindow = (frameZeroBox.chapterId == prepared.chapterId && preparedContent?.chapterId != prepared.chapterId)
+            let deferredBeforeBinding = Binding<Int>(
+                get: { usesFrameZeroWindow ? frameZeroBox.windowStart : deferredBeforeBlockIndex },
+                set: { newValue in
+                    frameZeroBox.windowStart = newValue
+                    deferredBeforeBlockIndex = newValue
+                }
+            )
+            let renderedLimitBinding = Binding<Int>(
+                get: { usesFrameZeroWindow ? frameZeroBox.windowEnd : renderedBlockLimit },
+                set: { newValue in
+                    frameZeroBox.windowEnd = newValue
+                    renderedBlockLimit = newValue
+                }
+            )
             // Persistent SINGLE ReaderScrollCanvasView (zero `.id(prepared.chapterId)` UIScrollView teardown!)
             ReaderScrollCanvasView(
                 prepared: prepared,
@@ -193,7 +206,6 @@ public struct ChapterReaderView: View {
                 breakoutMaxWidth: breakoutMaxWidth,
                 isRegularWidth: isRegularWidth,
                 isWideDetail: isWideDetail,
-                isFocusReadingMode: store.isFocusReadingMode,
                 canShowMediaDiptych: canShowMediaDiptych,
                 isStandalone: chapterIdOverride != nil,
                 isDoodleMode: isDoodleMode,
@@ -206,8 +218,8 @@ public struct ChapterReaderView: View {
                 transitionController: transitionController,
                 actionRouter: blockActionRouter,
                 scratchpadRefreshSignal: scratchpadRefreshSignal,
-                deferredBeforeBlockIndex: $deferredBeforeBlockIndex,
-                renderedBlockLimit: $renderedBlockLimit,
+                deferredBeforeBlockIndex: deferredBeforeBinding,
+                renderedBlockLimit: renderedLimitBinding,
                 scrollTargetSectionId: $scrollTargetSectionId
             )
         } else if !repository.isCoreLoaded || activeChapter != nil {
@@ -232,24 +244,31 @@ public struct ChapterReaderView: View {
         }
     }
 
-    // Opaque-to-canvas top bar veil strictly matched to top navigation bar height, with the 2pt pure-UIKit
-    // CALayer progress hairline anchored cleanly at its bottom edge and a 14pt downward fade below so
-    // scrolling prose dissolves gracefully BEFORE reaching the progress bar and floating mode capsule.
+    // Opaque top backing + opaque 2pt pure-UIKit CALayer progress hairline.
+    // On iPadOS < 26, omits the 14pt full-width alpha-blended LinearGradient veil over scrolling prose
+    // (replaces with a crisp 0.5pt hairline) to preserve locked 120fps on A10X GPUs.
     private var topProgressBarVeil: some View {
         VStack(spacing: 0) {
             ReaderProgressHairlineView(
                 controller: progressBarController,
+                canvasUIColor: UIColor(palette.canvas),
                 trackUIColor: UIColor(palette.hairline),
                 fillUIColor: UIColor(palette.accent)
             )
             .background(palette.canvas, ignoresSafeAreaEdges: .top)
 
-            LinearGradient(
-                colors: [palette.canvas, palette.canvas.opacity(0)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 14)
+            if #available(iOS 26.0, *) {
+                LinearGradient(
+                    colors: [palette.canvas, palette.canvas.opacity(0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 14)
+            } else {
+                Rectangle()
+                    .fill(palette.hairline.opacity(0.45))
+                    .frame(height: 0.5)
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -300,20 +319,28 @@ public struct ChapterReaderView: View {
                 fontScale: studioFontScale,
                 onDismiss: { dismissSymbolInspector() },
                 onOpenHackageCurated: { curatedId in
-                    dismissSymbolInspector()
-                    store.jumpToHackageCurated(id: curatedId)
+                    dismissSymbolInspectorImmediateForModeJump()
+                    performAtomicExternalJump {
+                        store.jumpToHackageCurated(id: curatedId)
+                    }
                 },
                 onOpenHackageIndexSignature: { indexSig in
-                    dismissSymbolInspector()
-                    store.jumpToHackageIndexSignature(indexSig)
+                    dismissSymbolInspectorImmediateForModeJump()
+                    performAtomicExternalJump {
+                        store.jumpToHackageIndexSignature(indexSig)
+                    }
                 },
                 onOpenHackageQuery: { query in
-                    dismissSymbolInspector()
-                    store.jumpToHackage(query: query)
+                    dismissSymbolInspectorImmediateForModeJump()
+                    performAtomicExternalJump {
+                        store.jumpToHackage(query: query)
+                    }
                 },
                 onOpenTypeclass: { typeclassId in
-                    dismissSymbolInspector()
-                    store.jumpToTypeclass(typeclassId)
+                    dismissSymbolInspectorImmediateForModeJump()
+                    performAtomicExternalJump {
+                        store.jumpToTypeclass(typeclassId)
+                    }
                 }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -323,17 +350,19 @@ public struct ChapterReaderView: View {
 
     @ViewBuilder
     private var lifecycleGuards: some View {
-        if isDoodleMode && chapterIdOverride == nil {
-            ReaderModeDoodleGuard {
-                exitDoodleMode()
+        if chapterIdOverride == nil {
+            WorkspaceActiveModeGuard(owningMode: .reader) {
+                transitionController.cancelImmediate()
+                scrollBridgeController.isSuppressingScrollCallbacks = false
+                if inspectedSymbol != nil {
+                    dismissSymbolInspectorImmediateForModeJump()
+                }
+                if isDoodleMode {
+                    exitDoodleMode()
+                }
             }
         }
         if inspectedSymbol != nil {
-            if chapterIdOverride == nil {
-                WorkspaceActiveModeGuard(owningMode: .reader) {
-                    dismissSymbolInspector()
-                }
-            }
             ReaderSymbolInspectorScrollGuard {
                 dismissSymbolInspector()
             }
@@ -385,26 +414,69 @@ public struct ChapterReaderView: View {
         }
     }
 
-    /// Resolves rendered chapter content in strictly ONE pass for warm font-scale / contrast updates:
-    /// - Initial mount or same-chapter font-scale / contrast changes hit `ReaderChapterPreparationCache`
-    ///   synchronously on Frame 1 and record `displayContentBox.lastDisplayed` so `.task(id: preparationKey)`
-    ///   NEVER triggers a second `@State preparedContent` relayout pass!
-    /// - Cross-chapter switches intentionally keep returning the outgoing chapter until `prepareChapterContent`
-    ///   captures the outgoing GPU snapshot and performs the atomic swap + progressive Frame-0 window!
+    /// Resolves rendered chapter content in strictly ONE pass for warm cache hits (both same-chapter
+    /// typography updates AND warm cross-chapter switches — zero `.task(id:)` extra turn!).
+    /// - Warm cross-chapter hits capture the outgoing GPU snapshot and compute the 5-block Frame-0 window
+    ///   synchronously on Frame 0 (strictly non-`@Observable` controller/box writes inside `body`).
+    /// - Cold cache misses keep returning the outgoing chapter until `prepareChapterContent` finishes off-main-thread.
     private var resolvedPreparedContent: PreparedChapterContent? {
         if let preparedContent, preparedContent.key == preparationKey {
             displayContentBox.lastDisplayed = preparedContent
             return preparedContent
         }
         let currentDisplayed = displayContentBox.lastDisplayed ?? preparedContent
-        if currentDisplayed == nil || currentDisplayed?.chapterId == effectiveChapterId {
-            if let cached = ReaderChapterPreparationCache.shared.get(preparationKey) {
-                displayContentBox.lastDisplayed = cached
-                return cached
+        if let cached = ReaderChapterPreparationCache.shared.get(preparationKey) {
+            if let oldChapterId = currentDisplayed?.chapterId, oldChapterId != cached.chapterId {
+                let direction: CGFloat = cached.chapterId >= oldChapterId ? 1.0 : -1.0
+                let landingAnchor = pendingLandingAnchor(for: cached)
+                let window = frameZeroWindow(for: cached, landingAnchor: landingAnchor)
+
+                frameZeroBox.chapterId = cached.chapterId
+                frameZeroBox.windowStart = window.start
+                frameZeroBox.windowEnd = window.end
+
+                scrollBridgeController.isSuppressingScrollCallbacks = true
+                scrollBridgeController.isInitialPositionRestoreComplete = false
+                scrollBridgeController.resetTrackingBuckets()
+                transitionController.captureOutgoingSnapshot(
+                    from: scrollBridgeController.currentScrollView,
+                    direction: direction,
+                    reduceMotion: reduceMotion,
+                    onFailsafeComplete: { [weak scrollBridgeController] in
+                        scrollBridgeController?.isSuppressingScrollCallbacks = false
+                        scrollBridgeController?.isInitialPositionRestoreComplete = true
+                    }
+                )
+                progressBarController.setProgress(0)
             }
-            return currentDisplayed
+            displayContentBox.lastDisplayed = cached
+            return cached
         }
         return currentDisplayed
+    }
+
+    private func syncWarmFrameZeroStateIfNeeded(for key: PreparedChapterCacheKey) {
+        guard let displayed = displayContentBox.lastDisplayed,
+              displayed.key == key,
+              preparedContent?.key != key else {
+            return
+        }
+        let isCrossChapter = (preparedContent != nil && preparedContent?.chapterId != displayed.chapterId)
+        if isCrossChapter {
+            scrollState.reset()
+            inkScrollBridge.reset()
+            sectionHighlightState.reset()
+            doodleStore.load(chapterId: displayed.chapterId, deferred: !isDoodleMode)
+        }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            if frameZeroBox.chapterId == displayed.chapterId {
+                deferredBeforeBlockIndex = frameZeroBox.windowStart
+                renderedBlockLimit = frameZeroBox.windowEnd
+            }
+            preparedContent = displayed
+        }
     }
 
     // MARK: - Off-Main-Thread Chapter Preparation (LRU-48 Theme-Invariant Cache + Multi-Scale & Full-Book Prewarm)
@@ -744,7 +816,10 @@ public struct ChapterReaderView: View {
             triggerScrollToAnchor(anchorId, chapterId: chId)
         }
         blockActionRouter.onLookupTypeQuery = { query in
-            store.jumpToHackage(query: query)
+            dismissSymbolInspectorImmediateForModeJump()
+            performAtomicExternalJump {
+                store.jumpToHackage(query: query)
+            }
         }
         blockActionRouter.onInspectCodeSymbol = { rawToken, anchorWindowRect in
             guard !isDoodleMode else { return false }
@@ -766,6 +841,26 @@ public struct ChapterReaderView: View {
         EditorialMotion.perform(EditorialMotion.quick, reduceMotion: reduceMotion) {
             inspectedSymbol = nil
             inspectedSymbolAnchorWindowRect = .zero
+        }
+    }
+
+    private func dismissSymbolInspectorImmediateForModeJump() {
+        transitionController.cancelImmediate()
+        scrollBridgeController.isSuppressingScrollCallbacks = false
+        guard inspectedSymbol != nil else { return }
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            inspectedSymbol = nil
+            inspectedSymbolAnchorWindowRect = .zero
+        }
+    }
+
+    private func performAtomicExternalJump(_ action: () -> Void) {
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            action()
         }
     }
 
@@ -879,9 +974,9 @@ private enum ReaderTypeMetadataPrewarmer {
                 MonographDivisionHeaderLeaf.Body.self,
                 MonographMinorSubheadingLeaf.Body.self,
                 MonographCrossLinksView.Body.self,
-                StudioCrossLinkPill.Body.self,
-                StudioDisclosureChip.Body.self,
-                StudioResetButton.Body.self,
+                ReaderLightweightCrossLinkPill.Body.self,
+                ReaderLightweightDisclosureChip.Body.self,
+                ReaderLightweightResetButton.Body.self,
                 StudioBookmarkButton.Body.self,
                 MonographGhcExtensionLeaf.Body.self,
                 MonographDeepInsightLeaf.Body.self,
@@ -1005,23 +1100,14 @@ private struct ReaderDoodleToolbarContent: ToolbarContent {
     }
 }
 
-/// Mounted only while inline doodle mode is active in the main shell; auto-exits when leaving `.reader`
-/// without causing `ChapterReaderView.body` to observe `store.activeMode`.
-private struct ReaderModeDoodleGuard: View {
-    @Environment(AppStateStore.self) private var store
-    let onExitDoodle: () -> Void
-
-    var body: some View {
-        Color.clear
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .onChange(of: store.activeMode) { _, newMode in
-                if newMode != .reader {
-                    onExitDoodle()
-                }
-            }
-    }
+/// Non-`@Observable` Frame-0 window state box so synchronous warm cross-chapter cache hits in
+/// `ChapterReaderView.body` bound initial `LazyVStack` materialization to strictly 5 blocks without
+/// triggering "Modifying state during view update" warnings.
+@MainActor
+private final class ReaderFrameZeroWindowBox {
+    var chapterId: Int? = nil
+    var windowStart: Int = 0
+    var windowEnd: Int = Int.max
 }
 
 /// Mounted only while the Anchored Symbol Inspector is visible; dismisses it the instant Reader scrolling begins

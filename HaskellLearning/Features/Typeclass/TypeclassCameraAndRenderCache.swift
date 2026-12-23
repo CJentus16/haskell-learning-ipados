@@ -214,6 +214,13 @@ final class TypeclassDraftingTileCache: @unchecked Sendable {
 
     private init() {}
 
+    func hasCachedTiles(paletteKey: String) -> Bool {
+        lock.lock()
+        let hit = cacheByPaletteKey[paletteKey] != nil
+        lock.unlock()
+        return hit
+    }
+
     func tiles(for palette: EditorialPalette) -> DraftingGridTiles {
         tiles(paletteKey: palette.cacheKey, inkColor: UIColor(palette.ink))
     }
@@ -423,8 +430,23 @@ final class TypeclassCanvasRenderCache: @unchecked Sendable {
     private var staticCache: [String: StaticWorldGeometry] = [:]
     private var selectionCache: [String: SelectionOverlayBatch] = [:]
     private var prewarmedKeys: Set<String> = []
+    private var adjacencyById: [String: AdjacencySnapshot] = [:]
 
     private init() {}
+
+    func registerAdjacency(_ map: [String: AdjacencySnapshot]) {
+        guard !map.isEmpty else { return }
+        lock.lock()
+        adjacencyById = map
+        lock.unlock()
+    }
+
+    func adjacency(for nodeId: String) -> AdjacencySnapshot? {
+        lock.lock()
+        let hit = adjacencyById[nodeId]
+        lock.unlock()
+        return hit
+    }
 
     func prewarm(
         layout: PrecomputedTypeclassLayout,
@@ -433,6 +455,9 @@ final class TypeclassCanvasRenderCache: @unchecked Sendable {
     ) {
         let prewarmKey = "\(layout.layoutKey)|\(fontScale.rawValue)"
         lock.lock()
+        if !adjacencyById.isEmpty {
+            self.adjacencyById = adjacencyById
+        }
         let inserted = prewarmedKeys.insert(prewarmKey).inserted
         lock.unlock()
         guard inserted else { return }

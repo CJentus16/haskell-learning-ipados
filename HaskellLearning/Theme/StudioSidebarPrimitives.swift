@@ -1,6 +1,310 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Unified Native iPadOS Sidebar Primitives (`.listStyle(.sidebar)`)
+
+/// Lightweight UIKit bridge attached inside `StudioSidebarStyleModifier` that disables
+/// `UIScrollView.delaysContentTouches` (removing ~120–150ms iPadOS tap hold latency) while
+/// keeping `canCancelContentTouches = true` so scrolling over rows never blocks drags.
+private struct SidebarListScrollTuner: UIViewRepresentable {
+    @MainActor
+    final class Coordinator {
+        weak var tunedScrollView: UIScrollView?
+    }
+
+    final class ProbeView: UIView {
+        var onAttachToWindow: (@MainActor () -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                onAttachToWindow?()
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView(frame: .zero)
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        let coordinator = context.coordinator
+        let tuneAction: @MainActor () -> Void = { [weak uiView, weak coordinator] in
+            guard let uiView, let coordinator else { return }
+            Self.tuneEnclosingScrollViews(from: uiView, coordinator: coordinator)
+        }
+        uiView.onAttachToWindow = {
+            tuneAction()
+            Task { @MainActor in
+                tuneAction()
+            }
+        }
+        guard uiView.window != nil else { return }
+        if coordinator.tunedScrollView?.window == nil {
+            tuneAction()
+        }
+    }
+
+    @MainActor
+    private static func tuneEnclosingScrollViews(from probe: UIView, coordinator: Coordinator) {
+        // 1. Check direct ancestor chain first (e.g. if embedded inside a ScrollView/List cell).
+        var cursor: UIView? = probe.superview
+        var steps = 0
+        while let current = cursor, steps < 8 {
+            if let scrollView = current as? UIScrollView {
+                applyTuning(to: scrollView, coordinator: coordinator)
+                return
+            }
+            if current is UIWindow { break }
+            cursor = current.superview
+            steps += 1
+        }
+
+        // 2. Otherwise inspect the immediate sidebar hosting container for SwiftUI List's UICollectionView.
+        var host: UIView = probe
+        var hostSteps = 0
+        while let parent = host.superview, hostSteps < 6 {
+            if parent is UIWindow { break }
+            host = parent
+            hostSteps += 1
+            if host.next is UIViewController {
+                break
+            }
+        }
+
+        var stack: [UIView] = [host]
+        var visited = 0
+        while let current = stack.popLast(), visited < 48 {
+            visited += 1
+            if let scrollView = current as? UIScrollView {
+                applyTuning(to: scrollView, coordinator: coordinator)
+            }
+            if !current.subviews.isEmpty {
+                stack.append(contentsOf: current.subviews)
+            }
+        }
+    }
+
+    @MainActor
+    private static func applyTuning(to scrollView: UIScrollView, coordinator: Coordinator) {
+        if scrollView.delaysContentTouches {
+            scrollView.delaysContentTouches = false
+        }
+        if !scrollView.canCancelContentTouches {
+            scrollView.canCancelContentTouches = true
+        }
+        if coordinator.tunedScrollView == nil || scrollView is UICollectionView {
+            coordinator.tunedScrollView = scrollView
+        }
+    }
+}
+
+/// Process-wide O(1) weak registry mapping each workspace `AppMode` to its sidebar search `UITextField`.
+/// Replaces full sidebar `UIView` subtree walks during keep-alive mode switches (`< 0.01ms` sync).
+@MainActor
+public final class StudioSidebarSearchFieldRegistry {
+    public static let shared = StudioSidebarSearchFieldRegistry()
+
+    private final class WeakTextFieldBox {
+        weak var textField: UITextField?
+        init(_ textField: UITextField) {
+            self.textField = textField
+        }
+    }
+
+    private var fieldsByMode: [AppMode: WeakTextFieldBox] = [:]
+
+    private init() {}
+
+    public func register(_ textField: UITextField, for mode: AppMode) {
+        fieldsByMode[mode] = WeakTextFieldBox(textField)
+    }
+
+    public func unregister(_ textField: UITextField, for mode: AppMode) {
+        if fieldsByMode[mode]?.textField === textField {
+            fieldsByMode.removeValue(forKey: mode)
+        }
+    }
+
+    public func syncAccessibility(activeMode: AppMode) {
+        var staleModes: [AppMode] = []
+        for (mode, box) in fieldsByMode {
+            guard let textField = box.textField else {
+                staleModes.append(mode)
+                continue
+            }
+            let isActiveField = (mode == activeMode)
+            if textField.isAccessibilityElement != isActiveField {
+                textField.isAccessibilityElement = isActiveField
+            }
+            if textField.accessibilityElementsHidden != !isActiveField {
+                textField.accessibilityElementsHidden = !isActiveField
+            }
+            if textField.isUserInteractionEnabled != isActiveField {
+                textField.isUserInteractionEnabled = isActiveField
+            }
+            if !isActiveField && textField.isFirstResponder {
+                textField.resignFirstResponder()
+            }
+        }
+        for mode in staleModes {
+            fieldsByMode.removeValue(forKey: mode)
+        }
+    }
+}
+
+/// Scoped O(1) probe anchored directly behind `StudioSidebarSearchField`'s `TextField` that
+/// registers the backing `UITextField` in `StudioSidebarSearchFieldRegistry` once on attach.
+private struct SidebarSearchFieldRegistrationBridge: UIViewRepresentable {
+    let mode: AppMode?
+    let accessibilityIdentifier: String?
+    let activeMode: AppMode?
+
+    @MainActor
+    final class Coordinator {
+        weak var registeredField: UITextField?
+        var registeredMode: AppMode?
+
+        func cleanup() {
+            if let field = registeredField, let mode = registeredMode {
+                StudioSidebarSearchFieldRegistry.shared.unregister(field, for: mode)
+            }
+            registeredField = nil
+            registeredMode = nil
+        }
+    }
+
+    final class ProbeView: UIView {
+        var onAttachToWindow: (@MainActor () -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                onAttachToWindow?()
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView(frame: .zero)
+        view.isHidden = true
+        view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        guard let mode else { return }
+        let coordinator = context.coordinator
+        let targetId = accessibilityIdentifier
+        let currentActiveMode = activeMode
+
+        let registerAction: @MainActor () -> Void = { [weak uiView, weak coordinator] in
+            guard let uiView, let coordinator else { return }
+            Self.locateAndRegister(
+                from: uiView,
+                mode: mode,
+                accessibilityIdentifier: targetId,
+                activeMode: currentActiveMode,
+                coordinator: coordinator
+            )
+        }
+
+        uiView.onAttachToWindow = {
+            registerAction()
+            Task { @MainActor in
+                registerAction()
+            }
+        }
+
+        guard uiView.window != nil else { return }
+        if coordinator.registeredField == nil || coordinator.registeredMode != mode {
+            registerAction()
+        }
+    }
+
+    static func dismantleUIView(_ uiView: ProbeView, coordinator: Coordinator) {
+        coordinator.cleanup()
+    }
+
+    @MainActor
+    private static func locateAndRegister(
+        from probe: UIView,
+        mode: AppMode,
+        accessibilityIdentifier: String?,
+        activeMode: AppMode?,
+        coordinator: Coordinator
+    ) {
+        if let existing = coordinator.registeredField,
+           existing.window != nil,
+           coordinator.registeredMode == mode {
+            if let activeMode {
+                StudioSidebarSearchFieldRegistry.shared.syncAccessibility(activeMode: activeMode)
+            }
+            return
+        }
+
+        // Climb at most 2 parents (ProbeView -> PlatformViewHost -> search field container) so
+        // we inspect ONLY the 40pt search row rather than the enclosing sidebar UICollectionView.
+        var container: UIView = probe
+        for _ in 0..<2 {
+            guard let parent = container.superview, !(parent is UIWindow) else { break }
+            container = parent
+            if let found = findTextField(in: container, matching: accessibilityIdentifier, budget: 16) {
+                coordinator.registeredField = found
+                coordinator.registeredMode = mode
+                StudioSidebarSearchFieldRegistry.shared.register(found, for: mode)
+                if let activeMode {
+                    StudioSidebarSearchFieldRegistry.shared.syncAccessibility(activeMode: activeMode)
+                }
+                return
+            }
+        }
+    }
+
+    @MainActor
+    private static func findTextField(
+        in root: UIView,
+        matching identifier: String?,
+        budget: Int
+    ) -> UITextField? {
+        var fallback: UITextField?
+        var stack: [UIView] = [root]
+        var remaining = budget
+        while let current = stack.popLast(), remaining > 0 {
+            remaining -= 1
+            if let textField = current as? UITextField {
+                if let identifier, !identifier.isEmpty {
+                    if textField.accessibilityIdentifier == identifier {
+                        return textField
+                    }
+                    if fallback == nil {
+                        fallback = textField
+                    }
+                } else {
+                    return textField
+                }
+                continue
+            }
+            if !current.subviews.isEmpty {
+                stack.append(contentsOf: current.subviews)
+            }
+        }
+        return fallback
+    }
+}
 
 public struct StudioSidebarStyleModifier: ViewModifier {
     @Environment(\.editorialPalette) private var palette
@@ -17,6 +321,12 @@ public struct StudioSidebarStyleModifier: ViewModifier {
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
             .background(palette.sidebarBackground.ignoresSafeArea())
+            .background(
+                SidebarListScrollTuner()
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            )
     }
 }
 
@@ -40,6 +350,7 @@ public struct StudioSidebarSearchField: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isStudioSidebarVisible) private var isStudioSidebarVisible
+    @Environment(\.owningWorkspaceMode) private var owningWorkspaceMode
     @Environment(AppStateStore.self) private var store: AppStateStore?
     @FocusState private var isFocused: Bool
 
@@ -305,6 +616,18 @@ public struct StudioSidebarSearchField: View {
                 .focused($isFocused)
                 .accessibilityLabel(prompt)
                 .modifier(OptionalAccessibilityIdentifierModifier(identifier: accessibilityIdentifier))
+                .background {
+                    if let mode = owningWorkspaceMode {
+                        SidebarSearchFieldRegistrationBridge(
+                            mode: mode,
+                            accessibilityIdentifier: accessibilityIdentifier,
+                            activeMode: store?.activeMode
+                        )
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
 
             if !text.isEmpty {
                 Button {
@@ -964,30 +1287,16 @@ public struct StudioSidebarEmptyState: View {
     }
 }
 
-// MARK: - Wave 29 Unified Sidebar Motion Primitives (Rail, Pure-GPU Pulse, Filter Settle)
+// MARK: - Wave 29/33 Unified Sidebar Motion Primitives (Rail, On-Demand Pure-GPU Pulse, Filter Settle)
 
-/// Constant-topology `2.5×18pt` sidebar selection rail that blooms vertically (`scaleY: 0.2→1.0`)
-/// with a crisp `spring(0.28, 0.84)` — zero structural insert/remove churn across all 5 sidebars.
-public struct StudioSidebarSelectionRail: View {
-    @Environment(\.editorialPalette) private var palette
+private struct StudioSidebarSelectionRailLeaf: View {
+    let isSelected: Bool
+    let reduceMotion: Bool
+    let color: Color
 
-    public let isSelected: Bool
-    public let reduceMotion: Bool
-    public var accentColor: Color?
-
-    public init(
-        isSelected: Bool,
-        reduceMotion: Bool = false,
-        accentColor: Color? = nil
-    ) {
-        self.isSelected = isSelected
-        self.reduceMotion = reduceMotion
-        self.accentColor = accentColor
-    }
-
-    public var body: some View {
+    var body: some View {
         Capsule(style: .continuous)
-            .fill(accentColor ?? palette.accent)
+            .fill(color)
             .frame(width: 2.5, height: 18)
             .scaleEffect(x: 1.0, y: isSelected ? 1.0 : 0.2, anchor: .center)
             .opacity(isSelected ? 1.0 : 0.0)
@@ -1000,6 +1309,59 @@ public struct StudioSidebarSelectionRail: View {
     }
 }
 
+private struct StudioSidebarEnvironmentSelectionRail: View {
+    @Environment(\.editorialPalette) private var palette
+
+    let isSelected: Bool
+    let reduceMotion: Bool
+
+    var body: some View {
+        StudioSidebarSelectionRailLeaf(
+            isSelected: isSelected,
+            reduceMotion: reduceMotion,
+            color: palette.accent
+        )
+    }
+}
+
+/// Constant-topology `2.5×18pt` sidebar selection rail that blooms vertically (`scaleY: 0.2→1.0`)
+/// with a crisp `spring(0.28, 0.84)` — zero structural insert/remove churn across all 5 sidebars.
+/// When `palette` (or `accentColor`) is passed explicitly, renders a strict zero-`@Environment` leaf.
+public struct StudioSidebarSelectionRail: View {
+    public let isSelected: Bool
+    public let reduceMotion: Bool
+    public var accentColor: Color?
+    public var palette: EditorialPalette?
+
+    public init(
+        isSelected: Bool,
+        reduceMotion: Bool = false,
+        accentColor: Color? = nil,
+        palette: EditorialPalette? = nil
+    ) {
+        self.isSelected = isSelected
+        self.reduceMotion = reduceMotion
+        self.accentColor = accentColor
+        self.palette = palette
+    }
+
+    @ViewBuilder
+    public var body: some View {
+        if let resolvedColor = accentColor ?? palette?.accent {
+            StudioSidebarSelectionRailLeaf(
+                isSelected: isSelected,
+                reduceMotion: reduceMotion,
+                color: resolvedColor
+            )
+        } else {
+            StudioSidebarEnvironmentSelectionRail(
+                isSelected: isSelected,
+                reduceMotion: reduceMotion
+            )
+        }
+    }
+}
+
 private struct StudioSidebarPulseKeyframe {
     var innerScale: CGFloat = 0.65
     var innerOpacity: Double = 0.0
@@ -1007,38 +1369,21 @@ private struct StudioSidebarPulseKeyframe {
     var outerOpacity: Double = 0.0
 }
 
-/// Unified one-shot ~280ms pure-GPU dual-ring selection pulse (0% idle CPU, zero Lottie overhead).
-public struct StudioSidebarSelectPulse: View {
-    @Environment(\.editorialPalette) private var palette
+private struct StudioSidebarActivePulseRings: View {
+    let color: Color
+    let baseSize: CGFloat
+    let runToken: Int
 
-    public let trigger: Int
-    public let reduceMotion: Bool
-    public var accentColor: Color?
-    public var baseSize: CGFloat
+    @State private var animTrigger: Int = 0
 
-    public init(
-        trigger: Int,
-        reduceMotion: Bool = false,
-        accentColor: Color? = nil,
-        baseSize: CGFloat = 9
-    ) {
-        self.trigger = trigger
-        self.reduceMotion = reduceMotion
-        self.accentColor = accentColor
-        self.baseSize = baseSize
-    }
-
-    public var body: some View {
-        let color = accentColor ?? palette.accent
-        let effectiveTrigger = reduceMotion ? 0 : trigger
-
+    var body: some View {
         ZStack {
             Circle()
                 .strokeBorder(color, lineWidth: 1.1)
                 .frame(width: baseSize, height: baseSize)
                 .keyframeAnimator(
                     initialValue: StudioSidebarPulseKeyframe(),
-                    trigger: effectiveTrigger
+                    trigger: animTrigger
                 ) { view, frame in
                     view
                         .scaleEffect(frame.innerScale)
@@ -1058,7 +1403,7 @@ public struct StudioSidebarSelectPulse: View {
                 .frame(width: baseSize, height: baseSize)
                 .keyframeAnimator(
                     initialValue: StudioSidebarPulseKeyframe(),
-                    trigger: effectiveTrigger
+                    trigger: animTrigger
                 ) { view, frame in
                     view
                         .scaleEffect(frame.outerScale)
@@ -1077,6 +1422,103 @@ public struct StudioSidebarSelectPulse: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        .onAppear {
+            animTrigger &+= 1
+        }
+        .onChange(of: runToken) { _, _ in
+            animTrigger &+= 1
+        }
+    }
+}
+
+private struct StudioSidebarEnvironmentActivePulseRings: View {
+    @Environment(\.editorialPalette) private var palette
+
+    let baseSize: CGFloat
+    let runToken: Int
+
+    var body: some View {
+        StudioSidebarActivePulseRings(
+            color: palette.accent,
+            baseSize: baseSize,
+            runToken: runToken
+        )
+    }
+}
+
+/// Unified one-shot ~280ms pure-GPU dual-ring selection pulse.
+/// Strictly mounts its `KeyframeAnimator` `Circle`s ONLY while a pulse is actively playing
+/// (`trigger > 0 && isPulsing`), eliminating permanently idle `KeyframeAnimator`s across sidebar rows.
+public struct StudioSidebarSelectPulse: View {
+    public let trigger: Int
+    public let reduceMotion: Bool
+    public var accentColor: Color?
+    public var baseSize: CGFloat
+    public var palette: EditorialPalette?
+
+    @State private var isPulsing: Bool = false
+    @State private var pulseClearTask: Task<Void, Never>?
+
+    public init(
+        trigger: Int,
+        reduceMotion: Bool = false,
+        accentColor: Color? = nil,
+        baseSize: CGFloat = 9,
+        palette: EditorialPalette? = nil
+    ) {
+        self.trigger = trigger
+        self.reduceMotion = reduceMotion
+        self.accentColor = accentColor
+        self.baseSize = baseSize
+        self.palette = palette
+    }
+
+    public var body: some View {
+        Group {
+            if !reduceMotion && trigger > 0 && isPulsing {
+                if let resolvedColor = accentColor ?? palette?.accent {
+                    StudioSidebarActivePulseRings(
+                        color: resolvedColor,
+                        baseSize: baseSize,
+                        runToken: trigger
+                    )
+                } else {
+                    StudioSidebarEnvironmentActivePulseRings(
+                        baseSize: baseSize,
+                        runToken: trigger
+                    )
+                }
+            } else {
+                Color.clear
+                    .frame(width: baseSize, height: baseSize)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: trigger) { _, newTrigger in
+            pulseClearTask?.cancel()
+            pulseClearTask = nil
+            guard !reduceMotion, newTrigger > 0 else {
+                if isPulsing { isPulsing = false }
+                return
+            }
+            if !isPulsing {
+                isPulsing = true
+            }
+            pulseClearTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 320_000_000)
+                guard !Task.isCancelled else { return }
+                isPulsing = false
+                pulseClearTask = nil
+            }
+        }
+        .onDisappear {
+            pulseClearTask?.cancel()
+            pulseClearTask = nil
+            if isPulsing {
+                isPulsing = false
+            }
+        }
     }
 }
 

@@ -4,61 +4,91 @@ import SwiftUI
 
 /// Full-width iPadOS Equational Reduction Studio workspace.
 /// Keeps BOTH `等式归约` and `交互工坊` alive inside a structurally constant `ZStack` with
-/// isolated pure-GPU compositor cross-fades (`opacity` + `scaleEffect` over `0.16s .easeOut`),
-/// quiet 450ms background pre-warming of `交互工坊`, zero teardown/rebuild hitch on sub-tab switch,
-/// and 100% preserved Wave 20 Focus-toggle zero-clipping & CoreAudio shutdown guarantees.
+/// isolated pure-GPU compositor cross-fades (`opacity` over `0.16s .easeOut`), shared pre-seeded
+/// viewport width measurement (eliminating `quantizedWidth == 0` double-layout storms), calm 1.2s
+/// background pre-warming of `交互工坊` + off-main-thread generic metadata prewarm, and 100% preserved
+/// Wave 20 Focus-toggle zero-clipping & CoreAudio shutdown guarantees.
 public struct ReductionDetailView: View {
     @State private var resetNonce: Int = 0
     @State private var canReset: Bool = false
     @State private var hasActiveScenario: Bool = true
+    @State private var viewportWidth: CGFloat = 0
 
     public init() {}
 
     public var body: some View {
-        ZStack {
-            ReductionEquationalDetailPane(
-                resetNonce: resetNonce,
-                onCanResetChange: { resettable in
-                    if canReset != resettable {
-                        canReset = resettable
-                    }
-                },
-                onHasActiveScenarioChange: { hasScenario in
-                    if hasActiveScenario != hasScenario {
-                        hasActiveScenario = hasScenario
-                    }
-                }
-            )
+        // Measure the real detail column width ONCE on a zero-minimum-width layout probe decoupled
+        // from both ScrollViews so fixed/wide inner layouts can NEVER ratchet a stale width across
+        // sidebar visibility transitions, AND `InteractivePlaygroundsDetailView` receives the real
+        // viewport width on Frame 0 (zero narrow -> wide teardown storm!).
+        Color.clear
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-            .modifier(
-                ReductionSubmodeVisibilityModifier(
-                    owningSubmode: .equational,
-                    duration: 0.16,
-                    inactiveScale: 0.992,
-                    scaleAnchor: .center,
-                    fadeInOnAppear: false
-                )
-            )
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                let w = proxy.size.width
+                guard w.isFinite, w > 0 else { return 0 }
+                return floor(w)
+            } action: { width in
+                guard width > 0, abs(viewportWidth - width) >= 1 else { return }
+                if viewportWidth == 0 {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        viewportWidth = width
+                    }
+                } else {
+                    viewportWidth = width
+                }
+            }
+            .overlay {
+                ZStack {
+                    ReductionEquationalDetailPane(
+                        viewportWidth: viewportWidth,
+                        resetNonce: resetNonce,
+                        onCanResetChange: { resettable in
+                            if canReset != resettable {
+                                canReset = resettable
+                            }
+                        },
+                        onHasActiveScenarioChange: { hasScenario in
+                            if hasActiveScenario != hasScenario {
+                                hasActiveScenario = hasScenario
+                            }
+                        }
+                    )
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                    .modifier(
+                        ReductionSubmodeVisibilityModifier(
+                            owningSubmode: .equational,
+                            duration: 0.16,
+                            inactiveScale: 1.0,
+                            scaleAnchor: .center,
+                            fadeInOnAppear: false
+                        )
+                    )
 
-            ReductionPlaygroundsDetailHost()
+                    ReductionPlaygroundsDetailHost(containerWidth: viewportWidth)
+                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                }
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        }
-        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .toolbar {
-            ReductionResetToolbarContent(
-                isDisabled: !hasActiveScenario || !canReset,
-                resetNonce: $resetNonce
-            )
-        }
+            }
+            .toolbar {
+                ReductionResetToolbarContent(
+                    isDisabled: !hasActiveScenario || !canReset,
+                    resetNonce: $resetNonce
+                )
+            }
     }
 }
 
 /// Lazily mounts & keeps `InteractivePlaygroundsDetailView` alive inside a persistent `ZStack` slot.
-/// Pre-warms quietly 450ms after `归约` becomes the active workspace so even the VERY FIRST tap to
-/// `交互工坊` cross-fades instantaneously on the GPU with zero mount hitch, while preserving immediate
-/// Strudel CoreAudio shutdown (`ReductionActiveModeAudioGuard` + `.onChange(of: store.reductionSubmode)`).
+/// Pre-warms Swift generic metadata off-main-thread at +300ms and mounts the lightweight shell +
+/// active lab quietly 1.2s after `归约` settles (paused if actively scrolling) so even the VERY FIRST
+/// tap to `交互工坊` cross-fades instantaneously on the GPU with zero mount hitch, while preserving
+/// immediate Strudel CoreAudio shutdown (`ReductionActiveModeAudioGuard` + `.onChange(of: store.reductionSubmode)`).
 private struct ReductionPlaygroundsDetailHost: View {
     @Environment(AppStateStore.self) private var store
+
+    let containerWidth: CGFloat
 
     @State private var isMounted: Bool = false
     @State private var didCompleteInitialAppear: Bool = false
@@ -71,13 +101,13 @@ private struct ReductionPlaygroundsDetailHost: View {
         ZStack {
             if shouldMount {
                 ReductionConstantKeepAliveSlot {
-                    InteractivePlaygroundsDetailView()
+                    InteractivePlaygroundsDetailView(containerWidth: containerWidth)
                 }
                 .modifier(
                     ReductionSubmodeVisibilityModifier(
                         owningSubmode: .playgrounds,
                         duration: 0.16,
-                        inactiveScale: 0.992,
+                        inactiveScale: 1.0,
                         scaleAnchor: .center,
                         fadeInOnAppear: shouldFadeInColdTap
                     )
@@ -108,6 +138,32 @@ private struct ReductionPlaygroundsDetailHost: View {
             if !isMounted {
                 ReductionPlaygroundsPrewarmTrigger(isMounted: $isMounted)
             }
+        }
+    }
+}
+
+/// One-shot off-main-thread Swift generic metadata prewarmer for `InteractivePlaygroundsDetailView`
+/// and all 5 interactive lab views so first-time SwiftUI `Body` witness lookup never stalls Frame 0.
+private enum ReductionPlaygroundsMetadataPrewarmer {
+    private static let lock = NSLock()
+    private static var didRun: Bool = false
+
+    static func prewarmOnceIfNeeded() {
+        let shouldRun: Bool = lock.withLock {
+            guard !didRun else { return false }
+            didRun = true
+            return true
+        }
+        guard shouldRun else { return }
+
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            _ = String(reflecting: InteractivePlaygroundsDetailView.Body.self)
+            _ = String(reflecting: CubeComposerLabView.Body.self)
+            _ = String(reflecting: EnsoDataflowLabView.Body.self)
+            _ = String(reflecting: OpticsLensLabView.Body.self)
+            _ = String(reflecting: StrudelRhythmLabView.Body.self)
+            _ = String(reflecting: StrudelSongStudioView.Body.self)
         }
     }
 }
@@ -159,11 +215,21 @@ private struct ReductionPlaygroundsPrewarmTrigger: View {
             return
         }
         if activeMode == .reduction {
+            ReductionPlaygroundsMetadataPrewarmer.prewarmOnceIfNeeded()
             guard prewarmTask == nil else { return }
             prewarmTask = Task {
-                // Defer silent playgrounds prewarm well past initial tab entry & interaction settle
-                // so entering Reduction Lab never triggers a mid-interaction main-thread hitch on A10X.
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                // Calm 1.2s idle prewarm after Reduction tab settle so `InteractivePlaygroundsDetailView`
+                // + default active lab is already warm in the hidden ZStack slot before first tap.
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard !Task.isCancelled else { return }
+                // Defer briefly if user is actively scrolling or interacting with appearance popover.
+                while !Task.isCancelled {
+                    let isBusy = await MainActor.run {
+                        store.isReaderActivelyScrolling || store.isAppearancePopoverPresented
+                    }
+                    if !isBusy { break }
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                }
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard store.activeMode == .reduction, !isMounted else { return }
@@ -278,13 +344,13 @@ private struct ReductionEquationalDetailPane: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    let viewportWidth: CGFloat
     let resetNonce: Int
     let onCanResetChange: (Bool) -> Void
     let onHasActiveScenarioChange: (Bool) -> Void
 
     @State private var preparedScenario: PreparedReductionScenario? = nil
     @State private var neighborPrewarmTask: Task<Void, Never>? = nil
-    @State private var viewportWidth: CGFloat = 0
     #if DEBUG
     @State private var debugStressTask: Task<Void, Never>? = nil
     #endif
@@ -397,54 +463,31 @@ private struct ReductionEquationalDetailPane: View {
     }
 
     private var equationalDetailContent: some View {
-        // Measure the real detail column width on a zero-minimum-width layout probe decoupled from
-        // the ScrollView overlay so fixed/wide inner layouts can NEVER ratchet or pin a stale width
-        // across Focus Reading / sidebar visibility transitions.
-        Color.clear
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                let w = proxy.size.width
-                guard w.isFinite, w > 0 else { return 0 }
-                return floor(w)
-            } action: { width in
-                guard width > 0, abs(viewportWidth - width) >= 1 else { return }
-                if viewportWidth == 0 || store.activeMode != .reduction {
-                    var tx = Transaction()
-                    tx.disablesAnimations = true
-                    withTransaction(tx) {
-                        viewportWidth = width
-                    }
+        ZStack {
+            if let scenario = activeScenario {
+                if let prepared = resolvedPreparedScenario {
+                    equationalScrollCanvas(scenario: scenario, prepared: prepared)
+                        .transition(.opacity)
                 } else {
-                    viewportWidth = width
+                    EditorialLottieLoadingView(
+                        title: "等式归约",
+                        subtitle: "正在构建「\(scenario.title)」推导步骤…"
+                    )
+                    .transition(.opacity)
                 }
+            } else if !repository.isCoreLoaded {
+                EditorialLottieLoadingView(
+                    title: "等式归约",
+                    subtitle: "正在载入等式归约模型…"
+                )
+            } else {
+                emptyDetailPlaceholder
             }
-            .overlay {
-                ZStack {
-                    if let scenario = activeScenario {
-                        if let prepared = resolvedPreparedScenario {
-                            equationalScrollCanvas(scenario: scenario, prepared: prepared)
-                                .transition(.opacity)
-                        } else {
-                            EditorialLottieLoadingView(
-                                title: "等式归约",
-                                subtitle: "正在构建「\(scenario.title)」推导步骤…"
-                            )
-                            .transition(.opacity)
-                        }
-                    } else if !repository.isCoreLoaded {
-                        EditorialLottieLoadingView(
-                            title: "等式归约",
-                            subtitle: "正在载入等式归约模型…"
-                        )
-                    } else {
-                        emptyDetailPlaceholder
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .task(id: activeScenarioId) {
-                await prepareActiveScenarioIfNeeded()
-            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: activeScenarioId) {
+            await prepareActiveScenarioIfNeeded()
+        }
     }
 
     @ViewBuilder

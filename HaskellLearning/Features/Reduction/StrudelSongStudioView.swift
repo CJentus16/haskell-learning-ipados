@@ -159,6 +159,9 @@ public struct StrudelSongStudioView: View {
             combinatorsAndCodeSection
         }
         .onAppear(perform: handleStudioAppear)
+        .task {
+            await performInitialAsyncSetup()
+        }
         .onChange(of: bars) { _, _ in handleMixOrScoreChange() }
         .onChange(of: selectedScale) { _, _ in handleMixOrScoreChange() }
         .onChange(of: bpm) { _, _ in handleMixOrScoreChange() }
@@ -225,10 +228,35 @@ public struct StrudelSongStudioView: View {
     }
 
     private func handleStudioAppear() {
-        restoreDraftIfNeeded()
         syncClockSnapshot()
+    }
+
+    /// Runs initial draft JSON decode + initial syntax highlight strictly off-main-thread so
+    /// mounting `StrudelSongStudioView` never stalls Frame 0 on `@MainActor`.
+    private func performInitialAsyncSetup() async {
+        if !didRestoreDraft {
+            let savedJSON = store.strudelStudioDraftJSON
+            if let json = savedJSON, !json.isEmpty {
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    Self.decodeAndSanitizeDraft(from: json)
+                }.value
+                guard !Task.isCancelled else { return }
+                if let decoded {
+                    applyDecodedDraft(decoded, rawJSON: json)
+                    syncClockSnapshot()
+                }
+            }
+            didRestoreDraft = true
+        }
+
+        guard !Task.isCancelled else { return }
         if highlightedStrudelCode.characters.isEmpty {
-            refreshHighlightedCodeImmediately()
+            let code = generatedStrudelHaskellCode
+            let rendered = await Task.detached(priority: .userInitiated) {
+                HaskellSyntaxHighlighter.highlight(code, onDarkWell: true)
+            }.value
+            guard !Task.isCancelled else { return }
+            highlightedStrudelCode = rendered
         }
     }
 
@@ -262,14 +290,14 @@ public struct StrudelSongStudioView: View {
 
     private var songHeaderAndTransportPlate: some View {
         VStack(alignment: .leading, spacing: 12) {
-            // Top row: Active Song Title + Starter Template Switchers
-            ViewThatFits(in: .horizontal) {
+            // Top row: Active Song Title + Starter Template Switchers (deterministic width branch, zero ViewThatFits)
+            if isWideLandscape {
                 HStack(alignment: .center, spacing: 12) {
                     songTitleGroup
                     Spacer(minLength: 8)
                     starterSwitcherStrip
                 }
-
+            } else {
                 VStack(alignment: .leading, spacing: 10) {
                     songTitleGroup
                     starterSwitcherStrip
@@ -277,7 +305,7 @@ public struct StrudelSongStudioView: View {
             }
 
             // Bottom row: Primary Play/Stop + Live Position Badge + Loop Mode + BPM + Offline WAV Export
-            ViewThatFits(in: .horizontal) {
+            if isWideLandscape {
                 HStack(alignment: .center, spacing: 10) {
                     SongPlayTransportButton(
                         clock: playbackClock,
@@ -294,7 +322,7 @@ public struct StrudelSongStudioView: View {
                     studioBpmStepper
                     wavExportButton
                 }
-
+            } else {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
                         SongPlayTransportButton(
@@ -547,14 +575,14 @@ public struct StrudelSongStudioView: View {
                 }
             }
 
-            // Scale Picker + Per-Bar Creative Actions
-            ViewThatFits(in: .horizontal) {
+            // Scale Picker + Per-Bar Creative Actions (deterministic width branch, zero ViewThatFits)
+            if isWideLandscape {
                 HStack(alignment: .center, spacing: 10) {
                     scalePickerContent
                     Spacer(minLength: 6)
                     barCreativeActionsContent
                 }
-
+            } else {
                 VStack(alignment: .leading, spacing: 8) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         scalePickerContent
@@ -988,9 +1016,16 @@ public struct StrudelSongStudioView: View {
                 .lineLimit(1)
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(highlightedStrudelCode)
-                    .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
-                    .fixedSize(horizontal: false, vertical: true)
+                if highlightedStrudelCode.characters.isEmpty {
+                    Text(generatedStrudelHaskellCode)
+                        .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(highlightedStrudelCode)
+                        .font(EditorialFonts.scaledCode(12.5, weight: .medium, scale: fontScale))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.horizontal, 15)
             .padding(.vertical, 12)
@@ -1327,28 +1362,18 @@ public struct StrudelSongStudioView: View {
             && !loopSingleBar
     }
 
-    private func refreshHighlightedCodeImmediately() {
-        highlightDebounceTask?.cancel()
-        highlightDebounceTask = nil
-        let code = generatedStrudelHaskellCode
-        highlightedStrudelCode = HaskellSyntaxHighlighter.highlight(
-            code,
-            onDarkWell: true,
-            bypassCache: true
-        )
-    }
-
-    private func scheduleCodeHighlightUpdate() {
+    private func scheduleCodeHighlightUpdate(immediate: Bool = false) {
         highlightDebounceTask?.cancel()
         let code = generatedStrudelHaskellCode
         highlightDebounceTask = Task {
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            guard !Task.isCancelled else { return }
+            if !immediate {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                guard !Task.isCancelled else { return }
+            }
             let rendered = await Task.detached(priority: .userInitiated) {
                 HaskellSyntaxHighlighter.highlight(
                     code,
-                    onDarkWell: true,
-                    bypassCache: true
+                    onDarkWell: true
                 )
             }.value
             guard !Task.isCancelled else { return }
@@ -1374,19 +1399,25 @@ public struct StrudelSongStudioView: View {
         return String(data: data, encoding: .utf8)
     }
 
-    private func restoreDraftIfNeeded() {
-        guard !didRestoreDraft else { return }
-        didRestoreDraft = true
-        guard let json = store.strudelStudioDraftJSON, !json.isEmpty else { return }
-        _ = applyDraftJSON(json)
+    private struct SanitizedStudioDraft: Sendable {
+        let bars: [StudioSongBar]
+        let bpm: Int
+        let muted: Set<StudioInstrument>
+        let soloed: Set<StudioInstrument>
+        let instrument: StudioInstrument
+        let scale: StudioMusicalScale
+        let starter: StudioSongStarter
+        let transforms: [StudioSongTransform]
+        let editingBarIndex: Int
+        let loopSingleBar: Bool
+        let isUserEdited: Bool
     }
 
-    @discardableResult
-    private func applyDraftJSON(_ json: String) -> Bool {
+    nonisolated private static func decodeAndSanitizeDraft(from json: String) -> SanitizedStudioDraft? {
         guard let data = json.data(using: .utf8),
               let draft = try? JSONDecoder().decode(StrudelSongStudioDraft.self, from: data),
               !draft.bars.isEmpty else {
-            return false
+            return nil
         }
 
         // Defensively normalize bars to 4 sanitized bars so corrupt or partial JSON can never crash
@@ -1394,36 +1425,51 @@ public struct StrudelSongStudioView: View {
             guard draft.bars.indices.contains(idx) else { return .empty }
             return Self.sanitizedBar(draft.bars[idx])
         }
-        let clampedBpm = min(max(draft.bpm, 60), 200)
-        let restoredMuted = Set(draft.mutedInstruments.compactMap(StudioInstrument.init(rawValue:)))
-        let restoredSoloed = Set(draft.soloedInstruments.compactMap(StudioInstrument.init(rawValue:)))
-        let restoredInstrument = StudioInstrument(rawValue: draft.selectedInstrument) ?? .lead
-        let restoredScale = StudioMusicalScale(rawValue: draft.selectedScale) ?? .dMinorPentatonic
-        let restoredStarter = StudioSongStarter.fromStored(draft.activeStarter)
-        let restoredTransforms = draft.activeTransforms.compactMap(StudioSongTransform.init(rawValue:))
-        let clampedBarIndex = min(max(draft.editingBarIndex, 0), 3)
+        return SanitizedStudioDraft(
+            bars: normalizedBars,
+            bpm: min(max(draft.bpm, 60), 200),
+            muted: Set(draft.mutedInstruments.compactMap(StudioInstrument.init(rawValue:))),
+            soloed: Set(draft.soloedInstruments.compactMap(StudioInstrument.init(rawValue:))),
+            instrument: StudioInstrument(rawValue: draft.selectedInstrument) ?? .lead,
+            scale: StudioMusicalScale(rawValue: draft.selectedScale) ?? .dMinorPentatonic,
+            starter: StudioSongStarter.fromStored(draft.activeStarter),
+            transforms: draft.activeTransforms.compactMap(StudioSongTransform.init(rawValue:)),
+            editingBarIndex: min(max(draft.editingBarIndex, 0), 3),
+            loopSingleBar: draft.loopSingleBar,
+            isUserEdited: draft.isUserEdited
+        )
+    }
 
+    private func applyDecodedDraft(_ decoded: SanitizedStudioDraft, rawJSON: String) {
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
-            bars = normalizedBars
-            bpm = clampedBpm
-            mutedInstruments = restoredMuted
-            soloedInstruments = restoredSoloed
-            selectedInstrument = restoredInstrument
-            selectedScale = restoredScale
-            activeStarter = restoredStarter
-            activeTransforms = restoredTransforms
-            editingBarIndex = clampedBarIndex
-            loopSingleBar = draft.loopSingleBar
-            isUserEdited = draft.isUserEdited
+            bars = decoded.bars
+            bpm = decoded.bpm
+            mutedInstruments = decoded.muted
+            soloedInstruments = decoded.soloed
+            selectedInstrument = decoded.instrument
+            selectedScale = decoded.scale
+            activeStarter = decoded.starter
+            activeTransforms = decoded.transforms
+            editingBarIndex = decoded.editingBarIndex
+            loopSingleBar = decoded.loopSingleBar
+            isUserEdited = decoded.isUserEdited
         }
-        lastPersistedDraftJSON = encodeCurrentDraftJSON()
-        refreshHighlightedCodeImmediately()
+        lastPersistedDraftJSON = rawJSON
+    }
+
+    @discardableResult
+    private func applyDraftJSON(_ json: String) -> Bool {
+        guard let decoded = Self.decodeAndSanitizeDraft(from: json) else {
+            return false
+        }
+        applyDecodedDraft(decoded, rawJSON: json)
+        scheduleCodeHighlightUpdate(immediate: true)
         return true
     }
 
-    private static func sanitizedBar(_ bar: StudioSongBar) -> StudioSongBar {
+    nonisolated private static func sanitizedBar(_ bar: StudioSongBar) -> StudioSongBar {
         func clampPattern(_ pattern: StudioTrackPattern, maxExclusive: Int) -> StudioTrackPattern {
             let clamped = pattern.steps.map { stepSet in
                 stepSet.filter { $0 >= 0 && $0 < maxExclusive }

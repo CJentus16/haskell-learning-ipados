@@ -41,6 +41,14 @@ private final class PatternsSidebarSelectionStore {
     private var rowStates: [String: PatternSidebarRowState] = [:]
     private var selectedId: String?
 
+    func isAlreadySelected(_ id: String?) -> Bool {
+        guard selectedId == id else { return false }
+        if let id, let box = rowStates[id], !box.isSelected {
+            return false
+        }
+        return true
+    }
+
     func rowState(id: String) -> PatternSidebarRowState {
         if let existing = rowStates[id] {
             return existing
@@ -114,6 +122,7 @@ private struct PatternsSidebarSelectionBridge: View {
                 selectionStore.syncSelection(id: resolvedId, emitPulse: false)
             }
             .onChange(of: resolvedId) { oldId, nextId in
+                guard !selectionStore.isAlreadySelected(nextId) else { return }
                 selectionStore.syncSelection(id: nextId, emitPulse: oldId != nil)
             }
     }
@@ -229,7 +238,7 @@ public struct PatternsSidebarView: View {
         }
         .task(id: allPatterns.count) {
             guard !allPatterns.isEmpty else { return }
-            PreparedPatternPresentationCache.prewarmAllIfNeeded(
+            PreparedPatternPresentationCache.shared.prewarmAllIfNeeded(
                 patterns: allPatterns,
                 typeclassNodes: repository.typeclassGraph.nodes
             )
@@ -333,7 +342,11 @@ public struct PatternsSidebarView: View {
         StudioHaptics.selection()
         selectionStore.syncSelection(id: pattern.id, emitPulse: true)
         guard store.selectedPatternId != pattern.id else { return }
-        store.selectedPatternId = pattern.id
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.selectedPatternId = pattern.id
+        }
     }
 
     /// Ranks a matched pattern for search auto-sync (lower is stronger):
@@ -485,9 +498,9 @@ public struct PatternsSidebarView: View {
             groupedSections = nextGroups
             lastAppliedFilterKey = taskKey
             lastAppliedSearchText = appliedSearch
-        }
-        if let targetId, store.selectedPatternId != targetId {
-            store.selectedPatternId = targetId
+            if let targetId, store.selectedPatternId != targetId {
+                store.selectedPatternId = targetId
+            }
         }
     }
 }

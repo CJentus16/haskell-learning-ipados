@@ -6,14 +6,15 @@ import UIKit
 struct MonographTakeawaysView: View {
     let takeaways: PreparedTakeaways
     let fontScale: ReaderFontScale
+    let palette: EditorialPalette
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(takeaways: PreparedTakeaways, fontScale: ReaderFontScale) {
+    init(takeaways: PreparedTakeaways, fontScale: ReaderFontScale, palette: EditorialPalette) {
         self.takeaways = takeaways
         self.fontScale = fontScale
+        self.palette = palette
     }
 
     private func takeawayKey(for item: PreparedTakeawayItem) -> String {
@@ -97,7 +98,7 @@ struct MonographTakeawaysView: View {
                         .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion, pressedScale: 0.99, pressedOpacity: 0.90))
+                    .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.84))
                     .accessibilityLabel("收获项 \(item.index + 1)：\(item.rawText)，\(isChecked ? "已勾选掌握" : "未勾选")")
                     .accessibilityAddTraits(isChecked ? .isSelected : [])
 
@@ -140,13 +141,15 @@ struct ReaderSegmentedProgressStrip: View {
 
 struct MonographQuizzesHeaderView: View {
     let header: PreparedQuizHeader
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
 
-    init(header: PreparedQuizHeader) {
+    init(header: PreparedQuizHeader, palette: EditorialPalette, fontScale: ReaderFontScale) {
         self.header = header
+        self.palette = palette
+        self.fontScale = fontScale
     }
 
     private var solvedIndices: Set<Int> {
@@ -359,7 +362,7 @@ struct MonographQuizOptionRow: View {
             )
             .contentShape(rowShape)
         }
-        .buttonStyle(StudioLiteTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.86))
         .disabled(solved)
         .accessibilityLabel(
             "选项 \(option.letter)：\(option.rawText)" +
@@ -477,10 +480,10 @@ struct MonographQuizBlockView: View {
     let quiz: PreparedQuiz
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
+    let palette: EditorialPalette
     let actionRouter: ReaderBlockActionRouter
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
@@ -494,11 +497,13 @@ struct MonographQuizBlockView: View {
         quiz: PreparedQuiz,
         fontScale: ReaderFontScale,
         isWideDetail: Bool,
+        palette: EditorialPalette,
         actionRouter: ReaderBlockActionRouter
     ) {
         self.quiz = quiz
         self.fontScale = fontScale
         self.isWideDetail = isWideDetail
+        self.palette = palette
         self.actionRouter = actionRouter
     }
 
@@ -561,14 +566,16 @@ struct MonographQuizBlockView: View {
                     }
                 }
 
-                // Unified disclosure chips & reset control (44pt hit targets, tactile detent, rotating chevron)
-                EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
+                // Flat single-pass HStack (<=3 chips) with zero-@Environment, zero-.hoverEffect leaves
+                HStack(spacing: 8) {
                     if !solved {
-                        StudioDisclosureChip(
+                        ReaderLightweightDisclosureChip(
                             title: "思路引导",
                             expandedTitle: "收起引导",
                             systemImage: showHint ? "lightbulb.fill" : "lightbulb",
                             isExpanded: $showHint,
+                            palette: palette,
+                            fontScale: fontScale,
                             reduceMotion: reduceMotion
                         ) { _ in
                             ReaderInteractiveTapGate.markHandled()
@@ -576,12 +583,14 @@ struct MonographQuizBlockView: View {
                     }
 
                     if quiz.codeCheckSurface != nil {
-                        StudioDisclosureChip(
+                        ReaderLightweightDisclosureChip(
                             title: "心算表达式",
                             expandedTitle: "收起推演式",
                             systemImage: "function",
                             isExpanded: $showCodeCheck,
                             tint: palette.accent,
+                            palette: palette,
+                            fontScale: fontScale,
                             reduceMotion: reduceMotion
                         ) { _ in
                             ReaderInteractiveTapGate.markHandled()
@@ -589,9 +598,10 @@ struct MonographQuizBlockView: View {
                     }
 
                     if solved || !wrongAttemptOptionIds.isEmpty {
-                        StudioResetButton(
+                        ReaderLightweightResetButton(
                             title: "重新作答",
-                            reduceMotion: reduceMotion
+                            palette: palette,
+                            fontScale: fontScale
                         ) {
                             ReaderInteractiveTapGate.markHandled()
                             toggleAnimated {
@@ -603,6 +613,8 @@ struct MonographQuizBlockView: View {
                             }
                         }
                     }
+
+                    Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -650,7 +662,6 @@ struct MonographQuizBlockView: View {
                 lineWidth: palette.isHighContrast ? 1.25 : 0.6
             )
         )
-        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 
     private func handleOptionTap(_ option: PreparedQuizOption) {
@@ -811,7 +822,7 @@ struct MonographExercisePracticeLeaf: View {
                             )
                             .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
                     }
-                    .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
+                    .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.78))
                     .disabled(isUsed || verificationState == .verified)
                     .accessibilityLabel("候选符号 \(choice.text)\(isUsed ? "，已填入" : "")")
                 }
@@ -856,9 +867,10 @@ struct MonographExercisePracticeLeaf: View {
                 Spacer(minLength: 4)
 
                 if filledChoiceIds.contains(where: { $0 != nil }) {
-                    StudioResetButton(
+                    ReaderLightweightResetButton(
                         title: "重置",
-                        reduceMotion: reduceMotion
+                        palette: palette,
+                        fontScale: fontScale
                     ) {
                         ReaderInteractiveTapGate.markHandled()
                         resetPractice()
@@ -923,7 +935,7 @@ struct MonographExercisePracticeLeaf: View {
                 )
                 .contentShape(slotShape)
         }
-        .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
+        .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.78))
         .disabled(filledText == nil)
         .accessibilityLabel("空位 \(index + 1)：\(filledText ?? "待填")")
         .accessibilityHint(filledText != nil ? "轻点清除当前空位" : "")
@@ -994,19 +1006,20 @@ struct MonographExerciseBlockView: View {
     let exercise: PreparedExercise
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
+    let palette: EditorialPalette
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showPractice: Bool = false
     @State private var showHint: Bool = false
     @State private var showSolution: Bool = false
 
-    init(exercise: PreparedExercise, fontScale: ReaderFontScale, isWideDetail: Bool) {
+    init(exercise: PreparedExercise, fontScale: ReaderFontScale, isWideDetail: Bool, palette: EditorialPalette) {
         self.exercise = exercise
         self.fontScale = fontScale
         self.isWideDetail = isWideDetail
+        self.palette = palette
     }
 
     var body: some View {
@@ -1026,7 +1039,7 @@ struct MonographExerciseBlockView: View {
                             .accessibilityLabel("已验证完成")
                     }
                 }
-                .frame(minWidth: 24, alignment: .leading)
+                .frame(width: 26, alignment: .leading)
                 .padding(.top, 4)
 
                 MonographProseSurfaceRepresentable(surface: exercise.promptSurface)
@@ -1034,37 +1047,45 @@ struct MonographExerciseBlockView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
-                StudioDisclosureChip(
+            HStack(spacing: 8) {
+                ReaderLightweightDisclosureChip(
                     title: "交互填空验证",
                     expandedTitle: "收起填空",
                     systemImage: isCompleted ? "checkmark.circle.fill" : "pencil.and.outline",
                     isExpanded: $showPractice,
                     tint: isCompleted ? palette.verified : palette.accent,
+                    palette: palette,
+                    fontScale: fontScale,
                     reduceMotion: reduceMotion
                 ) { _ in
                     ReaderInteractiveTapGate.markHandled()
                 }
 
-                StudioDisclosureChip(
+                ReaderLightweightDisclosureChip(
                     title: "思路提示",
                     expandedTitle: "隐藏思路",
                     systemImage: showHint ? "lightbulb.fill" : "lightbulb",
                     isExpanded: $showHint,
+                    palette: palette,
+                    fontScale: fontScale,
                     reduceMotion: reduceMotion
                 ) { _ in
                     ReaderInteractiveTapGate.markHandled()
                 }
 
-                StudioDisclosureChip(
+                ReaderLightweightDisclosureChip(
                     title: "参考解答",
                     expandedTitle: "收起解答",
                     systemImage: showSolution ? "doc.text.fill" : "doc.text.magnifyingglass",
                     isExpanded: $showSolution,
+                    palette: palette,
+                    fontScale: fontScale,
                     reduceMotion: reduceMotion
                 ) { _ in
                     ReaderInteractiveTapGate.markHandled()
                 }
+
+                Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, 36)
@@ -1101,7 +1122,6 @@ struct MonographExerciseBlockView: View {
                 lineWidth: palette.isHighContrast ? 1.25 : 0.5
             )
         )
-        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 }
 
@@ -1110,11 +1130,11 @@ struct MonographExerciseBlockView: View {
 struct MonographNotesSectionView: View {
     let chapterId: Int
     let fontScale: ReaderFontScale
+    let palette: EditorialPalette
     let actionRouter: ReaderBlockActionRouter
     let scratchpadRefreshSignal: ReaderScratchpadRefreshSignal
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
 
     @State private var hasSavedScratchpad: Bool = false
     @State private var draftNote: String = ""
@@ -1125,11 +1145,13 @@ struct MonographNotesSectionView: View {
     init(
         chapterId: Int,
         fontScale: ReaderFontScale,
+        palette: EditorialPalette,
         actionRouter: ReaderBlockActionRouter,
         scratchpadRefreshSignal: ReaderScratchpadRefreshSignal
     ) {
         self.chapterId = chapterId
         self.fontScale = fontScale
+        self.palette = palette
         self.actionRouter = actionRouter
         self.scratchpadRefreshSignal = scratchpadRefreshSignal
     }
@@ -1239,8 +1261,7 @@ struct MonographNotesSectionView: View {
                     )
                     .contentShape(Capsule())
                 }
-                .buttonStyle(StudioLiteTactileButtonStyle())
-                .hoverEffect(.highlight)
+                .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.78))
                 .accessibilityLabel("打开第 \(chapterId) 章 Apple Pencil 草稿纸")
             }
         }
@@ -1294,7 +1315,7 @@ struct MonographNotesSectionView: View {
                     .padding(.vertical, 22)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(StudioLiteTactileButtonStyle(pressedScale: 0.995, pressedOpacity: 0.94))
+                .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.90))
                 .accessibilityLabel("第 \(chapterId) 章学习笔记输入框")
                 .accessibilityHint("轻点开始编辑学习笔记或使用 Apple Pencil 随手写")
             }
@@ -1310,7 +1331,6 @@ struct MonographNotesSectionView: View {
                     lineWidth: isEditingNote ? 0.9 : 0.5
                 )
         )
-        .studioTopHighlight(cornerRadius: StudioRadius.md, palette: palette)
     }
 
     private func scheduleDebouncedNoteSync(_ newValue: String) {
@@ -1450,7 +1470,7 @@ struct MonographFooterSpreadCell: View {
                 .frame(maxWidth: .infinity, minHeight: 84)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(StudioLiteTactileButtonStyle(pressedScale: 0.985, pressedOpacity: 0.90))
+            .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.86))
             .accessibilityLabel("\(isNext ? "下一章" : "上一章")：第 \(target.id) 章 \(target.rawTitle)")
         } else {
             Color.clear
@@ -1463,20 +1483,24 @@ struct MonographFooterSpreadCell: View {
 struct MonographChapterFooterView: View {
     let footer: PreparedChapterFooter
     let isWideDetail: Bool
+    let palette: EditorialPalette
+    let fontScale: ReaderFontScale
     let actionRouter: ReaderBlockActionRouter
 
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         footer: PreparedChapterFooter,
         isWideDetail: Bool,
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale,
         actionRouter: ReaderBlockActionRouter
     ) {
         self.footer = footer
         self.isWideDetail = isWideDetail
+        self.palette = palette
+        self.fontScale = fontScale
         self.actionRouter = actionRouter
     }
 
@@ -1528,8 +1552,7 @@ struct MonographChapterFooterView: View {
                     )
                     .contentShape(Capsule())
                 }
-                .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
-                .hoverEffect(.highlight)
+                .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.78))
                 .accessibilityLabel(isCompleted ? "取消本章已精读标记" : "标记第 \(footer.chapterId) 章已精读")
                 Spacer()
             }

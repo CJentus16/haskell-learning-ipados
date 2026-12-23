@@ -35,6 +35,8 @@ public struct TypeclassSidebarView: View {
     @State private var lastAppliedGraphTaskKey: String = ""
     @State private var lastAppliedHoleTaskKey: String = ""
     @State private var hasInitializedCache: Bool = false
+    @State private var hasMountedGraphSidebar: Bool = false
+    @State private var hasMountedHolesSidebar: Bool = false
 
     public init() {}
 
@@ -379,39 +381,43 @@ public struct TypeclassSidebarView: View {
             .padding(.bottom, 10)
             .background(palette.sidebarBackground)
 
-            // Keep-alive sub-tab ZStack: both `代数图谱` and `Typed Holes` sidebar Lists stay
-            // mounted permanently and glide purely on GPU (opacity + 4pt vertical settle, zero List teardown!).
+            // Keep-alive sub-tab ZStack: mount each sidebar List on first visit (never 2 Lists on Frame 0),
+            // then keep both permanently alive for zero-teardown submode switches.
             ZStack {
-                TypeclassCrossfadeLayer(
-                    isActive: isGraphSubmode,
-                    duration: 0.20,
-                    inactiveScale: 1.0,
-                    inactiveOffsetY: 4.0,
-                    useSpringSettle: true,
-                    disableWhenInactive: true
-                ) {
-                    VStack(spacing: 0) {
-                        graphSubheaderStrip
-                        HairlineDivider()
-                        List {
-                            graphDirectorySections(groups: filteredNodeGroups)
+                if hasMountedGraphSidebar || isGraphSubmode {
+                    TypeclassCrossfadeLayer(
+                        isActive: isGraphSubmode,
+                        duration: 0.20,
+                        inactiveScale: 1.0,
+                        inactiveOffsetY: 4.0,
+                        useSpringSettle: true,
+                        disableWhenInactive: true
+                    ) {
+                        VStack(spacing: 0) {
+                            graphSubheaderStrip
+                            HairlineDivider()
+                            List {
+                                graphDirectorySections(groups: filteredNodeGroups)
+                            }
+                            .studioSidebarFilterSettle(trigger: graphFilterSettleToken, reduceMotion: reduceMotion)
                         }
-                        .studioSidebarFilterSettle(trigger: graphFilterSettleToken, reduceMotion: reduceMotion)
                     }
                 }
 
-                TypeclassCrossfadeLayer(
-                    isActive: !isGraphSubmode,
-                    duration: 0.20,
-                    inactiveScale: 1.0,
-                    inactiveOffsetY: 4.0,
-                    useSpringSettle: true,
-                    disableWhenInactive: true
-                ) {
-                    VStack(spacing: 0) {
-                        HairlineDivider()
-                        List {
-                            typedHolesDirectorySections(items: filteredHoles)
+                if hasMountedHolesSidebar || !isGraphSubmode {
+                    TypeclassCrossfadeLayer(
+                        isActive: !isGraphSubmode,
+                        duration: 0.20,
+                        inactiveScale: 1.0,
+                        inactiveOffsetY: 4.0,
+                        useSpringSettle: true,
+                        disableWhenInactive: true
+                    ) {
+                        VStack(spacing: 0) {
+                            HairlineDivider()
+                            List {
+                                typedHolesDirectorySections(items: filteredHoles)
+                            }
                         }
                     }
                 }
@@ -427,7 +433,19 @@ public struct TypeclassSidebarView: View {
             )
         }
         .onAppear {
+            if store.typeclassSubmode == .graph {
+                hasMountedGraphSidebar = true
+            } else {
+                hasMountedHolesSidebar = true
+            }
             rebuildInitialSidebarCache()
+        }
+        .onChange(of: store.typeclassSubmode) { _, nextMode in
+            if nextMode == .graph {
+                if !hasMountedGraphSidebar { hasMountedGraphSidebar = true }
+            } else {
+                if !hasMountedHolesSidebar { hasMountedHolesSidebar = true }
+            }
         }
         .onDisappear {
             switchController.cancelAll()
@@ -616,20 +634,20 @@ private struct TypeclassSidebarSelectionBridge: View {
                 selectionStore.syncHoleSelection(to: resolvedHoleId, solvedIds: solvedIds, animated: false)
             }
             .onChange(of: resolvedNodeId) { _, nextNodeId in
-                selectionStore.syncGraphSelection(to: nextNodeId, animated: !reduceMotion)
+                selectionStore.syncGraphSelection(to: nextNodeId, animated: false)
             }
             .onChange(of: resolvedHoleId) { _, nextHoleId in
                 selectionStore.syncHoleSelection(
                     to: nextHoleId,
                     solvedIds: store.solvedTypedHoleIds,
-                    animated: !reduceMotion
+                    animated: false
                 )
             }
             .onChange(of: solvedIds) { _, nextSolved in
                 selectionStore.syncHoleSelection(
                     to: store.selectedTypedHoleId ?? defaultHoleId,
                     solvedIds: nextSolved,
-                    animated: !reduceMotion
+                    animated: false
                 )
             }
     }
@@ -650,18 +668,10 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
     var body: some View {
         let relationLabel = relation.label
         let hasRelation = relationLabel != nil
-        let selectionAnimation: Animation? = reduceMotion ? nil : TypeclassSidebarMotion.selectionSpring
 
         HStack(alignment: .center, spacing: 9) {
-            // Fixed-frame architectural node dot + unified pure-GPU dual-ring pulse (0% idle CPU)
+            // Fixed-frame architectural node dot (zero sluggish animated diff across 15 rows on tap)
             ZStack {
-                StudioSidebarSelectPulse(
-                    trigger: selectionPulseToken,
-                    reduceMotion: reduceMotion,
-                    accentColor: palette.accent,
-                    baseSize: 11
-                )
-
                 Circle()
                     .fill(
                         isSelected
@@ -670,8 +680,6 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                     )
                     .frame(width: 6.5, height: 6.5)
                     .scaleEffect(isSelected ? 1.0 : (hasRelation ? 0.84 : 0.68))
-                    .animation(selectionAnimation, value: isSelected)
-                    .animation(selectionAnimation, value: hasRelation)
             }
             .frame(width: 12, height: max(14, round(14 * fontScale.scaleMultiplier)))
             .accessibilityHidden(true)
@@ -692,11 +700,10 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                     .minimumScaleFactor(0.80)
                     .allowsTightening(true)
                     .layoutPriority(2)
-                    .animation(selectionAnimation, value: isSelected)
 
                 Spacer(minLength: 4)
 
-                // Constant-structure trailing ZStack: zero UICollectionView subview swap or width jitter
+                // Constant-structure trailing ZStack: instant 1-frame swap with zero UICollectionView reflow
                 ZStack(alignment: .trailing) {
                     Text(kindShort)
                         .font(EditorialFonts.scaledCode(10.5, weight: .regular, scale: fontScale))
@@ -704,10 +711,7 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
                         .allowsTightening(true)
-                        .scaleEffect(reduceMotion ? 1.0 : (hasRelation ? 0.92 : 1.0), anchor: .trailing)
                         .opacity(hasRelation ? 0 : 1)
-                        .animation(selectionAnimation, value: hasRelation)
-                        .animation(selectionAnimation, value: isSelected)
                         .accessibilityHidden(hasRelation)
 
                     Text(relationLabel ?? lastRelationLabel)
@@ -719,10 +723,7 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                         .padding(.vertical, 1.5)
                         .background(Capsule().fill(palette.linen))
                         .overlay(Capsule().strokeBorder(palette.hairline, lineWidth: 0.5))
-                        .scaleEffect(reduceMotion ? 1.0 : (hasRelation ? 1.0 : 0.84), anchor: .trailing)
-                        .offset(x: reduceMotion ? 0 : (hasRelation ? 0 : 3))
                         .opacity(hasRelation ? 1 : 0)
-                        .animation(selectionAnimation, value: hasRelation)
                         .accessibilityHidden(!hasRelation)
                 }
                 .layoutPriority(1)
@@ -736,7 +737,6 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
         .background(
             RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(isSelected ? palette.tintedSelectionFill : Color.clear)
-                .animation(selectionAnimation, value: isSelected)
         )
         .overlay(
             RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
@@ -744,12 +744,11 @@ private struct TypeclassGraphSidebarRowContent: View, Equatable {
                     isSelected ? palette.tintedSelectionBorder : Color.clear,
                     lineWidth: palette.isHighContrast ? 1.0 : 0.75
                 )
-                .animation(selectionAnimation, value: isSelected)
         )
         .overlay(alignment: .leading) {
             StudioSidebarSelectionRail(
                 isSelected: isSelected,
-                reduceMotion: reduceMotion,
+                reduceMotion: true,
                 accentColor: palette.accent
             )
             .padding(.leading, 4)
@@ -780,14 +779,14 @@ private struct TypeclassGraphSidebarRow: View {
 
         Button {
             StudioHaptics.selection()
-            selectionStore.syncGraphSelection(
-                to: node.id,
-                animated: !reduceMotion,
-                pulseIfAlreadySelected: true
-            )
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
+                selectionStore.syncGraphSelection(
+                    to: node.id,
+                    animated: false,
+                    pulseIfAlreadySelected: false
+                )
                 if store.selectedTypeclassId != node.id {
                     store.selectedTypeclassId = node.id
                 }
@@ -830,24 +829,12 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
     let reduceMotion: Bool
 
     var body: some View {
-        let selectionAnimation: Animation? = reduceMotion ? nil : TypeclassSidebarMotion.selectionSpring
-
         HStack(alignment: .center, spacing: 8) {
             StudioSidebarIndexBadge(
                 indexText,
                 isSelected: isSelected,
                 isCompleted: isSolved
             )
-            .animation(selectionAnimation, value: isSelected)
-            .animation(selectionAnimation, value: isSolved)
-            .background {
-                StudioSidebarSelectPulse(
-                    trigger: selectionPulseToken,
-                    reduceMotion: reduceMotion,
-                    accentColor: palette.accent,
-                    baseSize: 16
-                )
-            }
 
             Text(displayTitle)
                 .font(EditorialFonts.scaled(
@@ -864,17 +851,13 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
                 .minimumScaleFactor(0.76)
                 .allowsTightening(true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(selectionAnimation, value: isSelected)
 
-            // Always mounted constant-slot completion checkmark for smooth pure-GPU pop without row reflow
+            // Always mounted constant-slot completion checkmark (instant 1-frame state, zero row reflow)
             Image(systemName: "checkmark")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(isSelected ? palette.tintedSelectionInk : palette.verified)
                 .frame(width: 14, alignment: .trailing)
-                .scaleEffect(reduceMotion ? 1.0 : (isSolved ? 1.0 : 0.45))
                 .opacity(isSolved ? 1.0 : 0.0)
-                .animation(selectionAnimation, value: isSolved)
-                .animation(selectionAnimation, value: isSelected)
                 .accessibilityHidden(true)
         }
         .padding(.leading, 12)
@@ -884,7 +867,6 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
         .background(
             RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
                 .fill(isSelected ? palette.tintedSelectionFill : Color.clear)
-                .animation(selectionAnimation, value: isSelected)
         )
         .overlay(
             RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
@@ -892,12 +874,11 @@ private struct TypedHoleSidebarRowContent: View, Equatable {
                     isSelected ? palette.tintedSelectionBorder : Color.clear,
                     lineWidth: palette.isHighContrast ? 1.0 : 0.75
                 )
-                .animation(selectionAnimation, value: isSelected)
         )
         .overlay(alignment: .leading) {
             StudioSidebarSelectionRail(
                 isSelected: isSelected,
-                reduceMotion: reduceMotion,
+                reduceMotion: true,
                 accentColor: palette.accent
             )
             .padding(.leading, 4)
@@ -925,14 +906,14 @@ private struct TypedHoleSidebarRow: View {
         Button {
             guard !isSelected else { return }
             StudioHaptics.selection()
-            selectionStore.syncHoleSelection(
-                to: item.holeId,
-                solvedIds: store.solvedTypedHoleIds,
-                animated: !reduceMotion
-            )
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) {
+                selectionStore.syncHoleSelection(
+                    to: item.holeId,
+                    solvedIds: store.solvedTypedHoleIds,
+                    animated: false
+                )
                 store.selectedTypedHoleId = item.holeId
             }
         } label: {

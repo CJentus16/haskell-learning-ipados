@@ -416,13 +416,9 @@ struct AppleBooksReadingFolioPill: View {
         )
         .equatable()
         .opacity(isChromeVisible ? 1 : 0)
-        .offset(y: isChromeVisible ? 0 : (reduceMotion ? 0 : 16))
         .allowsHitTesting(isChromeVisible)
         .accessibilityHidden(!isChromeVisible)
-        .animation(
-            EditorialMotion.resolve(EditorialMotion.smooth, reduceMotion: reduceMotion),
-            value: isChromeVisible
-        )
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isChromeVisible)
     }
 }
 
@@ -538,7 +534,6 @@ struct AppleBooksReadingFolioLivePill: View, Equatable {
                             Capsule()
                                 .strokeBorder(palette.hairline, lineWidth: 0.5)
                         )
-                        .studioTopHighlight(cornerRadius: StudioRadius.pill, palette: palette)
                 }
             }
             .frame(minHeight: EditorialMetrics.minTapTarget, alignment: .bottom)
@@ -641,7 +636,6 @@ private struct AppleBooksSectionScrubberPopover: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.openWindow) private var openWindow
@@ -673,7 +667,6 @@ private struct AppleBooksSectionScrubberPopover: View {
         let archival = ArchivalHighlightStyle.resolve(for: palette)
         let percent = Int((min(max(progress, 0.0), 1.0) * 100).rounded())
         let isBookmarked = store.isBookmarked(prepared.chapterId)
-        let isFocused = store.isFocusReadingMode
 
         VStack(alignment: .leading, spacing: 12) {
             // 1. Quiet 1-Line Folio Header (segmented switch below handles 目录 | 书摘与笔记 directly)
@@ -716,7 +709,7 @@ private struct AppleBooksSectionScrubberPopover: View {
             )
 
             if activeTab == .outline {
-                outlineTabContent(isFocused: isFocused, isBookmarked: isBookmarked)
+                outlineTabContent(isBookmarked: isBookmarked)
             } else {
                 annotationsTabContent(archival: archival)
             }
@@ -732,12 +725,12 @@ private struct AppleBooksSectionScrubberPopover: View {
     }
 
     @ViewBuilder
-    private func outlineTabContent(isFocused: Bool, isBookmarked: Bool) -> some View {
+    private func outlineTabContent(isBookmarked: Bool) -> some View {
         sectionScrubberTrack
         HairlineDivider()
         sectionJumpList
         HairlineDivider()
-        outlineQuickActions(isFocused: isFocused, isBookmarked: isBookmarked)
+        outlineQuickActions(isBookmarked: isBookmarked)
     }
 
     // Interactive Apple Books Section Dots Scrubber Track
@@ -860,58 +853,22 @@ private struct AppleBooksSectionScrubberPopover: View {
         .frame(maxHeight: 236)
     }
 
-    // Quick Touch Controls (Focus Mode + Bookmark + Split Window + Optional Doodle Visibility)
-    private func outlineQuickActions(isFocused: Bool, isBookmarked: Bool) -> some View {
+    // Quick Touch Controls (Bookmark + Split Window + Optional Doodle Visibility)
+    private func outlineQuickActions(isBookmarked: Bool) -> some View {
         VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                if horizontalSizeClass == .regular {
-                    Button {
-                        StudioHaptics.impact()
-                        EditorialMotion.perform(EditorialMotion.tactilePress, reduceMotion: reduceMotion) {
-                            store.toggleFocusReadingMode()
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: isFocused ? "sidebar.left" : "book.pages")
-                                .font(.caption.weight(.semibold))
-                                .contentTransition(.symbolEffect(.replace))
-                                .symbolEffect(.bounce, value: isFocused)
-                                .symbolEffectsRemoved(reduceMotion)
-                                .accessibilityHidden(true)
-                            Text(isFocused ? "退出专注" : "专注阅读")
-                                .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(isFocused ? palette.accentForeground : palette.ink)
-                        .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget)
-                        .background(
-                            RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
-                                .fill(isFocused ? palette.accent : palette.linen)
-                        )
-                        .animation(
-                            EditorialMotion.resolve(EditorialMotion.tactilePress, reduceMotion: reduceMotion),
-                            value: isFocused
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous))
-                    }
-                    .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.96, pressedOpacity: 0.88))
-                    .hoverEffect(.highlight)
-                }
-
-                StudioBookmarkButton(
-                    isBookmarked: isBookmarked,
-                    style: .pill(title: isBookmarked ? "已收藏" : "收藏本章"),
-                    accessibilityItemName: "第 \(prepared.formattedNumber) 章",
-                    reduceMotion: reduceMotion
-                ) {
-                    let nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
-                    StudioBookmarkFeedback.showHud(
-                        store: store,
-                        isBookmarked: nowBookmarked,
-                        addedMessage: "已收藏第 \(prepared.formattedNumber) 章",
-                        removedMessage: "已取消收藏第 \(prepared.formattedNumber) 章"
-                    )
-                }
+            StudioBookmarkButton(
+                isBookmarked: isBookmarked,
+                style: .pill(title: isBookmarked ? "已收藏" : "收藏本章"),
+                accessibilityItemName: "第 \(prepared.formattedNumber) 章",
+                reduceMotion: reduceMotion
+            ) {
+                let nowBookmarked = store.toggleChapterBookmarked(prepared.chapterId)
+                StudioBookmarkFeedback.showHud(
+                    store: store,
+                    isBookmarked: nowBookmarked,
+                    addedMessage: "已收藏第 \(prepared.formattedNumber) 章",
+                    removedMessage: "已取消收藏第 \(prepared.formattedNumber) 章"
+                )
             }
 
             if UIDevice.current.userInterfaceIdiom == .pad {

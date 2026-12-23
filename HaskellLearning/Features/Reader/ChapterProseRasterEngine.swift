@@ -93,6 +93,12 @@ final class ReaderProseRasterCache: @unchecked Sendable {
         }
     }
 
+    /// Quantizes column width into deterministic 4pt buckets so minor ±1–3pt rounding differences
+    /// between chapter prewarm and SwiftUI `sizeThatFits` hit the exact same height & raster cache entry!
+    static func quantizedWidthBucket(for width: CGFloat) -> Int {
+        max(80, (Int(floor(width)) / 4) * 4)
+    }
+
     private func heightKey(surface: PreparedProseSurface, widthBucket: Int) -> String {
         "\(surface.cacheId)_\(widthBucket)"
     }
@@ -295,7 +301,7 @@ final class ReaderProseRasterCache: @unchecked Sendable {
         prewarmQueue.removeAll(keepingCapacity: true)
         for surface in surfaces {
             let colW = surface.usesBreakoutWidth ? breakoutColumnWidth : proseColumnWidth
-            let widthBucket = max(80, Int(floor(colW - surface.widthInset)))
+            let widthBucket = Self.quantizedWidthBucket(for: colW - surface.widthInset)
             prewarmQueue.append(
                 PrewarmRequest(
                     surface: surface,
@@ -753,7 +759,7 @@ final class MonographProseSurfaceUIView: UIView {
     }
 
     func prepareWidthBucket(_ widthBucket: Int) {
-        let clamped = max(80, widthBucket)
+        let clamped = ReaderProseRasterCache.quantizedWidthBucket(for: CGFloat(widthBucket))
         if currentWidthBucket != clamped {
             currentWidthBucket = clamped
             lastAppliedRenderKey = nil
@@ -777,7 +783,7 @@ final class MonographProseSurfaceUIView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 1 else { return }
-        let bucket = max(80, Int(floor(bounds.width)))
+        let bucket = ReaderProseRasterCache.quantizedWidthBucket(for: bounds.width)
         if bucket != currentWidthBucket || layer.contents == nil {
             currentWidthBucket = bucket
             refreshRasterizedContent(forceSyncOnMiss: false)
@@ -919,7 +925,7 @@ struct MonographProseSurfaceRepresentable: UIViewRepresentable, Equatable {
         } else {
             proposedW = surface.defaultWidthHint
         }
-        let widthBucket = max(80, Int(floor(proposedW)))
+        let widthBucket = ReaderProseRasterCache.quantizedWidthBucket(for: proposedW)
         let height = ReaderProseRasterCache.shared.measuredHeight(for: surface, widthBucket: widthBucket)
         uiView.prepareWidthBucket(widthBucket)
         return CGSize(width: proposedW, height: height)

@@ -3,28 +3,6 @@ import UIKit
 
 // MARK: - Zero-Lag Pre-Warmed Typed Holes Workbench (`TypedHolesWorkbenchView`)
 
-/// Pure-GPU 0.14s `.easeOut` content cross-fade inside persistent scroll chrome on hole switch:
-/// never tears down the `ScrollView` and never triggers a parent `body` re-evaluation.
-private struct TypedHoleSwitchFadeModifier: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let holeId: String
-
-    func body(content: Content) -> some View {
-        if reduceMotion {
-            content
-        } else {
-            content.keyframeAnimator(initialValue: 1.0, trigger: holeId) { view, value in
-                view.opacity(value)
-            } keyframes: { _ in
-                KeyframeTrack {
-                    LinearKeyframe(0.84, duration: 0.01)
-                    CubicKeyframe(1.0, duration: 0.14)
-                }
-            }
-        }
-    }
-}
-
 /// Non-observable holder for the enclosing `UIScrollView` backing `TypedHolesWorkbenchView`,
 /// enabling reliable post-layout auto-follow scroll checks & `#if DEBUG` benchmark telemetry
 /// with strictly zero SwiftUI body invalidations.
@@ -105,6 +83,7 @@ struct TypedHolesWorkbenchView: View {
     let isHolesActive: Bool
     let selectedCandidateId: String?
     let relatedTypeclassNode: TypeclassNode?
+    let stageWidth: CGFloat
     let isTwoColumnLayout: Bool
     let onSelectCandidate: (TypedHoleCandidate, TypedHoleChallenge) -> Void
     let onResetHole: (TypedHoleChallenge) -> Void
@@ -232,7 +211,6 @@ struct TypedHolesWorkbenchView: View {
                         #endif
                     }
                 )
-                .modifier(TypedHoleSwitchFadeModifier(holeId: hole.id))
             }
             .accessibilityIdentifier("typeclass.holes.scrollview")
             .onChange(of: hole.id) { _, _ in
@@ -494,34 +472,46 @@ struct TypedHolesWorkbenchView: View {
         }()
         let filledExpression = "\(hole.exprBefore)\(holeText)\(hole.exprAfter)"
 
+        let outerHorizontalPadding: CGFloat = isTwoColumnLayout ? 36 : 22
+        let containerMaxWidth: CGFloat = isTwoColumnLayout ? 1220 : 840
+        let contentWidth = min(max(stageWidth - outerHorizontalPadding * 2, 260), containerMaxWidth)
+        let columnWidth = isTwoColumnLayout ? max((contentWidth - 56) * 0.5, 240) : contentWidth
+        let availableExprWidth = max(columnWidth - 36 - (candidate != nil ? 86 : 0), 160)
+        let scale = fontScale.scaleMultiplier
+        let charCount = CGFloat(filledExpression.count)
+        let largeSingleLineWidth = charCount * (19.5 * scale * 0.62) + 34
+        let mediumSingleLineWidth = charCount * (16.0 * scale * 0.62) + 30
+
         return HStack(alignment: .center, spacing: 12) {
-            ViewThatFits(in: .horizontal) {
-                typedHoleSingleLineExpression(
-                    prepared: prepared,
-                    holeText: holeText,
-                    holeAccent: holeAccent,
-                    holeFillTint: holeFillTint,
-                    holeBorderColor: holeBorderColor,
-                    pointSize: 19.5
-                )
-
-                typedHoleSingleLineExpression(
-                    prepared: prepared,
-                    holeText: holeText,
-                    holeAccent: holeAccent,
-                    holeFillTint: holeFillTint,
-                    holeBorderColor: holeBorderColor,
-                    pointSize: 16.0
-                )
-
-                typedHoleWrappingExpression(
-                    prepared: prepared,
-                    holeText: holeText,
-                    holeAccent: holeAccent,
-                    holeFillTint: holeFillTint,
-                    holeBorderColor: holeBorderColor,
-                    pointSize: 15.0
-                )
+            Group {
+                if largeSingleLineWidth <= availableExprWidth {
+                    typedHoleSingleLineExpression(
+                        prepared: prepared,
+                        holeText: holeText,
+                        holeAccent: holeAccent,
+                        holeFillTint: holeFillTint,
+                        holeBorderColor: holeBorderColor,
+                        pointSize: 19.5
+                    )
+                } else if mediumSingleLineWidth <= availableExprWidth {
+                    typedHoleSingleLineExpression(
+                        prepared: prepared,
+                        holeText: holeText,
+                        holeAccent: holeAccent,
+                        holeFillTint: holeFillTint,
+                        holeBorderColor: holeBorderColor,
+                        pointSize: 16.0
+                    )
+                } else {
+                    typedHoleWrappingExpression(
+                        prepared: prepared,
+                        holeText: holeText,
+                        holeAccent: holeAccent,
+                        holeFillTint: holeFillTint,
+                        holeBorderColor: holeBorderColor,
+                        pointSize: 15.0
+                    )
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .textSelection(.enabled)

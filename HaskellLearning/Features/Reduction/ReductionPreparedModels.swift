@@ -12,15 +12,42 @@ internal enum ReductionSyntaxColors {
 
 // MARK: - Thread-Safe O(1) Scenario Cache (Off-Main-Thread Build & Full In-Memory Retention)
 
-internal enum PreparedReductionScenarioCache {
+internal final class PreparedReductionScenarioCache: @unchecked Sendable {
+    internal static let shared = PreparedReductionScenarioCache()
+
     private final class Storage: @unchecked Sendable {
         let lock = NSLock()
         var byId: [String: PreparedReductionScenario] = [:]
+        var didScheduleInitialPrewarm: Bool = false
     }
 
     private static let storage = Storage()
-    /// Holds all 18 scenarios (plus headroom) concurrently in memory so cached switches cost 0ms.
+    /// Holds all 21 scenarios (plus headroom) concurrently in memory so cached switches cost 0ms.
     private static let maxEntries = 32
+
+    private init() {}
+
+    /// Stage-1 startup prewarm hook: idempotently pre-builds the default + top reduction scenarios
+    /// off-main-thread at `.utility` priority so entering `归约` has 0ms scenario preparation hitch.
+    internal func prewarmInitialScenariosIfNeeded(scenarios: [ReductionScenario]) {
+        guard !scenarios.isEmpty else { return }
+        let shouldStart: Bool = Self.storage.lock.withLock {
+            guard !Self.storage.didScheduleInitialPrewarm else { return false }
+            Self.storage.didScheduleInitialPrewarm = true
+            return true
+        }
+        guard shouldStart else { return }
+
+        let initialBatch = Array(scenarios.prefix(4))
+        Task.detached(priority: .utility) {
+            for scenario in initialBatch {
+                if !PreparedReductionScenarioCache.contains(scenario.id) {
+                    let built = PreparedReductionScenarioCache.build(scenario)
+                    PreparedReductionScenarioCache.store(built)
+                }
+            }
+        }
+    }
 
     static func cached(for scenarioId: String) -> PreparedReductionScenario? {
         storage.lock.lock()

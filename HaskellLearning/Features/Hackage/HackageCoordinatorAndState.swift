@@ -45,6 +45,12 @@ final class HackageJumpCoordinator {
     var syncedPackageCategory: String = "ALL"
     var syncedCuratedTargetId: String?
     var syncedIndexSignatureTargetId: String?
+    @ObservationIgnored var syncedIndexSignatureItems: [HackageIndexSignature]?
+    @ObservationIgnored var syncedIndexSignatureMatchTiers: [String: HoogleMatchTier] = [:]
+    @ObservationIgnored var syncedIndexSignatureTotalCount: Int?
+    @ObservationIgnored var syncedIndexSignatureNeedsFullSearch: Bool = false
+    @ObservationIgnored var syncedIndexPackageItems: [HackageIndexPackage]?
+    @ObservationIgnored var syncedIndexPackageTotalCount: Int?
 
     private init() {}
 
@@ -216,7 +222,13 @@ final class HackageJumpCoordinator {
         indexKind: String = "ALL",
         packageCategory: String = "ALL",
         curatedTargetId: String? = nil,
-        indexSignatureTargetId: String? = nil
+        indexSignatureTargetId: String? = nil,
+        indexSignatureItems: [HackageIndexSignature]? = nil,
+        indexSignatureMatchTiers: [String: HoogleMatchTier] = [:],
+        indexSignatureTotalCount: Int? = nil,
+        indexSignatureNeedsFullSearch: Bool = false,
+        indexPackageItems: [HackageIndexPackage]? = nil,
+        indexPackageTotalCount: Int? = nil
     ) {
         syncedSearchText = searchText
         syncedCuratedCategory = curatedCategory
@@ -225,6 +237,12 @@ final class HackageJumpCoordinator {
         syncedPackageCategory = packageCategory
         syncedCuratedTargetId = curatedTargetId
         syncedIndexSignatureTargetId = indexSignatureTargetId
+        syncedIndexSignatureItems = indexSignatureItems
+        syncedIndexSignatureMatchTiers = indexSignatureMatchTiers
+        syncedIndexSignatureTotalCount = indexSignatureTotalCount
+        syncedIndexSignatureNeedsFullSearch = indexSignatureNeedsFullSearch
+        syncedIndexPackageItems = indexPackageItems
+        syncedIndexPackageTotalCount = indexPackageTotalCount
         sidebarSyncToken &+= 1
     }
 
@@ -294,30 +312,56 @@ final class HackageJumpCoordinator {
         activeTask?.cancel()
 
         pinnedIndexSignature = directSig
-        store.hackageScope = .indexSignatures
-        store.selectedIndexSignature = directSig
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.hackageScope = .indexSignatures
+            store.selectedIndexSignature = directSig
+        }
         publishSidebarSync(
             searchText: directSig.symbolName,
             indexPackage: "ALL",
             indexKind: "ALL",
-            indexSignatureTargetId: directSig.id
+            indexSignatureTargetId: directSig.id,
+            indexSignatureItems: [directSig],
+            indexSignatureTotalCount: 1,
+            indexSignatureNeedsFullSearch: true
         )
 
-        // Cold-mount guard: if `hackage_index.json` is still decoding, await load and re-assert pin & sync.
-        if !repository.isHackageIndexLoaded {
-            activeTask = Task { @MainActor [weak self] in
-                guard let self else { return }
+        // Immediately populate full symbol matches (or await cold index decode first) without flashing unfiltered rows.
+        activeTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if !repository.isHackageIndexLoaded {
                 await repository.loadHackageIndexIfNeeded()
                 guard !Task.isCancelled, self.pinnedIndexSignature?.id == directSig.id else { return }
+            }
+            let idxResult = await repository.searchIndexSignaturesWithTiersAsync(
+                query: directSig.symbolName,
+                package: "ALL",
+                kind: "ALL",
+                limit: 60
+            )
+            guard !Task.isCancelled, self.pinnedIndexSignature?.id == directSig.id else { return }
+            var items = idxResult.items
+            if !items.contains(where: { $0.id == directSig.id }) {
+                items.insert(directSig, at: 0)
+            }
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
                 store.hackageScope = .indexSignatures
                 store.selectedIndexSignature = directSig
-                self.publishSidebarSync(
-                    searchText: directSig.symbolName,
-                    indexPackage: "ALL",
-                    indexKind: "ALL",
-                    indexSignatureTargetId: directSig.id
-                )
             }
+            self.publishSidebarSync(
+                searchText: directSig.symbolName,
+                indexPackage: "ALL",
+                indexKind: "ALL",
+                indexSignatureTargetId: directSig.id,
+                indexSignatureItems: items,
+                indexSignatureMatchTiers: idxResult.matchTiersById,
+                indexSignatureTotalCount: max(idxResult.totalCount, items.count),
+                indexSignatureNeedsFullSearch: false
+            )
         }
     }
 
@@ -333,7 +377,7 @@ final class HackageJumpCoordinator {
             }
             guard !Task.isCancelled else { return }
 
-            let pkgResult = await repository.searchIndexSignaturesAsync(
+            let pkgResult = await repository.searchIndexSignaturesWithTiersAsync(
                 query: "",
                 package: pkgName,
                 kind: "ALL",
@@ -342,31 +386,48 @@ final class HackageJumpCoordinator {
             guard !Task.isCancelled else { return }
 
             if let first = pkgResult.items.first {
-                store.hackageScope = .indexSignatures
-                store.selectedIndexSignature = first
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    store.hackageScope = .indexSignatures
+                    store.selectedIndexSignature = first
+                }
                 publishSidebarSync(
                     searchText: "",
                     indexPackage: pkgName,
-                    indexSignatureTargetId: first.id
+                    indexSignatureTargetId: first.id,
+                    indexSignatureItems: pkgResult.items,
+                    indexSignatureMatchTiers: pkgResult.matchTiersById,
+                    indexSignatureTotalCount: pkgResult.totalCount
                 )
                 return
             }
 
             // Non-core package: fall back to searching the package name across all indexed signatures
-            let fallback = await repository.searchIndexSignaturesAsync(
+            let fallback = await repository.searchIndexSignaturesWithTiersAsync(
                 query: pkgName,
                 package: "ALL",
                 kind: "ALL",
                 limit: 60
             )
             guard !Task.isCancelled else { return }
-            store.hackageScope = .indexSignatures
             let best = Self.bestIndexSignatureMatch(for: pkgName, in: fallback.items)
-            if let best {
-                store.selectedIndexSignature = best
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                store.hackageScope = .indexSignatures
+                if let best {
+                    store.selectedIndexSignature = best
+                }
             }
             if !fallback.items.isEmpty {
-                publishSidebarSync(searchText: pkgName, indexSignatureTargetId: best?.id)
+                publishSidebarSync(
+                    searchText: pkgName,
+                    indexSignatureTargetId: best?.id,
+                    indexSignatureItems: fallback.items,
+                    indexSignatureMatchTiers: fallback.matchTiersById,
+                    indexSignatureTotalCount: fallback.totalCount
+                )
             } else {
                 publishSidebarSync(searchText: "", indexPackage: pkgName)
             }
@@ -379,8 +440,12 @@ final class HackageJumpCoordinator {
         store: AppStateStore,
         repository: CurriculumRepository
     ) {
-        store.hackageScope = .curated
-        store.selectedCuratedSignatureId = bestCurated.id
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            store.hackageScope = .curated
+            store.selectedCuratedSignatureId = bestCurated.id
+        }
         let curatedSearchHits = repository.searchCuratedSignatures(query: incoming, category: "ALL")
         let syncQuery = curatedSearchHits.contains(where: { $0.id == bestCurated.id }) ? incoming : ""
         publishSidebarSync(searchText: syncQuery, curatedTargetId: bestCurated.id)
@@ -416,16 +481,25 @@ final class HackageJumpCoordinator {
                     limit: 60
                 )
                 guard !Task.isCancelled else { return }
-                store.hackageScope = .packages
-                if let best = Self.bestPackageMatch(for: incoming, in: pkgResult.items) {
-                    store.selectedIndexPackage = best
+                let best = Self.bestPackageMatch(for: incoming, in: pkgResult.items)
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    store.hackageScope = .packages
+                    if let best {
+                        store.selectedIndexPackage = best
+                    }
                 }
-                publishSidebarSync(searchText: incoming)
+                publishSidebarSync(
+                    searchText: incoming,
+                    indexPackageItems: pkgResult.items,
+                    indexPackageTotalCount: pkgResult.totalCount
+                )
                 return
             }
 
             // Try full Hoogle signature index first
-            let idxResult = await repository.searchIndexSignaturesAsync(
+            let idxResult = await repository.searchIndexSignaturesWithTiersAsync(
                 query: incoming,
                 package: "ALL",
                 kind: "ALL",
@@ -435,9 +509,23 @@ final class HackageJumpCoordinator {
 
             if let bestSig = Self.bestIndexSignatureMatch(for: incoming, in: idxResult.items) {
                 pinnedIndexSignature = bestSig
-                store.hackageScope = .indexSignatures
-                store.selectedIndexSignature = bestSig
-                publishSidebarSync(searchText: incoming, indexSignatureTargetId: bestSig.id)
+                var items = idxResult.items
+                if !items.contains(where: { $0.id == bestSig.id }) {
+                    items.insert(bestSig, at: 0)
+                }
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    store.hackageScope = .indexSignatures
+                    store.selectedIndexSignature = bestSig
+                }
+                publishSidebarSync(
+                    searchText: incoming,
+                    indexSignatureTargetId: bestSig.id,
+                    indexSignatureItems: items,
+                    indexSignatureMatchTiers: idxResult.matchTiersById,
+                    indexSignatureTotalCount: max(idxResult.totalCount, items.count)
+                )
                 return
             }
 
@@ -450,15 +538,31 @@ final class HackageJumpCoordinator {
             guard !Task.isCancelled else { return }
 
             if let bestPkg = Self.bestPackageMatch(for: incoming, in: pkgFallback.items) {
-                store.hackageScope = .packages
-                store.selectedIndexPackage = bestPkg
-                publishSidebarSync(searchText: incoming)
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    store.hackageScope = .packages
+                    store.selectedIndexPackage = bestPkg
+                }
+                publishSidebarSync(
+                    searchText: incoming,
+                    indexPackageItems: pkgFallback.items,
+                    indexPackageTotalCount: pkgFallback.totalCount
+                )
                 return
             }
 
             // No matches in any scope: land cleanly on `.indexSignatures` with query visible
-            store.hackageScope = .indexSignatures
-            publishSidebarSync(searchText: incoming)
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                store.hackageScope = .indexSignatures
+            }
+            publishSidebarSync(
+                searchText: incoming,
+                indexSignatureItems: [],
+                indexSignatureTotalCount: 0
+            )
         }
     }
 }
@@ -507,6 +611,19 @@ final class HackageSidebarSelectionStore {
         case .packages:
             return HackageBookmarkKey.package(id)
         }
+    }
+
+    func isAlreadySelected(scope: HackageBrowseScope, id: String?) -> Bool {
+        let key = id.map { Self.namespacedKey(scope: scope, id: $0) }
+        guard selectedKeyByScope[scope] == key else { return false }
+        if let key, let box = rowStates[key], !box.isSelected {
+            return false
+        }
+        return true
+    }
+
+    func hasMatchingBookmarks(_ bookmarks: Set<String>) -> Bool {
+        hasHydratedBookmarks && syncedBookmarks == bookmarks
     }
 
     func rowState(scope: HackageBrowseScope, id: String) -> HackageSidebarRowState {
@@ -641,15 +758,19 @@ struct HackageSidebarSelectionBridge: View {
                 selectionStore.syncSelection(scope: .packages, id: resolvedIndexPackageId, emitPulse: false)
             }
             .onChange(of: resolvedCuratedId) { _, nextId in
+                guard !selectionStore.isAlreadySelected(scope: .curated, id: nextId) else { return }
                 selectionStore.syncSelection(scope: .curated, id: nextId, emitPulse: true)
             }
             .onChange(of: resolvedIndexSignatureId) { _, nextId in
+                guard !selectionStore.isAlreadySelected(scope: .indexSignatures, id: nextId) else { return }
                 selectionStore.syncSelection(scope: .indexSignatures, id: nextId, emitPulse: true)
             }
             .onChange(of: resolvedIndexPackageId) { _, nextId in
+                guard !selectionStore.isAlreadySelected(scope: .packages, id: nextId) else { return }
                 selectionStore.syncSelection(scope: .packages, id: nextId, emitPulse: true)
             }
             .onChange(of: bookmarks) { _, nextBookmarks in
+                guard !selectionStore.hasMatchingBookmarks(nextBookmarks) else { return }
                 selectionStore.syncBookmarks(nextBookmarks, emitBounce: true)
             }
     }

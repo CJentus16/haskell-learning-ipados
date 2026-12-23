@@ -18,12 +18,41 @@ final class RootKeepAliveCoordinator {
 
     @ObservationIgnored private var pendingColdTask: Task<Void, Never>?
     @ObservationIgnored private var pendingTargetMode: AppMode?
+    @ObservationIgnored private(set) var isStage1PrewarmCompleted: Bool = false
 
-    private static let sidebarToDetailFrameGapNs: UInt64 = 20_000_000
+    private static let sidebarToDetailFrameGapNs: UInt64 = 16_000_000
     private static let coldPillGlideDurationNs: UInt64 = 220_000_000
+    private static let warmCacheColdMountDelayNs: UInt64 = 16_000_000
 
     func isFullyMounted(_ mode: AppMode) -> Bool {
         mountedSidebarModes.contains(mode) && mountedDetailModes.contains(mode)
+    }
+
+    func markStage1PrewarmCompleted() {
+        isStage1PrewarmCompleted = true
+    }
+
+    /// Stage 2 idle prewarm helper: silently mounts an unvisited workspace's sidebar + detail
+    /// inside a non-animated transaction while keeping `store.activeMode` untouched (the mounted
+    /// slot starts strictly hidden via `KeepAliveVisibilityModifier` + `KeepAliveUIKitVisibilityBridge`).
+    func prewarmMountWorkspaceHidden(
+        _ mode: AppMode,
+        store: AppStateStore,
+        latchStore: KeepAliveSlotLatchStore,
+        isHighContrast: Bool
+    ) {
+        guard !isFullyMounted(mode), store.activeMode != mode else { return }
+        let livePalette = EditorialPalette.forTheme(
+            store.readerAppearance.theme,
+            highContrast: isHighContrast
+        )
+        latchStore.syncMode(mode, palette: livePalette, fontScale: store.readerFontScale)
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            _ = mountedSidebarModes.insert(mode)
+            _ = mountedDetailModes.insert(mode)
+        }
     }
 
     /// Immediately ensures a mode's sidebar & detail are mounted without animation (used on app launch
@@ -93,9 +122,13 @@ final class RootKeepAliveCoordinator {
         }
 
         pendingTargetMode = targetMode
+        let glideDelayNs = isStage1PrewarmCompleted
+            ? Self.warmCacheColdMountDelayNs
+            : Self.coldPillGlideDurationNs
         pendingColdTask = Task { @MainActor [weak self, weak store, weak latchStore] in
-            // Let the liquid pill complete its silky glide uninterrupted before mounting cold mode.
-            try? await Task.sleep(nanoseconds: Self.coldPillGlideDurationNs)
+            // Once Stage 1 caches are warm, mount after 1 frame (16ms); on ultra-early taps before
+            // Stage 1 completes, let the liquid pill glide settle before cold-mounting.
+            try? await Task.sleep(nanoseconds: glideDelayNs)
             guard !Task.isCancelled, let self, let store, let latchStore else { return }
 
             let livePalette = EditorialPalette.forTheme(
@@ -133,8 +166,9 @@ final class RootKeepAliveCoordinator {
         latchStore: KeepAliveSlotLatchStore,
         isHighContrast: Bool
     ) {
-        if let pending = pendingTargetMode, pending != newMode {
-            cancelPendingColdSwitch()
+        cancelPendingColdSwitch()
+        if newMode == .typeclass {
+            TypeclassGPUGraphPrewarmer.shared.cancel()
         }
         let livePalette = EditorialPalette.forTheme(
             store.readerAppearance.theme,

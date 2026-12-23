@@ -207,7 +207,6 @@ struct HaskellLearningApp: App {
     ///   -chapter <1..20>
     ///   -showAppearancePopover
     ///   -openTypeclassSheet
-    ///   -focusReading
     ///   -reductionPredictMode
     ///   -scrollToCheckpoint
     ///   -showHudDemo
@@ -275,11 +274,6 @@ struct HaskellLearningApp: App {
 
         if args.contains("-openTypeclassSheet") {
             store.debugOpenTypeclassSheet = true
-        }
-
-        if args.contains("-focusReading") {
-            store.isFocusReadingMode = true
-            store.initialHideSidebar = true
         }
 
         if args.contains("-reductionPredictMode") {

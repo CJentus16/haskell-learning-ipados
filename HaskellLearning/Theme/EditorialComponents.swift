@@ -874,6 +874,11 @@ private struct DisclosureAccessibilityLabelModifier: ViewModifier {
 // MARK: - Responsive Wrapping Flow Layout (Zero Tag Clipping)
 
 public struct EditorialFlowLayout: Layout {
+    public struct Cache {
+        var lastProposedWidth: CGFloat = -1
+        var subviewSizes: [CGSize] = []
+    }
+
     public var horizontalSpacing: CGFloat
     public var verticalSpacing: CGFloat
 
@@ -882,21 +887,50 @@ public struct EditorialFlowLayout: Layout {
         self.verticalSpacing = verticalSpacing
     }
 
+    public func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    public func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.lastProposedWidth = -1
+        cache.subviewSizes.removeAll(keepingCapacity: true)
+    }
+
+    private func resolvedSizes(
+        maxWidth: CGFloat,
+        subviews: Subviews,
+        cache: inout Cache
+    ) -> [CGSize] {
+        let normalizedWidth = maxWidth.isFinite ? maxWidth : -2
+        if cache.subviewSizes.count == subviews.count,
+           abs(cache.lastProposedWidth - normalizedWidth) < 0.5 {
+            return cache.subviewSizes
+        }
+
+        let childProposal = ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
+        var measured: [CGSize] = []
+        measured.reserveCapacity(subviews.count)
+        for subview in subviews {
+            measured.append(subview.sizeThatFits(childProposal))
+        }
+        cache.lastProposedWidth = normalizedWidth
+        cache.subviewSizes = measured
+        return measured
+    }
+
     public func sizeThatFits(
         proposal: ProposedViewSize,
         subviews: Subviews,
-        cache: inout ()
+        cache: inout Cache
     ) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
+        let sizes = resolvedSizes(maxWidth: maxWidth, subviews: subviews, cache: &cache)
         var currentX: CGFloat = 0
         var currentY: CGFloat = 0
         var rowHeight: CGFloat = 0
         var measuredWidth: CGFloat = 0
 
-        for subview in subviews {
-            let size = subview.sizeThatFits(
-                ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
-            )
+        for size in sizes {
             if currentX > 0 && currentX + size.width > maxWidth {
                 currentX = 0
                 currentY += rowHeight + verticalSpacing
@@ -916,15 +950,16 @@ public struct EditorialFlowLayout: Layout {
         in bounds: CGRect,
         proposal: ProposedViewSize,
         subviews: Subviews,
-        cache: inout ()
+        cache: inout Cache
     ) {
         let maxWidth = bounds.width
+        let sizes = resolvedSizes(maxWidth: maxWidth, subviews: subviews, cache: &cache)
         var currentX = bounds.minX
         var currentY = bounds.minY
         var rowHeight: CGFloat = 0
 
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        for (index, subview) in subviews.enumerated() {
+            let size = sizes[index]
             if currentX > bounds.minX && currentX + size.width > bounds.maxX + 0.5 {
                 currentX = bounds.minX
                 currentY += rowHeight + verticalSpacing

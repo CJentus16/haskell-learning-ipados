@@ -28,9 +28,7 @@ public struct StudioAppearanceButton: View {
     }
 
     private var localPopoverHeight: CGFloat {
-        StudioAppearancePopover.fixedHeight(
-            showsFocusToggle: store.activeMode == .reader && horizontalSizeClass == .regular
-        )
+        StudioAppearancePopover.fixedHeight
     }
 
     public var body: some View {
@@ -59,7 +57,7 @@ public struct StudioAppearanceButton: View {
         .hoverEffect(.highlight)
         .accessibilityLabel("设置")
         .accessibilityValue("\(palette.theme.displayName)，字号\(store.readerFontScale.displayName)")
-        .accessibilityHint("切换柔白或墨夜外观、调节全局字号或开启专注阅读")
+        .accessibilityHint("切换柔白或墨夜外观或调节全局字号")
 
         if usesRootOverlay {
             triggerButton
@@ -151,35 +149,18 @@ private struct StudioPopoverControlButtonStyle: ButtonStyle {
 ///      GPU IOSurface snapshot cross-dissolve around a single atomic root commit.
 ///   2. Compact 3-step global font-scale bar (`A-` | `标准` | `A+`) with a pure-GPU `Animatable`
 ///      sliding pill paired with a 180ms GPU IOSurface snapshot cross-dissolve.
-///   3. Native `专注阅读` toggle shown exclusively in Reader mode on Regular width.
 public struct StudioAppearancePopover: View {
     public static let fixedWidth: CGFloat = 268
-
-    public static func fixedHeight(showsFocusToggle: Bool) -> CGFloat {
-        showsFocusToggle ? 252 : 190
-    }
+    public static let fixedHeight: CGFloat = 190
 
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     public var usesCardChrome: Bool
 
     public init(usesCardChrome: Bool = false) {
         self.usesCardChrome = usesCardChrome
-    }
-
-    private var focusReadingBinding: Binding<Bool> {
-        Binding(
-            get: { store.isFocusReadingMode },
-            set: { newValue in
-                guard store.isFocusReadingMode != newValue else { return }
-                StudioHaptics.selection()
-                store.isFocusReadingMode = newValue
-            }
-        )
     }
 
     private static func scaleIndex(for scale: ReaderFontScale) -> CGFloat {
@@ -265,21 +246,6 @@ public struct StudioAppearancePopover: View {
                     .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                     .allowsHitTesting(false)
             )
-
-            // 3. 专注阅读 (visible exclusively in 精读 Reader mode on Regular width where a persistent sidebar exists)
-            if store.activeMode == .reader && horizontalSizeClass == .regular {
-                HairlineDivider()
-
-                Toggle(isOn: focusReadingBinding) {
-                    Text("专注阅读")
-                        .font(.subheadline)
-                        .fontWeight(EditorialFonts.weight(for: legibilityWeight, regular: .medium, bold: .semibold))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-                }
-                .tint(palette.accent)
-                .accessibilityLabel("专注阅读，隐藏侧栏")
-            }
         }
         .padding(16)
         .frame(width: Self.fixedWidth)
@@ -344,18 +310,45 @@ public struct StudioAppearancePopover: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    @MainActor
+    private func selectAppearance(_ appearance: ReaderAppearance) {
+        guard store.readerAppearance != appearance else { return }
+        StudioHaptics.selection()
+        // Single-pass commit: let SwiftUI's `.preferredColorScheme` flip UIKit traits in the same
+        // CA::Transaction::commit() (avoiding synchronous `keyWindow.overrideUserInterfaceStyle`
+        // double-layout passes that stall A10X by 500ms+).
+        // When Typeclass Graph is active, wait up to 160ms for its GPU bitmap theme commit so
+        // the graph never lags half a beat behind the shell cross-dissolve.
+        if store.activeMode == .typeclass {
+            StudioWindowTransition.crossDissolve(
+                duration: 0.22,
+                reduceMotion: reduceMotion,
+                prepareBeforeReveal: { done in
+                    TypeclassGPUGraphHostView.waitForNextThemeCommitIfActive(
+                        maxWaitMs: 160,
+                        completion: done
+                    )
+                },
+                commit: {
+                    store.readerAppearance = appearance
+                }
+            )
+        } else {
+            StudioWindowTransition.crossDissolve(
+                duration: 0.22,
+                reduceMotion: reduceMotion,
+                commit: {
+                    store.readerAppearance = appearance
+                }
+            )
+        }
+    }
+
     private func surfaceSwatchButton(_ appearance: ReaderAppearance, isSelected: Bool) -> some View {
         let spec = swatchVisuals(for: appearance)
 
         return Button {
-            guard store.readerAppearance != appearance else { return }
-            StudioHaptics.selection()
-            // Single-pass commit: let SwiftUI's `.preferredColorScheme` flip UIKit traits in the same
-            // CA::Transaction::commit() (avoiding synchronous `keyWindow.overrideUserInterfaceStyle`
-            // double-layout passes that stall A10X by 500ms+).
-            StudioWindowTransition.crossDissolve(duration: 0.22, reduceMotion: reduceMotion) {
-                store.readerAppearance = appearance
-            }
+            selectAppearance(appearance)
         } label: {
             VStack(spacing: 8) {
                 ZStack(alignment: .topTrailing) {

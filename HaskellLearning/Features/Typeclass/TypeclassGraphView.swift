@@ -143,20 +143,22 @@ public struct TypeclassDetailView: View {
                 )
             }
         )
-        Task.detached(priority: .background) {
-            // Defer non-urgent monograph-sheet prewarm so initial GPU graph bake gets 100% CPU headroom
-            // and finishes within ~120ms of tab entry with zero contention on 3-core A10X.
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            guard !Task.isCancelled else { return }
-            GeckoTypeSignatureParser.prewarm(dataset: dataset)
+        // Register adjacency immediately so GPU Layer-3 primary-node overlay pre-baking works on mount
+        TypeclassCanvasRenderCache.shared.registerAdjacency(adjacencySnapshot)
+        Task.detached(priority: .utility) {
+            // Immediately warm all 28 nodes' vector geometry on mount (zero 3.5s artificial delay!)
             let allLayout = TypeclassLayoutCache.shared.layout(for: dataset, clusterFilter: "ALL")
             TypeclassCanvasRenderCache.shared.prewarm(
                 layout: allLayout,
                 adjacencyById: adjacencySnapshot,
                 fontScale: activeFontScale
             )
+            guard !Task.isCancelled else { return }
+            GeckoTypeSignatureParser.prewarm(dataset: dataset)
+            guard !Task.isCancelled else { return }
             // Prewarm adaptive monograph syntax highlights so sheet opens & live switches hit O(1) cache
             for node in dataset.nodes {
+                guard !Task.isCancelled else { return }
                 if !node.coreSignature.isEmpty {
                     _ = HaskellSyntaxHighlighter.highlight(node.coreSignature)
                 }
@@ -509,6 +511,7 @@ struct TypeclassGraphStageHost: View {
                 HStack(alignment: .bottom, spacing: 10) {
                     TypeclassFloatingSpecimenCardHost(
                         compact: false,
+                        cardWidthBudget: wideCardMax,
                         isSheetOpen: isSheetOpen,
                         onOpenDetailSheet: { openDetailSheet() }
                     )
@@ -529,6 +532,7 @@ struct TypeclassGraphStageHost: View {
                 HStack(alignment: .bottom, spacing: 8) {
                     TypeclassFloatingSpecimenCardHost(
                         compact: true,
+                        cardWidthBudget: medCardMax,
                         isSheetOpen: isSheetOpen,
                         onOpenDetailSheet: { openDetailSheet() }
                     )
@@ -549,6 +553,7 @@ struct TypeclassGraphStageHost: View {
                 VStack(alignment: .trailing, spacing: 12) {
                     TypeclassFloatingSpecimenCardHost(
                         compact: false,
+                        cardWidthBudget: availableWidth,
                         isSheetOpen: isSheetOpen,
                         onOpenDetailSheet: { openDetailSheet() }
                     )
@@ -568,6 +573,7 @@ struct TypeclassGraphStageHost: View {
                 VStack(alignment: .trailing, spacing: 12) {
                     TypeclassFloatingSpecimenCardHost(
                         compact: true,
+                        cardWidthBudget: availableWidth,
                         isSheetOpen: isSheetOpen,
                         onOpenDetailSheet: { openDetailSheet() }
                     )
@@ -780,6 +786,7 @@ struct TypeclassFloatingSpecimenCardHost: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     let compact: Bool
+    let cardWidthBudget: CGFloat
     let isSheetOpen: Bool
     let onOpenDetailSheet: () -> Void
 
@@ -871,6 +878,21 @@ struct TypeclassFloatingSpecimenCardHost: View {
         }
     }
 
+    private func canFitLineageReadout(for node: TypeclassNode, lineageText: String) -> Bool {
+        let scale = fontScale.scaleMultiplier
+        // Card padding (28) + HStack spacing (12) + "定律与定义" capsule button budget
+        let actionButtonBudget = ceil(94.0 * scale) + 28.0
+        let availableHeaderWidth = cardWidthBudget - 40.0 - actionButtonBudget
+        let idWidth = CGFloat(node.id.count) * (16.5 * scale * 0.62)
+        let kindWidth = CGFloat(node.kindShort.count) * (11.0 * scale * 0.62) + 16.0
+        var lineageWidth: CGFloat = 0
+        for scalar in lineageText.unicodeScalars {
+            lineageWidth += scalar.isASCII ? (7.2 * scale) : (12.4 * scale)
+        }
+        let neededWidth = 3.0 + 7.0 + idWidth + 7.0 + kindWidth + 7.0 + lineageWidth + 8.0
+        return neededWidth <= availableHeaderWidth
+    }
+
     @ViewBuilder
     private func specimenCardHeader(for node: TypeclassNode, lineageText: String) -> some View {
         if compact {
@@ -890,47 +912,44 @@ struct TypeclassFloatingSpecimenCardHost: View {
                 specimenKindCapsule(node.kindShort, shrinkable: true)
                     .layoutPriority(1)
             }
+        } else if canFitLineageReadout(for: node, lineageText: lineageText) {
+            // Deterministic single-pass width routing (zero 2-pass ViewThatFits overhead on node tap)
+            HStack(alignment: .center, spacing: 7) {
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 3, height: 14)
+                    .accessibilityHidden(true)
+
+                Text(node.id)
+                    .font(EditorialFonts.scaledCode(16.5, weight: .bold, scale: fontScale))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                specimenKindCapsule(node.kindShort, shrinkable: false)
+
+                Text(lineageText)
+                    .font(EditorialFonts.scaled(12, scale: fontScale).monospacedDigit())
+                    .foregroundStyle(palette.mutedInk)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
         } else {
-            // Zero-truncation header: renders full `node.id + kindShort + lineageText` whenever all 3
-            // fit untruncated, cleanly falling back without ever clipping `超类...` at tighter widths.
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 7) {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(width: 3, height: 14)
-                        .accessibilityHidden(true)
+            HStack(alignment: .center, spacing: 7) {
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(width: 3, height: 14)
+                    .accessibilityHidden(true)
 
-                    Text(node.id)
-                        .font(EditorialFonts.scaledCode(16.5, weight: .bold, scale: fontScale))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                Text(node.id)
+                    .font(EditorialFonts.scaledCode(16.0, weight: .bold, scale: fontScale))
+                    .foregroundStyle(palette.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+                    .layoutPriority(2)
 
-                    specimenKindCapsule(node.kindShort, shrinkable: false)
-
-                    Text(lineageText)
-                        .font(EditorialFonts.scaled(12, scale: fontScale).monospacedDigit())
-                        .foregroundStyle(palette.mutedInk)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-
-                HStack(alignment: .center, spacing: 7) {
-                    Capsule()
-                        .fill(palette.accent)
-                        .frame(width: 3, height: 14)
-                        .accessibilityHidden(true)
-
-                    Text(node.id)
-                        .font(EditorialFonts.scaledCode(16.0, weight: .bold, scale: fontScale))
-                        .foregroundStyle(palette.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                        .layoutPriority(2)
-
-                    specimenKindCapsule(node.kindShort, shrinkable: true)
-                        .layoutPriority(1)
-                }
+                specimenKindCapsule(node.kindShort, shrinkable: true)
+                    .layoutPriority(1)
             }
         }
     }
@@ -1018,11 +1037,13 @@ struct TypeclassFloatingSpecimenCardHost: View {
             content()
                 .glassEffect(.regular, in: shape)
         } else {
+            // Opaque elevated surface on < iOS 26: matches StudioModeSwitcherCapsule with zero
+            // UIVisualEffectView trait lag on 柔白↔墨夜 switches and zero A10X backdrop blur cost.
             content()
-                .background(.regularMaterial, in: shape)
+                .background(palette.elevatedSurface, in: shape)
                 .overlay(
                     shape
-                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                 )
         }
     }
@@ -1298,11 +1319,12 @@ struct TypeclassFloatingCameraPill: View {
             content()
                 .glassEffect(.regular, in: Capsule())
         } else {
+            // Opaque elevated capsule on < iOS 26: zero UIVisualEffectView theme lag & zero A10X blur cost.
             content()
-                .background(.regularMaterial, in: Capsule())
+                .background(palette.elevatedSurface, in: Capsule())
                 .overlay(
                     Capsule()
-                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                        .strokeBorder(palette.hairline, lineWidth: palette.isHighContrast ? 1.0 : 0.5)
                 )
         }
     }
@@ -1381,6 +1403,7 @@ private struct TypeclassHolesWorkspaceHost: View {
                 isHolesActive: isHolesActive,
                 selectedCandidateId: selectedCandidateId,
                 relatedTypeclassNode: hole?.relatedTypeclass.flatMap { repository.typeclassNode(id: $0) },
+                stageWidth: stageWidth,
                 isTwoColumnLayout: stageWidth >= 940,
                 onSelectCandidate: { candidate, currentHole in
                     testCandidate(candidate, for: currentHole)

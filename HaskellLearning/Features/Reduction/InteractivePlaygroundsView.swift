@@ -23,63 +23,161 @@ internal extension EnvironmentValues {
 ///   5. Strudel Studio (Multi-Instrument 4-Bar Pure-Functional Song Composer + Polyphonic DSP Synth + WAV Export)
 public struct InteractivePlaygroundsDetailView: View {
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    /// Quantized to 24pt increments via `.onGeometryChange` so scrolling never triggers layout cascades.
-    @State private var quantizedWidth: CGFloat = 0
+    /// Pre-seeded viewport width passed from `ReductionDetailView` so Frame 0 immediately renders
+    /// at the real column width with zero `quantizedWidth == 0` narrow->wide teardown storm.
+    private let containerWidth: CGFloat
 
-    public init() {}
+    /// Fallback width measurement used only when hosted standalone with `containerWidth == 0`.
+    @State private var measuredQuantizedWidth: CGFloat = 0
+
+    /// Lazy per-lab keep-alive set: mounts strictly 1 lab on initial entry and retains visited labs
+    /// for <1ms pure-GPU `.opacity` switching (zero `.id()` teardown, zero dual-tree spring).
+    @State private var mountedLabs: Set<InteractivePlaygroundKind> = []
+
+    public init(containerWidth: CGFloat = 0) {
+        self.containerWidth = containerWidth
+    }
+
+    private static func quantizeWidth(_ raw: CGFloat) -> CGFloat {
+        guard raw.isFinite, raw > 0 else { return 0 }
+        return (raw / 24.0).rounded() * 24.0
+    }
+
+    private var effectivePlaygroundWidth: CGFloat {
+        let seeded = Self.quantizeWidth(containerWidth)
+        return seeded > 0 ? seeded : measuredQuantizedWidth
+    }
 
     public var body: some View {
         let horizontalInset: CGFloat = horizontalSizeClass == .regular ? 28 : 16
+        let activeKind = store.selectedPlayground
+        let effectiveMounted = mountedLabs.union([activeKind])
 
         ZStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    playgroundMasthead
-
-                    HairlineDivider()
-
-                    Group {
-                        switch store.selectedPlayground {
-                        case .cubeComposer:
-                            CubeComposerLabView()
-                        case .ensoDataflow:
-                            EnsoDataflowLabView()
-                        case .opticsLens:
-                            OpticsLensLabView()
-                        case .strudelRhythm:
-                            StrudelRhythmLabView()
-                        case .songStudio:
-                            StrudelSongStudioView()
-                        }
-                    }
-                }
-                .frame(maxWidth: 1120, alignment: .leading)
-                .padding(.horizontal, horizontalInset)
-                .padding(.top, 18)
-                .padding(.bottom, 48)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .studioArchitecturalSettle(store.selectedPlayground)
-            }
-            .onGeometryChange(for: CGFloat.self) { proxy in
-                let raw = proxy.size.width
-                guard raw.isFinite, raw > 0 else { return 0 }
-                return (raw / 24.0).rounded() * 24.0
-            } action: { newWidth in
-                if newWidth > 0, quantizedWidth != newWidth {
-                    quantizedWidth = newWidth
+            ForEach(InteractivePlaygroundKind.allCases) { kind in
+                if effectiveMounted.contains(kind) {
+                    InteractivePlaygroundKeepAliveSlot(
+                        kind: kind,
+                        isSelected: activeKind == kind,
+                        horizontalInset: horizontalInset
+                    )
                 }
             }
-            .environment(\.studioPlaygroundWidth, quantizedWidth)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            Self.quantizeWidth(proxy.size.width)
+        } action: { newWidth in
+            guard containerWidth <= 0, newWidth > 0, measuredQuantizedWidth != newWidth else { return }
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                measuredQuantizedWidth = newWidth
+            }
+        }
+        .environment(\.studioPlaygroundWidth, effectivePlaygroundWidth)
+        .onAppear {
+            if !mountedLabs.contains(activeKind) {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    _ = mountedLabs.insert(activeKind)
+                }
+            }
+        }
+        .onChange(of: store.selectedPlayground) { _, nextKind in
+            if !mountedLabs.contains(nextKind) {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    _ = mountedLabs.insert(nextKind)
+                }
+            }
+        }
+    }
+}
+
+/// Structurally constant per-lab keep-alive slot with its own `ScrollView` and pure-GPU `.opacity`
+/// visibility transition (`0.14s .easeOut`). Isolates each lab's natural scroll height & position
+/// while eliminating `.id()` teardown and dual-tree spring layout churn.
+private struct InteractivePlaygroundKeepAliveSlot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let kind: InteractivePlaygroundKind
+    let isSelected: Bool
+    let horizontalInset: CGFloat
+
+    @State private var visualSelected: Bool
+
+    init(kind: InteractivePlaygroundKind, isSelected: Bool, horizontalInset: CGFloat) {
+        self.kind = kind
+        self.isSelected = isSelected
+        self.horizontalInset = horizontalInset
+        self._visualSelected = State(initialValue: isSelected)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                InteractivePlaygroundMasthead(kind: kind)
+                HairlineDivider()
+                labContent
+            }
+            .frame(maxWidth: 1120, alignment: .leading)
+            .padding(.horizontal, horizontalInset)
+            .padding(.top, 18)
+            .padding(.bottom, 48)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        .opacity(visualSelected ? 1.0 : 0.0)
+        .allowsHitTesting(isSelected)
+        .accessibilityHidden(!isSelected)
+        .zIndex(isSelected ? 1 : 0)
+        .onChange(of: isSelected) { _, active in
+            guard visualSelected != active else { return }
+            if reduceMotion {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    visualSelected = active
+                }
+            } else {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    visualSelected = active
+                }
+            }
         }
     }
 
-    private var playgroundMasthead: some View {
-        let kind = store.selectedPlayground
-        return HStack(alignment: .center, spacing: 12) {
+    @ViewBuilder
+    private var labContent: some View {
+        switch kind {
+        case .cubeComposer:
+            CubeComposerLabView()
+        case .ensoDataflow:
+            EnsoDataflowLabView()
+        case .opticsLens:
+            OpticsLensLabView()
+        case .strudelRhythm:
+            StrudelRhythmLabView()
+        case .songStudio:
+            StrudelSongStudioView()
+        }
+    }
+}
+
+private struct InteractivePlaygroundMasthead: View {
+    @Environment(AppStateStore.self) private var store
+    @Environment(\.editorialPalette) private var palette
+    @Environment(\.studioFontScale) private var fontScale
+
+    let kind: InteractivePlaygroundKind
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: kind.iconName)
                 .font(EditorialFonts.scaled(17, weight: .semibold, scale: fontScale))
                 .foregroundStyle(palette.accent)

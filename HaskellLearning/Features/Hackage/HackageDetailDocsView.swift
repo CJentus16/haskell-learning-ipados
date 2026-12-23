@@ -38,8 +38,9 @@ struct CuratedSignatureDocView: View {
         if let laws = signature.laws, !laws.isEmpty {
             var map: [String: AttributedString] = [:]
             map.reserveCapacity(laws.count)
+            let cache = HackageDeclarationHighlightCache.shared
             for law in laws {
-                map[law.id] = HaskellSyntaxHighlighter.highlight(law.equation)
+                map[law.id] = cache.highlight(law.equation)
             }
             self.highlightedLawsById = map
         } else {
@@ -166,7 +167,6 @@ struct CuratedSignatureDocView: View {
             Text(HackageLabels.conciseComplexity(complexity))
                 .font(EditorialFonts.scaledCode(13.5, weight: .semibold, scale: fontScale).monospacedDigit())
                 .foregroundStyle(palette.ink)
-                .contentTransition(.numericText())
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

@@ -48,7 +48,7 @@ HaskellLearning/
 ├── Features/                         # 各业务模块（统一 Sidebar + Detail 架构：Reader, Reduction, Typeclass, Hackage, Mastery）
 ├── Resources/
 │   ├── Data/                         # 9 份经 GHC 9.10 全量技术审计的离线课程、图谱、模式、闪卡、动效清单与 Hackage 索引 JSON
-│   ├── Lottie/                       # 10 份矢量概念图解、章节加载动效与 Wave 25 触控微动效 Lottie JSON（含 chapter_loading_lambda.json, redex_tap_spark.json, sidebar_select_pulse.json）
+│   ├── Lottie/                       # 9 份矢量概念图解、章节加载动效与触控微动效 Lottie JSON（含 chapter_loading_lambda.json, redex_tap_spark.json）
 │   ├── Media/                        # 6 部离线 36 秒慢节奏 1080p 中文三幕高清教学短片 MP4（Fold / Monad / Zipper / Monad Transformer / Thunk 空间泄漏 / STM 事务重试）
 ├── Assets.xcassets/                  # 1024×1024 AppIcon 与 AccentColor
 └── Info.plist                        # 多任务 Split View、Stage Manager 多窗口、全方向、指针支持与 haskelllearning:// URL Scheme
@@ -101,3 +101,11 @@ open HaskellLearning.xcodeproj
 - **纯触控直觉交互**：所有交互按钮遵循 `≥44pt` 触控热区，配备 `StudioHaptics` 细腻触觉反馈与非阻塞底部悬浮 `StudioHudToastView`；支持阅读页微信读书式页面直接涂鸦（Apple Pencil + 手指）、统一「设置」浮层瞬时切换黑白页/字号/专注阅读、底部阅读胶囊弹出式章内跳节与图谱双指锚点缩放拖拽。
 - **多窗口与桌面联动**：支持 Stage Manager 自由缩放、独立章节精读窗口并排对照，以及 iPad 桌面小组件轻点一键直达对应精读章节。
 - **指针与辅助功能**：全组件支持 `.hoverEffect(.highlight)`、长按 `.contextMenu`、跨应用 `.draggable`、Dynamic Type、VoiceOver、Increase Contrast、Bold Text 与 Reduce Motion（自动关闭弹簧抖动与位移过渡）。
+
+---
+
+## 动效与 Lottie 极简原则
+
+- **原生 GPU 优先**：交互反馈与状态过渡优先采用原生 SwiftUI GPU 动效（`keyframeAnimator`、`Canvas`、SF `.symbolEffect`、`EditorialMotion` 弹簧）与 1080p Manim `.mp4`，不主动将普通控件改写为 Lottie。
+- **既有 Lottie 冻结**：保留现有加载器（`chapter_loading_lambda`）、红子轻点微火花（`redex_tap_spark`）及 5 份规约矢量图板，不做无意义重设计。
+- **极简约束（仅在确需新增 Lottie 时遵守）**：仅使用纯 Swift `LottieEngine` 支持的 `ty:4` Shape Layer（`gr/rc/el/sh/fl/st/tm/tr`，禁用渐变/遮罩/文本/表达式），圆头圆角描边（`lc=2/lj=2`），严格取色自 `EditorialPalette` 2+1 色板并在 `LottieThemeAdapter` 登记浅/深映射；非加载器一律 `playOnce` 播完卸载（闲置 CPU `0.0%`），并登记 `representativeStaticProgress` 保障 `Reduce Motion` 非空静帧。

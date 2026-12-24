@@ -6,10 +6,6 @@ import UIKit
 // MARK: - Chapter Sidebar View (120fps Opaque Flat ScrollView + Isolated Per-Row State)
 
 public struct ChapterSidebarView: View {
-    // Kept as a non-tracking `let` solely for backwards-compatible initializer parity;
-    // section navigation commits directly via `store.requestReaderScroll(chapterId:anchorId:)`.
-    private let legacySelectedSectionId: Binding<String?>
-
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
@@ -22,8 +18,10 @@ public struct ChapterSidebarView: View {
     @State private var cachedFilteredGroups: [PreparedSidebarStageGroup] = []
     @State private var selectionStore = ChapterSidebarSelectionStore()
 
+    /// Parameter retained for backwards-compatible initializer parity;
+    /// section navigation commits directly via `store.requestReaderScroll(chapterId:anchorId:)`.
     public init(selectedSectionId: Binding<String?> = .constant(nil)) {
-        self.legacySelectedSectionId = selectedSectionId
+        _ = selectedSectionId
     }
 
     private var activeFilter: ChapterFilterKind {

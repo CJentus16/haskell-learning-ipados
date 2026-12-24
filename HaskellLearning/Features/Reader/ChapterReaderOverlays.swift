@@ -129,11 +129,13 @@ struct ReaderAnchoredSymbolInspectorOverlay: View {
                 // Very faint tap-outside backdrop scrim (0.06 Light / 0.24 Dark)
                 Self.adaptiveScrimColor
                     .ignoresSafeArea()
+                    .contentShape(Rectangle())
                     .onTapGesture {
                         ReaderInteractiveTapGate.markHandled()
                         onDismiss()
                     }
-                    .accessibilityHidden(true)
+                    .accessibilityLabel("关闭符号速查")
+                    .accessibilityAddTraits(.isButton)
 
                 if hasValidAnchor {
                     // Subtle non-interactive highlight ring around the tapped token so the code stays 100% legible & highlighted

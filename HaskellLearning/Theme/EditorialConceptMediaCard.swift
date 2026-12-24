@@ -83,7 +83,7 @@ public struct EditorialConceptMediaCard: View {
 
     // Lottie interactive playback state (paused by default -> 0 idle CPU/GPU)
     @State private var isLottiePlaying: Bool = false
-    @State private var lottieProgress: Double = 0.56
+    @State private var lottieProgress: Double
     @State private var lottieSpeedIndex: Int = 1
     @State private var wasLottiePlayingBeforeScrub: Bool = false
     @State private var lottieMeta: LottieAnimationData?
@@ -116,9 +116,10 @@ public struct EditorialConceptMediaCard: View {
                 for: item.resourceName,
                 loopMode: loop
             ))
-            if let cached = LottieCache.shared.cachedAnimation(named: item.resourceName) {
-                _lottieMeta = State(initialValue: cached)
-            }
+            _lottieMeta = State(initialValue: LottieCache.shared.cachedAnimation(named: item.resourceName))
+        } else {
+            _lottieProgress = State(initialValue: 0.56)
+            _lottieMeta = State(initialValue: nil)
         }
     }
 
@@ -442,21 +443,22 @@ public struct EditorialConceptMediaCard: View {
             .frame(maxWidth: .infinity)
             .overlay {
                 ZStack(alignment: .bottomTrailing) {
-                    AdaptiveConceptLottieLeaf(
-                        resourceName: item.resourceName,
-                        loopMode: lottieLoopMode,
-                        speed: lottieSpeed,
-                        isPlaying: isLottiePlaying,
-                        fallbackIsDark: palette.isDark,
-                        isAdaptivePalette: palette.isAdaptive,
-                        progress: $lottieProgress
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        toggleLottiePlayback()
+                    Button(action: toggleLottiePlayback) {
+                        AdaptiveConceptLottieLeaf(
+                            resourceName: item.resourceName,
+                            loopMode: lottieLoopMode,
+                            speed: lottieSpeed,
+                            isPlaying: isLottiePlaying,
+                            fallbackIsDark: palette.isDark,
+                            isAdaptivePalette: palette.isAdaptive,
+                            progress: $lottieProgress
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityLabel("\(item.title) 交互动效图解")
                     .accessibilityValue(item.subtitle)
                     .accessibilityHint(isLottiePlaying ? "轻点暂停动效" : "轻点播放动效")

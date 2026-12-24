@@ -509,7 +509,7 @@ private struct ReductionConceptMediaCard: View {
 
     // Strictly coarse-grained card state: NEVER mutated by 10Hz Lottie progress ticks!
     @State private var isMediaPlaying: Bool = false
-    @State private var activeLottieBeatIndex: Int = 0
+    @State private var activeLottieBeatIndex: Int
     @State private var lottieJumpRequest: ReductionLottieBeatJumpRequest?
 
     // Video state
@@ -525,15 +525,18 @@ private struct ReductionConceptMediaCard: View {
         self.mediaURL = mediaURL
         self.containerWidth = containerWidth
 
+        let initialIdx: Int
         if item.isLottie, let beats = item.storyBeats, !beats.isEmpty {
             let loop: LottieLoopMode = item.resourceName.contains("seal") ? .playOnce : .loop
             let initialProgress = LottieAnimationView.representativeStaticProgress(
                 for: item.resourceName,
                 loopMode: loop
             )
-            let initialIdx = Self.resolveLottieBeatIndex(progress: initialProgress, beats: beats)
-            _activeLottieBeatIndex = State(initialValue: initialIdx)
+            initialIdx = Self.resolveLottieBeatIndex(progress: initialProgress, beats: beats)
+        } else {
+            initialIdx = 0
         }
+        _activeLottieBeatIndex = State(initialValue: initialIdx)
     }
 
     private static func resolveLottieBeatIndex(progress: Double, beats: [ConceptStoryBeat]) -> Int {
@@ -923,9 +926,7 @@ private struct ReductionLottieInteractivePlayer: View {
             loopMode: loopMode
         )
         _progress = State(initialValue: initialProgress)
-        if let cached = LottieCache.shared.cachedAnimation(named: item.resourceName) {
-            _lottieMeta = State(initialValue: cached)
-        }
+        _lottieMeta = State(initialValue: LottieCache.shared.cachedAnimation(named: item.resourceName))
         let initialBeat = Self.beatIndex(for: initialProgress, in: item.storyBeats ?? [])
         _displayedBeatIndex = State(initialValue: initialBeat)
     }
@@ -1305,18 +1306,21 @@ private struct ReductionLottieCanvasStageView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            LottieAnimationView(
-                name: item.resourceName,
-                loopMode: loopMode,
-                speed: speed,
-                isPlaying: isPlaying,
-                isDarkTheme: isDarkTheme,
-                progress: $progress
-            )
-            .frame(width: stageWidth, height: stageHeight)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onTogglePlayback)
+            Button(action: onTogglePlayback) {
+                LottieAnimationView(
+                    name: item.resourceName,
+                    loopMode: loopMode,
+                    speed: speed,
+                    isPlaying: isPlaying,
+                    isDarkTheme: isDarkTheme,
+                    progress: $progress
+                )
+                .frame(width: stageWidth, height: stageHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
             .accessibilityLabel("\(item.title) 交互动效图解")
             .accessibilityValue(item.subtitle)
             .accessibilityHint(isPlaying ? "轻点暂停动效" : "轻点播放动效")

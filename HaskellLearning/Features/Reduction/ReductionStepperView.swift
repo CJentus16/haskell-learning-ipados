@@ -24,8 +24,10 @@ public struct ReductionStepperView: View {
     private let relatedChapterTitle: String?
     private let relatedTypeclassId: String?
     private let relatedTypeclassKind: String?
-    private let externalPredictMode: Binding<Bool>?
-    private let externalFadingLevel: Binding<ReductFadingLevel>?
+    private let hasExternalPredictMode: Bool
+    private let hasExternalFadingLevel: Bool
+    @Binding private var externalPredictMode: Bool
+    @Binding private var externalFadingLevel: ReductFadingLevel
     private let onActiveVariantChange: ((Int) -> Void)?
     private let onCanResetChange: ((Bool) -> Void)?
     private let onJumpToChapter: ((Int) -> Void)?
@@ -33,7 +35,6 @@ public struct ReductionStepperView: View {
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
     @Environment(\.scenePhase) private var scenePhase
@@ -46,7 +47,7 @@ public struct ReductionStepperView: View {
     @State private var isAutoPlaying: Bool = false
     @State private var playbackSpeed: PlaybackSpeed = .normal
     @State private var autoPlayTask: Task<Void, Never>? = nil
-    @State private var canvasWidth: CGFloat = 960
+    @State private var canvasWidth: CGFloat
 
     // Brilliant.org "Predict Next Step" interaction state (100% touch-first)
     @State private var localPredictMode: Bool = false
@@ -69,13 +70,16 @@ public struct ReductionStepperView: View {
         self.relatedChapterTitle = nil
         self.relatedTypeclassId = nil
         self.relatedTypeclassKind = nil
-        self.externalPredictMode = nil
-        self.externalFadingLevel = nil
+        self.hasExternalPredictMode = false
+        self.hasExternalFadingLevel = false
+        self._externalPredictMode = .constant(false)
+        self._externalFadingLevel = .constant(.code)
         self.onActiveVariantChange = nil
         self.onCanResetChange = nil
         self.onJumpToChapter = nil
         self.onJumpToTypeclass = nil
         self._fallbackPrepared = State(initialValue: PreparedReductionScenarioCache.cached(for: scenario.id))
+        self._canvasWidth = State(initialValue: 960)
     }
 
     /// Studio workspace initializer used by `ReductionDetailView` for full-width 3-tier hierarchy.
@@ -106,16 +110,27 @@ public struct ReductionStepperView: View {
         self.relatedChapterTitle = relatedChapterTitle
         self.relatedTypeclassId = relatedTypeclassId
         self.relatedTypeclassKind = relatedTypeclassKind
-        self.externalPredictMode = isPredictMode
-        self.externalFadingLevel = reductFadingLevel
+        if let isPredictMode {
+            self.hasExternalPredictMode = true
+            self._externalPredictMode = isPredictMode
+        } else {
+            self.hasExternalPredictMode = false
+            self._externalPredictMode = .constant(false)
+        }
+        if let reductFadingLevel {
+            self.hasExternalFadingLevel = true
+            self._externalFadingLevel = reductFadingLevel
+        } else {
+            self.hasExternalFadingLevel = false
+            self._externalFadingLevel = .constant(.code)
+        }
         self.onActiveVariantChange = onActiveVariantChange
         self.onCanResetChange = onCanResetChange
         self.onJumpToChapter = onJumpToChapter
         self.onJumpToTypeclass = onJumpToTypeclass
         self._fallbackPrepared = State(initialValue: nil)
-        if let lockedCanvasWidth, lockedCanvasWidth > 0 {
-            self._canvasWidth = State(initialValue: lockedCanvasWidth)
-        }
+        let initialWidth: CGFloat = (lockedCanvasWidth ?? 0) > 0 ? (lockedCanvasWidth ?? 960) : 960
+        self._canvasWidth = State(initialValue: initialWidth)
     }
 
     // MARK: - Derived Safe State
@@ -172,18 +187,18 @@ public struct ReductionStepperView: View {
 
     private var isPredictModeActive: Bool {
         guard !compact else { return false }
-        return externalPredictMode?.wrappedValue ?? localPredictMode
+        return hasExternalPredictMode ? externalPredictMode : localPredictMode
     }
 
     private var activeFadingLevel: ReductFadingLevel {
         guard !compact else { return .code }
-        return externalFadingLevel?.wrappedValue ?? localFadingLevel
+        return hasExternalFadingLevel ? externalFadingLevel : localFadingLevel
     }
 
     private func selectFadingLevel(_ newLevel: ReductFadingLevel) {
         guard activeFadingLevel != newLevel else { return }
-        if let externalFadingLevel {
-            externalFadingLevel.wrappedValue = newLevel
+        if hasExternalFadingLevel {
+            externalFadingLevel = newLevel
         } else {
             // Non-animated swap eliminates RenderBox software `CGContextBeginTransparencyLayer`
             // compositing stalls across nested visual AST nodes on A10X (pill glides at 120fps independently).
@@ -919,8 +934,8 @@ public struct ReductionStepperView: View {
         stopAutoPlay()
         cancelAutoAdvance()
         let applyMode = {
-            if let externalPredictMode {
-                externalPredictMode.wrappedValue = enabled
+            if hasExternalPredictMode {
+                externalPredictMode = enabled
             } else {
                 localPredictMode = enabled
             }

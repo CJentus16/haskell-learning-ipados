@@ -25,7 +25,8 @@ public struct LottieAnimationView: View {
     public let isPlaying: Bool
     public let isDarkThemeOverride: Bool?
     public let targetFPS: Double
-    private let externalProgress: Binding<Double>?
+    private let hasExternalProgress: Bool
+    @Binding private var externalProgress: Double
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -33,7 +34,7 @@ public struct LottieAnimationView: View {
     @Environment(\.owningWorkspaceMode) private var owningWorkspaceMode
 
     @State private var animationData: LottieAnimationData?
-    @State private var loadedName: String = ""
+    @State private var loadedName: String
     @State private var anchorDate: Date = Date()
     @State private var anchorProgress: Double = 0.0
     @State private var isVisible: Bool = false
@@ -56,11 +57,16 @@ public struct LottieAnimationView: View {
         self.isPlaying = isPlaying
         self.isDarkThemeOverride = isDarkTheme
         self.targetFPS = max(15.0, min(60.0, targetFPS))
-        self.externalProgress = progress
-        if let cached = LottieCache.shared.cachedAnimation(named: name) {
-            _animationData = State(initialValue: cached)
-            _loadedName = State(initialValue: name)
+        if let progress {
+            self.hasExternalProgress = true
+            self._externalProgress = progress
+        } else {
+            self.hasExternalProgress = false
+            self._externalProgress = .constant(-1.0)
         }
+        let cached = LottieCache.shared.cachedAnimation(named: name)
+        _animationData = State(initialValue: cached)
+        _loadedName = State(initialValue: cached != nil ? name : "")
     }
 
     private var resolvedDarkTheme: Bool {
@@ -72,7 +78,7 @@ public struct LottieAnimationView: View {
     }
 
     private var needsTimelineSync: Bool {
-        externalProgress != nil || loopMode == .playOnce
+        hasExternalProgress || loopMode == .playOnce
     }
 
     private var effectivePlaying: Bool {
@@ -109,7 +115,7 @@ public struct LottieAnimationView: View {
             .onChange(of: speed) { _, _ in
                 handleSpeedChange()
             }
-            .onChange(of: externalProgress?.wrappedValue ?? -1.0) { _, newVal in
+            .onChange(of: hasExternalProgress ? externalProgress : -1.0) { _, newVal in
                 handleExternalProgressChange(newVal)
             }
     }
@@ -207,10 +213,10 @@ public struct LottieAnimationView: View {
     private func syncTimelineDate(_ newDate: Date, data: LottieAnimationData) {
         guard effectivePlaying else { return }
         let updated = resolvedProgress(at: newDate, data: data)
-        if let binding = externalProgress,
+        if hasExternalProgress,
            abs(updated - lastSyncedProgress) >= 0.025 || (loopMode == .playOnce && updated >= 1.0) {
             lastSyncedProgress = updated
-            binding.wrappedValue = updated
+            externalProgress = updated
         }
         if loopMode == .playOnce && updated >= 1.0 {
             anchorProgress = 1.0
@@ -221,8 +227,8 @@ public struct LottieAnimationView: View {
     private func handleAppear() {
         isVisible = true
         anchorDate = Date()
-        if let ext = externalProgress?.wrappedValue {
-            anchorProgress = min(max(ext, 0.0), 1.0)
+        if hasExternalProgress {
+            anchorProgress = min(max(externalProgress, 0.0), 1.0)
         } else if !isPlaying || isStaticBrandAsset || reduceMotion {
             anchorProgress = Self.representativeStaticProgress(for: name, loopMode: loopMode)
         }
@@ -260,8 +266,8 @@ public struct LottieAnimationView: View {
         loadedName = name
         anchorDate = Date()
         lastSyncedProgress = -1.0
-        if let ext = externalProgress?.wrappedValue {
-            anchorProgress = min(max(ext, 0.0), 1.0)
+        if hasExternalProgress {
+            anchorProgress = min(max(externalProgress, 0.0), 1.0)
         } else {
             anchorProgress = (!isPlaying || isStaticBrandAsset || reduceMotion)
                 ? Self.representativeStaticProgress(for: name, loopMode: loopMode)
@@ -279,14 +285,18 @@ public struct LottieAnimationView: View {
             anchorProgress = resolvedProgress(at: now, data: data)
             anchorDate = now
             lastSyncedProgress = anchorProgress
-            externalProgress?.wrappedValue = anchorProgress
+            if hasExternalProgress {
+                externalProgress = anchorProgress
+            }
         } else if !oldVal && newVal {
-            if let ext = externalProgress?.wrappedValue {
-                anchorProgress = ext
+            if hasExternalProgress {
+                anchorProgress = externalProgress
             }
             if loopMode == .playOnce && anchorProgress >= 0.995 {
                 anchorProgress = 0.0
-                externalProgress?.wrappedValue = 0.0
+                if hasExternalProgress {
+                    externalProgress = 0.0
+                }
             }
             anchorDate = now
             lastSyncedProgress = anchorProgress
@@ -311,13 +321,13 @@ public struct LottieAnimationView: View {
 
     private func resolvedStaticProgress() -> Double {
         if reduceMotion || isStaticBrandAsset {
-            if let ext = externalProgress?.wrappedValue, isUserControlledProgress {
-                return min(max(ext, 0.0), 1.0)
+            if hasExternalProgress, isUserControlledProgress {
+                return min(max(externalProgress, 0.0), 1.0)
             }
             return Self.representativeStaticProgress(for: name, loopMode: loopMode)
         }
-        if let ext = externalProgress?.wrappedValue {
-            return min(max(ext, 0.0), 1.0)
+        if hasExternalProgress {
+            return min(max(externalProgress, 0.0), 1.0)
         }
         return min(max(anchorProgress, 0.0), 1.0)
     }

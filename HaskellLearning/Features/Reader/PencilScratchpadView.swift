@@ -317,7 +317,8 @@ public struct PencilScratchpadView: View {
                     }
                 }
             } label: {
-                Image(systemName: paperStyle.systemImage)
+                Label("切换纸面底纹", systemImage: paperStyle.systemImage)
+                    .labelStyle(.iconOnly)
                     .contentTransition(.symbolEffect(.replace))
                     .symbolEffectsRemoved(reduceMotion)
             }
@@ -339,19 +340,19 @@ public struct PencilScratchpadView: View {
             }
             .disabled(strokeCount == 0)
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Label("画布选项与导出", systemImage: "ellipsis.circle")
+                .labelStyle(.iconOnly)
         }
         .hoverEffect(.highlight)
-        .accessibilityLabel("画布选项与导出")
 
         Button(role: .destructive) {
             showClearConfirmation = true
         } label: {
-            Image(systemName: "trash")
+            Label("清空本章草稿纸", systemImage: "trash")
+                .labelStyle(.iconOnly)
         }
         .disabled(strokeCount == 0)
         .hoverEffect(.highlight)
-        .accessibilityLabel("清空本章草稿纸")
 
         Button {
             StudioHaptics.tap()

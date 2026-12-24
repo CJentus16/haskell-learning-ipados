@@ -1,13 +1,13 @@
 import CoreGraphics
 import SwiftUI
 
-// MARK: - 32-Bit Translucent Frosted Ice Slab Winter Diorama Pixel Easter Egg (60fps)
+// MARK: - 32-Bit Translucent Frosted Ice Slab Winter Diorama Pixel Easter Egg (Native VSync)
 
 private final class EasterEggFrozenClock: @unchecked Sendable {
     var lastElapsed: Double = 0
 }
 
-/// Translucent 3-layer frosted ice slab overlay + silky 60fps 32-bit winter story diorama displayed
+/// Translucent 3-layer frosted ice slab overlay + silky native-VSync 32-bit winter story diorama displayed
 /// inside an idle `StudioSidebarSearchField`. Mounts its `TimelineView` strictly while visible
 /// (0.0% idle CPU/GPU when hidden), pauses instantaneously on interrupt so the exact last frame
 /// stays frozen during pure-GPU opacity dissolve, and cycles across 4 continuous 24-second diegetic
@@ -71,7 +71,7 @@ struct StudioPixelSearchEasterEgg: View {
                 shape: shape
             )
 
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !running)) { timeline in
+            TimelineView(.animation(paused: !running)) { timeline in
                 let frameElapsed = resolvedElapsed(for: timeline.date, running: running)
                 Canvas(opaque: false, rendersAsynchronously: false) { context, size in
                     PixelWinterDioramaRenderer.draw(
@@ -270,8 +270,9 @@ private struct StudioFrostedIceBackdrop: View {
     }
 }
 
-/// Pre-compiled high-resolution 32-bit pixel sprite sheets (`px = 1.0pt`, selective hue-shifted
-/// outlines & 4-tone shading) and zero-allocation 60fps winter story renderer.
+/// Pre-compiled high-resolution 32-bit pixel sprite sheets (`px = 0.65pt` miniature ambient scale,
+/// selective hue-shifted outlines & 4-tone shading, `2×` pre-baked nearest-neighbor `CGImage`s with
+/// `.interpolation(.low)` sub-pixel glide) and zero-allocation native-VSync winter story renderer.
 /// Supports 4 rotating 100%-diegetic silent-film stories (`sceneDuration = 24.0s` each: `22.2s`
 /// diegetic choreography + `1.8s` serene 100%-still empty-ice breath = `96.0s` full cycle):
 ///   0. `fishing` — 冰湖垂钓与收营 (Pull Sled → Pitch Tent + Amber Lantern → Auger Drill → Cast → 3-Beat Ballistic Catch → Collapse Tent & Drag Sled Out + 6-Stage Ice-Hole Freeze-Over)
@@ -279,10 +280,12 @@ private struct StudioFrostedIceBackdrop: View {
 ///   2. `skiing`  — 高山滑雪起跳与清雪 (Carve S-Turns → Carve Snow Kicker → Grab Spin & Tumble Recovery → Scatter Kicker into Powder Wave & Carve Out + Track Healing)
 ///   3. `snowman` — 冬日堆雪人与同行 (Roll & Stack 3 Tiers → Crimson Scarf Magic Awakening → Traveler & Living Snowman Hop Out Together + Trail Healing)
 enum PixelWinterDioramaRenderer {
-    /// Razor-sharp Retina sprite pixel unit: `1.0pt` = exact `2×2` physical pixels on `@2x` iPad Pro Retina.
-    private static let px: CGFloat = 1.0
-    /// Fine etched glass & trail pixel unit: `1.0pt` = exact `2×2` physical pixels on `@2x` Retina.
+    /// Miniature ambient sprite pixel unit (`0.65pt` -> `14.3pt` characters, `-58%` area, serene headroom inside `38pt` inner search pill).
+    private static let px: CGFloat = 0.65
+    /// Static etched glass frost & hairline crack pixel unit (kept at `1.0pt` for static `.drawingGroup()` backdrop).
     private static let finePx: CGFloat = 1.0
+    /// Harmonious animated trail, line & particle pixel unit scaled for `px = 0.65`.
+    private static let animPx: CGFloat = 0.70
     /// Active story window inside each 24.0s slot (followed by 1.8s serene 100%-still empty-ice breath).
     private static let activeStoryDuration: Double = 22.2
     /// Total duration of each story slot (`22.2s` diegetic story + `1.8s` calm empty-ice breath = `24.0s`, `96.0s` full cycle).
@@ -436,8 +439,11 @@ enum PixelWinterDioramaRenderer {
 
         private func bakeUprightImage(isDark: Bool) -> CGImage? {
             guard width > 0, height > 0 else { return nil }
-            let bytesPerRow = width * 4
-            var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+            let bakeScale = 2
+            let outW = width * bakeScale
+            let outH = height * bakeScale
+            let bytesPerRow = outW * 4
+            var pixels = [UInt8](repeating: 0, count: bytesPerRow * outH)
 
             for span in spans {
                 guard span.y >= 0, span.y < height,
@@ -447,28 +453,41 @@ enum PixelWinterDioramaRenderer {
                 let r = UInt8((hex >> 16) & 0xFF)
                 let g = UInt8((hex >> 8) & 0xFF)
                 let b = UInt8(hex & 0xFF)
-                let rowOffset = span.y * bytesPerRow
                 let startX = max(0, span.x)
                 let endX = min(width, span.x + span.length)
                 guard startX < endX else { continue }
-                var idx = rowOffset + startX * 4
-                for _ in startX..<endX {
-                    pixels[idx] = r
-                    pixels[idx + 1] = g
-                    pixels[idx + 2] = b
-                    pixels[idx + 3] = 255
-                    idx += 4
+
+                let outStartX = startX * bakeScale
+                let outEndX = endX * bakeScale
+                let row0Offset = (span.y * bakeScale) * bytesPerRow
+                let row1Offset = row0Offset + bytesPerRow
+                var idx0 = row0Offset + outStartX * 4
+                var idx1 = row1Offset + outStartX * 4
+                for _ in outStartX..<outEndX {
+                    pixels[idx0] = r
+                    pixels[idx0 + 1] = g
+                    pixels[idx0 + 2] = b
+                    pixels[idx0 + 3] = 255
+                    pixels[idx1] = r
+                    pixels[idx1 + 1] = g
+                    pixels[idx1 + 2] = b
+                    pixels[idx1 + 3] = 255
+                    idx0 += 4
+                    idx1 += 4
                 }
             }
-            return Self.makeCGImage(pixels: pixels, width: width, height: height, bytesPerRow: bytesPerRow)
+            return Self.makeCGImage(pixels: pixels, width: outW, height: outH, bytesPerRow: bytesPerRow)
         }
 
         private func bakeReflectionImage(isDark: Bool) -> CGImage? {
             let reflectionRows = min(9, height)
             guard width > 0, reflectionRows > 0 else { return nil }
+            let bakeScale = 2
             let minSourceY = height - reflectionRows
-            let bytesPerRow = width * 4
-            var pixels = [UInt8](repeating: 0, count: bytesPerRow * reflectionRows)
+            let outW = width * bakeScale
+            let outH = reflectionRows * bakeScale
+            let bytesPerRow = outW * 4
+            var pixels = [UInt8](repeating: 0, count: bytesPerRow * outH)
 
             for span in spans where span.y >= minSourceY && span.y < height {
                 guard let hex = PixelWinterDioramaRenderer.resolveColorHex(span.colorKey, isDark: isDark) else {
@@ -482,20 +501,30 @@ enum PixelWinterDioramaRenderer {
                 let r = min(alphaByte, UInt8((Double((hex >> 16) & 0xFF) * af).rounded()))
                 let g = min(alphaByte, UInt8((Double((hex >> 8) & 0xFF) * af).rounded()))
                 let b = min(alphaByte, UInt8((Double(hex & 0xFF) * af).rounded()))
-                let rowOffset = distFromBottom * bytesPerRow
                 let startX = max(0, span.x)
                 let endX = min(width, span.x + span.length)
                 guard startX < endX else { continue }
-                var idx = rowOffset + startX * 4
-                for _ in startX..<endX {
-                    pixels[idx] = r
-                    pixels[idx + 1] = g
-                    pixels[idx + 2] = b
-                    pixels[idx + 3] = alphaByte
-                    idx += 4
+
+                let outStartX = startX * bakeScale
+                let outEndX = endX * bakeScale
+                let row0Offset = (distFromBottom * bakeScale) * bytesPerRow
+                let row1Offset = row0Offset + bytesPerRow
+                var idx0 = row0Offset + outStartX * 4
+                var idx1 = row1Offset + outStartX * 4
+                for _ in outStartX..<outEndX {
+                    pixels[idx0] = r
+                    pixels[idx0 + 1] = g
+                    pixels[idx0 + 2] = b
+                    pixels[idx0 + 3] = alphaByte
+                    pixels[idx1] = r
+                    pixels[idx1 + 1] = g
+                    pixels[idx1 + 2] = b
+                    pixels[idx1 + 3] = alphaByte
+                    idx0 += 4
+                    idx1 += 4
                 }
             }
-            return Self.makeCGImage(pixels: pixels, width: width, height: reflectionRows, bytesPerRow: bytesPerRow)
+            return Self.makeCGImage(pixels: pixels, width: outW, height: outH, bytesPerRow: bytesPerRow)
         }
 
         private static func makeCGImage(pixels: [UInt8], width: Int, height: Int, bytesPerRow: Int) -> CGImage? {
@@ -511,7 +540,7 @@ enum PixelWinterDioramaRenderer {
                 bitmapInfo: PixelWinterDioramaRenderer.rgbaBitmapInfo,
                 provider: provider,
                 decode: nil,
-                shouldInterpolate: false,
+                shouldInterpolate: true,
                 intent: .defaultIntent
             )
         }
@@ -526,125 +555,125 @@ enum PixelWinterDioramaRenderer {
         let isForeground: Bool
     }
 
-    // MARK: 46-Tone Hue-Shifted Winter Palette with Selective Outlines (Sel-Out)
+    // MARK: 46-Tone Calm Editorial Hue-Shifted Winter Palette with Selective Outlines (Sel-Out)
 
     private static func resolveColorHex(_ key: UInt8, isDark: Bool) -> UInt32? {
         switch key {
-        // Selective Hue-Shifted Outlines (zero harsh pure-black #000000!)
+        // Selective Hue-Shifted Outlines (soft slate in Light, deep slate-indigo in Dark; zero harsh black)
         case UInt8(ascii: "k"):
-            return isDark ? 0x141C34 : 0x1A2540
+            return isDark ? 0x1D283E : 0x2A3A54
         case UInt8(ascii: "v"):
-            return isDark ? 0x2C1220 : 0x381728
+            return isDark ? 0x38202D : 0x4A2E3D
         case UInt8(ascii: "e"):
-            return isDark ? 0x102A30 : 0x14363D
+            return isDark ? 0x1A343B : 0x24444C
         case UInt8(ascii: "z"):
-            return isDark ? 0x2A1D16 : 0x36251C
+            return isDark ? 0x362820 : 0x49372D
         case UInt8(ascii: "K"):
-            return isDark ? 0x162036 : 0x1D2942
+            return isDark ? 0x202C42 : 0x2E3E58
 
         // 4-Tone Snow & Sunlit White Ramp
         case UInt8(ascii: "W"):
             return 0xFFFFFF
         case UInt8(ascii: "I"):
-            return isDark ? 0xECF6FF : 0xF2F9FF
+            return isDark ? 0xE8F2FB : 0xEFF6FC
         case UInt8(ascii: "w"):
-            return isDark ? 0xB8DCFA : 0xA3CCEE
+            return isDark ? 0xB8D4EA : 0xA8C8E0
         case UInt8(ascii: "x"):
-            return isDark ? 0x78A8D6 : 0x6E9CC7
+            return isDark ? 0x7FA4C4 : 0x769AB9
 
-        // Warm Skin & Rosy Winter Cheek Ramp
+        // Warm Skin & Soft Rosy Winter Cheek Ramp
         case UInt8(ascii: "S"):
-            return 0xFFE1C4
+            return 0xFBE3CC
         case UInt8(ascii: "s"):
-            return 0xDFA17A
+            return 0xD4A486
         case UInt8(ascii: "p"):
-            return 0xF6949C
+            return 0xE5A3A9
 
-        // 4-Tone Indigo / Periwinkle Ramp
+        // 4-Tone Dusty Slate-Indigo Ramp (~28% calmer saturation)
         case UInt8(ascii: "B"):
-            return 0x95A4FF
+            return 0xA3AECB
         case UInt8(ascii: "b"):
-            return 0x5D6CF2
+            return 0x6E7CB8
         case UInt8(ascii: "n"):
-            return 0x353FA6
+            return 0x4A568C
         case UInt8(ascii: "N"):
-            return 0x212B66
+            return 0x323C63
 
-        // 4-Tone Crimson / Berry Red Ramp
+        // 4-Tone Soft Berry-Terracotta Crimson Ramp (~28% calmer saturation)
         case UInt8(ascii: "R"):
-            return 0xFF6B7B
+            return 0xDF898F
         case UInt8(ascii: "r"):
-            return 0xE63950
+            return 0xBE5E68
         case UInt8(ascii: "m"):
-            return 0x9E1B36
+            return 0x8A3E4A
         case UInt8(ascii: "d"):
-            return isDark ? 0x3A2438 : 0x462D44
+            return isDark ? 0x453244 : 0x523C50
 
-        // 3-Tone Alpine Teal / Jade Ramp
+        // 3-Tone Calm Spruce-Teal Ramp (~30% calmer saturation)
         case UInt8(ascii: "T"):
-            return isDark ? 0x6FF2E6 : 0x4CD4C8
+            return isDark ? 0x85CFCB : 0x72BEB8
         case UInt8(ascii: "t"):
-            return isDark ? 0x22BFB4 : 0x159A92
+            return isDark ? 0x469B98 : 0x3B8A86
         case UInt8(ascii: "j"):
-            return isDark ? 0x0F7A7D : 0x0C6066
+            return isDark ? 0x2B6B6E : 0x265B5F
 
-        // 5-Tone Warm Ochre / Gold / Carrot Ramp
+        // 5-Tone Warm Honey-Ochre / Soft Carrot Ramp (~28% calmer saturation)
         case UInt8(ascii: "Y"):
-            return 0xFFF099
+            return 0xF6E8B1
         case UInt8(ascii: "G"):
-            return 0xFFC845
+            return 0xE0B865
         case UInt8(ascii: "g"):
-            return 0xD98B26
+            return 0xB88B44
         case UInt8(ascii: "o"):
-            return 0xFF7828
+            return 0xDA8552
         case UInt8(ascii: "O"):
-            return 0xCC4B14
+            return 0xA95E36
 
         // Cozy Cream Fur & Warm Wood / Leather Ramp
         case UInt8(ascii: "F"):
-            return 0xFFF5E6
+            return 0xFBF3E8
         case UInt8(ascii: "f"):
-            return 0xD9C2A3
+            return 0xD5C3AC
         case UInt8(ascii: "U"):
-            return 0xE8AE68
+            return 0xD7AE7B
         case UInt8(ascii: "u"):
-            return 0xB87338
+            return 0xA8794E
         case UInt8(ascii: "y"):
-            return 0x75421D
+            return 0x734E33
 
-        // Glacier Cyan / Silver-Cyan Trout / Lambda Crystal Ramp
+        // Soft Glacier Cyan / Silver-Cyan Trout / Lambda Crystal Ramp (~30% calmer)
         case UInt8(ascii: "C"):
-            return isDark ? 0x82F7FF : 0x38D5F0
+            return isDark ? 0x9BDCE6 : 0x73BFD0
         case UInt8(ascii: "c"):
-            return isDark ? 0x2AC5E8 : 0x0EA5C6
+            return isDark ? 0x5BAAC0 : 0x4796AC
         case UInt8(ascii: "q"):
-            return isDark ? 0x186FA8 : 0x145B91
+            return isDark ? 0x3A6E94 : 0x356488
         case UInt8(ascii: "Q"):
-            return isDark ? 0x5BE3FF : 0x0284C7
+            return isDark ? 0x7BC8DE : 0x3D89AC
 
         // Gleaming Steel / Skate Blade / Top Hat Ramp
         case UInt8(ascii: "M"):
-            return isDark ? 0xEDF7FF : 0x7A98B8
+            return isDark ? 0xE2EEF7 : 0x8299B0
         case UInt8(ascii: "a"):
-            return isDark ? 0x9AB8D4 : 0x4E6B8A
+            return isDark ? 0x9BB2C7 : 0x5C728A
         case UInt8(ascii: "A"):
-            return 0x546885
+            return 0x5F7087
         case UInt8(ascii: "D"):
-            return 0x2E3B52
+            return 0x3A465C
 
-        // 3-Tone Alpine Pine Ramp
+        // 3-Tone Muted Alpine Pine Ramp
         case UInt8(ascii: "P"):
-            return isDark ? 0x44CF84 : 0x28A664
+            return isDark ? 0x62B088 : 0x4E9671
         case UInt8(ascii: "E"):
-            return isDark ? 0x1D965B : 0x167848
+            return isDark ? 0x3E8364 : 0x377256
         case UInt8(ascii: "L"):
-            return isDark ? 0x105E3E : 0x0D4D33
+            return isDark ? 0x285B47 : 0x244E3D
 
-        // Warm Rose-Pink Heart Emote Ramp
+        // Soft Rose-Pink Heart Emote Ramp
         case UInt8(ascii: "H"):
-            return isDark ? 0xFF8EB6 : 0xF7598F
+            return isDark ? 0xE69CB6 : 0xD97D9D
         case UInt8(ascii: "h"):
-            return isDark ? 0xE0366E : 0xC22157
+            return isDark ? 0xC25B7E : 0xAD4D6E
 
         default:
             return nil
@@ -859,14 +888,14 @@ enum PixelWinterDioramaRenderer {
 
     private static func makeFishingCampLayout(size: CGSize) -> FishingCampLayout {
         let w = size.width
-        let iceBaseY = size.height - 4.5
-        let sledParkX = snapToRetina(max(8.0, min(w * 0.08, 22.0)))
-        let tentX = snapToRetina(sledParkX + 24.0)
-        let anglerFishX = snapToRetina(min(w - 78.0, tentX + 34.0))
-        let holeCenterX = snapToRetina(min(w - 30.0, anglerFishX + 34.0))
+        let iceBaseY = size.height - 5.0
+        let sledParkX = max(8.0, min(w * 0.10, 22.0))
+        let tentX = sledParkX + 24.0 * px
+        let anglerFishX = min(w - 78.0 * px, tentX + 34.0 * px)
+        let holeCenterX = min(w - 30.0 * px, anglerFishX + 34.0 * px)
         // Angler mittens grip auger crank at cols 13–16 of 22px sprite -> align directly onto holeCenterX
-        let drillStandX = snapToRetina(holeCenterX - 15.0)
-        let augerRestX = snapToRetina(min(w - CGFloat(augerLaidSprite.width) * px - 4.0, holeCenterX + 11.0))
+        let drillStandX = holeCenterX - 15.0 * px
+        let augerRestX = min(w - CGFloat(augerLaidSprite.width) * px - 4.0, holeCenterX + 11.0 * px)
         return FishingCampLayout(
             width: w,
             iceBaseY: iceBaseY,
@@ -875,7 +904,7 @@ enum PixelWinterDioramaRenderer {
             anglerFishX: anglerFishX,
             drillStandX: drillStandX,
             holeCenterX: holeCenterX,
-            holeCenterY: snapToRetina(iceBaseY - 1.5),
+            holeCenterY: iceBaseY - 1.5 * px,
             augerRestX: augerRestX
         )
     }
@@ -889,20 +918,16 @@ enum PixelWinterDioramaRenderer {
         guard localT < activeStoryDuration else { return }
         let layout = makeFishingCampLayout(size: size)
 
-        // Retro stepped ticks (~6.5–8fps) paired with silky 60fps positional translation
-        let pullTick = Int(floor(localT * 7.0)) % max(1, anglerPullSledFrames.count)
-        let carryTick = Int(floor(localT * 7.0)) % max(1, anglerCarryBundleFrames.count)
-        let walkTick = Int(floor(localT * 7.5)) % max(1, anglerWalkEmptyFrames.count)
         let drillTick = Int(floor(localT * 8.0)) % max(1, anglerDrillFrames.count)
-        let augerSpinTick = Int(floor(localT * 9.0)) % max(1, augerDrillFrames.count)
+        let augerSpinTick = Int(floor(localT * 9.5)) % max(1, augerDrillFrames.count)
         let fishWiggleTick = Int(floor(localT * 8.0)) % max(1, leapingFishFrames.count)
 
         let lineColor = isDark
-            ? Color(hex: 0xD8F2FF).opacity(0.72)
-            : Color(hex: 0x263E59).opacity(0.68)
+            ? Color(hex: 0xC8E4F5).opacity(0.68)
+            : Color(hex: 0x334D6B).opacity(0.62)
 
         // 1. Ice Hole Lifecycle:
-        //    - Opens progressively during auger drilling (3.55..4.50s)
+        //    - Opens smoothly during auger drilling (3.55..4.50s)
         //    - Open dark-navy hole with pixel-white frost rim (4.50..18.20s)
         //    - 6-stage crystalline freeze-over overlapping pack-up (18.20..22.20s -> 0 residual pixels)
         if localT >= 3.55 && localT < 4.50 {
@@ -938,12 +963,12 @@ enum PixelWinterDioramaRenderer {
         drawFishingTentAndLantern(in: &context, layout: layout, localT: localT, isDark: isDark)
 
         // 3. Parked Wooden Sled (when not actively being dragged on entrance/exit)
-        if localT >= 1.80 && localT < 20.55 {
-            let sledLoaded = (localT < 2.25) || (localT >= 20.42)
+        if localT >= 1.80 && localT < 20.70 {
+            let sledLoaded = (localT < 2.25) || (localT >= 20.15)
             let sledSprite = sledLoaded ? woodenSledLoadedSprite : woodenSledEmptySprite
             let sledW = CGFloat(sledSprite.width) * px
             let sledH = CGFloat(sledSprite.height) * px
-            let sledY = snapToRetina(layout.iceBaseY - sledH)
+            let sledY = layout.iceBaseY - sledH
             drawContactShadow(in: &context, centerX: layout.sledParkX + sledW * 0.5, baselineY: layout.iceBaseY, radiusX: sledW * 0.48, isDark: isDark)
             drawIceReflection(sledSprite, in: &context, originX: layout.sledParkX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
             drawSprite(sledSprite, in: &context, originX: layout.sledParkX, originY: sledY, maxWidth: layout.width, flipX: false, isDark: isDark)
@@ -953,7 +978,7 @@ enum PixelWinterDioramaRenderer {
         if localT >= 4.50 && localT < 17.25 {
             let augW = CGFloat(augerLaidSprite.width) * px
             let augH = CGFloat(augerLaidSprite.height) * px
-            let augY = snapToRetina(layout.iceBaseY - augH)
+            let augY = layout.iceBaseY - augH
             drawContactShadow(in: &context, centerX: layout.augerRestX + augW * 0.5, baselineY: layout.iceBaseY, radiusX: augW * 0.46, isDark: isDark)
             drawIceReflection(augerLaidSprite, in: &context, originX: layout.augerRestX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
             drawSprite(augerLaidSprite, in: &context, originX: layout.augerRestX, originY: augY, maxWidth: layout.width, flipX: false, isDark: isDark)
@@ -961,67 +986,89 @@ enum PixelWinterDioramaRenderer {
 
         // 5. Angler Choreography + Dragged Sled / Spinning Auger / Fishing Rod & 3-Beat Ballistic Catch
         if localT < 1.80 {
-            // Enter from Left edge dragging loaded sled (clipped cleanly by rounded-rect border, ZERO alpha fade)
-            let u = easeOutCubic(localT / 1.80)
+            // Enter from Left edge dragging loaded sled (true sub-pixel glide, ZERO alpha fade)
+            let norm = clamp01(localT / 1.80)
+            let u = easeOutCubic(norm)
+            let speed = 1.15 * (1.0 - norm) * (1.0 - norm)
+            let pullPhase = u * 5.0
+            let pullIdx = coupledStrideIndex(u: u, cycles: 5.0, frameCount: anglerPullSledFrames.count, speed: speed)
+            let bob = strideMicroBob(u: norm, stridePhase: pullPhase)
+
             let sledW = CGFloat(woodenSledLoadedSprite.width) * px
             let sledH = CGFloat(woodenSledLoadedSprite.height) * px
-            let sledX = snapToRetina(lerpCG(-sledW - 26.0, layout.sledParkX, u))
-            let sledY = snapToRetina(layout.iceBaseY - sledH)
-            let anglerX = snapToRetina(sledX + sledW + 2.0)
-            let anglerSprite = anglerPullSledFrames[pullTick]
-            let anglerY = snapToRetina(layout.iceBaseY - CGFloat(anglerSprite.height) * px)
+            let sledX = lerpCG(-sledW - 26.0 * px, layout.sledParkX, u)
+            let sledY = layout.iceBaseY - sledH
+            let anglerX = sledX + sledW + 2.0 * px
+            let anglerSprite = anglerPullSledFrames[pullIdx]
+            let anglerY = layout.iceBaseY - CGFloat(anglerSprite.height) * px - bob
 
             // Tow rope bridging sled front runner seamlessly to built-in rope exit (col 0, rows 16–17)
             drawSteppedLine(
                 in: &context,
-                from: CGPoint(x: sledX + sledW - 2.0, y: layout.iceBaseY - 3.5),
-                to: CGPoint(x: anglerX + 0.5, y: anglerY + 16.5),
+                from: CGPoint(x: sledX + sledW - 2.0 * px, y: layout.iceBaseY - 3.5 * px),
+                to: CGPoint(x: anglerX + 0.5 * px, y: anglerY + 16.5 * px),
                 color: lineColor
             )
             drawContactShadow(in: &context, centerX: sledX + sledW * 0.5, baselineY: layout.iceBaseY, radiusX: sledW * 0.48, isDark: isDark)
             drawIceReflection(woodenSledLoadedSprite, in: &context, originX: sledX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
             drawSprite(woodenSledLoadedSprite, in: &context, originX: sledX, originY: sledY, maxWidth: layout.width, flipX: false, isDark: isDark)
 
-            drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
+            drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark)
         } else if localT < 3.10 {
             // Unload bundle from sled (1.80..2.25s) & pitch tent (2.25..3.10s)
-            let u = easeInOutCubic(clamp01((localT - 1.80) / 0.50))
-            let anglerX = snapToRetina(lerpCG(layout.sledParkX + 20.0, layout.tentX + 16.0, u))
+            let norm = clamp01((localT - 1.80) / 0.45)
+            let u = easeInOutCubic(norm)
+            let speed = localT < 2.25 ? (1.2 * sin(norm * .pi)) : 0.0
+            let carryPhase = u * 2.5
+            let carryIdx = coupledStrideIndex(u: u, cycles: 2.5, frameCount: anglerCarryBundleFrames.count, speed: max(0.30, speed))
+            let bob = localT < 2.25 ? strideMicroBob(u: norm, stridePhase: carryPhase) : 0
+            let anglerX = lerpCG(layout.sledParkX + 20.0 * px, layout.tentX + 16.0 * px, u)
             let sprite = localT < 2.25
-                ? anglerCarryBundleFrames[carryTick]
+                ? anglerCarryBundleFrames[carryIdx]
                 : anglerCrouchSprite
             let flipX = localT >= 2.25
-            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: flipX, isDark: isDark)
+            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: flipX, isDark: isDark)
         } else if localT < 3.55 {
             // Walk right to drill position
-            let u = easeInOutCubic((localT - 3.10) / 0.45)
-            let anglerX = snapToRetina(lerpCG(layout.tentX + 16.0, layout.drillStandX, u))
-            drawGroundedActor(anglerWalkEmptyFrames[walkTick], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
+            let norm = clamp01((localT - 3.10) / 0.45)
+            let u = easeInOutCubic(norm)
+            let walkPhase = u * 2.5
+            let walkIdx = coupledStrideIndex(u: u, cycles: 2.5, frameCount: anglerWalkEmptyFrames.count, speed: max(0.30, sin(norm * .pi)))
+            let bob = strideMicroBob(u: norm, stridePhase: walkPhase)
+            let anglerX = lerpCG(layout.tentX + 16.0 * px, layout.drillStandX, u)
+            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark)
         } else if localT < 4.50 {
-            // Auger Drill + circular white snow-spray ring!
+            // Auger Drill + smooth sinusoidal torso heave + circular white snow-spray ring!
             let drillPhase = localT - 3.55
-            let jitterX = CGFloat(sin(drillPhase * 34.0) * 0.5)
+            let drillU = clamp01(drillPhase / 0.95)
+            let env = sin(drillU * .pi)
+            let jitterX = CGFloat(sin(drillPhase * 32.0) * 0.45 * env) * px
+            let torsoHeave = CGFloat((0.5 - 0.5 * cos(drillPhase * 14.0)) * 0.65 * env) * px
             let anglerSprite = anglerDrillFrames[drillTick]
             let augerSprite = augerDrillFrames[augerSpinTick]
             let augerW = CGFloat(augerSprite.width) * px
             let augerH = CGFloat(augerSprite.height) * px
-            let augerX = snapToRetina(layout.holeCenterX - augerW * 0.5 + jitterX)
-            let augerY = snapToRetina(layout.iceBaseY - augerH + 1.5)
+            let augerX = layout.holeCenterX - augerW * 0.5 + jitterX
+            let augerY = layout.iceBaseY - augerH + 1.5 * px + torsoHeave * 0.45
 
-            drawGroundedActor(anglerSprite, in: &context, x: snapToRetina(layout.drillStandX + jitterX), baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
+            drawGroundedActor(anglerSprite, in: &context, x: layout.drillStandX + jitterX, baselineY: layout.iceBaseY, hop: torsoHeave, maxWidth: layout.width, flipX: false, isDark: isDark)
             drawSprite(augerSprite, in: &context, originX: augerX, originY: augerY, maxWidth: layout.width, flipX: false, isDark: isDark)
             drawAugerSnowSprayRing(
                 in: &context,
                 centerX: layout.holeCenterX,
-                baselineY: layout.iceBaseY - 1.0,
+                baselineY: layout.iceBaseY - 1.0 * px,
                 phase: drillPhase,
                 isDark: isDark
             )
         } else if localT < 5.10 {
             // Step smoothly left from hole to casting spot after laying auger
-            let u = easeInOutCubic((localT - 4.50) / 0.60)
-            let anglerX = snapToRetina(lerpCG(layout.drillStandX, layout.anglerFishX, u))
-            drawGroundedActor(anglerWalkEmptyFrames[walkTick], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: u < 0.78, isDark: isDark)
+            let norm = clamp01((localT - 4.50) / 0.60)
+            let u = easeInOutCubic(norm)
+            let walkPhase = u * 3.5
+            let walkIdx = coupledStrideIndex(u: u, cycles: 3.5, frameCount: anglerWalkEmptyFrames.count, speed: max(0.30, sin(norm * .pi)))
+            let bob = strideMicroBob(u: norm, stridePhase: walkPhase)
+            let anglerX = lerpCG(layout.drillStandX, layout.anglerFishX, u)
+            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: u < 0.78, isDark: isDark)
         } else if localT < 16.60 {
             // Cast (5.10..5.65s), Calm Bobbing (5.65..8.60s), 3-Beat Ballistic Catch (8.60..12.95s), Calm Resume (12.95..16.60s)
             drawFishingActivePhase(
@@ -1034,51 +1081,86 @@ enum PixelWinterDioramaRenderer {
             )
         } else if localT < 17.30 {
             // Stow rod & walk right to pick up laid auger
-            let u = easeInOutCubic((localT - 16.60) / 0.70)
-            let anglerX = snapToRetina(lerpCG(layout.anglerFishX, layout.augerRestX - 12.0, u))
-            let sprite = localT >= 17.05 ? anglerCrouchSprite : anglerWalkEmptyFrames[walkTick]
-            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
+            let norm = clamp01((localT - 16.60) / 0.70)
+            let u = easeInOutCubic(norm)
+            let walkPhase = u * 4.0
+            let walkIdx = coupledStrideIndex(u: u, cycles: 4.0, frameCount: anglerWalkEmptyFrames.count, speed: max(0.30, sin(norm * .pi)))
+            let bob = localT >= 17.05 ? 0 : strideMicroBob(u: norm, stridePhase: walkPhase)
+            let anglerX = lerpCG(layout.anglerFishX, layout.augerRestX - 12.0 * px, u)
+            let sprite = localT >= 17.05 ? anglerCrouchSprite : anglerWalkEmptyFrames[walkIdx]
+            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark)
         } else if localT < 18.25 {
             // Carry auger left around tent to sled
-            let u = easeInOutCubic((localT - 17.30) / 0.95)
-            let anglerX = snapToRetina(lerpCG(layout.augerRestX - 12.0, layout.sledParkX + 16.0, u))
-            drawGroundedActor(anglerCarryBundleFrames[carryTick], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: true, isDark: isDark)
-        } else if localT < 19.85 {
-            // Walk back to tent (18.25..18.60s) & collapse tent in stepped frames (18.60..19.85s)
-            let walkU = easeInOutCubic(clamp01((localT - 18.25) / 0.35))
-            let anglerX = snapToRetina(lerpCG(layout.sledParkX + 16.0, layout.tentX + 14.0, walkU))
-            let sprite = localT < 18.60 ? anglerWalkEmptyFrames[walkTick] : anglerCrouchSprite
+            let norm = clamp01((localT - 17.30) / 0.95)
+            let u = easeInOutCubic(norm)
+            let carryPhase = u * 5.5
+            let carryIdx = coupledStrideIndex(u: u, cycles: 5.5, frameCount: anglerCarryBundleFrames.count, speed: max(0.30, sin(norm * .pi)))
+            let bob = strideMicroBob(u: norm, stridePhase: carryPhase)
+            let anglerX = lerpCG(layout.augerRestX - 12.0 * px, layout.sledParkX + 16.0 * px, u)
+            drawGroundedActor(anglerCarryBundleFrames[carryIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark)
+        } else if localT < 19.65 {
+            // Walk back to tent (18.25..18.60s) & collapse tent in stepped frames (18.60..19.65s)
+            let norm = clamp01((localT - 18.25) / 0.35)
+            let walkU = easeInOutCubic(norm)
+            let walkPhase = walkU * 2.0
+            let walkIdx = coupledStrideIndex(u: walkU, cycles: 2.0, frameCount: anglerWalkEmptyFrames.count, speed: max(0.30, sin(norm * .pi)))
+            let bob = localT < 18.60 ? strideMicroBob(u: norm, stridePhase: walkPhase) : 0
+            let anglerX = lerpCG(layout.sledParkX + 16.0 * px, layout.tentX + 14.0 * px, walkU)
+            let sprite = localT < 18.60 ? anglerWalkEmptyFrames[walkIdx] : anglerCrouchSprite
             let flipX = localT >= 18.60
-            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: flipX, isDark: isDark)
-        } else if localT < 20.55 {
-            // Carry rolled tent bundle left to sled & load onto sled
-            let u = easeInOutCubic((localT - 19.85) / 0.70)
-            let anglerX = snapToRetina(lerpCG(layout.tentX + 10.0, layout.sledParkX + 12.0, u))
-            drawGroundedActor(anglerCarryBundleFrames[carryTick], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: true, isDark: isDark)
-        } else if localT < 22.12 {
+            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: flipX, isDark: isDark)
+        } else if localT < 20.15 {
+            // Carry rolled tent bundle left from tentX + 14*px (exact continuity!) to right of sled & load onto sled
+            let norm = clamp01((localT - 19.65) / 0.50)
+            let u = easeInOutCubic(norm)
+            let carryPhase = u * 3.0
+            let carryIdx = coupledStrideIndex(u: u, cycles: 3.0, frameCount: anglerCarryBundleFrames.count, speed: max(0.30, sin(norm * .pi)))
+            let bob = strideMicroBob(u: norm, stridePhase: carryPhase)
+            let anglerX = lerpCG(layout.tentX + 14.0 * px, layout.sledParkX + 16.0 * px, u)
+            drawGroundedActor(anglerCarryBundleFrames[carryIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark)
+        } else if localT < 20.70 {
+            // Smooth 0.55s walk-around-sled sub-phase from right of sled to left tow position (eliminates 36pt teleport!)
+            let norm = clamp01((localT - 20.15) / 0.55)
+            let u = easeInOutCubic(norm)
+            let walkPhase = u * 3.2
+            let walkIdx = coupledStrideIndex(u: u, cycles: 3.2, frameCount: anglerWalkEmptyFrames.count, speed: max(0.35, sin(norm * .pi)))
+            let bob = strideMicroBob(u: norm, stridePhase: walkPhase)
+            let anglerW = CGFloat(anglerPullSledFrames[0].width) * px
+            let towStartX = layout.sledParkX - anglerW - 2.0 * px
+            let anglerX = lerpCG(layout.sledParkX + 16.0 * px, towStartX, u)
+            let stepAroundY = layout.iceBaseY + CGFloat(sin(norm * .pi) * 1.4) * px
+            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: stepAroundY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark)
+        } else if localT < 22.15 {
             // Drag loaded sled smoothly off the LEFT edge cleanly clipped by rounded-rect border (ZERO alpha fade!)
-            let u = easeInCubic((localT - 20.55) / 1.57)
+            let norm = clamp01((localT - 20.70) / 1.45)
+            let u = easeInCubic(norm)
+            let speed = 0.25 + 1.05 * norm * norm
+            let pullPhase = u * 4.5
+            let pullIdx = coupledStrideIndex(u: u, cycles: 4.5, frameCount: anglerPullSledFrames.count, speed: speed)
+            let bob = strideMicroBob(u: norm, stridePhase: pullPhase)
+
             let sledW = CGFloat(woodenSledLoadedSprite.width) * px
             let sledH = CGFloat(woodenSledLoadedSprite.height) * px
-            let anglerSprite = anglerPullSledFrames[pullTick]
+            let anglerSprite = anglerPullSledFrames[pullIdx]
             let anglerW = CGFloat(anglerSprite.width) * px
-            let anglerX = snapToRetina(lerpCG(layout.sledParkX - anglerW - 2.0, -anglerW - sledW - 14.0, u))
-            let sledX = snapToRetina(anglerX + anglerW + 2.0)
-            let sledY = snapToRetina(layout.iceBaseY - sledH)
-            let anglerY = snapToRetina(layout.iceBaseY - CGFloat(anglerSprite.height) * px)
+            let towStartX = layout.sledParkX - anglerW - 2.0 * px
+            let anglerX = lerpCG(towStartX, -anglerW - sledW - 14.0 * px, u)
+            let sledX = anglerX + anglerW + 2.0 * px
+            let sledY = layout.iceBaseY - sledH
+            let anglerY = layout.iceBaseY - CGFloat(anglerSprite.height) * px - bob
 
             // Tow rope bridging mirrored rope exit (col 21, rows 16–17) seamlessly to trailing sled runner
             drawSteppedLine(
                 in: &context,
-                from: CGPoint(x: anglerX + anglerW - 0.5, y: anglerY + 16.5),
-                to: CGPoint(x: sledX + 2.0, y: layout.iceBaseY - 3.5),
+                from: CGPoint(x: anglerX + anglerW - 0.5 * px, y: anglerY + 16.5 * px),
+                to: CGPoint(x: sledX + 2.0 * px, y: layout.iceBaseY - 3.5 * px),
                 color: lineColor
             )
             drawContactShadow(in: &context, centerX: sledX + sledW * 0.5, baselineY: layout.iceBaseY, radiusX: sledW * 0.48, isDark: isDark)
             drawIceReflection(woodenSledLoadedSprite, in: &context, originX: sledX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: true, isDark: isDark)
             drawSprite(woodenSledLoadedSprite, in: &context, originX: sledX, originY: sledY, maxWidth: layout.width, flipX: true, isDark: isDark)
 
-            drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: true, isDark: isDark)
+            drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark)
         }
     }
 
@@ -1112,8 +1194,8 @@ enum PixelWinterDioramaRenderer {
 
         let tw = CGFloat(tentSprite.width) * px
         let th = CGFloat(tentSprite.height) * px
-        let drawX = snapToRetina(layout.tentX + (CGFloat(fishingTentPitchedSprite.width) * px - tw) * 0.5)
-        let drawY = snapToRetina(layout.iceBaseY - th)
+        let drawX = layout.tentX + (CGFloat(fishingTentPitchedSprite.width) * px - tw) * 0.5
+        let drawY = layout.iceBaseY - th
 
         // Warm amber lantern glow spill on the ice beside the pitched tent doorway!
         if lanternActive {
@@ -1121,7 +1203,7 @@ enum PixelWinterDioramaRenderer {
             drawWarmLanternGlow(
                 in: &context,
                 centerX: drawX + tw * 0.54,
-                baselineY: layout.iceBaseY - 0.5,
+                baselineY: layout.iceBaseY - 0.5 * px,
                 intensity: warmUp,
                 time: localT,
                 isDark: isDark
@@ -1134,13 +1216,13 @@ enum PixelWinterDioramaRenderer {
 
         // Tiny white snow-dust puffs on stepped tent pitch & collapse transitions!
         if localT >= 2.55 && localT < 3.05 {
-            drawSnowDustPuff(in: &context, centerX: drawX + tw * 0.5, baselineY: layout.iceBaseY - 2.0, progress: (localT - 2.55) / 0.50, isDark: isDark)
+            drawSnowDustPuff(in: &context, centerX: drawX + tw * 0.5, baselineY: layout.iceBaseY - 2.0 * px, progress: (localT - 2.55) / 0.50, isDark: isDark)
         }
         if localT >= 18.65 && localT < 19.15 {
-            drawSnowDustPuff(in: &context, centerX: drawX + tw * 0.5, baselineY: layout.iceBaseY - 2.0, progress: (localT - 18.65) / 0.50, isDark: isDark)
+            drawSnowDustPuff(in: &context, centerX: drawX + tw * 0.5, baselineY: layout.iceBaseY - 2.0 * px, progress: (localT - 18.65) / 0.50, isDark: isDark)
         }
         if localT >= 19.15 && localT < 19.65 {
-            drawSnowDustPuff(in: &context, centerX: drawX + tw * 0.5, baselineY: layout.iceBaseY - 1.5, progress: (localT - 19.15) / 0.50, isDark: isDark)
+            drawSnowDustPuff(in: &context, centerX: drawX + tw * 0.5, baselineY: layout.iceBaseY - 1.5 * px, progress: (localT - 19.15) / 0.50, isDark: isDark)
         }
     }
 
@@ -1157,39 +1239,46 @@ enum PixelWinterDioramaRenderer {
         let isBeat2 = localT >= 10.30 && localT < 11.75
         let isBeat3 = localT >= 11.90 && localT < 12.95
 
-        // Stepped retro rod bobbing during calm waits
-        let calmBobStep = (Int(floor(localT * 2.2)) % 2 == 0) ? 0.0 : 1.0
+        // Smooth continuous sinusoidal rod bob synced softly to bobber motion
+        let calmBob = CGFloat(sin(localT * 3.8 - 0.4) * 0.65) * px
 
         let anglerSprite: PixelSprite
         let rodTipOffsetX: CGFloat
         let rodTipOffsetY: CGFloat
         if isSwingUp {
             anglerSprite = anglerReelSprite
-            rodTipOffsetX = 20.5
-            rodTipOffsetY = 2.0
+            rodTipOffsetX = 20.5 * px
+            rodTipOffsetY = 2.0 * px
         } else if isBeat1 && localT < 9.35 {
             anglerSprite = anglerReelSprite
-            rodTipOffsetX = 20.5
-            rodTipOffsetY = 2.0
+            rodTipOffsetX = 20.5 * px
+            rodTipOffsetY = 2.0 * px
         } else if isBeat2 && localT < 11.05 {
             anglerSprite = (localT < 10.55) ? anglerTugHardSprite : anglerReelSprite
-            rodTipOffsetX = 20.5
-            rodTipOffsetY = (localT < 10.55) ? 4.0 : 2.0
+            rodTipOffsetX = 20.5 * px
+            rodTipOffsetY = (localT < 10.55 ? 4.0 : 2.0) * px
         } else if isBeat3 && localT < 12.50 {
             anglerSprite = anglerTugHardSprite
-            rodTipOffsetX = 20.5
-            rodTipOffsetY = 4.0
+            rodTipOffsetX = 20.5 * px
+            rodTipOffsetY = 4.0 * px
         } else {
             anglerSprite = anglerCastSprite
-            rodTipOffsetX = 22.5
-            rodTipOffsetY = 5.5 + CGFloat(calmBobStep * 0.8)
+            rodTipOffsetX = 22.5 * px
+            rodTipOffsetY = 5.5 * px + calmBob
         }
 
-        let tugStrainX: CGFloat = (isBeat2 && localT < 10.55) || (isBeat3 && localT < 12.35)
-            ? CGFloat(sin(localT * 28.0) * 0.7 - 0.8)
-            : 0
-        let anglerX = snapToRetina(layout.anglerFishX + tugStrainX)
-        let anglerY = snapToRetina(layout.iceBaseY - CGFloat(anglerSprite.height) * px)
+        let tugStrainX: CGFloat
+        if isBeat2 && localT < 10.55 {
+            let env = sin(clamp01((localT - 10.30) / 0.25) * .pi)
+            tugStrainX = CGFloat((sin(localT * 28.0) * 0.7 - 0.8) * env) * px
+        } else if isBeat3 && localT < 12.35 {
+            let env = sin(clamp01((localT - 11.90) / 0.45) * .pi)
+            tugStrainX = CGFloat((sin(localT * 28.0) * 0.7 - 0.8) * env) * px
+        } else {
+            tugStrainX = 0
+        }
+        let anglerX = layout.anglerFishX + tugStrainX
+        let anglerY = layout.iceBaseY - CGFloat(anglerSprite.height) * px
         let rodTip = CGPoint(x: anglerX + rodTipOffsetX, y: anglerY + rodTipOffsetY)
 
         drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
@@ -1197,32 +1286,32 @@ enum PixelWinterDioramaRenderer {
         // Casting arc (5.32..5.68s)
         if localT < 5.68 {
             let castU = easeOutCubic(clamp01((localT - 5.32) / 0.36))
-            let target = CGPoint(x: layout.holeCenterX, y: layout.holeCenterY - 0.5)
+            let target = CGPoint(x: layout.holeCenterX, y: layout.holeCenterY - 0.5 * px)
             let mid = lerpPoint(rodTip, target, CGFloat(castU))
-            let bobberPt = CGPoint(x: mid.x, y: mid.y - parabolicArc(castU, peak: 5.5))
+            let bobberPt = CGPoint(x: mid.x, y: mid.y - parabolicArc(castU, peak: 5.5 * px))
             drawSteppedLine(in: &context, from: rodTip, to: bobberPt, color: lineColor)
             drawRedBobber(in: &context, at: bobberPt)
             return
         }
 
-        // Beat 1 (8.60..10.15s): Grey/Silver fish parabolic gravity arc + water splashes!
+        // Beat 1 (8.60..10.15s): Silver fish parabolic gravity arc with smooth trajectory tilt + water splashes!
         if isBeat1 {
             if localT < 8.80 {
-                let dip = CGFloat(1.8 + sin((localT - 8.60) * 40.0) * 1.1)
-                let pt = CGPoint(x: layout.holeCenterX, y: snapToRetina(layout.holeCenterY + dip))
+                let dip = CGFloat(1.8 + sin((localT - 8.60) * 40.0) * 1.1) * px
+                let pt = CGPoint(x: layout.holeCenterX, y: layout.holeCenterY + dip)
                 drawSteppedLine(in: &context, from: rodTip, to: pt, color: lineColor)
                 drawRedBobber(in: &context, at: pt)
             } else {
                 let u = clamp01((localT - 8.80) / 1.30)
-                let launchX = layout.holeCenterX
-                let fishX = snapToRetina(launchX - CGFloat(sin(u * .pi) * 6.0))
-                let fishY = snapToRetina(layout.holeCenterY - 1.0 - parabolicArc(u, peak: 15.5))
-                drawSteppedLine(in: &context, from: rodTip, to: CGPoint(x: fishX + 2.0, y: fishY + 1.0), color: lineColor)
+                let fishX = layout.holeCenterX - CGFloat(sin(u * .pi) * 6.0) * px
+                let fishY = layout.holeCenterY - 1.0 * px - parabolicArc(u, peak: 15.5 * px)
+                drawSteppedLine(in: &context, from: rodTip, to: CGPoint(x: fishX + 2.0 * px, y: fishY + 1.0 * px), color: lineColor)
 
                 let fishSprite = leapingFishFrames[fishWiggleTick]
-                let fx = snapToRetina(fishX - CGFloat(fishSprite.width) * px * 0.5)
-                let fy = snapToRetina(fishY - CGFloat(fishSprite.height) * px * 0.5)
-                drawSprite(fishSprite, in: &context, originX: fx, originY: fy, maxWidth: layout.width, flipX: u > 0.52, isDark: isDark)
+                let fx = fishX - CGFloat(fishSprite.width) * px * 0.5
+                let fy = fishY - CGFloat(fishSprite.height) * px * 0.5
+                let fishTilt = (u - 0.5) * 0.78
+                drawSprite(fishSprite, in: &context, originX: fx, originY: fy, maxWidth: layout.width, flipX: false, isDark: isDark, rotationAngle: fishTilt)
 
                 if u < 0.42 {
                     drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: u / 0.42, isDark: isDark)
@@ -1233,17 +1322,17 @@ enum PixelWinterDioramaRenderer {
             return
         }
 
-        // Beat 2 (10.30..11.75s): Tumbling orange-brown boot parabolic gravity arc + water splashes + `?`
+        // Beat 2 (10.30..11.75s): Smooth continuously rotating boot parabolic arc + water splashes + `?`
         if isBeat2 {
             let u = clamp01((localT - 10.30) / 1.38)
-            let bootX = snapToRetina(layout.holeCenterX - CGFloat(sin(u * .pi) * 9.0))
-            let bootY = snapToRetina(layout.holeCenterY - 1.0 - parabolicArc(u, peak: 14.5))
+            let bootX = layout.holeCenterX - CGFloat(sin(u * .pi) * 9.0) * px
+            let bootY = layout.holeCenterY - 1.0 * px - parabolicArc(u, peak: 14.5 * px)
             drawSteppedLine(in: &context, from: rodTip, to: CGPoint(x: bootX, y: bootY), color: lineColor)
 
-            let tumbleFlip = (Int(floor((localT - 10.30) / 0.19)) % 2) == 1
-            let bx = snapToRetina(bootX - CGFloat(oldBootSprite.width) * px * 0.5)
-            let by = snapToRetina(bootY - CGFloat(oldBootSprite.height) * px * 0.5)
-            drawSprite(oldBootSprite, in: &context, originX: bx, originY: by, maxWidth: layout.width, flipX: tumbleFlip, isDark: isDark)
+            let bootAngle = -u * 3.5 * .pi
+            let bx = bootX - CGFloat(oldBootSprite.width) * px * 0.5
+            let by = bootY - CGFloat(oldBootSprite.height) * px * 0.5
+            drawSprite(oldBootSprite, in: &context, originX: bx, originY: by, maxWidth: layout.width, flipX: false, isDark: isDark, rotationAngle: bootAngle)
 
             if u < 0.36 {
                 drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: u / 0.36, isDark: isDark)
@@ -1255,7 +1344,7 @@ enum PixelWinterDioramaRenderer {
                 drawEmote(
                     emoteQuestionSprite,
                     in: &context,
-                    anchorX: anglerX + 8.0,
+                    anchorX: anglerX + 8.0 * px,
                     anchorTopY: anglerY,
                     maxWidth: layout.width,
                     phase: localT - 10.75,
@@ -1265,22 +1354,23 @@ enum PixelWinterDioramaRenderer {
             return
         }
 
-        // Beat 3 (11.90..12.95s): Short fish tug & rim splash!
+        // Beat 3 (11.90..12.95s): Short fish tug & rim splash with subtle leap tilt!
         if isBeat3 {
             let u = clamp01((localT - 11.90) / 0.95)
-            let fishX = snapToRetina(layout.holeCenterX - CGFloat(sin(u * .pi) * 2.5))
-            let fishY = snapToRetina(layout.holeCenterY - 1.0 - parabolicArc(u, peak: 6.5))
-            drawSteppedLine(in: &context, from: rodTip, to: CGPoint(x: fishX + 1.0, y: fishY), color: lineColor)
+            let fishX = layout.holeCenterX - CGFloat(sin(u * .pi) * 2.5) * px
+            let fishY = layout.holeCenterY - 1.0 * px - parabolicArc(u, peak: 6.5 * px)
+            drawSteppedLine(in: &context, from: rodTip, to: CGPoint(x: fishX + 1.0 * px, y: fishY), color: lineColor)
 
             let fishSprite = leapingFishFrames[fishWiggleTick]
             drawSprite(
                 fishSprite,
                 in: &context,
-                originX: snapToRetina(fishX - CGFloat(fishSprite.width) * px * 0.5),
-                originY: snapToRetina(fishY - CGFloat(fishSprite.height) * px * 0.5),
+                originX: fishX - CGFloat(fishSprite.width) * px * 0.5,
+                originY: fishY - CGFloat(fishSprite.height) * px * 0.5,
                 maxWidth: layout.width,
                 flipX: false,
-                isDark: isDark
+                isDark: isDark,
+                rotationAngle: (u - 0.5) * 0.45
             )
             drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: u, isDark: isDark)
 
@@ -1288,7 +1378,7 @@ enum PixelWinterDioramaRenderer {
                 drawEmote(
                     emoteExclaimGold,
                     in: &context,
-                    anchorX: anglerX + 8.0,
+                    anchorX: anglerX + 8.0 * px,
                     anchorTopY: anglerY,
                     maxWidth: layout.width,
                     phase: localT - 11.90,
@@ -1299,8 +1389,8 @@ enum PixelWinterDioramaRenderer {
         }
 
         // Calm Fishing Idle (5.68..8.60s and 12.95..16.60s)
-        let bobDip = CGFloat(sin(localT * 3.8) * 0.8)
-        let waterPt = CGPoint(x: layout.holeCenterX, y: snapToRetina(layout.holeCenterY - 0.5 + bobDip))
+        let bobDip = CGFloat(sin(localT * 3.8) * 0.8) * px
+        let waterPt = CGPoint(x: layout.holeCenterX, y: layout.holeCenterY - 0.5 * px + bobDip)
         drawSteppedLine(in: &context, from: rodTip, to: waterPt, color: lineColor)
         drawRedBobber(in: &context, at: waterPt)
 
@@ -1309,8 +1399,8 @@ enum PixelWinterDioramaRenderer {
             drawEmote(
                 emoteDotsFrames[dotIdx],
                 in: &context,
-                anchorX: anglerX + 8.0,
-                anchorTopY: anglerY + 1.0,
+                anchorX: anglerX + 8.0 * px,
+                anchorTopY: anglerY + 1.0 * px,
                 maxWidth: layout.width,
                 phase: localT - 6.40,
                 isDark: isDark
@@ -1319,8 +1409,8 @@ enum PixelWinterDioramaRenderer {
     }
 
     private static func drawRedBobber(in context: inout GraphicsContext, at pt: CGPoint) {
-        fillFinePixel(in: &context, x: snapToRetina(pt.x - 1.0), y: snapToRetina(pt.y - 2.0), width: 2.0, height: 1.5, color: Color(hex: 0xE63950))
-        fillFinePixel(in: &context, x: snapToRetina(pt.x - 1.0), y: snapToRetina(pt.y - 0.5), width: 2.0, height: 1.0, color: Color(hex: 0xFFFFFF))
+        fillFinePixel(in: &context, x: pt.x - 1.0 * px, y: pt.y - 2.0 * px, width: 2.0 * px, height: 1.5 * px, color: Color(hex: 0xBE5E68))
+        fillFinePixel(in: &context, x: pt.x - 1.0 * px, y: pt.y - 0.5 * px, width: 2.0 * px, height: 1.0 * px, color: Color(hex: 0xFFFFFF))
     }
 
     private static func drawAugerSnowSprayRing(
@@ -1335,15 +1425,15 @@ enum PixelWinterDioramaRenderer {
         for i in 0..<ringCount {
             let cycle = (phase * 2.8 + Double(i) * 0.13).truncatingRemainder(dividingBy: 1.0)
             let angle = (Double(i) / Double(ringCount)) * 2.0 * .pi + phase * 6.0
-            let rx = CGFloat(cos(angle)) * (3.5 + CGFloat(cycle) * 8.0)
-            let ry = CGFloat(sin(angle)) * (1.2 + CGFloat(cycle) * 2.2) - CGFloat(sin(cycle * .pi) * 3.8)
-            let alpha = max(0, (1.0 - cycle) * (isDark ? 0.88 : 0.96))
+            let rx = CGFloat(cos(angle)) * (3.5 + CGFloat(cycle) * 8.0) * px
+            let ry = (CGFloat(sin(angle)) * (1.2 + CGFloat(cycle) * 2.2) - CGFloat(sin(cycle * .pi) * 3.8)) * px
+            let alpha = max(0, (1.0 - cycle) * (isDark ? 0.82 : 0.90))
             fillFinePixel(
                 in: &context,
-                x: snapToRetina(centerX + rx),
-                y: snapToRetina(baselineY + ry),
-                width: 1.5,
-                height: 1.5,
+                x: centerX + rx,
+                y: baselineY + ry,
+                width: 1.4 * animPx,
+                height: 1.4 * animPx,
                 color: sprayColor.opacity(alpha)
             )
         }
@@ -1357,15 +1447,15 @@ enum PixelWinterDioramaRenderer {
         isDark: Bool
     ) {
         let p = clamp01(progress)
-        let alpha = max(0, (1.0 - p) * 0.94)
+        let alpha = max(0, (1.0 - p) * 0.88)
         guard alpha > 0.02 else { return }
-        let dropColor = (isDark ? Color(hex: 0x82F7FF) : Color(hex: 0x38BDF8)).opacity(alpha)
+        let dropColor = (isDark ? Color(hex: 0x9BDCE6) : Color(hex: 0x73BFD0)).opacity(alpha)
         let whiteTip = Color(hex: 0xFFFFFF).opacity(alpha * 0.85)
         let offsets: [(CGFloat, CGFloat)] = [(-9, -6), (-5, -10), (-1, -11), (3, -10), (7, -8), (10, -5)]
         for (idx, (dx, dy)) in offsets.enumerated() {
-            let x = snapToRetina(centerX + dx * CGFloat(p))
-            let y = snapToRetina(centerY + dy * CGFloat(sin(p * .pi)))
-            fillFinePixel(in: &context, x: x, y: y, width: 1.5, height: 1.5, color: idx % 2 == 0 ? dropColor : whiteTip)
+            let x = centerX + dx * px * CGFloat(p)
+            let y = centerY + dy * px * CGFloat(sin(p * .pi))
+            fillFinePixel(in: &context, x: x, y: y, width: 1.4 * animPx, height: 1.4 * animPx, color: idx % 2 == 0 ? dropColor : whiteTip)
         }
     }
 
@@ -1377,14 +1467,14 @@ enum PixelWinterDioramaRenderer {
         isDark: Bool
     ) {
         let p = clamp01(progress)
-        let alpha = max(0, (1.0 - p) * (isDark ? 0.78 : 0.90))
+        let alpha = max(0, (1.0 - p) * (isDark ? 0.74 : 0.86))
         guard alpha > 0.02 else { return }
         let puffColor = (isDark ? Color(hex: 0xD8F2FF) : Color(hex: 0xFFFFFF)).opacity(alpha)
         let dirs: [(CGFloat, CGFloat)] = [(-9, -2), (-5, -5), (0, -6), (5, -5), (9, -2), (-3, -3), (4, -3)]
         for (dx, dy) in dirs {
-            let px = snapToRetina(centerX + dx * CGFloat(easeOutCubic(p)))
-            let py = snapToRetina(baselineY + dy * CGFloat(p))
-            fillFinePixel(in: &context, x: px, y: py, width: 1.5, height: 1.5, color: puffColor)
+            let x = centerX + dx * px * CGFloat(easeOutCubic(p))
+            let y = baselineY + dy * px * CGFloat(p)
+            fillFinePixel(in: &context, x: x, y: y, width: 1.4 * animPx, height: 1.4 * animPx, color: puffColor)
         }
     }
 
@@ -1396,15 +1486,14 @@ enum PixelWinterDioramaRenderer {
         localT: Double,
         isDark: Bool
     ) {
-        // Stepped widening radius while drilling
-        let step = min(3, Int(floor(progress * 4.0)))
-        let scale = CGFloat(step + 1) / 4.0
-        let rimColor = (isDark ? Color(hex: 0xC8ECFF) : Color(hex: 0xFFFFFF)).opacity(0.75)
-        let waterColor = (isDark ? Color(hex: 0x071B33) : Color(hex: 0x16416A)).opacity(0.86)
-        let rw = snapToRetina(18.0 * scale)
-        let rh = snapToRetina(4.5 * scale)
+        // Smooth easeOutCubic widening while drilling (eliminates 4-step quantized radius jump)
+        let scale = CGFloat(0.18 + 0.82 * easeOutCubic(progress))
+        let rimColor = (isDark ? Color(hex: 0xC8ECFF) : Color(hex: 0xFFFFFF)).opacity(0.72)
+        let waterColor = (isDark ? Color(hex: 0x071B33) : Color(hex: 0x1E4B73)).opacity(0.84)
+        let rw = 20.0 * px * scale
+        let rh = 4.6 * px * scale
         fillFinePixel(in: &context, x: centerX - rw * 0.5, y: centerY - rh * 0.5, width: rw, height: rh, color: rimColor)
-        fillFinePixel(in: &context, x: centerX - rw * 0.4, y: centerY - rh * 0.35, width: rw * 0.8, height: max(1.0, rh * 0.7), color: waterColor)
+        fillFinePixel(in: &context, x: centerX - rw * 0.4, y: centerY - rh * 0.35, width: rw * 0.8, height: max(animPx, rh * 0.7), color: waterColor)
     }
 
     /// 6-Stage Crystalline Ice-Hole Freeze-Over (`0.0s .. 4.0s`, overlapping diegetic pack-up):
@@ -1426,58 +1515,57 @@ enum PixelWinterDioramaRenderer {
         let frostWhite = isDark ? Color(hex: 0xD8F2FF) : Color(hex: 0xFFFFFF)
         let iceBlue = isDark ? Color(hex: 0x2B5F88) : Color(hex: 0x8FC4EB)
         let paleIce = isDark ? Color(hex: 0x4E8BB8) : Color(hex: 0xAEDEF7)
-        let waterOuter = isDark ? Color(hex: 0x0A2440) : Color(hex: 0x255B8A)
-        let waterCore = isDark ? Color(hex: 0x051529) : Color(hex: 0x133B61)
+        let waterOuter = isDark ? Color(hex: 0x0C2844) : Color(hex: 0x26547C)
+        let waterCore = isDark ? Color(hex: 0x071A30) : Color(hex: 0x16395B)
 
         if freezeElapsed < 0.65 {
             // Stage 1: Dark hole + discrete white frost specks encroaching inward from rim
             drawPixelIceHole(in: &context, centerX: centerX, centerY: centerY, alpha: 1.0, localT: freezeElapsed, isDark: isDark)
             let specks: [(CGFloat, CGFloat)] = [(-8, -1.5), (-5, -2.0), (-2, 1.5), (3, -1.5), (6, 1.0), (8, -1.0), (-6, 1.5), (1, -2.0)]
             for (dx, dy) in specks {
-                fillFinePixel(in: &context, x: snapToRetina(centerX + dx), y: snapToRetina(centerY + dy), width: 1.5, height: 1.0, color: frostWhite.opacity(0.88))
+                fillFinePixel(in: &context, x: centerX + dx * px, y: centerY + dy * px, width: 1.5 * px, height: 1.0 * px, color: frostWhite.opacity(0.84))
             }
         } else if freezeElapsed < 1.30 {
             // Stage 2: Cross-hatch frost lattice across dark navy water
-            fillFinePixel(in: &context, x: centerX - 10.0, y: centerY - 2.0, width: 20.0, height: 4.0, color: frostWhite.opacity(0.76))
-            fillFinePixel(in: &context, x: centerX - 8.5, y: centerY - 1.5, width: 17.0, height: 3.0, color: waterOuter.opacity(0.76))
-            fillFinePixel(in: &context, x: centerX - 6.0, y: centerY - 1.0, width: 12.0, height: 2.0, color: waterCore.opacity(0.74))
-            // Diagonal crystalline lattice bars
+            fillFinePixel(in: &context, x: centerX - 10.0 * px, y: centerY - 2.0 * px, width: 20.0 * px, height: 4.0 * px, color: frostWhite.opacity(0.74))
+            fillFinePixel(in: &context, x: centerX - 8.5 * px, y: centerY - 1.5 * px, width: 17.0 * px, height: 3.0 * px, color: waterOuter.opacity(0.74))
+            fillFinePixel(in: &context, x: centerX - 6.0 * px, y: centerY - 1.0 * px, width: 12.0 * px, height: 2.0 * px, color: waterCore.opacity(0.72))
             for i in stride(from: -7, through: 7, by: 3) {
-                fillFinePixel(in: &context, x: snapToRetina(centerX + CGFloat(i)), y: snapToRetina(centerY - 1.5), width: 1.0, height: 3.0, color: frostWhite.opacity(0.78))
+                fillFinePixel(in: &context, x: centerX + CGFloat(i) * px, y: centerY - 1.5 * px, width: 1.0 * px, height: 3.0 * px, color: frostWhite.opacity(0.76))
             }
-            fillFinePixel(in: &context, x: centerX - 7.0, y: centerY - 0.5, width: 14.0, height: 1.0, color: paleIce.opacity(0.76))
+            fillFinePixel(in: &context, x: centerX - 7.0 * px, y: centerY - 0.5 * px, width: 14.0 * px, height: 1.0 * px, color: paleIce.opacity(0.74))
         } else if freezeElapsed < 1.95 {
             // Stage 3: Dithered checkerboard ice-blue fill closing the hole
-            fillFinePixel(in: &context, x: centerX - 10.0, y: centerY - 2.0, width: 20.0, height: 4.0, color: frostWhite.opacity(0.74))
-            fillFinePixel(in: &context, x: centerX - 8.5, y: centerY - 1.5, width: 17.0, height: 3.0, color: iceBlue.opacity(0.76))
+            fillFinePixel(in: &context, x: centerX - 10.0 * px, y: centerY - 2.0 * px, width: 20.0 * px, height: 4.0 * px, color: frostWhite.opacity(0.72))
+            fillFinePixel(in: &context, x: centerX - 8.5 * px, y: centerY - 1.5 * px, width: 17.0 * px, height: 3.0 * px, color: iceBlue.opacity(0.74))
             for row in -1...1 {
                 for col in stride(from: -7, through: 7, by: 2) {
                     let checker = (col + row) % 2 == 0
                     fillFinePixel(
                         in: &context,
-                        x: snapToRetina(centerX + CGFloat(col)),
-                        y: snapToRetina(centerY + CGFloat(row)),
-                        width: 1.0,
-                        height: 1.0,
-                        color: checker ? frostWhite.opacity(0.72) : waterOuter.opacity(0.45)
+                        x: centerX + CGFloat(col) * px,
+                        y: centerY + CGFloat(row) * px,
+                        width: 1.0 * px,
+                        height: 1.0 * px,
+                        color: checker ? frostWhite.opacity(0.70) : waterOuter.opacity(0.42)
                     )
                 }
             }
         } else if freezeElapsed < 2.60 {
             // Stage 4: Pale translucent ice disk + crisp white rim
-            fillFinePixel(in: &context, x: centerX - 10.0, y: centerY - 2.0, width: 20.0, height: 4.0, color: frostWhite.opacity(0.66))
-            fillFinePixel(in: &context, x: centerX - 8.5, y: centerY - 1.5, width: 17.0, height: 3.0, color: paleIce.opacity(0.70))
-            fillFinePixel(in: &context, x: centerX - 5.0, y: centerY - 0.5, width: 10.0, height: 1.0, color: frostWhite.opacity(0.50))
+            fillFinePixel(in: &context, x: centerX - 10.0 * px, y: centerY - 2.0 * px, width: 20.0 * px, height: 4.0 * px, color: frostWhite.opacity(0.64))
+            fillFinePixel(in: &context, x: centerX - 8.5 * px, y: centerY - 1.5 * px, width: 17.0 * px, height: 3.0 * px, color: paleIce.opacity(0.68))
+            fillFinePixel(in: &context, x: centerX - 5.0 * px, y: centerY - 0.5 * px, width: 10.0 * px, height: 1.0 * px, color: frostWhite.opacity(0.48))
         } else if freezeElapsed < 3.25 {
             // Stage 5: Solid ice-blue circle + crisp receding white ring
-            let ringRect = CGRect(x: centerX - 9.0, y: centerY - 2.0, width: 18.0, height: 4.0)
-            context.fill(Path(ellipseIn: ringRect), with: .color(iceBlue.opacity(0.44)))
-            context.stroke(Path(ellipseIn: ringRect), with: .color(frostWhite.opacity(0.56)), lineWidth: 1.0)
+            let ringRect = CGRect(x: centerX - 9.0 * px, y: centerY - 2.0 * px, width: 18.0 * px, height: 4.0 * px)
+            context.fill(Path(ellipseIn: ringRect), with: .color(iceBlue.opacity(0.42)))
+            context.stroke(Path(ellipseIn: ringRect), with: .color(frostWhite.opacity(0.54)), lineWidth: animPx)
         } else {
             // Stage 6 (3.25..3.95s): Faint ghost ring dissolving to 0 residual pixels
             let fade = max(0.0, 1.0 - (freezeElapsed - 3.25) / 0.70)
-            let ringRect = CGRect(x: centerX - 8.5, y: centerY - 1.8, width: 17.0, height: 3.6)
-            context.stroke(Path(ellipseIn: ringRect), with: .color(frostWhite.opacity(0.38 * fade)), lineWidth: 0.8)
+            let ringRect = CGRect(x: centerX - 8.5 * px, y: centerY - 1.8 * px, width: 17.0 * px, height: 3.6 * px)
+            context.stroke(Path(ellipseIn: ringRect), with: .color(frostWhite.opacity(0.36 * fade)), lineWidth: animPx * 0.85)
         }
     }
 
@@ -1488,6 +1576,7 @@ enum PixelWinterDioramaRenderer {
         let y: CGFloat
         let hop: CGFloat
         let speed: Double
+        let stridePhase: Double
         let flipX: Bool
         let active: Bool
     }
@@ -1497,6 +1586,8 @@ enum PixelWinterDioramaRenderer {
         let y: CGFloat
         let goalX: CGFloat
         let goalY: CGFloat
+        let speed: Double
+        let stridePhase: Double
         let flipGoalieX: Bool
         let pushing: Bool
         let crouching: Bool
@@ -1505,160 +1596,202 @@ enum PixelWinterDioramaRenderer {
     }
 
     private static func hockeyLeftCenterPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
-        let spriteW: CGFloat = 22.0
+        let spriteW: CGFloat = 22.0 * px
         let faceOffX = width * 0.44 - spriteW * 0.5
-        let baseY = iceBaseY - 2.6
+        let baseY = iceBaseY - 2.6 * px
 
         if t < 0.0 || t > 20.65 {
-            return HockeySkaterPose(x: -spriteW - 6.0, y: baseY, hop: 0, speed: 0, flipX: false, active: false)
+            return HockeySkaterPose(x: -spriteW - 6.0 * px, y: baseY, hop: 0, speed: 0, stridePhase: 0, flipX: false, active: false)
         } else if t < 2.75 {
-            // Wave 1 (+0.00s): Smooth curved 60fps skate inward from Left edge to center face-off
-            let u = easeOutCubic(t / 2.75)
-            let x = lerpCG(-spriteW - 6.0, faceOffX, u)
-            let y = baseY - CGFloat(sin(u * .pi) * 3.0)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 1.05 - 0.85 * u, flipX: false, active: true)
+            // Wave 1 (+0.00s): Smooth curved skate inward from Left edge with realistic decel glide tail
+            let norm = clamp01(t / 2.75)
+            let u = easeOutCubic(norm)
+            let speed = 1.15 * (1.0 - norm) * (1.0 - norm)
+            let x = lerpCG(-spriteW - 6.0 * px, faceOffX, u)
+            let y = baseY - CGFloat(sin(u * .pi) * 3.0) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 10.0, flipX: false, active: true)
         } else if t < 4.45 {
             // Crisp center face-off hold beat
-            return HockeySkaterPose(x: faceOffX, y: baseY, hop: 0, speed: 0.05, flipX: false, active: true)
+            return HockeySkaterPose(x: faceOffX, y: baseY, hop: 0, speed: 0.05, stridePhase: 0, flipX: false, active: true)
         } else if t < 6.40 {
             // Wins face-off, stick-handles & passes to left winger
-            let u = easeInOutCubic((t - 4.45) / 1.95)
+            let norm = clamp01((t - 4.45) / 1.95)
+            let u = easeInOutCubic(norm)
+            let speed = 0.72 * sin(norm * .pi)
             let x = lerpCG(faceOffX, width * 0.37 - spriteW * 0.5, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 1.4)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.55, flipX: t < 5.60, active: true)
+            let y = baseY + CGFloat(sin(u * .pi) * 1.4) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 9.0, flipX: t < 5.60, active: true)
         } else if t < 9.20 {
             // Tracks back toward left defensive zone
-            let u = easeInOutCubic((t - 6.40) / 2.80)
+            let norm = clamp01((t - 6.40) / 2.80)
+            let u = easeInOutCubic(norm)
+            let speed = 0.78 * sin(norm * .pi)
             let x = lerpCG(width * 0.37 - spriteW * 0.5, width * 0.31 - spriteW * 0.5, u)
-            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.6)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.70, flipX: false, active: true)
+            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.6) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 14.0, flipX: false, active: true)
         } else if t < 12.65 {
             // Counter-attack rush across center ice for slap-shot!
-            let u = easeInOutCubic((t - 9.20) / 3.45)
+            let norm = clamp01((t - 9.20) / 3.45)
+            let u = easeInOutCubic(norm)
+            let speed = 0.28 + 0.92 * sin(norm * .pi)
             let x = lerpCG(width * 0.31 - spriteW * 0.5, width * 0.54 - spriteW * 0.5, u)
-            let y = baseY + CGFloat(sin(u * 2.0 * .pi) * 1.5)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 1.10, flipX: false, active: true)
+            let y = baseY + CGFloat(sin(u * 2.0 * .pi) * 1.5) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 24.0, flipX: false, active: true)
         } else if t < 16.40 {
-            // Slap-shot follow-through & celebratory victory hop!
-            let u = easeOutCubic(clamp01((t - 12.65) / 1.40))
+            // Slap-shot follow-through & clean integer-cycle celebratory victory hops!
+            let norm = clamp01((t - 12.65) / 1.40)
+            let u = easeOutCubic(norm)
+            let speed = 0.55 * (1.0 - norm) * (1.0 - norm)
             let x = lerpCG(width * 0.54 - spriteW * 0.5, width * 0.46 - spriteW * 0.5, u)
             let hop: CGFloat = (t >= 13.45 && t < 15.80)
-                ? CGFloat(dampedHop((t - 13.45) / 0.78, height: 3.6))
+                ? decayedIntegerHops((t - 13.45) / (15.80 - 13.45), cycles: 3.0, height: 3.6 * px)
                 : 0
-            return HockeySkaterPose(x: x, y: baseY, hop: hop, speed: 0.25, flipX: false, active: true)
+            return HockeySkaterPose(x: x, y: baseY, hop: hop, speed: speed, stridePhase: u * 3.2, flipX: false, active: true)
         } else if t < 17.15 {
             // Glides smoothly back toward left exit line
-            let u = easeInOutCubic((t - 16.40) / 0.75)
+            let norm = clamp01((t - 16.40) / 0.75)
+            let u = easeInOutCubic(norm)
+            let speed = 0.48 * sin(norm * .pi)
             let x = lerpCG(width * 0.46 - spriteW * 0.5, width * 0.42 - spriteW * 0.5, u)
-            return HockeySkaterPose(x: x, y: baseY, hop: 0, speed: 0.40, flipX: true, active: true)
+            return HockeySkaterPose(x: x, y: baseY, hop: 0, speed: speed, stridePhase: u * 3.2, flipX: true, active: true)
         } else {
             // Diegetic exit smoothly off LEFT edge cleanly clipped by rounded-rect border (ZERO alpha fade!)
-            let u = easeInCubic((t - 17.15) / 3.45)
-            let x = lerpCG(width * 0.42 - spriteW * 0.5, -spriteW - 8.0, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 2.4)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.45 + 0.90 * u, flipX: true, active: true)
+            let norm = clamp01((t - 17.15) / 3.45)
+            let u = easeInCubic(norm)
+            let speed = 0.24 + 1.05 * norm * norm
+            let x = lerpCG(width * 0.42 - spriteW * 0.5, -spriteW - 8.0 * px, u)
+            let y = baseY + CGFloat(sin(u * .pi) * 2.4) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 12.0, flipX: true, active: true)
         }
     }
 
     private static func hockeyRightCenterPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
-        let spriteW: CGFloat = 22.0
+        let spriteW: CGFloat = 22.0 * px
         let faceOffX = width * 0.56 - spriteW * 0.5
-        let baseY = iceBaseY - 1.4
+        let baseY = iceBaseY - 1.4 * px
 
         if t < 0.0 || t > 20.65 {
-            return HockeySkaterPose(x: width + 6.0, y: baseY, hop: 0, speed: 0, flipX: true, active: false)
+            return HockeySkaterPose(x: width + 6.0 * px, y: baseY, hop: 0, speed: 0, stridePhase: 0, flipX: true, active: false)
         } else if t < 2.75 {
-            // Wave 1 (+0.00s): Symmetrical smooth curved 60fps skate inward from Right edge to center face-off
-            let u = easeOutCubic(t / 2.75)
-            let x = lerpCG(width + 6.0, faceOffX, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 2.8)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 1.05 - 0.85 * u, flipX: true, active: true)
+            // Wave 1 (+0.00s): Symmetrical smooth curved skate inward from Right edge to center face-off
+            let norm = clamp01(t / 2.75)
+            let u = easeOutCubic(norm)
+            let speed = 1.15 * (1.0 - norm) * (1.0 - norm)
+            let x = lerpCG(width + 6.0 * px, faceOffX, u)
+            let y = baseY + CGFloat(sin(u * .pi) * 2.8) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 10.0 + 3.0, flipX: true, active: true)
         } else if t < 4.45 {
             // Crisp center face-off hold beat nose-to-nose over puck
-            return HockeySkaterPose(x: faceOffX, y: baseY, hop: 0, speed: 0.05, flipX: true, active: true)
+            return HockeySkaterPose(x: faceOffX, y: baseY, hop: 0, speed: 0.05, stridePhase: 0, flipX: true, active: true)
         } else if t < 7.40 {
             // Presses across center & intercepts pass
-            let u = easeInOutCubic((t - 4.45) / 2.95)
+            let norm = clamp01((t - 4.45) / 2.95)
+            let u = easeInOutCubic(norm)
+            let speed = 0.25 + 0.72 * sin(norm * .pi)
             let x = lerpCG(faceOffX, width * 0.48 - spriteW * 0.5, u)
-            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.8)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.85, flipX: true, active: true)
+            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.8) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 14.0 + 2.0, flipX: true, active: true)
         } else if t < 9.35 {
             // Drives toward Left crease & shoots!
-            let u = easeInOutCubic((t - 7.40) / 1.95)
+            let norm = clamp01((t - 7.40) / 1.95)
+            let u = easeInOutCubic(norm)
+            let speed = 0.28 + 0.78 * sin(norm * .pi)
             let x = lerpCG(width * 0.48 - spriteW * 0.5, width * 0.39 - spriteW * 0.5, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 1.4)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.95, flipX: true, active: true)
+            let y = baseY + CGFloat(sin(u * .pi) * 1.4) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 12.5, flipX: true, active: true)
         } else if t < 13.45 {
             // Recovers back toward center ice
-            let u = easeInOutCubic((t - 9.35) / 4.10)
+            let norm = clamp01((t - 9.35) / 4.10)
+            let u = easeInOutCubic(norm)
+            let speed = 0.25 + 0.75 * sin(norm * .pi)
             let x = lerpCG(width * 0.39 - spriteW * 0.5, width * 0.61 - spriteW * 0.5, u)
-            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.5)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.80, flipX: t >= 12.60, active: true)
+            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.5) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 20.0 + 4.0, flipX: t >= 12.60, active: true)
         } else if t < 17.15 {
-            // Good-sport stick tap & glide toward right exit
-            let u = easeInOutCubic((t - 13.45) / 3.70)
+            // Good-sport glide toward right exit
+            let norm = clamp01((t - 13.45) / 3.70)
+            let u = easeInOutCubic(norm)
+            let speed = 0.34 * sin(norm * .pi)
             let x = lerpCG(width * 0.61 - spriteW * 0.5, width * 0.58 - spriteW * 0.5, u)
-            return HockeySkaterPose(x: x, y: baseY, hop: 0, speed: 0.30, flipX: t < 16.40, active: true)
+            return HockeySkaterPose(x: x, y: baseY, hop: 0, speed: speed, stridePhase: u * 10.0, flipX: t < 16.40, active: true)
         } else {
             // Diegetic exit smoothly off RIGHT edge cleanly clipped by rounded-rect border (ZERO alpha fade!)
-            let u = easeInCubic((t - 17.15) / 3.45)
-            let x = lerpCG(width * 0.58 - spriteW * 0.5, width + 8.0, u)
-            let y = baseY - CGFloat(sin(u * .pi) * 2.2)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.45 + 0.90 * u, flipX: false, active: true)
+            let norm = clamp01((t - 17.15) / 3.45)
+            let u = easeInCubic(norm)
+            let speed = 0.24 + 1.05 * norm * norm
+            let x = lerpCG(width * 0.58 - spriteW * 0.5, width + 8.0 * px, u)
+            let y = baseY - CGFloat(sin(u * .pi) * 2.2) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 12.0 + 3.0, flipX: false, active: true)
         }
     }
 
     private static func hockeyLeftWingerPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
-        let spriteW: CGFloat = 22.0
+        let spriteW: CGFloat = 22.0 * px
         let flankX = width * 0.27 - spriteW * 0.5
-        let baseY = iceBaseY - 3.6
+        let baseY = iceBaseY - 3.6 * px
 
         if t < 1.53 || t > 19.65 {
-            return HockeySkaterPose(x: -spriteW - 6.0, y: baseY, hop: 0, speed: 0, flipX: false, active: false)
+            return HockeySkaterPose(x: -spriteW - 6.0 * px, y: baseY, hop: 0, speed: 0, stridePhase: 0, flipX: false, active: false)
         } else if t < 3.75 {
             // Wave 3 (+1.53s): Skates in from Left edge past goal to flank position
-            let u = easeOutCubic((t - 1.53) / 2.22)
-            let x = lerpCG(-spriteW - 6.0, flankX, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 2.0)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.95 - 0.70 * u, flipX: false, active: true)
+            let norm = clamp01((t - 1.53) / 2.22)
+            let u = easeOutCubic(norm)
+            let speed = 1.05 * (1.0 - norm) * (1.0 - norm)
+            let x = lerpCG(-spriteW - 6.0 * px, flankX, u)
+            let y = baseY + CGFloat(sin(u * .pi) * 2.0) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 8.0, flipX: false, active: true)
         } else if t < 16.40 {
-            // Dynamic flank support weaving smoothly with play + celebration hop
-            let weave = CGFloat(sin((t - 3.75) * 1.45) * min(12.0, width * 0.045))
+            // Smoothly windowed flank weave (returns cleanly to 0 at 3.75s & 16.40s — zero 6pt teleport!)
+            let weaveU = clamp01((t - 3.75) / (16.40 - 3.75))
+            let weaveEnv = sin(weaveU * .pi)
+            let weaveAmp = min(12.0 * px, width * 0.045)
+            let weave = CGFloat(sin((t - 3.75) * 1.45) * weaveEnv) * weaveAmp
+            let weaveVel = abs(cos((t - 3.75) * 1.45)) * weaveEnv
             let hop: CGFloat = (t >= 13.70 && t < 15.70)
-                ? CGFloat(dampedHop((t - 13.70) / 0.85, height: 3.0))
+                ? decayedIntegerHops((t - 13.70) / (15.70 - 13.70), cycles: 3.0, height: 3.0 * px)
                 : 0
-            return HockeySkaterPose(x: flankX + weave, y: baseY, hop: hop, speed: 0.45, flipX: false, active: true)
+            return HockeySkaterPose(x: flankX + weave, y: baseY, hop: hop, speed: 0.14 + 0.42 * weaveVel, stridePhase: (t - 3.75) * 6.0, flipX: false, active: true)
         } else {
             // Diegetic bilateral exit off LEFT edge cleanly clipped!
-            let u = easeInCubic((t - 16.40) / 3.20)
-            let x = lerpCG(flankX, -spriteW - 8.0, u)
-            let y = baseY - CGFloat(sin(u * .pi) * 1.8)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.40 + 0.85 * u, flipX: true, active: true)
+            let norm = clamp01((t - 16.40) / 3.20)
+            let u = easeInCubic(norm)
+            let speed = 0.24 + 0.98 * norm * norm
+            let x = lerpCG(flankX, -spriteW - 8.0 * px, u)
+            let y = baseY - CGFloat(sin(u * .pi) * 1.8) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 11.0, flipX: true, active: true)
         }
     }
 
     private static func hockeyRightWingerPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
-        let spriteW: CGFloat = 22.0
+        let spriteW: CGFloat = 22.0 * px
         let flankX = width * 0.73 - spriteW * 0.5
-        let baseY = iceBaseY - 3.4
+        let baseY = iceBaseY - 3.4 * px
 
         if t < 1.53 || t > 19.65 {
-            return HockeySkaterPose(x: width + 6.0, y: baseY, hop: 0, speed: 0, flipX: true, active: false)
+            return HockeySkaterPose(x: width + 6.0 * px, y: baseY, hop: 0, speed: 0, stridePhase: 0, flipX: true, active: false)
         } else if t < 3.75 {
             // Wave 3 (+1.53s): Skates in from Right edge past goal to flank position
-            let u = easeOutCubic((t - 1.53) / 2.22)
-            let x = lerpCG(width + 6.0, flankX, u)
-            let y = baseY - CGFloat(sin(u * .pi) * 2.0)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.95 - 0.70 * u, flipX: true, active: true)
+            let norm = clamp01((t - 1.53) / 2.22)
+            let u = easeOutCubic(norm)
+            let speed = 1.05 * (1.0 - norm) * (1.0 - norm)
+            let x = lerpCG(width + 6.0 * px, flankX, u)
+            let y = baseY - CGFloat(sin(u * .pi) * 2.0) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 8.0 + 3.0, flipX: true, active: true)
         } else if t < 16.40 {
-            let weave = CGFloat(sin((t - 3.75) * 1.45 + .pi) * min(12.0, width * 0.045))
-            return HockeySkaterPose(x: flankX + weave, y: baseY, hop: 0, speed: 0.45, flipX: true, active: true)
+            let weaveU = clamp01((t - 3.75) / (16.40 - 3.75))
+            let weaveEnv = sin(weaveU * .pi)
+            let weaveAmp = min(12.0 * px, width * 0.045)
+            let weave = CGFloat(sin((t - 3.75) * 1.45 + .pi) * weaveEnv) * weaveAmp
+            let weaveVel = abs(cos((t - 3.75) * 1.45 + .pi)) * weaveEnv
+            return HockeySkaterPose(x: flankX + weave, y: baseY, hop: 0, speed: 0.14 + 0.42 * weaveVel, stridePhase: (t - 3.75) * 6.0 + 3.0, flipX: true, active: true)
         } else {
             // Diegetic bilateral exit off RIGHT edge cleanly clipped!
-            let u = easeInCubic((t - 16.40) / 3.20)
-            let x = lerpCG(flankX, width + 8.0, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 1.8)
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: 0.40 + 0.85 * u, flipX: false, active: true)
+            let norm = clamp01((t - 16.40) / 3.20)
+            let u = easeInCubic(norm)
+            let speed = 0.24 + 0.98 * norm * norm
+            let x = lerpCG(flankX, width + 8.0 * px, u)
+            let y = baseY + CGFloat(sin(u * .pi) * 1.8) * px
+            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 11.0 + 3.0, flipX: false, active: true)
         }
     }
 
@@ -1673,30 +1806,30 @@ enum PixelWinterDioramaRenderer {
         let goalW = CGFloat(hockeyGoalSprite.width) * px
         let goalH = CGFloat(hockeyGoalSprite.height) * px
         let goalieW = CGFloat(hockeyGoalieCrouchIndigoSprite.width) * px
-        let goalY = snapToRetina(iceBaseY - goalH)
-        let goalieY = iceBaseY - 1.6
+        let goalY = iceBaseY - goalH
+        let goalieY = iceBaseY - 1.6 * px
 
         let parkedGoalX: CGFloat = isLeft
-            ? snapToRetina(max(8.0, width * 0.06))
-            : snapToRetina(min(width - goalW - 8.0, width * 0.94 - goalW))
+            ? max(8.0, width * 0.06)
+            : min(width - goalW - 8.0, width * 0.94 - goalW)
         let crouchX: CGFloat = isLeft
-            ? snapToRetina(parkedGoalX + goalW - 5.0)
-            : snapToRetina(parkedGoalX - goalieW + 5.0)
+            ? (parkedGoalX + goalW - 5.0 * px)
+            : (parkedGoalX - goalieW + 5.0 * px)
         // Pushing gloves sit at cols 17–19 (rightward) / cols 2–4 (mirrored leftward) of 22px goalie sprite
         let pushInBehindX: CGFloat = isLeft
-            ? snapToRetina(parkedGoalX - 18.0)
-            : snapToRetina(parkedGoalX + goalW - 4.0)
+            ? (parkedGoalX - 18.0 * px)
+            : (parkedGoalX + goalW - 4.0 * px)
         let pushOutGrabX: CGFloat = isLeft
-            ? snapToRetina(parkedGoalX + goalW - 4.0)
-            : snapToRetina(parkedGoalX - 18.0)
-        let offGoalX: CGFloat = isLeft ? (-goalW - 24.0) : (width + 24.0)
-        let offGoalieX: CGFloat = isLeft ? (-goalW - goalieW - 18.0) : (width + goalW + 18.0)
+            ? (parkedGoalX + goalW - 4.0 * px)
+            : (parkedGoalX - 18.0 * px)
+        let offGoalX: CGFloat = isLeft ? (-goalW - 24.0 * px) : (width + 24.0 * px)
+        let offGoalieX: CGFloat = isLeft ? (-goalW - goalieW - 18.0 * px) : (width + goalW + 18.0 * px)
 
         // Net rattle when Left center scores into Right net (13.30..14.20s)
         let rattleX: CGFloat
         if !isLeft && localT >= 13.30 && localT < 14.20 {
             let rp = (localT - 13.30) / 0.90
-            rattleX = CGFloat(sin(rp * 7.0 * .pi) * pow(1.0 - rp, 1.5) * 2.2)
+            rattleX = CGFloat(sin(rp * 7.0 * .pi) * pow(1.0 - rp, 1.5) * 2.2) * px
         } else {
             rattleX = 0
         }
@@ -1704,49 +1837,54 @@ enum PixelWinterDioramaRenderer {
         if localT < 0.58 || localT > 22.08 {
             return HockeyGoalieState(
                 x: offGoalieX, y: goalieY, goalX: offGoalX, goalY: goalY,
-                flipGoalieX: !isLeft, pushing: false, crouching: false, active: false, goalActive: false
+                speed: 0, stridePhase: 0, flipGoalieX: !isLeft, pushing: false, crouching: false, active: false, goalActive: false
             )
         } else if localT < 2.35 {
             // Wave 2 Push-In: Goalie physically pushes goal cage from edge to crease!
-            let u = easeOutCubic((localT - 0.58) / 1.77)
+            let norm = clamp01((localT - 0.58) / 1.77)
+            let u = easeOutCubic(norm)
             let gx = lerpCG(offGoalX, parkedGoalX, u)
-            let goalieX = isLeft ? (gx - 18.0) : (gx + goalW - 4.0)
+            let goalieX = isLeft ? (gx - 18.0 * px) : (gx + goalW - 4.0 * px)
             return HockeyGoalieState(
                 x: goalieX, y: goalieY, goalX: gx, goalY: goalY,
-                flipGoalieX: !isLeft, pushing: true, crouching: false, active: true, goalActive: true
+                speed: 0.95 * (1.0 - norm) * (1.0 - norm), stridePhase: u * 5.0, flipGoalieX: !isLeft, pushing: true, crouching: false, active: true, goalActive: true
             )
         } else if localT < 3.25 {
             // Skates smoothly around front of planted net to crease position
-            let u = easeInOutCubic((localT - 2.35) / 0.90)
+            let norm = clamp01((localT - 2.35) / 0.90)
+            let u = easeInOutCubic(norm)
             let goalieX = lerpCG(pushInBehindX, crouchX, u)
-            let arcY = goalieY + CGFloat(sin(u * .pi) * 2.2)
+            let arcY = goalieY + CGFloat(sin(u * .pi) * 2.2) * px
             return HockeyGoalieState(
                 x: goalieX, y: arcY, goalX: parkedGoalX, goalY: goalY,
-                flipGoalieX: !isLeft, pushing: false, crouching: false, active: true, goalActive: true
+                speed: 0.65 * sin(norm * .pi), stridePhase: u * 4.0, flipGoalieX: !isLeft, pushing: false, crouching: false, active: true, goalActive: true
             )
         } else if localT < 17.50 {
-            // Crouched alertly in crease guarding the net!
-            let shiftY: CGFloat = CGFloat(sin(localT * 2.6 + (isLeft ? 0 : 1.5)) * 0.45)
+            // Crouched alertly in crease guarding the net; shiftY smoothly enveloped to 0 at 3.25s & 17.50s!
+            let shiftEnv = clamp01((localT - 3.25) / 0.35) * clamp01((17.50 - localT) / 0.50)
+            let shiftY: CGFloat = CGFloat(sin(localT * 2.6 + (isLeft ? 0 : 1.5)) * 0.45 * shiftEnv) * px
             return HockeyGoalieState(
-                x: crouchX, y: goalieY + shiftY, goalX: snapToRetina(parkedGoalX + rattleX), goalY: goalY,
-                flipGoalieX: !isLeft, pushing: false, crouching: true, active: true, goalActive: true
+                x: crouchX, y: goalieY + shiftY, goalX: parkedGoalX + rattleX, goalY: goalY,
+                speed: 0.05, stridePhase: 0, flipGoalieX: !isLeft, pushing: false, crouching: true, active: true, goalActive: true
             )
         } else if localT < 18.10 {
             // Turns toward net frame and plants gloves flush on the goal post for pack-out
-            let u = easeInOutCubic((localT - 17.50) / 0.60)
+            let norm = clamp01((localT - 17.50) / 0.60)
+            let u = easeInOutCubic(norm)
             let goalieX = lerpCG(crouchX, pushOutGrabX, u)
             return HockeyGoalieState(
                 x: goalieX, y: goalieY, goalX: parkedGoalX, goalY: goalY,
-                flipGoalieX: isLeft, pushing: true, crouching: false, active: true, goalActive: true
+                speed: 0.45 * sin(norm * .pi), stridePhase: u * 2.5, flipGoalieX: isLeft, pushing: true, crouching: false, active: true, goalActive: true
             )
         } else {
             // Diegetic Pack-Out: Goalie physically pushes goal cage smoothly back off the edge!
-            let u = easeInCubic((localT - 18.10) / 3.92)
+            let norm = clamp01((localT - 18.10) / 3.92)
+            let u = easeInCubic(norm)
             let gx = lerpCG(parkedGoalX, offGoalX, u)
-            let goalieX = isLeft ? (gx + goalW - 4.0) : (gx - 18.0)
+            let goalieX = isLeft ? (gx + goalW - 4.0 * px) : (gx - 18.0 * px)
             return HockeyGoalieState(
                 x: goalieX, y: goalieY, goalX: gx, goalY: goalY,
-                flipGoalieX: isLeft, pushing: true, crouching: false, active: true, goalActive: true
+                speed: 0.25 + 0.90 * norm * norm, stridePhase: u * 10.0, flipGoalieX: isLeft, pushing: true, crouching: false, active: true, goalActive: true
             )
         }
     }
@@ -1760,7 +1898,7 @@ enum PixelWinterDioramaRenderer {
         guard localT < activeStoryDuration else { return }
 
         let w = size.width
-        let iceBaseY = size.height - 4.5
+        let iceBaseY = size.height - 5.0
         let spriteW = CGFloat(hockeyIndigoFrames[0].width) * px
         let spriteH = CGFloat(hockeyIndigoFrames[0].height) * px
 
@@ -1782,16 +1920,18 @@ enum PixelWinterDioramaRenderer {
         }
 
         // 2. Goalies & Pushed Red-Framed Goal Cages
-        let pushTick = Int(floor(localT * 7.0)) % max(1, hockeyGoaliePushIndigoFrames.count)
-        let strideTick = Int(floor(localT * 7.5))
+        let leftPushIdx = coupledStrideIndex(u: 1.0, cycles: leftGoalie.stridePhase, frameCount: hockeyGoaliePushIndigoFrames.count, speed: leftGoalie.speed)
+        let rightPushIdx = coupledStrideIndex(u: 1.0, cycles: rightGoalie.stridePhase, frameCount: hockeyGoaliePushCrimsonFrames.count, speed: rightGoalie.speed)
+        let leftGoalieSkateIdx = coupledStrideIndex(u: 1.0, cycles: leftGoalie.stridePhase, frameCount: 8, speed: leftGoalie.speed)
+        let rightGoalieSkateIdx = coupledStrideIndex(u: 1.0, cycles: rightGoalie.stridePhase, frameCount: 8, speed: rightGoalie.speed)
 
         drawGoalieAndNet(
             in: &context,
             state: leftGoalie,
             isLeft: true,
-            pushSprite: hockeyGoaliePushIndigoFrames[pushTick],
+            pushSprite: hockeyGoaliePushIndigoFrames[leftPushIdx],
             crouchSprite: hockeyGoalieCrouchIndigoSprite,
-            skateSprite: hockeyIndigoFrames[strideTick % 8],
+            skateSprite: hockeyIndigoFrames[leftGoalieSkateIdx],
             width: w,
             iceBaseY: iceBaseY,
             isDark: isDark
@@ -1800,9 +1940,9 @@ enum PixelWinterDioramaRenderer {
             in: &context,
             state: rightGoalie,
             isLeft: false,
-            pushSprite: hockeyGoaliePushCrimsonFrames[pushTick % max(1, hockeyGoaliePushCrimsonFrames.count)],
+            pushSprite: hockeyGoaliePushCrimsonFrames[rightPushIdx],
             crouchSprite: hockeyGoalieCrouchCrimsonSprite,
-            skateSprite: hockeyCrimsonFrames[strideTick % 8],
+            skateSprite: hockeyCrimsonFrames[rightGoalieSkateIdx],
             width: w,
             iceBaseY: iceBaseY,
             isDark: isDark
@@ -1811,13 +1951,16 @@ enum PixelWinterDioramaRenderer {
         // Tiny crystal plant puff when nets lock into creases at 2.35s
         if localT >= 2.32 && localT < 2.80 {
             let pp = (localT - 2.32) / 0.48
-            drawSnowDustPuff(in: &context, centerX: leftGoalie.goalX + 8.0, baselineY: iceBaseY - 1.0, progress: pp, isDark: isDark)
-            drawSnowDustPuff(in: &context, centerX: rightGoalie.goalX + 8.0, baselineY: iceBaseY - 1.0, progress: pp, isDark: isDark)
+            let goalW = CGFloat(hockeyGoalSprite.width) * px
+            drawSnowDustPuff(in: &context, centerX: leftGoalie.goalX + goalW * 0.5, baselineY: iceBaseY - 1.0 * px, progress: pp, isDark: isDark)
+            drawSnowDustPuff(in: &context, centerX: rightGoalie.goalX + goalW * 0.5, baselineY: iceBaseY - 1.0 * px, progress: pp, isDark: isDark)
         }
 
-        // 3. Wingers (back plane)
+        // 3. Wingers (back plane, velocity-coupled limb cadence)
         if leftWinger.active {
-            let wf = (localT >= 13.60 && localT < 15.80) ? 10 : (strideTick % 8)
+            let wf = (localT >= 13.60 && localT < 15.80)
+                ? 10
+                : coupledStrideIndex(u: 1.0, cycles: leftWinger.stridePhase, frameCount: 8, speed: leftWinger.speed)
             drawHockeySkater(
                 in: &context,
                 pose: leftWinger,
@@ -1827,15 +1970,15 @@ enum PixelWinterDioramaRenderer {
                 width: w,
                 localT: localT,
                 isDark: isDark,
-                scarfHighlight: isDark ? Color(hex: 0x82F7FF) : Color(hex: 0x38D5F0),
-                scarfShadow: isDark ? Color(hex: 0x2AC5E8) : Color(hex: 0x0EA5C6),
+                scarfHighlight: isDark ? Color(hex: 0x9BDCE6) : Color(hex: 0x73BFD0),
+                scarfShadow: isDark ? Color(hex: 0x5BAAC0) : Color(hex: 0x4796AC),
                 scarfTimeOffset: 0.6,
                 allowIceSpray: true,
                 sprayPhaseOffset: 0.2
             )
         }
         if rightWinger.active {
-            let wf = (strideTick + 3) % 8
+            let wf = coupledStrideIndex(u: 1.0, cycles: rightWinger.stridePhase, frameCount: 8, speed: rightWinger.speed)
             drawHockeySkater(
                 in: &context,
                 pose: rightWinger,
@@ -1845,8 +1988,8 @@ enum PixelWinterDioramaRenderer {
                 width: w,
                 localT: localT,
                 isDark: isDark,
-                scarfHighlight: Color(hex: 0xFFF099),
-                scarfShadow: Color(hex: 0xFFC845),
+                scarfHighlight: Color(hex: 0xF6E8B1),
+                scarfShadow: Color(hex: 0xE0B865),
                 scarfTimeOffset: 1.9,
                 allowIceSpray: true,
                 sprayPhaseOffset: 0.55
@@ -1855,17 +1998,21 @@ enum PixelWinterDioramaRenderer {
 
         // 4. Puck & Centers (foreground plane)
         func bladePoint(for pose: HockeySkaterPose) -> CGPoint {
-            let offsetX = pose.flipX ? 3.5 : (spriteW - 3.5)
-            return CGPoint(x: pose.x + offsetX, y: pose.y - 1.5)
+            let offsetX = pose.flipX ? (3.5 * px) : (spriteW - 3.5 * px)
+            return CGPoint(x: pose.x + offsetX, y: pose.y - 1.5 * px)
         }
         let lcBlade = bladePoint(for: leftCenter)
         let rcBlade = bladePoint(for: rightCenter)
         let lwBlade = bladePoint(for: leftWinger)
-        let leftNetFront = CGPoint(x: leftGoalie.goalX + CGFloat(hockeyGoalSprite.width) * px + 2.0, y: iceBaseY - 3.0)
-        let rightNetInterior = CGPoint(x: rightGoalie.goalX + 8.5, y: iceBaseY - 3.2)
+        let leftNetFront = CGPoint(x: leftGoalie.goalX + CGFloat(hockeyGoalSprite.width) * px + 2.0 * px, y: iceBaseY - 3.0 * px)
+        let rightNetInterior = CGPoint(x: rightGoalie.goalX + 8.5 * px, y: iceBaseY - 3.2 * px)
 
-        var p1Frame = (localT >= 2.75 && localT < 4.45) ? 0 : (strideTick % 8)
-        var p2Frame = (localT >= 2.75 && localT < 4.45) ? 0 : ((strideTick + 4) % 8)
+        var p1Frame = (localT >= 2.75 && localT < 4.45)
+            ? 0
+            : coupledStrideIndex(u: 1.0, cycles: leftCenter.stridePhase, frameCount: 8, speed: leftCenter.speed)
+        var p2Frame = (localT >= 2.75 && localT < 4.45)
+            ? 0
+            : coupledStrideIndex(u: 1.0, cycles: rightCenter.stridePhase, frameCount: 8, speed: rightCenter.speed)
 
         let puckPos: CGPoint
         var puckVelX: CGFloat = 0
@@ -1877,7 +2024,7 @@ enum PixelWinterDioramaRenderer {
             puckPos = lcBlade
         } else if localT < 4.45 {
             // Face-off drop at center ice!
-            let centerIce = CGPoint(x: w * 0.50, y: iceBaseY - 1.8)
+            let centerIce = CGPoint(x: w * 0.50, y: iceBaseY - 1.8 * px)
             let dropU = easeOutCubic(clamp01((localT - 2.55) / 0.30))
             puckPos = lerpPoint(lcBlade, centerIce, CGFloat(dropU))
         } else if localT < 5.35 {
@@ -1939,8 +2086,8 @@ enum PixelWinterDioramaRenderer {
                 width: w,
                 localT: localT,
                 isDark: isDark,
-                scarfHighlight: isDark ? Color(hex: 0x82F7FF) : Color(hex: 0x38D5F0),
-                scarfShadow: isDark ? Color(hex: 0x2AC5E8) : Color(hex: 0x0EA5C6),
+                scarfHighlight: isDark ? Color(hex: 0x9BDCE6) : Color(hex: 0x73BFD0),
+                scarfShadow: isDark ? Color(hex: 0x5BAAC0) : Color(hex: 0x4796AC),
                 scarfTimeOffset: 0.0,
                 allowIceSpray: leftCenter.speed > 0.4,
                 sprayPhaseOffset: 0.0
@@ -1956,8 +2103,8 @@ enum PixelWinterDioramaRenderer {
                 width: w,
                 localT: localT,
                 isDark: isDark,
-                scarfHighlight: Color(hex: 0xFFF099),
-                scarfShadow: Color(hex: 0xFFC845),
+                scarfHighlight: Color(hex: 0xF6E8B1),
+                scarfShadow: Color(hex: 0xE0B865),
                 scarfTimeOffset: 1.3,
                 allowIceSpray: rightCenter.speed > 0.4,
                 sprayPhaseOffset: 0.38
@@ -1972,7 +2119,7 @@ enum PixelWinterDioramaRenderer {
             drawLC(&context)
         }
 
-        // Glowing Crystal `λ` Puck + 60fps cyan velocity streak
+        // Glowing Crystal `λ` Puck + sub-pixel velocity streak
         if puckVisible {
             let puckFrame = Int(floor(localT * 7.0)) % max(1, lambdaPuckFrames.count)
             let puckSprite = lambdaPuckFrames[puckFrame]
@@ -1982,32 +2129,32 @@ enum PixelWinterDioramaRenderer {
                 let dir: CGFloat = puckVelX >= 0 ? -1.0 : 1.0
                 let streakCount = localT >= 12.60 ? 7 : 5
                 for step in 1...streakCount {
-                    let tx = snapToRetina(puckPos.x + dir * CGFloat(step) * 2.6)
-                    let ty = snapToRetina(puckPos.y - 2.0)
+                    let tx = puckPos.x + dir * CGFloat(step) * 2.6 * px
+                    let ty = puckPos.y - 2.0 * px
                     if tx >= 0 && tx < w {
-                        let a = max(0, 0.88 - Double(step) * 0.12)
-                        fillFinePixel(in: &context, x: tx, y: ty, width: 2.4, height: 1.0, color: (isDark ? Color(hex: 0x82F7FF) : Color(hex: 0x0EA5E9)).opacity(a))
+                        let a = max(0, 0.78 - Double(step) * 0.11)
+                        fillFinePixel(in: &context, x: tx, y: ty, width: 2.2 * animPx, height: animPx, color: (isDark ? Color(hex: 0x9BDCE6) : Color(hex: 0x4796AC)).opacity(a))
                     }
                 }
             }
-            drawContactShadow(in: &context, centerX: puckPos.x, baselineY: puckPos.y + 0.5, radiusX: 4.0, isDark: isDark)
-            drawSprite(puckSprite, in: &context, originX: snapToRetina(puckPos.x - pw * 0.5), originY: snapToRetina(puckPos.y - ph + 1.5), maxWidth: w, flipX: false, isDark: isDark)
+            drawContactShadow(in: &context, centerX: puckPos.x, baselineY: puckPos.y + 0.5 * px, radiusX: 4.0 * px, isDark: isDark)
+            drawSprite(puckSprite, in: &context, originX: puckPos.x - pw * 0.5, originY: puckPos.y - ph + 1.5 * px, maxWidth: w, flipX: false, isDark: isDark)
         }
 
         // Story FX: Left goalie clutch save spark (9.08..9.75s) & Slap-Shot Goal Celebration (13.30..16.20s)
         if localT >= 9.08 && localT < 9.75 {
-            drawSparkleBurst(in: &context, centerX: leftNetFront.x, centerY: leftNetFront.y - 2.0, progress: (localT - 9.08) / 0.67, radius: 12.0, primary: Color(hex: 0x82F7FF), secondary: Color(hex: 0xFFFFFF))
-            drawEmote(emoteExclaimGold, in: &context, anchorX: leftGoalie.x + 11.0, anchorTopY: leftGoalie.y - spriteH, maxWidth: w, phase: localT - 9.08, isDark: isDark)
+            drawSparkleBurst(in: &context, centerX: leftNetFront.x, centerY: leftNetFront.y - 2.0 * px, progress: (localT - 9.08) / 0.67, radius: 12.0 * px, primary: Color(hex: 0x9BDCE6), secondary: Color(hex: 0xFFFFFF))
+            drawEmote(emoteExclaimGold, in: &context, anchorX: leftGoalie.x + 11.0 * px, anchorTopY: leftGoalie.y - spriteH, maxWidth: w, phase: localT - 9.08, isDark: isDark)
         }
         if localT >= 13.30 && localT < 15.10 {
             let gp = (localT - 13.30) / 1.80
-            drawSparkleBurst(in: &context, centerX: rightGoalie.goalX + 6.0, centerY: rightGoalie.goalY + 6.0, progress: gp, radius: 18.0, primary: Color(hex: 0xFFC845), secondary: Color(hex: 0x82F7FF))
+            drawSparkleBurst(in: &context, centerX: rightGoalie.goalX + 6.0 * px, centerY: rightGoalie.goalY + 6.0 * px, progress: gp, radius: 18.0 * px, primary: Color(hex: 0xE0B865), secondary: Color(hex: 0x9BDCE6))
         }
         if localT >= 13.50 && localT < 16.20 && leftCenter.active {
-            drawEmote(emoteStarSprite, in: &context, anchorX: leftCenter.x + 10.0, anchorTopY: leftCenter.y - spriteH - leftCenter.hop, maxWidth: w, phase: localT - 13.50, isDark: isDark)
+            drawEmote(emoteStarSprite, in: &context, anchorX: leftCenter.x + 10.0 * px, anchorTopY: leftCenter.y - spriteH - leftCenter.hop, maxWidth: w, phase: localT - 13.50, isDark: isDark)
         }
         if localT >= 14.30 && localT < 16.20 && leftWinger.active {
-            drawEmote(emoteMusicSprite, in: &context, anchorX: leftWinger.x + 10.0, anchorTopY: leftWinger.y - spriteH - leftWinger.hop, maxWidth: w, phase: localT - 14.30, isDark: isDark)
+            drawEmote(emoteMusicSprite, in: &context, anchorX: leftWinger.x + 10.0 * px, anchorTopY: leftWinger.y - spriteH - leftWinger.hop, maxWidth: w, phase: localT - 14.30, isDark: isDark)
         }
     }
 
@@ -2025,7 +2172,7 @@ enum PixelWinterDioramaRenderer {
         let goalW = CGFloat(hockeyGoalSprite.width) * px
         let drawNet: (inout GraphicsContext) -> Void = { ctx in
             guard state.goalActive else { return }
-            let gx = snapToRetina(state.goalX)
+            let gx = state.goalX
             drawContactShadow(in: &ctx, centerX: gx + goalW * 0.5, baselineY: iceBaseY, radiusX: goalW * 0.52, isDark: isDark)
             drawIceReflection(hockeyGoalSprite, in: &ctx, originX: gx, baselineY: iceBaseY, hopHeight: 0, maxWidth: width, flipX: isLeft, isDark: isDark)
             drawSprite(hockeyGoalSprite, in: &ctx, originX: gx, originY: state.goalY, maxWidth: width, flipX: isLeft, isDark: isDark)
@@ -2034,7 +2181,7 @@ enum PixelWinterDioramaRenderer {
         let drawGoalie: (inout GraphicsContext) -> Void = { ctx in
             guard state.active else { return }
             let sprite: PixelSprite = state.pushing ? pushSprite : (state.crouching ? crouchSprite : skateSprite)
-            drawGroundedActor(sprite, in: &ctx, x: snapToRetina(state.x), baselineY: state.y, hop: 0, maxWidth: width, flipX: state.flipGoalieX, isDark: isDark)
+            drawGroundedActor(sprite, in: &ctx, x: state.x, baselineY: state.y, hop: 0, maxWidth: width, flipX: state.flipGoalieX, isDark: isDark)
         }
 
         // When crouched in front of the crease, draw net behind goalie; when pushing from behind, draw goalie behind net.
@@ -2063,33 +2210,33 @@ enum PixelWinterDioramaRenderer {
         sprayPhaseOffset: Double
     ) {
         guard pose.active else { return }
-        let drawX = snapToRetina(pose.x)
-        let drawY = snapToRetina(pose.y - spriteH - pose.hop)
-        let shadowScale = max(0.62, 1.0 - Double(pose.hop) * 0.08)
+        let drawX = pose.x
+        let drawY = pose.y - spriteH - pose.hop
+        let shadowScale = max(0.62, 1.0 - Double(pose.hop / px) * 0.08)
 
-        drawContactShadow(in: &context, centerX: drawX + spriteW * 0.45, baselineY: pose.y, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+        drawContactShadow(in: &context, centerX: drawX + spriteW * 0.45, baselineY: pose.y, radiusX: 8.5 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
         drawIceReflection(sprite, in: &context, originX: drawX, baselineY: pose.y, hopHeight: pose.hop, maxWidth: width, flipX: pose.flipX, isDark: isDark)
 
-        let scarfAnchorX = pose.flipX ? (drawX + 14.0) : (drawX + 8.0)
+        let scarfAnchorX = pose.flipX ? (drawX + 14.0 * px) : (drawX + 8.0 * px)
         drawFlowingScarfTail(
             in: &context,
             anchorX: scarfAnchorX,
-            anchorY: drawY + 9.5,
+            anchorY: drawY + 9.5 * px,
             trailDir: pose.flipX ? 1.0 : -1.0,
             speed: pose.speed,
             time: localT + scarfTimeOffset,
             highlight: scarfHighlight,
             shadow: scarfShadow,
             segments: 5,
-            opacity: 1.0
+            opacity: 0.92
         )
 
         drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: width, flipX: pose.flipX, isDark: isDark)
-        if pose.hop < 0.2 && pose.speed > 0.38 && allowIceSpray {
+        if pose.hop < 0.2 * px && pose.speed > 0.38 && allowIceSpray {
             drawIceSpraySparks(
                 in: &context,
-                originX: pose.flipX ? (drawX + spriteW - 4.0) : (drawX + 4.0),
-                baselineY: pose.y - 1.0,
+                originX: pose.flipX ? (drawX + spriteW - 4.0 * px) : (drawX + 4.0 * px),
+                baselineY: pose.y - 1.0 * px,
                 directionX: pose.flipX ? 1 : -1,
                 phase: localT + sprayPhaseOffset,
                 isDark: isDark
@@ -2115,14 +2262,14 @@ enum PixelWinterDioramaRenderer {
             let sampleT = localT - dt
             guard sampleT > 0 else { break }
             let pt = pose(sampleT, width, iceBaseY)
-            guard pt.active, pt.hop < 0.4, pt.speed > 0.15 else { continue }
-            let tx = snapToRetina(pt.x + 10.0)
+            guard pt.active, pt.hop < 0.4 * px, pt.speed > 0.15 else { continue }
+            let tx = pt.x + 10.0 * px
             guard tx >= 1.0 && tx < width - 1.0 else { continue }
 
             let ageFade = 1.0 - (Double(i) / Double(samples + 1))
-            let alpha = ageFade * healAlpha * (isDark ? 0.42 : 0.68)
-            fillFinePixel(in: &context, x: tx, y: snapToRetina(pt.y - 1.0), width: 2.0, height: 1.0, color: trailColorBase.opacity(alpha))
-            fillFinePixel(in: &context, x: tx - 1.5, y: snapToRetina(pt.y + 0.5), width: 1.5, height: 1.0, color: trailColorBase.opacity(alpha * 0.72))
+            let alpha = ageFade * healAlpha * (isDark ? 0.36 : 0.58)
+            fillFinePixel(in: &context, x: tx, y: pt.y - 1.0 * px, width: 2.0 * animPx, height: animPx, color: trailColorBase.opacity(alpha))
+            fillFinePixel(in: &context, x: tx - 1.5 * px, y: pt.y + 0.5 * px, width: 1.5 * animPx, height: animPx, color: trailColorBase.opacity(alpha * 0.70))
         }
     }
 
@@ -2141,54 +2288,62 @@ enum PixelWinterDioramaRenderer {
     }
 
     private static func skierStoryPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> SkierStoryPose {
-        let margin: CGFloat = 30.0
+        let margin: CGFloat = 30.0 * px
+        let baseY = iceBaseY - 2.0 * px
         guard t >= 0.0 && t <= 20.95 else {
-            return SkierStoryPose(x: t < 0 ? -margin : width + margin, groundY: iceBaseY - 2.0, hopHeight: 0, speed: 0, flipX: false, frame: 0, carving: false, tumbled: false, active: false)
+            return SkierStoryPose(x: t < 0 ? -margin : width + margin, groundY: baseY, hopHeight: 0, speed: 0, flipX: false, frame: 0, carving: false, tumbled: false, active: false)
         }
 
-        let rampX = snapToRetina(min(max(width * 0.38, 76.0), width - 114.0))
-        let rampLipX = rampX + CGFloat(skiRampSprite.width) * px - 10.0
-        let landX = min(width - 50.0, rampLipX + 52.0)
-        let tumbleX = landX + 8.0
-        let runUpX = max(14.0, rampX - 58.0)
-        let baseY = iceBaseY - 2.0
+        let rampX = min(max(width * 0.38, 76.0 * px), width - 114.0 * px)
+        let rampLipX = rampX + CGFloat(skiRampSprite.width) * px - 10.0 * px
+        let landX = min(width - 50.0 * px, rampLipX + 52.0 * px)
+        let tumbleX = landX + 8.0 * px
+        let runUpX = max(14.0 * px, rampX - 58.0 * px)
 
         if t < 3.40 {
-            // Enter cleanly from Left edge carving crisp S-turns (zero alpha fade!)
-            let u = easeOutCubic(t / 3.40)
-            let x = lerpCG(-margin, rampX + 4.0, u)
-            let gy = baseY + CGFloat(sin(u * 3.0 * .pi) * 2.2)
-            let frame = Int(floor(t * 7.5)) % 6
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: 0.95, flipX: false, frame: frame, carving: true, tumbled: false, active: true)
+            // Enter cleanly from Left edge carving crisp S-turns (velocity-coupled carving cadence)
+            let norm = clamp01(t / 3.40)
+            let u = easeOutCubic(norm)
+            let speed = 1.15 * (1.0 - norm) * (1.0 - norm)
+            let x = lerpCG(-margin, rampX + 4.0 * px, u)
+            let gy = baseY + CGFloat(sin(u * 3.0 * .pi) * 2.2) * px
+            let frame = coupledStrideIndex(u: u, cycles: 11.5, frameCount: 6, speed: speed)
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: speed, flipX: false, frame: frame, carving: true, tumbled: false, active: true)
         } else if t < 4.70 {
             // Diegetic Hockey-Stop Carve piling up the snow jump ramp in 3 stepped stages!
-            let u = easeOutCubic((t - 3.40) / 1.30)
-            let x = lerpCG(rampX + 4.0, rampX + 12.0, u)
+            let norm = clamp01((t - 3.40) / 1.30)
+            let u = easeOutCubic(norm)
+            let x = lerpCG(rampX + 4.0 * px, rampX + 12.0 * px, u)
             return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, speed: 0.65 * (1.0 - u), flipX: false, frame: 10, carving: u < 0.75, tumbled: false, active: true)
         } else if t < 6.00 {
             // Glides smoothly left to take a run-up
-            let u = easeInOutCubic((t - 4.70) / 1.30)
-            let x = lerpCG(rampX + 12.0, runUpX, u)
-            let gy = baseY - CGFloat(sin(u * .pi) * 1.4)
-            let frame = Int(floor(t * 7.5)) % 6
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: 0.85, flipX: u < 0.88, frame: frame, carving: true, tumbled: false, active: true)
+            let norm = clamp01((t - 4.70) / 1.30)
+            let u = easeInOutCubic(norm)
+            let speed = 0.25 + 0.75 * sin(norm * .pi)
+            let x = lerpCG(rampX + 12.0 * px, runUpX, u)
+            let gy = baseY - CGFloat(sin(u * .pi) * 1.4) * px
+            let frame = coupledStrideIndex(u: u, cycles: 6.5, frameCount: 6, speed: speed)
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: speed, flipX: u < 0.88, frame: frame, carving: true, tumbled: false, active: true)
         } else if t < 7.35 {
             // Aerodynamic speed tuck approaching ramp
-            let u = easeInOutCubic((t - 6.00) / 1.35)
-            let x = lerpCG(runUpX, rampX - 4.0, u)
-            let tuckFrame = 6 + (Int(floor((t - 6.00) * 6.0)) % 2)
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, speed: 1.18, flipX: false, frame: tuckFrame, carving: true, tumbled: false, active: true)
+            let norm = clamp01((t - 6.00) / 1.35)
+            let u = easeInOutCubic(norm)
+            let speed = 0.45 + 0.85 * sin(norm * .pi)
+            let x = lerpCG(runUpX, rampX - 4.0 * px, u)
+            let tuckFrame = 6 + (Int(floor(u * 8.0)) % 2)
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, speed: speed, flipX: false, frame: tuckFrame, carving: true, tumbled: false, active: true)
         } else if t < 8.10 {
             // Climbing smoothly up the curved snow ramp lip
             let u = clamp01((t - 7.35) / 0.75)
-            let x = lerpCG(rampX - 4.0, rampLipX, u)
-            let lift = CGFloat(pow(u, 1.2) * 8.5)
+            let x = lerpCG(rampX - 4.0 * px, rampLipX, u)
+            let lift = CGFloat(pow(u, 1.2) * 8.5) * px
             return SkierStoryPose(x: x, groundY: baseY, hopHeight: lift, speed: 1.25, flipX: false, frame: 6, carving: false, tumbled: false, active: true)
         } else if t < 10.30 {
-            // Parabolic mid-air grab spin!
+            // Unclamped pure smooth gravity parabola mid-air grab spin!
             let u = clamp01((t - 8.10) / 2.20)
             let x = lerpCG(rampLipX, landX, u)
-            let lift = min(11.8, CGFloat(8.5 * (1.0 - u)) + parabolicArc(u, peak: 10.2))
+            let startLift: CGFloat = 8.5 * px
+            let lift = startLift * CGFloat(1.0 - u) + parabolicArc(u, peak: 8.5 * px)
             let isGrab = u >= 0.20 && u <= 0.78
             let isSpinFlip = u >= 0.38 && u <= 0.58
             return SkierStoryPose(x: x, groundY: baseY, hopHeight: lift, speed: 1.35, flipX: isSpinFlip, frame: isGrab ? 9 : 8, carving: false, tumbled: false, active: true)
@@ -2202,8 +2357,9 @@ enum PixelWinterDioramaRenderer {
             // Comic dizzy pause (`?` + orbiting gold stars)
             return SkierStoryPose(x: tumbleX, groundY: baseY, hopHeight: 0, speed: 0.04, flipX: false, frame: 11, carving: false, tumbled: true, active: true)
         } else if t < 13.60 {
-            // Energetic snow shake-off
-            let shake = CGFloat(sin((t - 12.50) * 30.0) * 1.2)
+            // Energetic snow shake-off (smoothly enveloped at endpoints)
+            let norm = clamp01((t - 12.50) / 1.10)
+            let shake = CGFloat(sin(norm * .pi) * sin((t - 12.50) * 30.0) * 1.2) * px
             return SkierStoryPose(x: tumbleX + shake, groundY: baseY, hopHeight: 0, speed: 0.28, flipX: false, frame: 12, carving: false, tumbled: false, active: true)
         } else if t < 14.70 {
             // Spring hop back onto skis (`!` emote)
@@ -2214,7 +2370,7 @@ enum PixelWinterDioramaRenderer {
                 springHop = 0
                 frame = 10
             } else if u < 0.62 {
-                springHop = parabolicArc((u - 0.16) / 0.46, peak: 5.8)
+                springHop = parabolicArc((u - 0.16) / 0.46, peak: 5.8 * px)
                 frame = 8
             } else {
                 springHop = 0
@@ -2223,19 +2379,23 @@ enum PixelWinterDioramaRenderer {
             return SkierStoryPose(x: tumbleX, groundY: baseY, hopHeight: springHop, speed: 0.35, flipX: false, frame: frame, carving: false, tumbled: false, active: true)
         } else if t < 16.30 {
             // Glides left behind kicker to sweep it clear on the finale run!
-            let u = easeInOutCubic((t - 14.70) / 1.60)
-            let x = lerpCG(tumbleX, max(12.0, rampX - 30.0), u)
-            let gy = baseY + CGFloat(sin(u * .pi) * 2.0)
-            let frame = Int(floor(t * 7.5)) % 6
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: 0.90, flipX: u < 0.88, frame: frame, carving: true, tumbled: false, active: true)
+            let norm = clamp01((t - 14.70) / 1.60)
+            let u = easeInOutCubic(norm)
+            let speed = 0.26 + 0.78 * sin(norm * .pi)
+            let x = lerpCG(tumbleX, max(12.0 * px, rampX - 30.0 * px), u)
+            let gy = baseY + CGFloat(sin(u * .pi) * 2.0) * px
+            let frame = coupledStrideIndex(u: u, cycles: 8.0, frameCount: 6, speed: speed)
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: speed, flipX: u < 0.88, frame: frame, carving: true, tumbled: false, active: true)
         } else {
             // Celebratory finale carve sweeping through & scattering the snow kicker into powder, waving cleanly off RIGHT edge!
-            let u = easeInCubic((t - 16.30) / 4.60)
-            let x = lerpCG(max(12.0, rampX - 30.0), width + margin, u)
-            let gy = baseY + CGFloat(sin(u * 3.5 * .pi) * 2.2)
+            let norm = clamp01((t - 16.30) / 4.60)
+            let u = easeInCubic(norm)
+            let speed = 0.30 + 1.10 * norm * norm
+            let x = lerpCG(max(12.0 * px, rampX - 30.0 * px), width + margin, u)
+            let gy = baseY + CGFloat(sin(u * 3.5 * .pi) * 2.2) * px
             let isWaving = t >= 17.80 && t <= 19.70
-            let frame = isWaving ? 13 : (Int(floor(t * 8.0)) % 6)
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: 0.70 + 0.90 * u, flipX: false, frame: frame, carving: true, tumbled: false, active: true)
+            let frame = isWaving ? 13 : coupledStrideIndex(u: u, cycles: 16.0, frameCount: 6, speed: speed)
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: speed, flipX: false, frame: frame, carving: true, tumbled: false, active: true)
         }
     }
 
@@ -2253,39 +2413,39 @@ enum PixelWinterDioramaRenderer {
 
         let rampW = CGFloat(skiRampSprite.width) * px
         let rampH = CGFloat(skiRampSprite.height) * px
-        let rampY = snapToRetina(iceBaseY - rampH)
-        let snowHi = isDark ? Color(hex: 0xECF6FF) : Color(hex: 0xFFFFFF)
-        let snowMid = isDark ? Color(hex: 0xB8DCFA) : Color(hex: 0xCFE8FA)
+        let rampY = iceBaseY - rampH
+        let snowHi = isDark ? Color(hex: 0xE8F2FB) : Color(hex: 0xFFFFFF)
+        let snowMid = isDark ? Color(hex: 0xB8D4EA) : Color(hex: 0xCFE4F5)
 
         if localT < 4.10 {
             // Build Stage 1: Low carved snow mound
-            drawContactShadow(in: &context, centerX: rampX + rampW * 0.5, baselineY: iceBaseY, radiusX: 8.5, isDark: isDark)
-            fillFinePixel(in: &context, x: rampX + 4.0, y: iceBaseY - 4.0, width: 16.0, height: 4.0, color: snowMid)
-            fillFinePixel(in: &context, x: rampX + 8.0, y: iceBaseY - 6.0, width: 10.0, height: 2.0, color: snowHi)
-            drawSnowDustPuff(in: &context, centerX: rampX + 12.0, baselineY: iceBaseY - 3.0, progress: (localT - 3.55) / 0.55, isDark: isDark)
+            drawContactShadow(in: &context, centerX: rampX + rampW * 0.5, baselineY: iceBaseY, radiusX: 8.5 * px, isDark: isDark)
+            fillFinePixel(in: &context, x: rampX + 4.0 * px, y: iceBaseY - 4.0 * px, width: 16.0 * px, height: 4.0 * px, color: snowMid)
+            fillFinePixel(in: &context, x: rampX + 8.0 * px, y: iceBaseY - 6.0 * px, width: 10.0 * px, height: 2.0 * px, color: snowHi)
+            drawSnowDustPuff(in: &context, centerX: rampX + 12.0 * px, baselineY: iceBaseY - 3.0 * px, progress: (localT - 3.55) / 0.55, isDark: isDark)
         } else if localT < 4.55 {
             // Build Stage 2: Rising kicker crest
-            drawContactShadow(in: &context, centerX: rampX + rampW * 0.5, baselineY: iceBaseY, radiusX: 11.0, isDark: isDark)
-            fillFinePixel(in: &context, x: rampX + 2.0, y: iceBaseY - 5.0, width: 20.0, height: 5.0, color: snowMid)
-            fillFinePixel(in: &context, x: rampX + 7.0, y: iceBaseY - 8.5, width: 14.0, height: 3.5, color: snowHi)
-            drawSnowDustPuff(in: &context, centerX: rampX + 14.0, baselineY: iceBaseY - 5.0, progress: (localT - 4.10) / 0.45, isDark: isDark)
+            drawContactShadow(in: &context, centerX: rampX + rampW * 0.5, baselineY: iceBaseY, radiusX: 11.0 * px, isDark: isDark)
+            fillFinePixel(in: &context, x: rampX + 2.0 * px, y: iceBaseY - 5.0 * px, width: 20.0 * px, height: 5.0 * px, color: snowMid)
+            fillFinePixel(in: &context, x: rampX + 7.0 * px, y: iceBaseY - 8.5 * px, width: 14.0 * px, height: 3.5 * px, color: snowHi)
+            drawSnowDustPuff(in: &context, centerX: rampX + 14.0 * px, baselineY: iceBaseY - 5.0 * px, progress: (localT - 4.10) / 0.45, isDark: isDark)
         } else if localT < 17.20 {
             // Full Sculpted Snow Kicker Sprite!
-            drawContactShadow(in: &context, centerX: rampX + rampW * 0.5, baselineY: iceBaseY, radiusX: 12.0, isDark: isDark)
+            drawContactShadow(in: &context, centerX: rampX + rampW * 0.5, baselineY: iceBaseY, radiusX: 12.0 * px, isDark: isDark)
             drawIceReflection(skiRampSprite, in: &context, originX: rampX, baselineY: iceBaseY, hopHeight: 0, maxWidth: width, flipX: false, isDark: isDark)
             drawSprite(skiRampSprite, in: &context, originX: rampX, originY: rampY, maxWidth: width, flipX: false, isDark: isDark)
         } else if localT < 17.75 {
             // Scatter Stage 1: Skier carves through kicker -> half mound + big snow spray!
-            drawContactShadow(in: &context, centerX: rampX + rampW * 0.5, baselineY: iceBaseY, radiusX: 9.0, isDark: isDark)
-            fillFinePixel(in: &context, x: rampX + 3.0, y: iceBaseY - 4.5, width: 17.0, height: 4.5, color: snowMid)
-            fillFinePixel(in: &context, x: rampX + 8.0, y: iceBaseY - 6.5, width: 10.0, height: 2.0, color: snowHi)
-            drawSparkleBurst(in: &context, centerX: rampX + 14.0, centerY: iceBaseY - 6.0, progress: (localT - 17.20) / 0.55, radius: 16.0, primary: snowHi, secondary: snowMid)
+            drawContactShadow(in: &context, centerX: rampX + rampW * 0.5, baselineY: iceBaseY, radiusX: 9.0 * px, isDark: isDark)
+            fillFinePixel(in: &context, x: rampX + 3.0 * px, y: iceBaseY - 4.5 * px, width: 17.0 * px, height: 4.5 * px, color: snowMid)
+            fillFinePixel(in: &context, x: rampX + 8.0 * px, y: iceBaseY - 6.5 * px, width: 10.0 * px, height: 2.0 * px, color: snowHi)
+            drawSparkleBurst(in: &context, centerX: rampX + 14.0 * px, centerY: iceBaseY - 6.0 * px, progress: (localT - 17.20) / 0.55, radius: 16.0 * px, primary: snowHi, secondary: snowMid)
         } else {
             // Scatter Stage 2: Low scattered drift dispersing cleanly to flat ice at 18.25s
             let p = (localT - 17.75) / 0.50
             let fade = max(0.0, 1.0 - p)
-            fillFinePixel(in: &context, x: rampX + 6.0, y: iceBaseY - 2.0, width: 12.0, height: 2.0, color: snowHi.opacity(0.65 * fade))
-            drawSnowDustPuff(in: &context, centerX: rampX + 14.0, baselineY: iceBaseY - 2.0, progress: p, isDark: isDark)
+            fillFinePixel(in: &context, x: rampX + 6.0 * px, y: iceBaseY - 2.0 * px, width: 12.0 * px, height: 2.0 * px, color: snowHi.opacity(0.65 * fade))
+            drawSnowDustPuff(in: &context, centerX: rampX + 14.0 * px, baselineY: iceBaseY - 2.0 * px, progress: p, isDark: isDark)
         }
     }
 
@@ -2298,8 +2458,8 @@ enum PixelWinterDioramaRenderer {
         guard localT < activeStoryDuration else { return }
 
         let w = size.width
-        let iceBaseY = size.height - 4.5
-        let rampX = snapToRetina(min(max(w * 0.38, 76.0), w - 114.0))
+        let iceBaseY = size.height - 5.0
+        let rampX = min(max(w * 0.38, 76.0 * px), w - 114.0 * px)
 
         // 1. Twin Carved Ski Tracks (softly healing during exit 18.0..22.15s -> 0 residual at 22.2s)
         let trackHeal = localT < 18.00 ? 1.0 : max(0.0, 1.0 - (localT - 18.00) / 4.10)
@@ -2310,13 +2470,13 @@ enum PixelWinterDioramaRenderer {
                 let sampleT = localT - Double(i) * 0.045
                 guard sampleT > 0 else { break }
                 let past = skierStoryPose(at: sampleT, width: w, iceBaseY: iceBaseY)
-                guard past.active, past.carving, past.hopHeight < 0.6 else { continue }
-                let tx = snapToRetina(past.x + 11.0)
+                guard past.active, past.carving, past.hopHeight < 0.6 * px else { continue }
+                let tx = past.x + 11.0 * px
                 guard tx >= 1.0 && tx < w - 1.0 else { continue }
                 let fade = (1.0 - Double(i) / Double(samples + 1)) * trackHeal
-                let alpha = fade * (isDark ? 0.48 : 0.72)
-                fillFinePixel(in: &context, x: tx, y: snapToRetina(past.groundY - 1.5), width: 2.5, height: 1.0, color: trackBase.opacity(alpha))
-                fillFinePixel(in: &context, x: tx, y: snapToRetina(past.groundY + 0.5), width: 2.5, height: 1.0, color: trackBase.opacity(alpha * 0.78))
+                let alpha = fade * (isDark ? 0.40 : 0.62)
+                fillFinePixel(in: &context, x: tx, y: past.groundY - 1.5 * px, width: 2.2 * animPx, height: animPx, color: trackBase.opacity(alpha))
+                fillFinePixel(in: &context, x: tx, y: past.groundY + 0.5 * px, width: 2.2 * animPx, height: animPx, color: trackBase.opacity(alpha * 0.76))
             }
         }
 
@@ -2330,15 +2490,15 @@ enum PixelWinterDioramaRenderer {
         let sprite = skierFrames[pose.frame]
         let spriteW = CGFloat(sprite.width) * px
         let spriteH = CGFloat(sprite.height) * px
-        let drawX = snapToRetina(pose.x)
-        let drawY = snapToRetina(pose.groundY - spriteH - pose.hopHeight)
+        let drawX = pose.x
+        let drawY = pose.groundY - spriteH - pose.hopHeight
 
-        let shadowScale = max(0.48, 1.0 - Double(pose.hopHeight) * 0.042)
-        drawContactShadow(in: &context, centerX: drawX + spriteW * 0.5, baselineY: pose.groundY, radiusX: 10.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+        let shadowScale = max(0.48, 1.0 - Double(pose.hopHeight / px) * 0.042)
+        drawContactShadow(in: &context, centerX: drawX + spriteW * 0.5, baselineY: pose.groundY, radiusX: 10.5 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
         drawIceReflection(sprite, in: &context, originX: drawX, baselineY: pose.groundY, hopHeight: pose.hopHeight, maxWidth: w, flipX: pose.flipX, isDark: isDark)
 
         // Dynamic powder carve rooster-tail
-        if pose.carving && pose.hopHeight < 0.5 {
+        if pose.carving && pose.hopHeight < 0.5 * px {
             let isFinale = localT >= 16.30
             let powderBase = isDark ? Color(hex: 0xE6F7FF) : Color(hex: 0xFFFFFF)
             let tick = localT * (isFinale ? 22.0 : 18.0)
@@ -2347,46 +2507,47 @@ enum PixelWinterDioramaRenderer {
             for p in 0..<count {
                 let phase = (tick + Double(p) * 0.85).truncatingRemainder(dividingBy: 5.0)
                 let norm = phase / 5.0
-                let dist = CGFloat(phase) * (isFinale ? 3.4 : 2.6) + 2.0
-                let lift = CGFloat(sin(norm * .pi)) * (isFinale ? 6.5 : 4.4) + CGFloat(p % 2) * 1.0
-                let sx = snapToRetina((pose.flipX ? drawX + spriteW - 3.0 : drawX + 3.0) + dir * dist)
-                let sy = snapToRetina(pose.groundY - 1.5 - lift)
+                let dist = (CGFloat(phase) * (isFinale ? 3.4 : 2.6) + 2.0) * px
+                let lift = (CGFloat(sin(norm * .pi)) * (isFinale ? 6.5 : 4.4) + CGFloat(p % 2) * 1.0) * px
+                let sx = (pose.flipX ? drawX + spriteW - 3.0 * px : drawX + 3.0 * px) + dir * dist
+                let sy = pose.groundY - 1.5 * px - lift
                 if sx >= 0 && sx < w {
-                    let alpha = max(0, (1.0 - norm) * (isDark ? 0.86 : 0.94))
-                    fillFinePixel(in: &context, x: sx, y: sy, width: (p % 2 == 0) ? 1.5 : 1.0, height: (p % 2 == 0) ? 1.5 : 1.0, color: powderBase.opacity(alpha))
+                    let alpha = max(0, (1.0 - norm) * (isDark ? 0.80 : 0.88))
+                    let sz: CGFloat = ((p % 2 == 0) ? 1.4 : 1.0) * animPx
+                    fillFinePixel(in: &context, x: sx, y: sy, width: sz, height: sz, color: powderBase.opacity(alpha))
                 }
             }
         }
 
         // Mid-air grab glint, tumble burst & shake-off flecks
         if localT >= 8.50 && localT < 9.60 {
-            drawSparkleBurst(in: &context, centerX: drawX + spriteW * 0.5, centerY: drawY + spriteH * 0.5, progress: (localT - 8.50) / 1.10, radius: 13.5, primary: Color(hex: 0xFFC845), secondary: Color(hex: 0xFFFFFF))
+            drawSparkleBurst(in: &context, centerX: drawX + spriteW * 0.5, centerY: drawY + spriteH * 0.5, progress: (localT - 8.50) / 1.10, radius: 13.5 * px, primary: Color(hex: 0xE0B865), secondary: Color(hex: 0xFFFFFF))
         }
         if localT >= 10.30 && localT < 11.40 {
-            drawSparkleBurst(in: &context, centerX: drawX + spriteW * 0.45, centerY: pose.groundY - 3.0, progress: (localT - 10.30) / 1.10, radius: 16.5, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8DCFA))
+            drawSparkleBurst(in: &context, centerX: drawX + spriteW * 0.45, centerY: pose.groundY - 3.0 * px, progress: (localT - 10.30) / 1.10, radius: 16.5 * px, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8D4EA))
         }
         if localT >= 12.50 && localT < 13.60 {
             let sp = (localT - 12.50).truncatingRemainder(dividingBy: 0.42) / 0.42
-            drawSparkleBurst(in: &context, centerX: drawX + spriteW * 0.5, centerY: drawY + spriteH * 0.5, progress: sp, radius: 12.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8DCFA))
+            drawSparkleBurst(in: &context, centerX: drawX + spriteW * 0.5, centerY: drawY + spriteH * 0.5, progress: sp, radius: 12.0 * px, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8D4EA))
         }
 
         if !pose.tumbled {
-            let scarfX = pose.flipX ? (drawX + 14.5) : (drawX + 9.5)
-            let scarfY = drawY + (pose.frame == 6 || pose.frame == 7 || pose.frame == 10 ? 10.5 : 8.5)
-            drawFlowingScarfTail(in: &context, anchorX: scarfX, anchorY: scarfY, trailDir: pose.flipX ? 1.0 : -1.0, speed: pose.speed, time: localT, highlight: Color(hex: 0xFF6B7B), shadow: Color(hex: 0xFFC845), segments: 5, opacity: 1.0)
+            let scarfX = pose.flipX ? (drawX + 14.5 * px) : (drawX + 9.5 * px)
+            let scarfY = drawY + ((pose.frame == 6 || pose.frame == 7 || pose.frame == 10) ? 10.5 : 8.5) * px
+            drawFlowingScarfTail(in: &context, anchorX: scarfX, anchorY: scarfY, trailDir: pose.flipX ? 1.0 : -1.0, speed: pose.speed, time: localT, highlight: Color(hex: 0xDF898F), shadow: Color(hex: 0xE0B865), segments: 5, opacity: 0.92)
         }
         drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: w, flipX: pose.flipX, isDark: isDark)
 
         // Emotes: dizzy `?` + orbiting stars, recovery `!`, finale wave `♪`
         if localT >= 10.95 && localT < 12.50 {
             let dt = localT - 10.95
-            drawEmote(emoteQuestionSprite, in: &context, anchorX: drawX + 8.5, anchorTopY: drawY + 8.5, maxWidth: w, phase: dt, isDark: isDark)
+            drawEmote(emoteQuestionSprite, in: &context, anchorX: drawX + 8.5 * px, anchorTopY: drawY + 8.5 * px, maxWidth: w, phase: dt, isDark: isDark)
             for s in 0..<2 {
                 let ang = dt * 5.8 + Double(s) * .pi
-                let ox = snapToRetina(drawX + 8.5 + CGFloat(cos(ang)) * 8.5)
-                let oy = snapToRetina(max(2.0, drawY + 7.0 + CGFloat(sin(ang)) * 2.2))
-                fillFinePixel(in: &context, x: ox, y: oy, width: 2.0, height: 2.0, color: Color(hex: 0xFFC845))
-                fillFinePixel(in: &context, x: ox + 0.5, y: oy + 0.5, width: 1.0, height: 1.0, color: Color(hex: 0xFFFFFF))
+                let ox = drawX + 8.5 * px + CGFloat(cos(ang)) * 8.5 * px
+                let oy = max(2.0, drawY + 7.0 * px + CGFloat(sin(ang)) * 2.2 * px)
+                fillFinePixel(in: &context, x: ox, y: oy, width: 1.8 * animPx, height: 1.8 * animPx, color: Color(hex: 0xE0B865))
+                fillFinePixel(in: &context, x: ox + 0.45 * animPx, y: oy + 0.45 * animPx, width: 0.9 * animPx, height: 0.9 * animPx, color: Color(hex: 0xFFFFFF))
             }
         }
         if localT >= 13.85 && localT < 14.80 {
@@ -2419,24 +2580,22 @@ enum PixelWinterDioramaRenderer {
         guard localT < activeStoryDuration else { return }
 
         let w = size.width
-        let iceBaseY = size.height - 4.5
-        let snowmanCenterX = snapToRetina(min(max(w * 0.58, 110.0), w - 46.0))
+        let iceBaseY = size.height - 5.0
+        let margin: CGFloat = 30.0 * px
+        let snowmanCenterX = min(max(w * 0.58, 110.0 * px), w - 46.0 * px)
         let snowmanW = CGFloat(snowmanStage1Base.width) * px
         let snowmanH = CGFloat(snowmanStage1Base.height) * px
-        let snowmanOriginX = snapToRetina(snowmanCenterX - snowmanW * 0.5)
+        let snowmanOriginX = snowmanCenterX - snowmanW * 0.5
         let layout = SnowmanSceneLayout(
             width: w,
             iceBaseY: iceBaseY,
-            margin: 30.0,
+            margin: margin,
             snowmanCenterX: snowmanCenterX,
             snowmanOriginX: snowmanOriginX,
-            snowmanOriginY: snapToRetina(iceBaseY - snowmanH),
+            snowmanOriginY: iceBaseY - snowmanH,
             travH: CGFloat(travelerWalkFrames[0].height) * px,
-            buildStandX: snapToRetina(snowmanOriginX - 18.0)
+            buildStandX: snowmanOriginX - 18.0 * px
         )
-
-        let walkTick = Int(floor(localT * 7.5)) % max(1, travelerWalkFrames.count)
-        let pushTick = Int(floor(localT * 7.0)) % max(1, travelerPushFrames.count)
 
         // 1. Rolled Snowball Track (softly heals during exit 16.80..22.15s -> 0 residual at 22.2s)
         let pathHeal = localT < 16.80 ? 1.0 : max(0.0, 1.0 - (localT - 16.80) / 5.30)
@@ -2445,14 +2604,14 @@ enum PixelWinterDioramaRenderer {
                 ? lerpCG(-layout.margin, layout.snowmanCenterX, easeOutCubic(localT / 4.80))
                 : layout.snowmanCenterX
             if maxPathX > 4.0 {
-                let pathColor = (isDark ? Color(hex: 0xD8F2FF) : Color(hex: 0xFFFFFF)).opacity((isDark ? 0.24 : 0.48) * pathHeal)
+                let pathColor = (isDark ? Color(hex: 0xD8F2FF) : Color(hex: 0xFFFFFF)).opacity((isDark ? 0.22 : 0.44) * pathHeal)
                 var rx: CGFloat = 2.0
                 var idx = 0
                 let endX = min(w - 4.0, maxPathX)
                 while rx < endX {
-                    let rowJitter: CGFloat = (idx % 3 == 0) ? -1.0 : ((idx % 3 == 1) ? 0.5 : 0.0)
-                    fillFinePixel(in: &context, x: snapToRetina(rx), y: snapToRetina(iceBaseY - 0.5 + rowJitter), width: 3.0, height: 1.5, color: pathColor)
-                    rx += 5.0
+                    let rowJitter: CGFloat = ((idx % 3 == 0) ? -1.0 : ((idx % 3 == 1) ? 0.5 : 0.0)) * px
+                    fillFinePixel(in: &context, x: rx, y: iceBaseY - 0.5 * px + rowJitter, width: 3.0 * animPx, height: 1.4 * animPx, color: pathColor)
+                    rx += 5.0 * px
                     idx += 1
                 }
             }
@@ -2481,7 +2640,7 @@ enum PixelWinterDioramaRenderer {
                 let idx = seq[Int(floor(mt * 4.5)) % seq.count]
                 sSprite = snowmanAliveFrames[idx]
                 if idx == 2 {
-                    smBounceY = CGFloat(abs(sin(mt * 4.5 * .pi)) * 2.6)
+                    smBounceY = CGFloat(abs(sin(mt * 4.5 * .pi)) * 2.6) * px
                 }
             } else if localT < 16.70 {
                 smAlive = true
@@ -2491,34 +2650,34 @@ enum PixelWinterDioramaRenderer {
                 // Diegetic Companion Exit: Living Snowman hops merrily right off the edge alongside Traveler!
                 smAlive = true
                 let u = easeInCubic(clamp01((localT - 16.70) / 5.05))
-                smOriginX = snapToRetina(lerpCG(layout.snowmanOriginX, w + layout.margin, u))
-                smBounceY = CGFloat(dampedHop((localT - 16.70) / 0.58, height: 3.4))
-                let hopIdx = smBounceY > 1.2 ? 2 : 0
+                smOriginX = lerpCG(layout.snowmanOriginX, w + layout.margin, u)
+                smBounceY = CGFloat(dampedHop((localT - 16.70) / 0.58, height: 3.4)) * px
+                let hopIdx = smBounceY > 1.2 * px ? 2 : 0
                 sSprite = snowmanAliveFrames[hopIdx]
                 smScarfSpeed = 0.55 + 0.85 * u
             }
 
-            let shadowScale = max(0.65, 1.0 - Double(smBounceY) * 0.08)
-            drawContactShadow(in: &context, centerX: smOriginX + snowmanW * 0.5, baselineY: iceBaseY, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+            let shadowScale = max(0.65, 1.0 - Double(smBounceY / px) * 0.08)
+            drawContactShadow(in: &context, centerX: smOriginX + snowmanW * 0.5, baselineY: iceBaseY, radiusX: 8.5 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
             drawIceReflection(sSprite, in: &context, originX: smOriginX, baselineY: iceBaseY, hopHeight: smBounceY, maxWidth: w, flipX: false, isDark: isDark)
             if smAlive {
                 drawFlowingScarfTail(
                     in: &context,
-                    anchorX: smOriginX + (localT >= 16.70 ? 6.0 : 12.5),
-                    anchorY: snapToRetina(layout.snowmanOriginY - smBounceY + 10.0),
+                    anchorX: smOriginX + (localT >= 16.70 ? 6.0 : 12.5) * px,
+                    anchorY: layout.snowmanOriginY - smBounceY + 10.0 * px,
                     trailDir: localT >= 16.70 ? -1.0 : 1.0,
                     speed: smScarfSpeed,
                     time: localT,
-                    highlight: Color(hex: 0xFF6B7B),
-                    shadow: Color(hex: 0xE63950),
+                    highlight: Color(hex: 0xDF898F),
+                    shadow: Color(hex: 0xBE5E68),
                     segments: 4,
-                    opacity: 1.0
+                    opacity: 0.92
                 )
             }
-            drawSprite(sSprite, in: &context, originX: smOriginX, originY: snapToRetina(layout.snowmanOriginY - smBounceY), maxWidth: w, flipX: false, isDark: isDark)
+            drawSprite(sSprite, in: &context, originX: smOriginX, originY: layout.snowmanOriginY - smBounceY, maxWidth: w, flipX: false, isDark: isDark)
         }
 
-        // 3. Traveler Building & Departing Alongside Living Snowman
+        // 3. Traveler Building & Departing Alongside Living Snowman (velocity-coupled strides + micro-bob)
         var travX: CGFloat = layout.buildStandX
         var travHop: CGFloat = 0
         var travSpeed: Double = 0.2
@@ -2527,135 +2686,164 @@ enum PixelWinterDioramaRenderer {
         var travActive = true
 
         if localT < 4.80 {
-            let p = easeOutCubic(localT / 4.80)
-            travX = snapToRetina(lerpCG(-layout.margin, layout.buildStandX, p))
-            travSprite = travelerPushFrames[pushTick]
-            travSpeed = 0.85 - 0.35 * p
+            let norm = clamp01(localT / 4.80)
+            let p = easeOutCubic(norm)
+            let speed = 1.05 * (1.0 - norm) * (1.0 - norm)
+            let pushPhase = p * 12.0
+            let pushIdx = coupledStrideIndex(u: p, cycles: 12.0, frameCount: travelerPushFrames.count, speed: speed)
+            travX = lerpCG(-layout.margin, layout.buildStandX, p)
+            travHop = strideMicroBob(u: norm, stridePhase: pushPhase)
+            travSprite = travelerPushFrames[pushIdx]
+            travSpeed = speed
 
             let ballSprite: PixelSprite = localT < 1.60 ? snowballSmallSprite : (localT < 3.20 ? snowballMediumSprite : snowballLargeSprite)
             let bw = CGFloat(ballSprite.width) * px
             let bh = CGFloat(ballSprite.height) * px
-            let rollBob = CGFloat(abs(sin(localT * 8.0)) * 0.7)
-            let bx = snapToRetina(travX + 17.5)
-            let by = snapToRetina(iceBaseY - bh - rollBob)
+            let rollBob = CGFloat(abs(sin(p * 12.0 * .pi)) * 0.7 * sin(norm * .pi)) * px
+            let bx = travX + 17.5 * px
+            let by = iceBaseY - bh - rollBob
             drawContactShadow(in: &context, centerX: bx + bw * 0.5, baselineY: iceBaseY, radiusX: bw * 0.44, isDark: isDark)
             drawIceReflection(ballSprite, in: &context, originX: bx, baselineY: iceBaseY, hopHeight: rollBob, maxWidth: w, flipX: false, isDark: isDark)
             drawSprite(ballSprite, in: &context, originX: bx, originY: by, maxWidth: w, flipX: false, isDark: isDark)
         } else if localT < 5.55 {
-            let u = easeInOutCubic((localT - 4.80) / 0.75)
-            travX = snapToRetina(lerpCG(layout.buildStandX, layout.buildStandX - 18.0, u))
+            let norm = clamp01((localT - 4.80) / 0.75)
+            let u = easeInOutCubic(norm)
+            let walkPhase = u * 3.5
+            let walkIdx = coupledStrideIndex(u: u, cycles: 3.5, frameCount: travelerWalkFrames.count, speed: max(0.30, sin(norm * .pi)))
+            travX = lerpCG(layout.buildStandX, layout.buildStandX - 18.0 * px, u)
+            travHop = strideMicroBob(u: norm, stridePhase: walkPhase)
             travFlipX = u < 0.85
-            travSprite = travelerWalkFrames[walkTick]
-            travSpeed = 0.65
+            travSprite = travelerWalkFrames[walkIdx]
+            travSpeed = 0.65 * sin(norm * .pi)
         } else if localT < 7.40 {
             if localT < 6.70 {
-                let u = easeInOutCubic((localT - 5.55) / 1.15)
-                travX = snapToRetina(lerpCG(layout.buildStandX - 18.0, layout.buildStandX, u))
-                travSprite = travelerPushFrames[pushTick]
-                travSpeed = 0.60
+                let norm = clamp01((localT - 5.55) / 1.15)
+                let u = easeInOutCubic(norm)
+                let pushPhase = u * 5.0
+                let pushIdx = coupledStrideIndex(u: u, cycles: 5.0, frameCount: travelerPushFrames.count, speed: max(0.30, sin(norm * .pi)))
+                travX = lerpCG(layout.buildStandX - 18.0 * px, layout.buildStandX, u)
+                travHop = strideMicroBob(u: norm, stridePhase: pushPhase)
+                travSprite = travelerPushFrames[pushIdx]
+                travSpeed = 0.60 * sin(norm * .pi)
                 let bw = CGFloat(snowballMediumSprite.width) * px
                 let bh = CGFloat(snowballMediumSprite.height) * px
-                let bx = snapToRetina(travX + 17.5)
+                let bx = travX + 17.5 * px
                 drawContactShadow(in: &context, centerX: bx + bw * 0.5, baselineY: iceBaseY, radiusX: bw * 0.44, isDark: isDark)
-                drawSprite(snowballMediumSprite, in: &context, originX: bx, originY: snapToRetina(iceBaseY - bh), maxWidth: w, flipX: false, isDark: isDark)
+                drawSprite(snowballMediumSprite, in: &context, originX: bx, originY: iceBaseY - bh, maxWidth: w, flipX: false, isDark: isDark)
             } else {
                 let u = easeOutCubic((localT - 6.70) / 0.70)
                 travX = layout.buildStandX
                 travSprite = u < 0.16 ? travelerCrouchSprite : travelerLiftSprite
-                let pt = lerpPoint(CGPoint(x: layout.buildStandX + 17.5, y: iceBaseY - 11.0), CGPoint(x: layout.snowmanCenterX - 5.5, y: iceBaseY - 16.0), CGFloat(u))
-                drawSprite(snowballMediumSprite, in: &context, originX: snapToRetina(pt.x), originY: snapToRetina(pt.y - parabolicArc(u, peak: 4.5)), maxWidth: w, flipX: false, isDark: isDark)
+                let pt = lerpPoint(CGPoint(x: layout.buildStandX + 17.5 * px, y: iceBaseY - 11.0 * px), CGPoint(x: layout.snowmanCenterX - 5.5 * px, y: iceBaseY - 16.0 * px), CGFloat(u))
+                drawSprite(snowballMediumSprite, in: &context, originX: pt.x, originY: pt.y - parabolicArc(u, peak: 4.5 * px), maxWidth: w, flipX: false, isDark: isDark)
             }
         } else if localT < 9.40 {
             if localT < 8.10 {
-                let u = easeInOutCubic((localT - 7.40) / 0.70)
-                travX = snapToRetina(lerpCG(layout.buildStandX, layout.buildStandX - 11.0, u))
+                let norm = clamp01((localT - 7.40) / 0.70)
+                let u = easeInOutCubic(norm)
+                let walkPhase = u * 3.2
+                let walkIdx = coupledStrideIndex(u: u, cycles: 3.2, frameCount: travelerWalkFrames.count, speed: max(0.30, sin(norm * .pi)))
+                travX = lerpCG(layout.buildStandX, layout.buildStandX - 11.0 * px, u)
+                travHop = strideMicroBob(u: norm, stridePhase: walkPhase)
                 travFlipX = u < 0.80
-                travSprite = travelerWalkFrames[walkTick]
-                travSpeed = 0.55
+                travSprite = travelerWalkFrames[walkIdx]
+                travSpeed = 0.55 * sin(norm * .pi)
             } else if localT < 8.75 {
-                let u = easeInOutCubic((localT - 8.10) / 0.65)
-                travX = snapToRetina(lerpCG(layout.buildStandX - 11.0, layout.buildStandX + 1.0, u))
-                travSprite = travelerPushFrames[pushTick]
-                travSpeed = 0.55
-                drawSprite(snowballSmallSprite, in: &context, originX: snapToRetina(travX + 17.5), originY: snapToRetina(iceBaseY - CGFloat(snowballSmallSprite.height) * px), maxWidth: w, flipX: false, isDark: isDark)
+                let norm = clamp01((localT - 8.10) / 0.65)
+                let u = easeInOutCubic(norm)
+                let pushPhase = u * 2.8
+                let pushIdx = coupledStrideIndex(u: u, cycles: 2.8, frameCount: travelerPushFrames.count, speed: max(0.30, sin(norm * .pi)))
+                travX = lerpCG(layout.buildStandX - 11.0 * px, layout.buildStandX + 1.0 * px, u)
+                travHop = strideMicroBob(u: norm, stridePhase: pushPhase)
+                travSprite = travelerPushFrames[pushIdx]
+                travSpeed = 0.55 * sin(norm * .pi)
+                drawSprite(snowballSmallSprite, in: &context, originX: travX + 17.5 * px, originY: iceBaseY - CGFloat(snowballSmallSprite.height) * px, maxWidth: w, flipX: false, isDark: isDark)
             } else {
                 let u = easeOutCubic((localT - 8.75) / 0.65)
-                travX = snapToRetina(layout.buildStandX + 1.0)
-                travHop = parabolicArc(u, peak: 2.5)
+                travX = layout.buildStandX + 1.0 * px
+                travHop = parabolicArc(u, peak: 2.5 * px)
                 travSprite = u < 0.16 ? travelerCrouchSprite : travelerLiftSprite
-                let pt = lerpPoint(CGPoint(x: travX + 16.5, y: iceBaseY - 11.0), CGPoint(x: layout.snowmanCenterX - 4.0, y: iceBaseY - 19.0), CGFloat(u))
-                drawSprite(snowballSmallSprite, in: &context, originX: snapToRetina(pt.x), originY: snapToRetina(pt.y - parabolicArc(u, peak: 4.0)), maxWidth: w, flipX: false, isDark: isDark)
+                let pt = lerpPoint(CGPoint(x: travX + 16.5 * px, y: iceBaseY - 11.0 * px), CGPoint(x: layout.snowmanCenterX - 4.0 * px, y: iceBaseY - 19.0 * px), CGFloat(u))
+                drawSprite(snowballSmallSprite, in: &context, originX: pt.x, originY: pt.y - parabolicArc(u, peak: 4.0 * px), maxWidth: w, flipX: false, isDark: isDark)
             }
         } else if localT < 11.80 {
-            travX = snapToRetina(layout.buildStandX + 2.5)
+            // Smooth easeInOutCubic step from +1.0*px to +2.5*px (eliminates +1.5pt teleport at t=9.40s!)
+            let stepU = easeInOutCubic(clamp01((localT - 9.40) / 0.45))
+            travX = lerpCG(layout.buildStandX + 1.0 * px, layout.buildStandX + 2.5 * px, stepU)
             travSprite = (localT >= 9.95 && localT < 11.75) ? travelerLiftSprite : travelerWalkFrames[0]
             if localT >= 9.95 && localT < 10.65 {
-                travHop = parabolicArc((localT - 9.95) / 0.70, peak: 2.2)
+                travHop = parabolicArc((localT - 9.95) / 0.70, peak: 2.2 * px)
             }
             if localT >= 10.85 && localT < 11.78 {
                 let sw = easeInOutCubic((localT - 10.85) / 0.93)
-                let sx = snapToRetina(lerpCG(travX + 15.0, layout.snowmanOriginX + 5.5, sw))
-                let sy = snapToRetina(layout.snowmanOriginY + 9.5)
-                fillFinePixel(in: &context, x: sx, y: sy, width: 7.0, height: 2.0, color: Color(hex: 0xFF6B7B))
-                fillFinePixel(in: &context, x: sx + 1.0, y: sy + 1.5, width: 5.0, height: 1.0, color: Color(hex: 0x9E1B36))
+                let sx = lerpCG(travX + 15.0 * px, layout.snowmanOriginX + 5.5 * px, sw)
+                let sy = layout.snowmanOriginY + 9.5 * px
+                fillFinePixel(in: &context, x: sx, y: sy, width: 7.0 * px, height: 2.0 * px, color: Color(hex: 0xDF898F))
+                fillFinePixel(in: &context, x: sx + 1.0 * px, y: sy + 1.5 * px, width: 5.0 * px, height: 1.0 * px, color: Color(hex: 0x8A3E4A))
             }
         } else if localT < 15.20 {
+            // Exact 4 integer celebratory hop cycles landing cleanly at 0.0 at t=15.20s!
             let u = easeOutCubic(min(1.0, (localT - 11.80) / 0.65))
-            travX = snapToRetina(lerpCG(layout.buildStandX + 2.5, layout.buildStandX - 9.0, u))
+            travX = lerpCG(layout.buildStandX + 2.5 * px, layout.buildStandX - 9.0 * px, u)
             travSprite = travelerJumpSprite
-            travHop = CGFloat(dampedHop((localT - 11.80) / 0.92, height: 4.0))
-            travSpeed = 0.50
+            travHop = decayedIntegerHops((localT - 11.80) / (15.20 - 11.80), cycles: 4.0, height: 4.0 * px)
+            travSpeed = 0.50 * (1.0 - 0.6 * clamp01((localT - 11.80) / 3.40))
         } else if localT < 16.70 {
-            travX = snapToRetina(layout.buildStandX - 9.0)
+            travX = layout.buildStandX - 9.0 * px
             let wTick = Int(floor((localT - 15.20) * 6.5)) % max(1, travelerWaveFrames.count)
             travSprite = travelerWaveFrames[wTick]
             travSpeed = 0.15
         } else if localT < 21.55 {
             // Traveler strolls off RIGHT edge right beside the hopping living snowman!
-            let u = easeInCubic(clamp01((localT - 16.70) / 4.75))
-            travX = snapToRetina(lerpCG(layout.buildStandX - 9.0, w + layout.margin + 12.0, u))
-            travSprite = travelerWalkFrames[walkTick]
-            travSpeed = 0.45 + 0.85 * u
+            let norm = clamp01((localT - 16.70) / 4.75)
+            let u = easeInCubic(norm)
+            let speed = 0.28 + 0.95 * norm * norm
+            let walkPhase = u * 13.0
+            let walkIdx = coupledStrideIndex(u: u, cycles: 13.0, frameCount: travelerWalkFrames.count, speed: speed)
+            travX = lerpCG(layout.buildStandX - 9.0 * px, w + layout.margin + 12.0 * px, u)
+            travHop = strideMicroBob(u: norm, stridePhase: walkPhase)
+            travSprite = travelerWalkFrames[walkIdx]
+            travSpeed = speed
         } else {
             travActive = false
         }
 
         if travActive {
-            let travY = snapToRetina(iceBaseY - layout.travH - travHop)
-            let shadowScale = max(0.62, 1.0 - Double(travHop) * 0.08)
-            drawContactShadow(in: &context, centerX: travX + 9.5, baselineY: iceBaseY, radiusX: 8.0 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+            let travY = iceBaseY - layout.travH - travHop
+            let shadowScale = max(0.62, 1.0 - Double(travHop / px) * 0.08)
+            drawContactShadow(in: &context, centerX: travX + 9.5 * px, baselineY: iceBaseY, radiusX: 8.0 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
             drawIceReflection(travSprite, in: &context, originX: travX, baselineY: iceBaseY, hopHeight: travHop, maxWidth: w, flipX: travFlipX, isDark: isDark)
 
             if localT < 10.85 {
-                let scarfX = travFlipX ? (travX + 12.5) : (travX + 7.5)
-                drawFlowingScarfTail(in: &context, anchorX: scarfX, anchorY: travY + 10.5, trailDir: travFlipX ? 1.0 : -1.0, speed: travSpeed, time: localT, highlight: Color(hex: 0xFF6B7B), shadow: Color(hex: 0xE63950), segments: 4, opacity: 1.0)
+                let scarfX = travFlipX ? (travX + 12.5 * px) : (travX + 7.5 * px)
+                drawFlowingScarfTail(in: &context, anchorX: scarfX, anchorY: travY + 10.5 * px, trailDir: travFlipX ? 1.0 : -1.0, speed: travSpeed, time: localT, highlight: Color(hex: 0xDF898F), shadow: Color(hex: 0xBE5E68), segments: 4, opacity: 0.92)
             }
             drawSprite(travSprite, in: &context, originX: travX, originY: travY, maxWidth: w, flipX: travFlipX, isDark: isDark)
         }
 
         // 4. Tier Snow-Dust Sparkles & Emotes
         if localT >= 4.80 && localT < 5.50 {
-            drawSparkleBurst(in: &context, centerX: layout.snowmanCenterX, centerY: iceBaseY - 4.0, progress: (localT - 4.80) / 0.70, radius: 11.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8DCFA))
+            drawSparkleBurst(in: &context, centerX: layout.snowmanCenterX, centerY: iceBaseY - 4.0 * px, progress: (localT - 4.80) / 0.70, radius: 11.0 * px, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8D4EA))
         }
         if localT >= 7.40 && localT < 8.10 {
-            drawSparkleBurst(in: &context, centerX: layout.snowmanCenterX, centerY: iceBaseY - 10.5, progress: (localT - 7.40) / 0.70, radius: 12.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8DCFA))
+            drawSparkleBurst(in: &context, centerX: layout.snowmanCenterX, centerY: iceBaseY - 10.5 * px, progress: (localT - 7.40) / 0.70, radius: 12.0 * px, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8D4EA))
         }
         if localT >= 9.40 && localT < 10.10 {
-            drawSparkleBurst(in: &context, centerX: layout.snowmanCenterX, centerY: iceBaseY - 16.5, progress: (localT - 9.40) / 0.70, radius: 12.0, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8DCFA))
+            drawSparkleBurst(in: &context, centerX: layout.snowmanCenterX, centerY: iceBaseY - 16.5 * px, progress: (localT - 9.40) / 0.70, radius: 12.0 * px, primary: Color(hex: 0xFFFFFF), secondary: Color(hex: 0xB8D4EA))
         }
         if localT >= 11.80 && localT < 13.10 {
-            drawSparkleBurst(in: &context, centerX: layout.snowmanCenterX, centerY: layout.snowmanOriginY + 10.5, progress: (localT - 11.80) / 1.30, radius: 18.0, primary: Color(hex: 0xFFC845), secondary: Color(hex: 0xFF8EB6))
+            drawSparkleBurst(in: &context, centerX: layout.snowmanCenterX, centerY: layout.snowmanOriginY + 10.5 * px, progress: (localT - 11.80) / 1.30, radius: 18.0 * px, primary: Color(hex: 0xE0B865), secondary: Color(hex: 0xE69CB6))
         }
         if localT >= 12.00 && localT < 15.20 {
-            drawEmote(emoteHeartSprite, in: &context, anchorX: layout.snowmanCenterX + 11.0, anchorTopY: layout.snowmanOriginY + 9.0, maxWidth: w, phase: localT - 12.00, isDark: isDark)
+            drawEmote(emoteHeartSprite, in: &context, anchorX: layout.snowmanCenterX + 11.0 * px, anchorTopY: layout.snowmanOriginY + 9.0 * px, maxWidth: w, phase: localT - 12.00, isDark: isDark)
         }
         if localT >= 11.90 && localT < 15.10 && travActive {
-            let travTopY = snapToRetina(iceBaseY - layout.travH - travHop)
-            drawEmote(localT < 13.00 ? emoteExclaimGold : emoteHeartSprite, in: &context, anchorX: travX + 9.5, anchorTopY: travTopY, maxWidth: w, phase: localT - 11.90, isDark: isDark)
+            let travTopY = iceBaseY - layout.travH - travHop
+            drawEmote(localT < 13.00 ? emoteExclaimGold : emoteHeartSprite, in: &context, anchorX: travX + 9.5 * px, anchorTopY: travTopY, maxWidth: w, phase: localT - 11.90, isDark: isDark)
         }
         if localT >= 15.40 && localT < 18.80 && travActive {
-            let travTopY = snapToRetina(iceBaseY - layout.travH - travHop)
-            drawEmote(emoteMusicSprite, in: &context, anchorX: travX + 9.5, anchorTopY: travTopY, maxWidth: w, phase: localT - 15.40, isDark: isDark)
+            let travTopY = iceBaseY - layout.travH - travHop
+            drawEmote(emoteMusicSprite, in: &context, anchorX: travX + 9.5 * px, anchorTopY: travTopY, maxWidth: w, phase: localT - 15.40, isDark: isDark)
         }
     }
 
@@ -2673,13 +2861,12 @@ enum PixelWinterDioramaRenderer {
     ) {
         let w = CGFloat(sprite.width) * px
         let h = CGFloat(sprite.height) * px
-        let drawX = snapToRetina(x)
-        let drawY = snapToRetina(baselineY - h - hop)
-        let shadowScale = max(0.62, 1.0 - Double(hop) * 0.08)
+        let drawY = baselineY - h - hop
+        let shadowScale = max(0.62, 1.0 - Double(hop / px) * 0.08)
 
-        drawContactShadow(in: &context, centerX: drawX + w * 0.45, baselineY: baselineY, radiusX: 8.5 * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
-        drawIceReflection(sprite, in: &context, originX: drawX, baselineY: baselineY, hopHeight: hop, maxWidth: maxWidth, flipX: flipX, isDark: isDark)
-        drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: maxWidth, flipX: flipX, isDark: isDark)
+        drawContactShadow(in: &context, centerX: x + w * 0.45, baselineY: baselineY, radiusX: 8.5 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
+        drawIceReflection(sprite, in: &context, originX: x, baselineY: baselineY, hopHeight: hop, maxWidth: maxWidth, flipX: flipX, isDark: isDark)
+        drawSprite(sprite, in: &context, originX: x, originY: drawY, maxWidth: maxWidth, flipX: flipX, isDark: isDark)
     }
 
     /// Warm amber lantern glow spill cast onto the ice beside the pitched fishing tent doorway.
@@ -2695,13 +2882,13 @@ enum PixelWinterDioramaRenderer {
         let flicker = 0.94 + 0.06 * sin(time * 18.0)
         let k = intensity * flicker
 
-        let outerColor = Color(hex: 0xFF9E3D).opacity((isDark ? 0.34 : 0.24) * k)
-        let midColor = Color(hex: 0xFFC845).opacity((isDark ? 0.46 : 0.34) * k)
-        let coreColor = Color(hex: 0xFFF099).opacity((isDark ? 0.56 : 0.42) * k)
+        let outerColor = Color(hex: 0xE09C58).opacity((isDark ? 0.28 : 0.19) * k)
+        let midColor = Color(hex: 0xE8BE6E).opacity((isDark ? 0.38 : 0.27) * k)
+        let coreColor = Color(hex: 0xF6E8B1).opacity((isDark ? 0.46 : 0.34) * k)
 
-        let outer = CGRect(x: snapToRetina(centerX - 15.0), y: snapToRetina(baselineY - 3.0), width: 30.0, height: 7.5)
-        let mid = CGRect(x: snapToRetina(centerX - 9.5), y: snapToRetina(baselineY - 2.0), width: 19.0, height: 5.0)
-        let core = CGRect(x: snapToRetina(centerX - 4.5), y: snapToRetina(baselineY - 1.2), width: 9.0, height: 2.8)
+        let outer = CGRect(x: centerX - 15.0 * px, y: baselineY - 3.0 * px, width: 30.0 * px, height: 7.5 * px)
+        let mid = CGRect(x: centerX - 9.5 * px, y: baselineY - 2.0 * px, width: 19.0 * px, height: 5.0 * px)
+        let core = CGRect(x: centerX - 4.5 * px, y: baselineY - 1.2 * px, width: 9.0 * px, height: 2.8 * px)
 
         context.fill(Path(ellipseIn: outer), with: .color(outerColor))
         context.fill(Path(ellipseIn: mid), with: .color(midColor))
@@ -2716,24 +2903,24 @@ enum PixelWinterDioramaRenderer {
         localT: Double,
         isDark: Bool
     ) {
-        let rimColor = (isDark ? Color(hex: 0xC8ECFF) : Color(hex: 0xFFFFFF)).opacity(0.76 * alpha)
-        let waterOuter = (isDark ? Color(hex: 0x0A2440) : Color(hex: 0x1E4F7A)).opacity(0.84 * alpha)
-        let waterCore = (isDark ? Color(hex: 0x051529) : Color(hex: 0x0F3154)).opacity(0.92 * alpha)
+        let rimColor = (isDark ? Color(hex: 0xC8ECFF) : Color(hex: 0xFFFFFF)).opacity(0.72 * alpha)
+        let waterOuter = (isDark ? Color(hex: 0x0C2844) : Color(hex: 0x26547C)).opacity(0.80 * alpha)
+        let waterCore = (isDark ? Color(hex: 0x071A30) : Color(hex: 0x16395B)).opacity(0.88 * alpha)
 
-        fillFinePixel(in: &context, x: centerX - 9.0, y: centerY - 2.5, width: 18.0, height: 5.0, color: rimColor)
-        fillFinePixel(in: &context, x: centerX - 11.0, y: centerY - 1.5, width: 22.0, height: 3.0, color: rimColor)
+        fillFinePixel(in: &context, x: centerX - 9.0 * px, y: centerY - 2.5 * px, width: 18.0 * px, height: 5.0 * px, color: rimColor)
+        fillFinePixel(in: &context, x: centerX - 11.0 * px, y: centerY - 1.5 * px, width: 22.0 * px, height: 3.0 * px, color: rimColor)
 
-        fillFinePixel(in: &context, x: centerX - 8.0, y: centerY - 2.0, width: 16.0, height: 4.0, color: waterOuter)
-        fillFinePixel(in: &context, x: centerX - 9.5, y: centerY - 1.0, width: 19.0, height: 2.0, color: waterOuter)
-        fillFinePixel(in: &context, x: centerX - 6.5, y: centerY - 1.0, width: 13.0, height: 2.0, color: waterCore)
+        fillFinePixel(in: &context, x: centerX - 8.0 * px, y: centerY - 2.0 * px, width: 16.0 * px, height: 4.0 * px, color: waterOuter)
+        fillFinePixel(in: &context, x: centerX - 9.5 * px, y: centerY - 1.0 * px, width: 19.0 * px, height: 2.0 * px, color: waterOuter)
+        fillFinePixel(in: &context, x: centerX - 6.5 * px, y: centerY - 1.0 * px, width: 13.0 * px, height: 2.0 * px, color: waterCore)
 
-        let rippleOffset = CGFloat(sin(localT * 4.5) * 2.0)
-        let glintColor = Color(hex: 0x82F7FF).opacity(0.62 * alpha)
-        fillFinePixel(in: &context, x: snapToRetina(centerX - 3.5 + rippleOffset), y: centerY - 0.5, width: 3.0, height: 1.0, color: glintColor)
+        let rippleOffset = CGFloat(sin(localT * 4.5) * 2.0) * px
+        let glintColor = Color(hex: 0x9BDCE6).opacity(0.56 * alpha)
+        fillFinePixel(in: &context, x: centerX - 3.5 * px + rippleOffset, y: centerY - 0.5 * px, width: 3.0 * px, height: 1.0 * px, color: glintColor)
     }
 
     /// Renders a subtle vertically-flipped glossy ice reflection beneath grounded characters & props
-    /// using a pre-baked nearest-neighbor `CGImage` (1 GPU blit).
+    /// using a `2×` pre-baked `CGImage` composited with hardware bilinear `.interpolation(.low)` at sub-pixel origins.
     private static func drawIceReflection(
         _ sprite: PixelSprite,
         in context: inout GraphicsContext,
@@ -2745,9 +2932,9 @@ enum PixelWinterDioramaRenderer {
         isDark: Bool,
         opacity: Double = 1.0
     ) {
-        let hopFade = max(0.0, 1.0 - Double(hopHeight) * 0.085)
-        let baseAlpha = (isDark ? 0.19 : 0.16) * opacity * hopFade
-        guard baseAlpha > 0.015 else { return }
+        let hopFade = max(0.0, 1.0 - Double(hopHeight / px) * 0.085)
+        let baseAlpha = (isDark ? 0.12 : 0.09) * opacity * hopFade
+        guard baseAlpha > 0.01 else { return }
 
         let drawW = CGFloat(sprite.width) * px
         if originX + drawW < 0 || originX > maxWidth { return }
@@ -2759,12 +2946,12 @@ enum PixelWinterDioramaRenderer {
         }
 
         let gapY = hopHeight * 0.32
-        let refY = snapToRetina(baselineY + 0.5 + gapY)
-        let refH = CGFloat(reflectionRows) * 0.45 + 0.10
+        let refY = baselineY + 0.4 * px + gapY
+        let refH = CGFloat(reflectionRows) * 0.45 * px + 0.10 * px
 
         var ctx = context
         ctx.opacity *= baseAlpha
-        let image = Image(decorative: cgImage, scale: 1.0).interpolation(.none)
+        let image = Image(decorative: cgImage, scale: 2.0).interpolation(.low)
         if flipX {
             ctx.translateBy(x: originX + drawW, y: refY)
             ctx.scaleBy(x: -1, y: 1)
@@ -2774,7 +2961,7 @@ enum PixelWinterDioramaRenderer {
         }
     }
 
-    /// 60fps independent secondary scarf & ribbon physics.
+    /// Native-VSync independent secondary scarf & ribbon physics (sub-pixel floating-point).
     private static func drawFlowingScarfTail(
         in context: inout GraphicsContext,
         anchorX: CGFloat,
@@ -2790,25 +2977,25 @@ enum PixelWinterDioramaRenderer {
         guard opacity > 0.02 else { return }
         let clampedSpeed = min(max(speed, 0.0), 1.4)
         let freq = 7.2 + clampedSpeed * 4.8
-        let stretch = 1.15 + clampedSpeed * 0.55
-        let droopPerSeg = max(0.12, 0.55 - clampedSpeed * 0.32)
+        let stretch = (1.15 + clampedSpeed * 0.55) * Double(px)
+        let droopPerSeg = max(0.12, 0.55 - clampedSpeed * 0.32) * Double(px)
 
         for i in 0..<segments {
             let idx = Double(i)
-            let wave = sin(time * freq - idx * 0.88) * (0.55 + clampedSpeed * 0.55)
-            let sx = snapToRetina(anchorX + trailDir * CGFloat(idx * stretch + 0.8))
-            let sy = snapToRetina(anchorY + CGFloat(wave + idx * droopPerSeg))
-            let segW: CGFloat = (i == segments - 1) ? 1.0 : 1.5
+            let wave = sin(time * freq - idx * 0.88) * (0.55 + clampedSpeed * 0.55) * Double(px)
+            let sx = anchorX + trailDir * CGFloat(idx * stretch + 0.8 * Double(px))
+            let sy = anchorY + CGFloat(wave + idx * droopPerSeg)
+            let segW: CGFloat = ((i == segments - 1) ? 1.0 : 1.5) * animPx
             let segColor = (i % 2 == 0) ? highlight : shadow
 
-            fillFinePixel(in: &context, x: sx, y: sy, width: segW, height: 1.0, color: segColor.opacity(opacity))
+            fillFinePixel(in: &context, x: sx, y: sy, width: segW, height: animPx, color: segColor.opacity(opacity))
             if i < segments - 1 {
-                fillFinePixel(in: &context, x: sx, y: sy + 1.0, width: segW, height: 0.5, color: shadow.opacity(opacity * 0.85))
+                fillFinePixel(in: &context, x: sx, y: sy + animPx, width: segW, height: animPx * 0.5, color: shadow.opacity(opacity * 0.80))
             }
         }
     }
 
-    /// Angled bottom-right cool-blue drop shadow (`rgba(30,75,120,0.25)` in Light; calibrated cool shadow in Dark)
+    /// Soft angled bottom-right cool-blue drop shadow (`rgba(30,75,120,0.18)` in Light; calibrated cool shadow in Dark)
     /// paired with a tight contact core directly under feet/skates/props.
     private static func drawContactShadow(
         in context: inout GraphicsContext,
@@ -2820,25 +3007,25 @@ enum PixelWinterDioramaRenderer {
     ) {
         // Angled bottom-right cast drop shadow
         let castShadowColor = isDark
-            ? Color(red: 6.0 / 255.0, green: 18.0 / 255.0, blue: 36.0 / 255.0).opacity(0.42 * opacityScale)
-            : Color(red: 30.0 / 255.0, green: 75.0 / 255.0, blue: 120.0 / 255.0).opacity(0.25 * opacityScale)
+            ? Color(red: 6.0 / 255.0, green: 18.0 / 255.0, blue: 36.0 / 255.0).opacity(0.34 * opacityScale)
+            : Color(red: 30.0 / 255.0, green: 75.0 / 255.0, blue: 120.0 / 255.0).opacity(0.18 * opacityScale)
         let castOval = CGRect(
-            x: snapToRetina(centerX - radiusX * 0.85 + 2.2),
-            y: snapToRetina(baselineY - 0.6),
+            x: centerX - radiusX * 0.85 + 2.0 * px,
+            y: baselineY - 0.6 * px,
             width: radiusX * 2.05,
-            height: 2.8
+            height: 2.8 * px
         )
         context.fill(Path(ellipseIn: castOval), with: .color(castShadowColor))
 
         // Crisp tight contact core right under the feet/runners
         let coreShadowColor = isDark
-            ? Color(red: 4.0 / 255.0, green: 12.0 / 255.0, blue: 24.0 / 255.0).opacity(0.28 * opacityScale)
-            : Color(red: 30.0 / 255.0, green: 75.0 / 255.0, blue: 120.0 / 255.0).opacity(0.14 * opacityScale)
+            ? Color(red: 4.0 / 255.0, green: 12.0 / 255.0, blue: 24.0 / 255.0).opacity(0.22 * opacityScale)
+            : Color(red: 30.0 / 255.0, green: 75.0 / 255.0, blue: 120.0 / 255.0).opacity(0.11 * opacityScale)
         let coreOval = CGRect(
-            x: snapToRetina(centerX - radiusX * 0.62),
-            y: snapToRetina(baselineY - 1.1),
+            x: centerX - radiusX * 0.62,
+            y: baselineY - 1.0 * px,
             width: radiusX * 1.24,
-            height: 1.8
+            height: 1.8 * px
         )
         context.fill(Path(ellipseIn: coreOval), with: .color(coreShadowColor))
     }
@@ -2854,15 +3041,15 @@ enum PixelWinterDioramaRenderer {
         let sparkBase = isDark ? Color(hex: 0xD4F3FF) : Color(hex: 0xFFFFFF)
         for i in 0..<4 {
             let p = (phase * 3.4 + Double(i) * 0.26).truncatingRemainder(dividingBy: 1.0)
-            let sx = snapToRetina(originX + directionX * CGFloat(p * 7.0 + Double(i) * 1.2))
-            let sy = snapToRetina(baselineY - CGFloat(sin(p * .pi) * 3.8 + Double(i) * 0.6))
-            let alpha = max(0, (1.0 - p) * (isDark ? 0.82 : 0.92))
-            fillFinePixel(in: &context, x: sx, y: sy, width: 1.0, height: 1.0, color: sparkBase.opacity(alpha))
+            let sx = originX + directionX * CGFloat(p * 7.0 + Double(i) * 1.2) * px
+            let sy = baselineY - CGFloat(sin(p * .pi) * 3.8 + Double(i) * 0.6) * px
+            let alpha = max(0, (1.0 - p) * (isDark ? 0.78 : 0.86))
+            fillFinePixel(in: &context, x: sx, y: sy, width: animPx, height: animPx, color: sparkBase.opacity(alpha))
         }
     }
 
     /// Draws an organic edge-anchored hairline pixel-stepped ice crack with a dark ice-blue core
-    /// paired with a 1px white specular highlight edge.
+    /// paired with a 1px white specular highlight edge (static backdrop only).
     private static func drawSteppedPixelCrack(
         in context: inout GraphicsContext,
         from start: CGPoint,
@@ -2885,23 +3072,17 @@ enum PixelWinterDioramaRenderer {
         }
     }
 
+    /// Smooth sub-pixel thin line for animated tow ropes and fishing lines (zero quantization pop).
     private static func drawSteppedLine(
         in context: inout GraphicsContext,
         from start: CGPoint,
         to end: CGPoint,
         color: Color
     ) {
-        let dx = end.x - start.x
-        let dy = end.y - start.y
-        let steps = max(Int(max(abs(dx), abs(dy))), 1)
-        var batch = Path()
-        for i in 0...steps {
-            let t = CGFloat(i) / CGFloat(steps)
-            let gx = snapToRetina(start.x + dx * t)
-            let gy = snapToRetina(start.y + dy * t)
-            batch.addRect(CGRect(x: gx, y: gy, width: finePx, height: finePx))
-        }
-        context.fill(batch, with: .color(color))
+        var path = Path()
+        path.move(to: start)
+        path.addLine(to: end)
+        context.stroke(path, with: .color(color), lineWidth: animPx)
     }
 
     private static func drawEmote(
@@ -2914,22 +3095,25 @@ enum PixelWinterDioramaRenderer {
         isDark: Bool,
         opacity: Double = 1.0
     ) {
-        guard opacity > 0.02 else { return }
-        let popLift = CGFloat(easeOutBack(min(1.0, phase / 0.24)) * 2.0)
-        let bob = CGFloat(sin(phase * 5.6) * 1.15)
-        let emoteW = CGFloat(sprite.width) * px
-        let emoteH = CGFloat(sprite.height) * px
+        let effectiveOpacity = opacity * 0.78
+        guard effectiveOpacity > 0.02 else { return }
+        let emoteScale = px * 0.82
+        let popLift = CGFloat(easeOutBack(min(1.0, phase / 0.24)) * 2.0) * emoteScale
+        let bob = CGFloat(sin(phase * 5.6) * 1.15) * emoteScale
+        let emoteW = CGFloat(sprite.width) * emoteScale
+        let emoteH = CGFloat(sprite.height) * emoteScale
         let clampedX = min(max(anchorX - emoteW * 0.5, 2.0), max(2.0, maxWidth - emoteW - 2.0))
-        let clampedY = max(1.5, anchorTopY - emoteH - 1.5 - popLift - bob)
+        let clampedY = max(2.0, anchorTopY - emoteH - 1.5 * px - popLift - bob)
         drawSprite(
             sprite,
             in: &context,
-            originX: snapToRetina(clampedX),
-            originY: snapToRetina(clampedY),
+            originX: clampedX,
+            originY: clampedY,
             maxWidth: maxWidth,
             flipX: false,
             isDark: isDark,
-            opacity: opacity
+            opacity: effectiveOpacity,
+            scale: emoteScale
         )
     }
 
@@ -2943,15 +3127,15 @@ enum PixelWinterDioramaRenderer {
         secondary: Color
     ) {
         let p = clamp01(progress)
-        let alpha = max(0, (1.0 - p) * 0.95)
+        let alpha = max(0, (1.0 - p) * 0.88)
         guard alpha > 0.02 else { return }
         let angles: [Double] = [-2.8, -2.25, -1.7, -1.15, -0.6, -0.1, 0.45, 2.55]
         for (idx, ang) in angles.enumerated() {
-            let r = CGFloat(easeOutCubic(p)) * (radius + CGFloat(idx % 3) * 2.0)
-            let sx = snapToRetina(centerX + CGFloat(cos(ang)) * r)
-            let sy = snapToRetina(max(1.5, centerY + CGFloat(sin(ang)) * r * 0.68))
+            let r = CGFloat(easeOutCubic(p)) * (radius + CGFloat(idx % 3) * 2.0 * px)
+            let sx = centerX + CGFloat(cos(ang)) * r
+            let sy = max(1.5, centerY + CGFloat(sin(ang)) * r * 0.68)
             let color = (idx % 2 == 0 ? primary : secondary).opacity(alpha)
-            let size: CGFloat = (idx % 3 == 0) ? 2.0 : 1.5
+            let size: CGFloat = ((idx % 3 == 0) ? 1.8 : 1.3) * animPx
             fillFinePixel(in: &context, x: sx, y: sy, width: size, height: size, color: color)
         }
     }
@@ -2964,20 +3148,32 @@ enum PixelWinterDioramaRenderer {
         maxWidth: CGFloat,
         flipX: Bool,
         isDark: Bool,
-        opacity: Double = 1.0
+        opacity: Double = 1.0,
+        scale: CGFloat = px,
+        rotationAngle: Double = 0.0
     ) {
-        guard opacity > 0.01 else { return }
-        let drawW = CGFloat(sprite.width) * px
-        let drawH = CGFloat(sprite.height) * px
-        if originX + drawW < 0 || originX > maxWidth { return }
+        let recessedAlpha: Double = isDark ? 0.94 : 0.90
+        let effectiveOpacity = opacity * recessedAlpha
+        guard effectiveOpacity > 0.01 else { return }
+        let drawW = CGFloat(sprite.width) * scale
+        let drawH = CGFloat(sprite.height) * scale
+        let pad: CGFloat = abs(rotationAngle) > 0.0001 ? max(drawW, drawH) * 0.5 : 0
+        if originX + drawW + pad < 0 || originX - pad > maxWidth { return }
         guard let cgImage = sprite.cachedImage(forPalette: isDark) else { return }
 
         var ctx = context
-        if opacity < 0.999 {
-            ctx.opacity *= opacity
-        }
-        let image = Image(decorative: cgImage, scale: 1.0).interpolation(.none)
-        if flipX {
+        ctx.opacity *= effectiveOpacity
+        let image = Image(decorative: cgImage, scale: 2.0).interpolation(.low)
+        if abs(rotationAngle) > 0.0001 {
+            let cx = originX + drawW * 0.5
+            let cy = originY + drawH * 0.5
+            ctx.translateBy(x: cx, y: cy)
+            ctx.rotate(by: .radians(rotationAngle))
+            if flipX {
+                ctx.scaleBy(x: -1, y: 1)
+            }
+            ctx.draw(image, in: CGRect(x: -drawW * 0.5, y: -drawH * 0.5, width: drawW, height: drawH))
+        } else if flipX {
             ctx.translateBy(x: originX + drawW, y: originY)
             ctx.scaleBy(x: -1, y: 1)
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: drawW, height: drawH))
@@ -3019,7 +3215,7 @@ enum PixelWinterDioramaRenderer {
         context.fill(Path(CGRect(x: x, y: y, width: width, height: height)), with: .color(color))
     }
 
-    /// Snaps sprite origins to exact `@2x` Retina `0.5pt` physical pixel increments.
+    /// Snaps static backdrop origins (`drawGlassFrostAndCracks` only) to `@2x` Retina `0.5pt` increments.
     private static func snapToRetina(_ value: CGFloat) -> CGFloat {
         (value * 2.0).rounded() * 0.5
     }
@@ -3032,6 +3228,28 @@ enum PixelWinterDioramaRenderer {
     private static func parabolicArc(_ u: Double, peak: CGFloat) -> CGFloat {
         let c = clamp01(u)
         return 4.0 * peak * CGFloat(c * (1.0 - c))
+    }
+
+    /// Continuous velocity-coupled sinusoidal stride micro-bob windowed to `0` at segment endpoints.
+    private static func strideMicroBob(u: Double, stridePhase: Double) -> CGFloat {
+        let env = sin(clamp01(u) * .pi)
+        return CGFloat(env * abs(sin(stridePhase * .pi)) * 0.35) * px
+    }
+
+    /// Velocity-coupled stride frame index from monotonic eased segment progress `u` (`0...1`).
+    private static func coupledStrideIndex(u: Double, cycles: Double, frameCount: Int, speed: Double) -> Int {
+        guard frameCount > 1, speed >= 0.22 else { return 0 }
+        let idx = Int(floor(max(0.0, u) * cycles)) % frameCount
+        return idx < 0 ? idx + frameCount : idx
+    }
+
+    /// Exact integer hop cycles with decaying amplitude so every celebratory hop lands cleanly at `0.0`.
+    private static func decayedIntegerHops(_ u: Double, cycles: Double, height: CGFloat) -> CGFloat {
+        let c = clamp01(u)
+        let phase = (c * cycles).truncatingRemainder(dividingBy: 1.0)
+        let arc = 4.0 * phase * (1.0 - phase)
+        let decay = pow(1.0 - c, 0.7)
+        return CGFloat(arc * decay) * height
     }
 
     private static func easeOutCubic(_ t: Double) -> Double {

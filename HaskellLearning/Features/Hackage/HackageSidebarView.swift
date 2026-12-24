@@ -1128,7 +1128,7 @@ private struct HackageFilterChipBar: View {
     private static var chipSpring: Animation { .interactiveSpring(response: 0.28, dampingFraction: 0.82) }
 
     @State private var visualSelection: String
-    @State private var chipSpaceId: UUID = UUID()
+    @State private var chipSpaceId: String = "hackageChipBar_\(UUID().uuidString)"
     @State private var chipFrames: [String: CGRect] = [:]
 
     init(
@@ -1364,7 +1364,7 @@ private struct HackageFilterChipBar: View {
     }
 
     private func updateChipFrameIfNeeded(id: String, newFrame: CGRect) {
-        guard newFrame.width > 1 else { return }
+        guard newFrame.width > 1, newFrame.minX >= -4.0, newFrame.minX < 8000.0 else { return }
         if let existing = chipFrames[id],
            abs(existing.minX - newFrame.minX) < 0.5 && abs(existing.width - newFrame.width) < 0.5 {
             return

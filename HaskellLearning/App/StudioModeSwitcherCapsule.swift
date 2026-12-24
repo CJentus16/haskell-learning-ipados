@@ -304,7 +304,7 @@ struct StudioModeSwitcherCapsule: View {
     // MARK: - Unified Tap + 1:1 Interactive Finger Drag-Scrub Gesture
 
     private var liquidScrubGesture: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.trackSpaceName))
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
                 let x = value.location.x
                 let now = value.time.timeIntervalSinceReferenceDate

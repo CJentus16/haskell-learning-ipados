@@ -195,7 +195,7 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
     }
 
     @State private var visualSelection: Option
-    @State private var trackSpaceId: UUID = UUID()
+    @State private var trackSpaceId: String = "studioSegTrack_\(UUID().uuidString)"
     @State private var segmentRects: [Option.ID: CGRect] = [:]
     @State private var measuredTrackWidth: CGFloat = 0
 
@@ -286,7 +286,6 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
             }
         }
         .padding(Self.trackPadding)
-        .coordinateSpace(.named(trackSpaceId))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { newWidth in
@@ -341,7 +340,8 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
         .frame(maxWidth: style == .fullWidth ? .infinity : nil, minHeight: EditorialMetrics.minTapTarget)
         .fixedSize(horizontal: style == .compact, vertical: false)
         .contentShape(Capsule(style: .continuous))
-        .gesture(liquidScrubGesture)
+        .highPriorityGesture(liquidScrubGesture)
+        .coordinateSpace(.named(trackSpaceId))
         .accessibilityElement(children: .contain)
         .modifier(OptionalAccessibilityLabelModifier(label: accessibilityTitle))
         .onAppear {
@@ -468,7 +468,7 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
     // MARK: - Unified Tap + 1:1 Interactive Finger Drag-Scrub Gesture
 
     private var liquidScrubGesture: some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .named(trackSpaceId))
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
             .onChanged { value in
                 guard !options.isEmpty else { return }
                 let x = value.location.x
@@ -634,6 +634,10 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
 
     private func updateMeasuredRectIfNeeded(id: Option.ID, snapshot: StudioLiquidSegmentRectSnapshot) {
         guard !isScrubbing, snapshot.width >= 1 else { return }
+        guard snapshot.minX >= -2.0, snapshot.minX < 2000.0 else { return }
+        if measuredTrackWidth > 1, snapshot.minX + snapshot.width > measuredTrackWidth + 6.0 {
+            return
+        }
         let measured = CGRect(x: snapshot.minX, y: 0, width: snapshot.width, height: pillHeight)
         if let existing = segmentRects[id],
            abs(existing.minX - measured.minX) < 0.5 && abs(existing.width - measured.width) < 0.5 {
@@ -806,7 +810,7 @@ public struct StudioLiquidFilterChipBar<Item: Hashable & Identifiable>: View {
     private static var chipSpring: Animation { .interactiveSpring(response: 0.28, dampingFraction: 0.82) }
 
     @State private var visualSelection: Item.ID
-    @State private var chipSpaceId: UUID = UUID()
+    @State private var chipSpaceId: String = "studioChipBar_\(UUID().uuidString)"
     @State private var chipFrames: [Item.ID: CGRect] = [:]
     @State private var travelFromMinX: CGFloat = 0
     @State private var travelToMinX: CGFloat = 0
@@ -1067,7 +1071,7 @@ public struct StudioLiquidFilterChipBar<Item: Hashable & Identifiable>: View {
     }
 
     private func updateChipFrameIfNeeded(id: Item.ID, newFrame: CGRect) {
-        guard newFrame.width > 1 else { return }
+        guard newFrame.width > 1, newFrame.minX >= -4.0, newFrame.minX < 8000.0 else { return }
         if let existing = chipFrames[id],
            abs(existing.minX - newFrame.minX) < 0.5 && abs(existing.width - newFrame.width) < 0.5 {
             return

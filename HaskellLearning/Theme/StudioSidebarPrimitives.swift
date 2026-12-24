@@ -359,6 +359,7 @@ public struct StudioSidebarSearchField: View {
     @State private var isEasterEggMounted: Bool = false
     @State private var isEasterEggRunning: Bool = false
     @State private var isDismissingEasterEgg: Bool = false
+    @State private var isIceCoveringPrompt: Bool = false
     @State private var easterEggOpacity: Double = 0.0
     @State private var unmountTask: Task<Void, Never>? = nil
     @State private var interactionNonce: Int = 0
@@ -386,9 +387,44 @@ public struct StudioSidebarSearchField: View {
         let nonce: Int
     }
 
+    #if DEBUG
+    /// Optional QA launch argument `-debugFrostInProgress <0.0..1.0>` (or `--debug-frost-progress=<0.0..1.0>` /
+    /// `--debug-frost-progress <0.0..1.0>`) parsed once so automated QA can capture deterministic mid-freeze frames.
+    private static let debugFrostInProgressOverride: Double? = {
+        let args = ProcessInfo.processInfo.arguments
+        for (index, arg) in args.enumerated() {
+            let raw: String?
+            if arg.hasPrefix("--debug-frost-progress=") {
+                raw = String(arg.dropFirst("--debug-frost-progress=".count))
+            } else if arg.hasPrefix("-debugFrostInProgress=") {
+                raw = String(arg.dropFirst("-debugFrostInProgress=".count))
+            } else if (arg == "-debugFrostInProgress" || arg == "--debug-frost-progress"),
+                      index + 1 < args.count {
+                raw = args[index + 1]
+            } else {
+                raw = nil
+            }
+            if let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let parsed = Double(value),
+               parsed.isFinite {
+                return min(max(parsed, 0.0), 1.0)
+            }
+        }
+        return nil
+    }()
+    #endif
+
+    private var debugEasterEggFrostProgress: Double? {
+        #if DEBUG
+        return Self.debugFrostInProgressOverride
+        #else
+        return nil
+        #endif
+    }
+
     private var isDebugFastEasterEgg: Bool {
         #if DEBUG
-        return store?.debugShowPixelEasterEgg ?? false
+        return (store?.debugShowPixelEasterEgg ?? false) || (Self.debugFrostInProgressOverride != nil)
         #else
         return false
         #endif
@@ -421,8 +457,8 @@ public struct StudioSidebarSearchField: View {
             && scenePhase == .active
     }
 
-    private var isOverlayVisiblyShown: Bool {
-        isEasterEggMounted && !isDismissingEasterEgg && easterEggOpacity > 0.01
+    private var shouldDimPromptForIce: Bool {
+        isEasterEggMounted && !isDismissingEasterEgg && easterEggOpacity > 0.01 && isIceCoveringPrompt
     }
 
     private var idleTriggerKey: IdleTriggerKey {
@@ -439,13 +475,14 @@ public struct StudioSidebarSearchField: View {
         }
         unmountTask?.cancel()
         unmountTask = nil
-        guard isEasterEggMounted || isEasterEggRunning || isDismissingEasterEgg || easterEggOpacity > 0 else {
+        guard isEasterEggMounted || isEasterEggRunning || isDismissingEasterEgg || isIceCoveringPrompt || easterEggOpacity > 0 else {
             return
         }
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {
             isEasterEggRunning = false
+            isIceCoveringPrompt = false
             easterEggOpacity = 0.0
             isEasterEggMounted = false
             isDismissingEasterEgg = false
@@ -483,7 +520,7 @@ public struct StudioSidebarSearchField: View {
         unmountTask?.cancel()
         unmountTask = nil
 
-        // Frame 0: Freeze 60fps TimelineView immediately inside a non-animated transaction,
+        // Frame 0: Freeze 120Hz TimelineView immediately inside a non-animated transaction,
         // then start the pure-GPU 0.15s alpha dissolve on the composited overlay layer.
         var instant = Transaction()
         instant.disablesAnimations = true
@@ -491,6 +528,7 @@ public struct StudioSidebarSearchField: View {
             isDismissingEasterEgg = true
             isEasterEggRunning = false
         }
+        isIceCoveringPrompt = false
         easterEggOpacity = 0.0
 
         unmountTask = Task { @MainActor in
@@ -515,15 +553,16 @@ public struct StudioSidebarSearchField: View {
 
         searchInputRow
             // Strictly 100% unblurred at all times (zero live CoreAnimation Gaussian blur on UITextField!).
-            // Only pure-GPU opacity softens the resting prompt behind the translucent frosted glass.
-            .opacity(isOverlayVisiblyShown ? 0.42 : 1.0)
-            .transaction(value: isOverlayVisiblyShown) { tx in
-                if reduceMotion {
+            // Prompt stays 100% crisp during Stage 1–2 (perimeter rim + top-right frost fern), then
+            // softens gracefully via pure-GPU opacity as Stage 3's translucent ice sheet creeps inward.
+            .opacity(shouldDimPromptForIce ? 0.42 : 1.0)
+            .transaction(value: shouldDimPromptForIce) { tx in
+                if reduceMotion || debugEasterEggFrostProgress != nil {
                     tx.animation = nil
                 } else {
                     tx.disablesAnimations = false
-                    tx.animation = isOverlayVisiblyShown
-                        ? .easeOut(duration: 0.50)
+                    tx.animation = shouldDimPromptForIce
+                        ? .easeInOut(duration: 2.2)
                         : .easeOut(duration: 0.15)
                 }
             }
@@ -656,20 +695,27 @@ public struct StudioSidebarSearchField: View {
                 isHighContrast: palette.isHighContrast,
                 isRunning: isEasterEggRunning,
                 debugScene: debugEasterEggScene,
-                debugOffset: debugEasterEggOffset
+                debugOffset: debugEasterEggOffset,
+                debugFrostProgress: debugEasterEggFrostProgress,
+                onIceCoverChange: { covered in
+                    guard isEasterEggMounted, !isDismissingEasterEgg else { return }
+                    if isIceCoveringPrompt != covered {
+                        isIceCoveringPrompt = covered
+                    }
+                }
             )
             .clipShape(shape)
             .compositingGroup()
             .opacity(easterEggOpacity)
             .transaction(value: easterEggOpacity) { tx in
-                if reduceMotion {
+                if reduceMotion || easterEggOpacity > 0 {
+                    // Entrance animation is driven directly from 0% frost inside the single 120Hz
+                    // TimelineView (`drawFrostEntrance`), so mounting reveals instantaneously without
+                    // double-fading; dismissal dissolves cleanly via pure-GPU 0.15s alpha.
                     tx.animation = nil
-                } else if easterEggOpacity == 0 {
-                    tx.disablesAnimations = false
-                    tx.animation = .easeOut(duration: 0.15)
                 } else {
                     tx.disablesAnimations = false
-                    tx.animation = .easeOut(duration: 0.50)
+                    tx.animation = .easeOut(duration: 0.15)
                 }
             }
             .allowsHitTesting(false)
@@ -702,15 +748,18 @@ public struct StudioSidebarSearchField: View {
         unmountTask?.cancel()
         unmountTask = nil
 
-        // Mount invisibly on Frame 0 so the static frosted texture rasterizes once before fade-in.
-        // In production idle mode, keep the TimelineView paused on the calm empty frosted pane
-        // while the 0.50s crystal frost-in settles, then release Wave 1 smoothly from the edge.
-        let hasDebugOverride = (debugEasterEggScene != nil) || (debugEasterEggOffset != nil)
+        let debugFrost = debugEasterEggFrostProgress
+        let hasDebugSceneOverride = (debugFrost == nil)
+            && ((debugEasterEggScene != nil) || (debugEasterEggOffset != nil))
+
+        // Mount invisibly on Frame 0 so SwiftUI prepares the overlay layer before releasing the
+        // 120Hz freeze-in choreography (or frozen QA snapshot frame).
         var mountTx = Transaction()
         mountTx.disablesAnimations = true
         withTransaction(mountTx) {
             isDismissingEasterEgg = false
-            isEasterEggRunning = hasDebugOverride
+            isEasterEggRunning = false
+            isIceCoveringPrompt = false
             if !isEasterEggMounted {
                 easterEggOpacity = 0.0
                 isEasterEggMounted = true
@@ -721,24 +770,25 @@ public struct StudioSidebarSearchField: View {
         guard !Task.isCancelled, canShowEasterEgg, isEasterEggMounted, !isDismissingEasterEgg else {
             return
         }
-        easterEggOpacity = 1.0
 
-        if !hasDebugOverride {
-            do {
-                try await Task.sleep(nanoseconds: 520_000_000)
-            } catch {
-                return
-            }
-            while !Task.isCancelled && (store?.isReaderActivelyScrolling ?? false) {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-            }
-            guard !Task.isCancelled, canShowEasterEgg, isEasterEggMounted, !isDismissingEasterEgg else {
-                return
-            }
-            var startTx = Transaction()
-            startTx.disablesAnimations = true
-            withTransaction(startTx) {
+        var revealTx = Transaction()
+        revealTx.disablesAnimations = true
+        withTransaction(revealTx) {
+            easterEggOpacity = 1.0
+            if let debugFrost {
+                // Deterministic QA snapshot at exact requested freeze-in progress [0.0..1.0]
+                isEasterEggRunning = false
+                isIceCoveringPrompt = (debugFrost >= 0.48)
+            } else if hasDebugSceneOverride {
+                // Existing Wave 37 QA hooks (`--debug-pixel-scene` / `--debug-pixel-offset`)
+                // jump straight past freeze-in into the requested diorama story frame.
                 isEasterEggRunning = true
+                isIceCoveringPrompt = true
+            } else {
+                // Full 4-stage organic freeze-in choreography (`0.00–4.90s` frost + `0.75s` breath
+                // -> diorama), all driven inside the single 120Hz TimelineView!
+                isEasterEggRunning = true
+                isIceCoveringPrompt = false
             }
         }
     }

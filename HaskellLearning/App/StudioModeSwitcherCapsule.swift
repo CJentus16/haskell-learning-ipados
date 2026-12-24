@@ -55,7 +55,7 @@ private struct LiquidPillThumb: View, Animatable {
         let scaleY = 1.0 - 0.07 * stretch
         let pillWidth = max(width, EditorialMetrics.minTapTarget)
 
-        Capsule()
+        let pillBase = Capsule()
             .fill(
                 LinearGradient(
                     colors: [
@@ -73,7 +73,7 @@ private struct LiquidPillThumb: View, Animatable {
                             colors: [
                                 Color.white.opacity(isDark ? 0.34 : 0.44),
                                 Color.white.opacity(0.06),
-                                Color.clear
+                                Color.black.opacity(isDark ? 0.22 : 0.08)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
@@ -81,17 +81,27 @@ private struct LiquidPillThumb: View, Animatable {
                         lineWidth: 0.75
                     )
             )
-            .shadow(
-                color: Color.black.opacity(isDark ? 0.30 : 0.12),
-                radius: 4.5,
-                x: 0,
-                y: 1.5
-            )
-            .frame(width: pillWidth, height: height)
-            .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
-            .offset(x: centerX - pillWidth * 0.5)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+
+        // Avoid expensive per-frame dynamic offscreen Gaussian `.shadow` blur on 120Hz A10X
+        // while `width`, `scaleX`, `scaleY`, and `offset` animate continuously during rapid taps.
+        Group {
+            if #available(iOS 26.0, *) {
+                pillBase
+                    .shadow(
+                        color: Color.black.opacity(isDark ? 0.30 : 0.12),
+                        radius: 4.5,
+                        x: 0,
+                        y: 1.5
+                    )
+            } else {
+                pillBase
+            }
+        }
+        .frame(width: pillWidth, height: height)
+        .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
+        .offset(x: centerX - pillWidth * 0.5)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -127,6 +137,8 @@ struct StudioModeSwitcherCapsule: View {
     @State private var lastDragSampleTime: TimeInterval = 0
     @State private var travelFromX: CGFloat = 0
     @State private var travelToX: CGFloat = 0
+    @State private var lastTapCommitTime: TimeInterval = 0
+    @State private var lastHapticTime: TimeInterval = 0
 
     init(
         activeMode: AppMode,
@@ -301,7 +313,11 @@ struct StudioModeSwitcherCapsule: View {
                     dragStartX = value.startLocation.x
                     lastDragSampleX = x
                     lastDragSampleTime = now
-                    pressedMode = mode(atX: value.startLocation.x)
+                    // Skip tactile press-scale animation churn during rapid multi-tap bursts
+                    // so every rapid tap performs a single clean Frame-0 pill flight update.
+                    if (now - lastTapCommitTime) >= 0.28 {
+                        pressedMode = mode(atX: value.startLocation.x)
+                    }
                 }
 
                 let startX = dragStartX ?? value.startLocation.x
@@ -333,7 +349,7 @@ struct StudioModeSwitcherCapsule: View {
 
                 if currentMode != scrubbingMode {
                     scrubbingMode = currentMode
-                    StudioHaptics.selection()
+                    triggerThrottledSelectionHaptic(now: now)
                 }
 
                 if reduceMotion {
@@ -365,7 +381,15 @@ struct StudioModeSwitcherCapsule: View {
             }
     }
 
+    private func triggerThrottledSelectionHaptic(now: TimeInterval = Date.timeIntervalSinceReferenceDate) {
+        guard (now - lastHapticTime) >= 0.045 else { return }
+        lastHapticTime = now
+        StudioHaptics.selection()
+    }
+
     private func commitSelection(_ targetMode: AppMode, fromScrub: Bool) {
+        let now = Date.timeIntervalSinceReferenceDate
+        lastTapCommitTime = now
         let targetRect = resolvedRect(for: targetMode)
 
         if fromScrub {
@@ -388,9 +412,9 @@ struct StudioModeSwitcherCapsule: View {
             return
         }
 
-        // Single tap: immediate haptic + 120fps liquid stretch glide on Frame 1.
+        // Single / rapid tap: immediate throttled haptic + 120fps liquid stretch glide on Frame 0.
         if displayedMode != targetMode {
-            StudioHaptics.selection()
+            triggerThrottledSelectionHaptic(now: now)
             let fromRect = resolvedRect(for: displayedMode)
             travelFromX = fromRect.midX
             travelToX = targetRect.midX

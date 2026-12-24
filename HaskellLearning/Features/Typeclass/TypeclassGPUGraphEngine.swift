@@ -26,9 +26,10 @@ struct TypeclassGraphStageView: View {
     }
 }
 
-/// Narrowly-scoped viewport leaf observing ONLY `store.activeMode` and `store.selectedTypeclassId`.
-/// Never observes pan/zoom transform state: during 120Hz dragging or pinching, SwiftUI performs
-/// strictly ZERO body evaluations while Core Animation composites pre-baked GPU textures on A10X.
+/// Narrowly-scoped viewport leaf observing ONLY `store.selectedTypeclassId` (NEVER `store.activeMode`!).
+/// Switching between other tabs triggers literal **0** body evaluations, **0** graph traversals,
+/// and **0** `updateUIView` calls; `TypeclassGPUGraphHostView` receives Frame-0 visual visibility and
+/// settled prebake signals imperatively via `StudioWorkspaceVisibilityRegistry`.
 struct TypeclassCanvasViewport: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
@@ -43,7 +44,6 @@ struct TypeclassCanvasViewport: View {
     let onTapNode: (String) -> Void
 
     var body: some View {
-        let isTypeclassActive = store.activeMode == .typeclass
         let selectedId = store.selectedTypeclassId
             ?? repository.typeclassNode(id: "Monad")?.id
             ?? layout.nodes.first?.id
@@ -66,15 +66,12 @@ struct TypeclassCanvasViewport: View {
             fontScale: fontScale,
             reduceMotion: reduceMotion,
             isGraphActive: isGraphActive,
-            isTypeclassModeActive: isTypeclassActive,
             onTapNode: onTapNode
         )
-        .allowsHitTesting(isTypeclassActive)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Haskell Typeclassopedia 代数图谱，共 \(layout.nodes.count) 个类型类节点")
         .accessibilityValue(selectedId.map { "当前选中 \($0)" } ?? "未选中节点")
         .accessibilityHint("轻点节点查看超类与子类谱系，双击节点打开定律与定义，双指缩放或拖动浏览，双击空白恢复全景")
-        .accessibilityHidden(!isTypeclassActive)
     }
 }
 
@@ -1520,12 +1517,14 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
             handleActiveVisibilityChanged()
         }
     }
+    let visibilityObserverId = UUID()
     var isTypeclassModeActive: Bool = true {
         didSet {
             guard oldValue != isTypeclassModeActive else { return }
             handleActiveVisibilityChanged()
         }
     }
+    private var isTypeclassModeSettled: Bool = true
     var onTapNode: ((String) -> Void)?
     var onZoomPercentChanged: ((Int) -> Void)?
     private(set) var hasFittedInitial: Bool = false
@@ -1783,7 +1782,28 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
         scrollView.addGestureRecognizer(tapRecognizer)
     }
 
-    // MARK: - SwiftUI Bridge Updates (Zero Calls During Pan/Pinch!)
+    func handleWorkspaceVisibilityUpdate(isVisuallyActive: Bool, isSettledActive: Bool) {
+        let visualChanged = (self.isTypeclassModeActive != isVisuallyActive)
+        let settledChanged = (self.isTypeclassModeSettled != isSettledActive)
+        self.isTypeclassModeActive = isVisuallyActive
+        self.isTypeclassModeSettled = isSettledActive
+
+        guard isVisuallyActive && isGraphActive else { return }
+        guard visualChanged || settledChanged else { return }
+
+        let allowBackgroundWork = isSettledActive
+        syncDraftingGridTilesIfNeeded(cacheOnly: !allowBackgroundWork)
+        syncBakedGraphLayersIfNeeded(
+            rasterScale: activeRasterScale(forTier: currentRasterTier),
+            allowAsyncBake: allowBackgroundWork || (staticWorldLayer.contents == nil)
+        )
+        syncDraftingGridTransform()
+        if allowBackgroundWork {
+            schedulePrimaryOverlaysPrebakeIfNeeded(rasterScale: activeRasterScale(forTier: currentRasterTier))
+        }
+    }
+
+    // MARK: - SwiftUI Bridge Updates (Zero Calls During Pan/Pinch or Tab Switches!)
 
     func applyConfiguration(
         layout: PrecomputedTypeclassLayout,
@@ -1796,7 +1816,8 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
         fontScale: ReaderFontScale,
         reduceMotion: Bool,
         isGraphActive: Bool,
-        isTypeclassModeActive: Bool,
+        isTypeclassModeActive: Bool? = nil,
+        isTypeclassModeSettled: Bool? = nil,
         onTapNode: @escaping (String) -> Void,
         camera: TypeclassCameraState
     ) {
@@ -1812,14 +1833,22 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
         self.fontScale = fontScale
         self.reduceMotion = reduceMotion
         self.isGraphActive = isGraphActive
-        self.isTypeclassModeActive = isTypeclassModeActive
+        if let isTypeclassModeActive {
+            self.isTypeclassModeActive = isTypeclassModeActive
+        }
+        if let isTypeclassModeSettled {
+            self.isTypeclassModeSettled = isTypeclassModeSettled
+        }
         self.onTapNode = onTapNode
         self.resolvedPalette = computeConcretePalette()
+
+        let effectiveVisualActive = self.isTypeclassModeActive
+        let effectiveSettledActive = self.isTypeclassModeSettled
 
         camera.layout = layout
         camera.attach(hostView: self)
 
-        if isTypeclassModeActive && isGraphActive && window != nil {
+        if effectiveVisualActive && isGraphActive && window != nil {
             Self.activeInstance = self
         }
 
@@ -1831,7 +1860,7 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
                     focusNode(pending.nodeId, forceCenter: pending.forceCenter)
                 } else {
                     userHasManuallyTransformed = false
-                    fitToViewport(bounds.size, animated: hasFittedInitial && isGraphActive && isTypeclassModeActive)
+                    fitToViewport(bounds.size, animated: hasFittedInitial && isGraphActive && effectiveVisualActive)
                 }
             }
         } else if !hasFittedInitial && bounds.width > 40 && bounds.height > 40 {
@@ -1843,7 +1872,7 @@ final class TypeclassGPUGraphHostView: UIView, UIScrollViewDelegate {
             }
         }
 
-        let allowWork = isTypeclassModeActive && isGraphActive
+        let allowWork = effectiveVisualActive && effectiveSettledActive && isGraphActive
         syncDraftingGridTilesIfNeeded(cacheOnly: !allowWork)
         syncBakedGraphLayersIfNeeded(
             rasterScale: activeRasterScale(forTier: currentRasterTier),
@@ -3036,11 +3065,13 @@ struct TypeclassGPUGraphViewportView: UIViewRepresentable {
     let fontScale: ReaderFontScale
     let reduceMotion: Bool
     let isGraphActive: Bool
-    let isTypeclassModeActive: Bool
     let onTapNode: (String) -> Void
 
     func makeUIView(context: Context) -> TypeclassGPUGraphHostView {
         let view = TypeclassGPUGraphHostView(frame: .zero)
+        let registry = StudioWorkspaceVisibilityRegistry.shared
+        let initialVisual = (registry.visualMode == .typeclass)
+        let initialSettled = (registry.settledMode == .typeclass)
         view.applyConfiguration(
             layout: layout,
             selectedNodeId: selectedNodeId,
@@ -3052,10 +3083,20 @@ struct TypeclassGPUGraphViewportView: UIViewRepresentable {
             fontScale: fontScale,
             reduceMotion: reduceMotion,
             isGraphActive: isGraphActive,
-            isTypeclassModeActive: isTypeclassModeActive,
+            isTypeclassModeActive: initialVisual,
+            isTypeclassModeSettled: initialSettled,
             onTapNode: onTapNode,
             camera: camera
         )
+        registry.registerModeVisibilityHandler(
+            ownerId: view.visibilityObserverId,
+            for: .typeclass
+        ) { [weak view] isVisual, isSettled in
+            view?.handleWorkspaceVisibilityUpdate(
+                isVisuallyActive: isVisual,
+                isSettledActive: isSettled
+            )
+        }
         return view
     }
 
@@ -3071,9 +3112,15 @@ struct TypeclassGPUGraphViewportView: UIViewRepresentable {
             fontScale: fontScale,
             reduceMotion: reduceMotion,
             isGraphActive: isGraphActive,
-            isTypeclassModeActive: isTypeclassModeActive,
             onTapNode: onTapNode,
             camera: camera
+        )
+    }
+
+    static func dismantleUIView(_ uiView: TypeclassGPUGraphHostView, coordinator: ()) {
+        StudioWorkspaceVisibilityRegistry.shared.unregisterModeVisibilityHandler(
+            ownerId: uiView.visibilityObserverId,
+            for: .typeclass
         )
     }
 }

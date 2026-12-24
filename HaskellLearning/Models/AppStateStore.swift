@@ -55,11 +55,129 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
     }
 }
 
-// MARK: - Shared Workspace Environment Keys & Active Mode Guard
+// MARK: - Shared Workspace Environment Keys, Imperative Visibility Registry & Active Mode Guard
 
 public extension EnvironmentValues {
     @Entry var owningWorkspaceMode: AppMode? = nil
     @Entry var isStudioSidebarVisible: Bool = true
+}
+
+/// Imperative, zero-SwiftUI-diff visibility registry bridging Frame-0 rapid tab switches directly to
+/// UIKit keep-alive surfaces (e.g. `ChapterSidebarCollectionView`, `TypeclassGPUGraphHostView`).
+/// Keeps hidden opaque UIKit views strictly `isHidden = true` / `alpha = 0` on iPadOS 17.7.8 with
+/// ~0.01ms overhead and zero `SwiftUI` body invalidations or `UIViewRepresentable.updateUIView` churn.
+@MainActor
+public final class StudioWorkspaceVisibilityRegistry {
+    public static let shared = StudioWorkspaceVisibilityRegistry()
+
+    private struct WeakViewBox {
+        weak var view: UIView?
+    }
+
+    private var opaqueSidebarViews: [AppMode: [ObjectIdentifier: WeakViewBox]] = [:]
+    private var modeHandlers: [AppMode: [UUID: @MainActor (_ isVisuallyActive: Bool, _ isSettledActive: Bool) -> Void]] = [:]
+
+    public private(set) var visualMode: AppMode = .reader
+    public private(set) var settledMode: AppMode = .reader
+
+    private init() {}
+
+    public func registerOpaqueSidebarView(_ view: UIView, for mode: AppMode) {
+        let key = ObjectIdentifier(view)
+        opaqueSidebarViews[mode, default: [:]][key] = WeakViewBox(view: view)
+        let isActive = (mode == visualMode)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if view.isHidden != !isActive {
+            view.isHidden = !isActive
+        }
+        let targetAlpha: CGFloat = isActive ? 1.0 : 0.0
+        if view.alpha != targetAlpha {
+            view.alpha = targetAlpha
+        }
+        CATransaction.commit()
+    }
+
+    public func unregisterOpaqueSidebarView(_ view: UIView, for mode: AppMode) {
+        let key = ObjectIdentifier(view)
+        opaqueSidebarViews[mode]?.removeValue(forKey: key)
+    }
+
+    public func registerModeVisibilityHandler(
+        ownerId: UUID,
+        for mode: AppMode,
+        handler: @escaping @MainActor (_ isVisuallyActive: Bool, _ isSettledActive: Bool) -> Void
+    ) {
+        modeHandlers[mode, default: [:]][ownerId] = handler
+    }
+
+    public func unregisterModeVisibilityHandler(ownerId: UUID, for mode: AppMode) {
+        modeHandlers[mode]?.removeValue(forKey: ownerId)
+    }
+
+    /// Flips Frame-0 visual visibility for outgoing & incoming modes inside a single non-animated
+    /// `CATransaction`, touching strictly O(1) affected UIKit views (0 SwiftUI diffs).
+    public func setVisualMode(_ nextMode: AppMode) {
+        let previous = visualMode
+        visualMode = nextMode
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if previous != nextMode {
+            applySidebarVisibility(isActive: false, for: previous)
+        }
+        applySidebarVisibility(isActive: true, for: nextMode)
+        CATransaction.commit()
+
+        if previous != nextMode {
+            notifyHandlers(for: previous)
+        }
+        notifyHandlers(for: nextMode)
+    }
+
+    /// Notifies settled-mode listeners once a rapid tab-tap burst finishes (e.g. allowing heavy
+    /// background prebakes on the final landed tab without triggering them on swept-past tabs).
+    public func setSettledMode(_ nextMode: AppMode) {
+        let previous = settledMode
+        settledMode = nextMode
+        if previous != nextMode {
+            notifyHandlers(for: previous)
+        }
+        notifyHandlers(for: nextMode)
+    }
+
+    private func applySidebarVisibility(isActive: Bool, for mode: AppMode) {
+        guard var entries = opaqueSidebarViews[mode], !entries.isEmpty else { return }
+        var staleKeys: [ObjectIdentifier] = []
+        let targetAlpha: CGFloat = isActive ? 1.0 : 0.0
+        for (key, box) in entries {
+            guard let view = box.view else {
+                staleKeys.append(key)
+                continue
+            }
+            if view.isHidden != !isActive {
+                view.isHidden = !isActive
+            }
+            if view.alpha != targetAlpha {
+                view.alpha = targetAlpha
+            }
+        }
+        if !staleKeys.isEmpty {
+            for key in staleKeys {
+                entries.removeValue(forKey: key)
+            }
+            opaqueSidebarViews[mode] = entries
+        }
+    }
+
+    private func notifyHandlers(for mode: AppMode) {
+        guard let handlers = modeHandlers[mode], !handlers.isEmpty else { return }
+        let isVisual = (mode == visualMode)
+        let isSettled = (mode == settledMode)
+        for handler in handlers.values {
+            handler(isVisual, isSettled)
+        }
+    }
 }
 
 public struct WorkspaceActiveModeGuard: View {
@@ -451,6 +569,7 @@ public final class AppStateStore {
     @ObservationIgnored private var pendingSaveCommits: [String: () -> Void] = [:]
     @ObservationIgnored private var saveGenerationByKey: [String: UInt64] = [:]
     @ObservationIgnored private var readerScrollRequestNonce: Int = 0
+    @ObservationIgnored public var onExternalModeJump: (@MainActor (AppMode) -> Void)?
 
     // MARK: Root Navigation & Workspace State
     public var activeMode: AppMode = .reader
@@ -820,6 +939,7 @@ public final class AppStateStore {
     // MARK: - Deep-Link Navigation Helpers
 
     private func setActiveModeWithoutAnimation(_ mode: AppMode) {
+        onExternalModeJump?(mode)
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {

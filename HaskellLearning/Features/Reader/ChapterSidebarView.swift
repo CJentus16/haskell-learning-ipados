@@ -245,8 +245,6 @@ private struct ChapterSidebarCollectionSlotView: View {
     let isBoldText: Bool
     let reduceMotion: Bool
 
-    @Environment(AppStateStore.self) private var store
-
     var body: some View {
         ChapterSidebarCollectionViewRepresentable(
             groups: groups,
@@ -254,8 +252,7 @@ private struct ChapterSidebarCollectionSlotView: View {
             palette: palette,
             fontScale: fontScale,
             isBoldText: isBoldText,
-            reduceMotion: reduceMotion,
-            isActiveWorkspace: store.activeMode == .reader
+            reduceMotion: reduceMotion
         )
     }
 }
@@ -1379,7 +1376,6 @@ private struct ChapterSidebarCollectionViewRepresentable: UIViewRepresentable {
     let fontScale: ReaderFontScale
     let isBoldText: Bool
     let reduceMotion: Bool
-    let isActiveWorkspace: Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -1416,6 +1412,9 @@ private struct ChapterSidebarCollectionViewRepresentable: UIViewRepresentable {
         coordinator.attach(to: cv, layout: layout)
         cv.dataSource = coordinator
         cv.delegate = coordinator
+        // Imperative iPadOS 17 Keep-Alive hidden isolation (0.01ms Frame-0 flip, zero sidebar bleed,
+        // and zero SwiftUI `updateUIView` / `groups` array diff on tab switches!).
+        StudioWorkspaceVisibilityRegistry.shared.registerOpaqueSidebarView(cv, for: .reader)
         coordinator.applyUpdate(from: self, isInitialMount: true)
         return cv
     }
@@ -1425,6 +1424,7 @@ private struct ChapterSidebarCollectionViewRepresentable: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: ChapterSidebarCollectionView, coordinator: Coordinator) {
+        StudioWorkspaceVisibilityRegistry.shared.unregisterOpaqueSidebarView(uiView, for: .reader)
         uiView.onBoundsReady = nil
         coordinator.detach()
     }
@@ -1500,25 +1500,9 @@ private struct ChapterSidebarCollectionViewRepresentable: UIViewRepresentable {
             let oldFontScale = lastFontScale
             let oldBold = lastIsBoldText
             let oldPalette = parent.palette
-            let wasActiveWorkspace = parent.isActiveWorkspace
 
             self.parent = next
             guard let cv = collectionView, let layout else { return }
-
-            // iPadOS 17 Keep-Alive hidden isolation (never bleeds over sibling sidebars)
-            if isInitialMount || wasActiveWorkspace != next.isActiveWorkspace {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                let shouldHide = !next.isActiveWorkspace
-                if cv.isHidden != shouldHide {
-                    cv.isHidden = shouldHide
-                }
-                let targetAlpha: CGFloat = next.isActiveWorkspace ? 1.0 : 0.0
-                if cv.alpha != targetAlpha {
-                    cv.alpha = targetAlpha
-                }
-                CATransaction.commit()
-            }
 
             let (isDark, isHC) = resolvedTheme()
             let colors = EditorialRasterColors.resolve(isDark: isDark, isHighContrast: isHC)

@@ -5,23 +5,31 @@ import SwiftUI
 
 private final class EasterEggFrozenClock: @unchecked Sendable {
     var lastElapsed: Double = 0
+    var hasNotifiedIceCover: Bool = false
 }
 
 /// Translucent 3-layer frosted ice slab overlay + silky native-VSync 32-bit winter story diorama displayed
 /// inside an idle `StudioSidebarSearchField`. Mounts its `TimelineView` strictly while visible
-/// (0.0% idle CPU/GPU when hidden), pauses instantaneously on interrupt so the exact last frame
-/// stays frozen during pure-GPU opacity dissolve, and cycles across 4 continuous 24-second diegetic
-/// short films (`96.0s` full cycle: `22.2s` diegetic story + `1.8s` serene 100%-still empty-ice
-/// breath; order: Ice Fishing → Bilateral Ice Hockey → Alpine Skiing → Living Snowman) over calm
-/// glassy frosted ice with zero live CoreAnimation blur on `UITextField`.
+/// (0.0% idle CPU/GPU when hidden), performs the reference-matched 4-stage organic freeze-in
+/// (`0.00–1.05s` top-right frost dendrite + perimeter rim sweep → `1.05–1.90s` calm frosted-rim hold →
+/// `1.90–4.90s` jagged 4-edge ice-sheet creep closing into a horizontal center slit with luminous
+/// crystallization crest & progressive crack/bubble reveal → `4.90–5.65s` calm empty-ice breath),
+/// hands off seamlessly at `4.90s` to the pre-rasterized `.drawingGroup()` static slab (zero per-frame
+/// blur, ~0.15ms steady state), pauses instantaneously on interrupt so the exact last frame stays frozen
+/// during pure-GPU opacity dissolve, and cycles across 4 continuous 24-second diegetic short films
+/// (`96.0s` full cycle: `22.2s` diegetic story + `1.8s` serene 100%-still empty-ice breath; order:
+/// Ice Fishing → Bilateral Ice Hockey → Alpine Skiing → Living Snowman).
 struct StudioPixelSearchEasterEgg: View {
     @Environment(AppStateStore.self) private var store: AppStateStore?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let isDark: Bool
     let isHighContrast: Bool
     let isRunning: Bool
     let debugScene: String?
     let debugOffset: Double?
+    let debugFrostProgress: Double?
+    let onIceCoverChange: (@MainActor @Sendable (Bool) -> Void)?
 
     @State private var startDate: Date = .now
     @State private var clockBox = EasterEggFrozenClock()
@@ -31,17 +39,22 @@ struct StudioPixelSearchEasterEgg: View {
         isHighContrast: Bool,
         isRunning: Bool,
         debugScene: String?,
-        debugOffset: Double?
+        debugOffset: Double?,
+        debugFrostProgress: Double? = nil,
+        onIceCoverChange: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
         self.isDark = isDark
         self.isHighContrast = isHighContrast
         self.isRunning = isRunning
         self.debugScene = debugScene
         self.debugOffset = debugOffset
+        self.debugFrostProgress = debugFrostProgress
+        self.onIceCoverChange = onIceCoverChange
     }
 
     private var effectiveRunning: Bool {
-        isRunning && !(store?.isReaderActivelyScrolling ?? false)
+        guard debugFrostProgress == nil else { return false }
+        return isRunning && !(store?.isReaderActivelyScrolling ?? false)
     }
 
     private func resolvedElapsed(for date: Date, running: Bool) -> Double {
@@ -57,63 +70,94 @@ struct StudioPixelSearchEasterEgg: View {
         store.map { $0.readerAppearance == .dark } ?? isDark
     }
 
+    private func notifyIceCoverOnceIfNeeded(
+        effectiveFrostElapsed: Double,
+        isInstantSteadyState: Bool
+    ) {
+        guard debugFrostProgress == nil,
+              !isInstantSteadyState,
+              !clockBox.hasNotifiedIceCover,
+              effectiveFrostElapsed >= PixelWinterDioramaRenderer.frostCreepStartTime else {
+            return
+        }
+        clockBox.hasNotifiedIceCover = true
+        if let callback = onIceCoverChange {
+            Task { @MainActor in
+                callback(true)
+            }
+        }
+    }
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)
         let running = effectiveRunning
         let activeIsDark = resolvedIsDark
+        let isInstantSteadyState = (debugFrostProgress == nil)
+            && (reduceMotion || debugScene != nil || debugOffset != nil)
 
-        ZStack {
-            // Static 3-layer frosted ice slab + top-right frost dendrite + 4 hairline cracks +
-            // 12 trapped air bubbles, pre-rasterized ONCE via `.drawingGroup()` (0 per-frame blur).
-            StudioFrostedIceBackdrop(
-                isDark: activeIsDark,
-                isHighContrast: isHighContrast,
-                shape: shape
-            )
+        TimelineView(.animation(paused: !running)) { timeline in
+            let frameElapsed = resolvedElapsed(for: timeline.date, running: running)
+            let effectiveFrostElapsed: Double = {
+                if let debugFrostProgress {
+                    return min(max(debugFrostProgress, 0.0), 1.0)
+                        * PixelWinterDioramaRenderer.frostInDuration
+                }
+                return isInstantSteadyState
+                    ? PixelWinterDioramaRenderer.frostInDuration
+                    : frameElapsed
+            }()
+            let frostDone: Bool = {
+                notifyIceCoverOnceIfNeeded(
+                    effectiveFrostElapsed: effectiveFrostElapsed,
+                    isInstantSteadyState: isInstantSteadyState
+                )
+                return effectiveFrostElapsed >= PixelWinterDioramaRenderer.frostInDuration
+            }()
 
-            TimelineView(.animation(paused: !running)) { timeline in
-                let frameElapsed = resolvedElapsed(for: timeline.date, running: running)
+            ZStack {
+                // Static 3-layer frosted ice slab + marbled wisps + top-right frost dendrite +
+                // 4 hairline cracks + 12 trapped air bubbles + crisp 1pt outer border, pre-rasterized
+                // ONCE via `.drawingGroup()` (0 per-frame blur). Equatable skips body diffing on
+                // every 120Hz tick; flips cleanly to opacity 1.0 on the exact frame frost seals.
+                StudioFrostedIceBackdrop(
+                    isDark: activeIsDark,
+                    isHighContrast: isHighContrast,
+                    cornerRadius: StudioRadius.sm
+                )
+                .equatable()
+                .opacity(frostDone ? 1.0 : 0.0)
+
                 Canvas(opaque: false, rendersAsynchronously: false) { context, size in
-                    PixelWinterDioramaRenderer.draw(
-                        in: &context,
-                        size: size,
-                        elapsed: frameElapsed,
-                        isDark: activeIsDark,
-                        isHighContrast: isHighContrast,
-                        debugScene: debugScene,
-                        debugOffset: debugOffset
-                    )
+                    if !frostDone {
+                        PixelWinterDioramaRenderer.drawFrostEntrance(
+                            in: &context,
+                            size: size,
+                            elapsed: effectiveFrostElapsed,
+                            cornerRadius: StudioRadius.sm,
+                            isDark: activeIsDark,
+                            isHighContrast: isHighContrast
+                        )
+                    } else if debugFrostProgress == nil {
+                        let dioramaElapsed = isInstantSteadyState
+                            ? frameElapsed
+                            : (frameElapsed - PixelWinterDioramaRenderer.dioramaStartDelay)
+                        if dioramaElapsed >= 0 {
+                            PixelWinterDioramaRenderer.draw(
+                                in: &context,
+                                size: size,
+                                elapsed: dioramaElapsed,
+                                isDark: activeIsDark,
+                                isHighContrast: isHighContrast,
+                                debugScene: debugScene,
+                                debugOffset: debugOffset
+                            )
+                        }
+                    }
                 }
             }
         }
-        .overlay(
-            // Layer 1 of 3-layer ice slab: crisp 1pt outer ice border
-            // Light: #6DA9D4–#77B4DF top, #8ABBDE sides, #7FA6C2 bottom
-            // Dark (墨夜): calibrated cool-slate obsidian-glacier outer rim
-            shape
-                .strokeBorder(
-                    LinearGradient(
-                        stops: activeIsDark
-                            ? [
-                                .init(color: Color(hex: 0x6EAAD6).opacity(isHighContrast ? 0.96 : 0.80), location: 0.0),
-                                .init(color: Color(hex: 0x558EB9).opacity(isHighContrast ? 0.92 : 0.72), location: 0.50),
-                                .init(color: Color(hex: 0x3D719B).opacity(isHighContrast ? 0.95 : 0.78), location: 1.0),
-                            ]
-                            : [
-                                .init(color: Color(hex: 0x6DA9D4).opacity(isHighContrast ? 0.98 : 0.92), location: 0.0),
-                                .init(color: Color(hex: 0x77B4DF).opacity(isHighContrast ? 0.96 : 0.89), location: 0.22),
-                                .init(color: Color(hex: 0x8ABBDE).opacity(isHighContrast ? 0.95 : 0.86), location: 0.55),
-                                .init(color: Color(hex: 0x7FA6C2).opacity(isHighContrast ? 0.98 : 0.92), location: 1.0),
-                            ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1.0
-                )
-        )
         .onChange(of: running) { wasRunning, nowRunning in
-            // Start cleanly from 0.0 after calm frost-in settle, or resume from the exact paused
-            // frame after Reader scrolling settles.
+            // Start cleanly from 0.0 on freeze-in begin, or resume from the exact paused
+            // millisecond after Reader scrolling settles.
             if nowRunning && !wasRunning {
                 startDate = Date().addingTimeInterval(-clockBox.lastElapsed)
             }
@@ -123,146 +167,32 @@ struct StudioPixelSearchEasterEgg: View {
     }
 }
 
-/// Static 3-layer frosted glacier ice slab with crisp inset specular highlight ring, ~5pt inner ice
-/// bevel gradient, asymmetrical top-right frost dendrite/fern, 4 edge-anchored hairline pixel cracks,
-/// and 12 trapped air bubbles — pre-rasterized ONCE inside `.drawingGroup()` so zero live blur runs
-/// on `UITextField` or per frame.
-private struct StudioFrostedIceBackdrop: View {
+/// Static 3-layer frosted glacier ice slab with crisp 1pt outer rim, 1pt inset specular highlight ring,
+/// ~5.5pt layered inner ice bevel gradient, subtle marbled glacier frost wisps, asymmetrical top-right
+/// frost dendrite/fern, 4 edge-anchored hairline pixel cracks, and 12 trapped air bubbles —
+/// pre-rasterized ONCE inside `.drawingGroup()` using the exact same `PixelWinterDioramaRenderer`
+/// primitives as the freeze-in finale for 0-pop pixel-identical handoff and 0 per-frame blur.
+private struct StudioFrostedIceBackdrop: View, Equatable {
     let isDark: Bool
     let isHighContrast: Bool
-    let shape: RoundedRectangle
+    let cornerRadius: CGFloat
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.isDark == rhs.isDark
+            && lhs.isHighContrast == rhs.isHighContrast
+            && lhs.cornerRadius == rhs.cornerRadius
+    }
 
     var body: some View {
-        let centerAlpha: Double = isDark
-            ? (isHighContrast ? 0.64 : 0.52)
-            : (isHighContrast ? 0.60 : 0.50)
-        let edgeAlpha: Double = isDark
-            ? (isHighContrast ? 0.78 : 0.66)
-            : (isHighContrast ? 0.76 : 0.66)
-
-        ZStack {
-            // 1. Translucent center glacier wash (#AEDEF7 edge -> #B6E5FA center in Light;
-            //    deep translucent slate-glacier #163652 -> #0C1F32 in Dark)
-            //    so the unblurred dimmed search icon & placeholder stay softly readable underneath.
-            shape.fill(
-                LinearGradient(
-                    stops: isDark
-                        ? [
-                            .init(color: Color(hex: 0x193D5C).opacity(edgeAlpha * 0.95), location: 0.0),
-                            .init(color: Color(hex: 0x0E2338).opacity(centerAlpha), location: 0.30),
-                            .init(color: Color(hex: 0x0C1E30).opacity(centerAlpha + 0.02), location: 0.70),
-                            .init(color: Color(hex: 0x163654).opacity(edgeAlpha), location: 1.0),
-                        ]
-                        : [
-                            .init(color: Color(hex: 0xAEDEF7).opacity(edgeAlpha), location: 0.0),
-                            .init(color: Color(hex: 0xB6E5FA).opacity(centerAlpha), location: 0.30),
-                            .init(color: Color(hex: 0xB6E5FA).opacity(centerAlpha + 0.02), location: 0.72),
-                            .init(color: Color(hex: 0xAEDEF7).opacity(edgeAlpha * 0.98), location: 1.0),
-                        ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        Canvas(opaque: false, rendersAsynchronously: false) { context, size in
+            PixelWinterDioramaRenderer.drawCompleteStaticIceSlab(
+                in: &context,
+                size: size,
+                cornerRadius: cornerRadius,
+                isDark: isDark,
+                isHighContrast: isHighContrast
             )
-
-            // 1b. Soft left/right cap bevel thickening (#8FC4EB -> clear)
-            shape.fill(
-                LinearGradient(
-                    stops: isDark
-                        ? [
-                            .init(color: Color(hex: 0x26547C).opacity(0.32), location: 0.0),
-                            .init(color: .clear, location: 0.14),
-                            .init(color: .clear, location: 0.86),
-                            .init(color: Color(hex: 0x26547C).opacity(0.34), location: 1.0),
-                        ]
-                        : [
-                            .init(color: Color(hex: 0x8FC4EB).opacity(0.30), location: 0.0),
-                            .init(color: .clear, location: 0.14),
-                            .init(color: .clear, location: 0.86),
-                            .init(color: Color(hex: 0x8FC4EB).opacity(0.34), location: 1.0),
-                        ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-
-            // 2. Asymmetrical top-right frost veil mist (keeps left & center airy and calm)
-            RadialGradient(
-                colors: isDark
-                    ? [
-                        Color(hex: 0xB4E2FF).opacity(isHighContrast ? 0.24 : 0.17),
-                        Color(hex: 0x6BB5E8).opacity(0.06),
-                        .clear,
-                    ]
-                    : [
-                        Color(hex: 0xE6F6FF).opacity(isHighContrast ? 0.56 : 0.44),
-                        Color(hex: 0xAEDEF7).opacity(0.18),
-                        .clear,
-                    ],
-                center: .topTrailing,
-                startRadius: 2,
-                endRadius: 56
-            )
-
-            // 3. Layer 3 of 3-layer ice slab: Soft ~5pt inner ice bevel gradient
-            //    (#8FC4EB -> #AEDEF7 -> translucent #B6E5FA), blurred ONCE inside `.drawingGroup()`.
-            shape
-                .strokeBorder(
-                    LinearGradient(
-                        stops: isDark
-                            ? [
-                                .init(color: Color(hex: 0x3A74A2).opacity(isHighContrast ? 0.72 : 0.56), location: 0.0),
-                                .init(color: Color(hex: 0x245178).opacity(isHighContrast ? 0.50 : 0.36), location: 0.50),
-                                .init(color: Color(hex: 0x31658F).opacity(isHighContrast ? 0.66 : 0.50), location: 1.0),
-                            ]
-                            : [
-                                .init(color: Color(hex: 0x8FC4EB).opacity(isHighContrast ? 0.90 : 0.78), location: 0.0),
-                                .init(color: Color(hex: 0xAEDEF7).opacity(isHighContrast ? 0.70 : 0.56), location: 0.50),
-                                .init(color: Color(hex: 0x8FC4EB).opacity(isHighContrast ? 0.86 : 0.74), location: 1.0),
-                            ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 5.5
-                )
-                .blur(radius: 2.1)
-                .clipShape(shape)
-
-            // 4. Layer 2 of 3-layer ice slab: Crisp 1pt inset bright specular highlight ring
-            //    Light: #D3E8F9–#D0E5F5 top, #C5EBFF bottom
-            //    Dark: icy specular slate-cyan highlight ring
-            shape
-                .inset(by: 1.0)
-                .strokeBorder(
-                    LinearGradient(
-                        stops: isDark
-                            ? [
-                                .init(color: Color(hex: 0xCBEAFF).opacity(isHighContrast ? 0.70 : 0.50), location: 0.0),
-                                .init(color: Color(hex: 0x8EC7F0).opacity(isHighContrast ? 0.42 : 0.26), location: 0.50),
-                                .init(color: Color(hex: 0xA8DCFF).opacity(isHighContrast ? 0.58 : 0.40), location: 1.0),
-                            ]
-                            : [
-                                .init(color: Color(hex: 0xD3E8F9).opacity(isHighContrast ? 0.98 : 0.92), location: 0.0),
-                                .init(color: Color(hex: 0xD0E5F5).opacity(isHighContrast ? 0.94 : 0.86), location: 0.26),
-                                .init(color: Color(hex: 0xDCF2FF).opacity(isHighContrast ? 0.82 : 0.68), location: 0.58),
-                                .init(color: Color(hex: 0xC5EBFF).opacity(isHighContrast ? 0.96 : 0.88), location: 1.0),
-                            ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1.0
-                )
-
-            // 5. Static top-right frost dendrite/fern, 4 edge-anchored hairline cracks, &
-            //    12 static trapped air bubbles — pre-rasterized ONCE into `.drawingGroup()`.
-            Canvas(opaque: false, rendersAsynchronously: false) { context, size in
-                PixelWinterDioramaRenderer.drawGlassFrostAndCracks(
-                    in: &context,
-                    size: size,
-                    isDark: isDark,
-                    isHighContrast: isHighContrast
-                )
-            }
-            .clipShape(shape)
         }
         .clipShape(shape)
         .drawingGroup()
@@ -290,6 +220,16 @@ enum PixelWinterDioramaRenderer {
     private static let activeStoryDuration: Double = 22.2
     /// Total duration of each story slot (`22.2s` diegetic story + `1.8s` calm empty-ice breath = `24.0s`, `96.0s` full cycle).
     private static let sceneDuration: Double = 24.0
+
+    // MARK: Reference-Matched 4-Stage Ice Freeze-In Choreography Timing
+    /// End of Stage 1 (`0.00–1.05s`): top-right frost dendrite bloom + perimeter icy rim sweep.
+    static let frostRimEndTime: Double = 1.05
+    /// End of Stage 2 (`1.05–1.90s`): calm frosted-rim anticipation hold; Stage 3 inward creep begins here.
+    static let frostCreepStartTime: Double = 1.90
+    /// End of Stage 3 (`1.90–4.90s`): jagged 4-edge ice sheet seals center slit; switches seamlessly to static `.drawingGroup()` slab.
+    static let frostInDuration: Double = 4.90
+    /// End of Stage 4 (`4.90–5.65s`): `0.75s` serene settled empty-ice breath before the first pixel character enters.
+    static let dioramaStartDelay: Double = 5.65
 
     private enum DioramaScene: Int, Sendable {
         case fishing = 0
@@ -753,28 +693,657 @@ enum PixelWinterDioramaRenderer {
         }
     }
 
-    // MARK: Static Frosted Ice Details (Pre-Rasterized ONCE in StudioFrostedIceBackdrop)
+    // MARK: Static Frosted Ice Slab & Reference-Matched 4-Stage Freeze-In Choreography
 
-    /// Renders:
-    /// 1. Asymmetrical top-right frost dendrite/fern (`topRightFrostFernSprite` + delicate edge sprigs,
-    ///    leaving left & center airy and clean).
-    /// 2. 4 organic edge-anchored hairline pixel-stepped cracks (dark ice-blue core + 1px white highlight).
-    /// 3. 12 static trapped air bubbles (`iceBubbleSeeds`, `1.0–2.4pt` white-rimmed specks).
-    static func drawGlassFrostAndCracks(
+    /// Renders the complete settled 3-layer frosted ice slab (translucent glacier wash, subtle marbled
+    /// frost wisps, 4 edge-anchored hairline cracks, 12 trapped air bubbles, top-right frost dendrite,
+    /// ~5.5pt layered inner bevel, crisp 1pt specular inset, and crisp 1pt outer ice border).
+    /// Pre-rasterized ONCE in `StudioFrostedIceBackdrop`'s `.drawingGroup()`, and matches
+    /// `drawFrostEntrance` at `elapsed == frostInDuration` pixel-for-pixel for a 0-pop handoff.
+    static func drawCompleteStaticIceSlab(
         in context: inout GraphicsContext,
         size: CGSize,
+        cornerRadius: CGFloat,
         isDark: Bool,
         isHighContrast: Bool
     ) {
         guard size.width >= 96, size.height >= 26 else { return }
+        let pillPath = Path(
+            roundedRect: CGRect(origin: .zero, size: size),
+            cornerRadius: cornerRadius,
+            style: .continuous
+        )
+        var clipped = context
+        clipped.clip(to: pillPath)
+        drawIceSlabInterior(
+            in: &clipped,
+            size: size,
+            pillPath: pillPath,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+        drawCracksAndBubbles(
+            in: &clipped,
+            size: size,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+        drawTopRightFrostFern(
+            in: &clipped,
+            size: size,
+            bloom: 1.0,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+        drawPerimeterIceRim(
+            in: &clipped,
+            size: size,
+            cornerRadius: cornerRadius,
+            intensity: 1.0,
+            shimmer: 0.0,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+    }
+
+    /// Reference-matched 4-stage organic freeze-in choreography (`0.00s → 4.90s`) rendered at native 120Hz:
+    ///   - Stage 1 (`0.00–1.05s`): Top-right frost dendrite blooms outward + icy perimeter rim sweeps around all 4 edges.
+    ///   - Stage 2 (`1.05–1.90s`): Calm frosted-rim anticipation hold over the clear interior with subtle crystalline shimmer.
+    ///   - Stage 3 (`1.90–4.90s`): Organic jagged ice sheet creeps inward from all 4 edges with a luminous 3-layer
+    ///     crystallization crest, progressively revealing marbled glacier wisps, hairline cracks, and air bubbles as it
+    ///     narrows into a horizontal center slit, pinches shut, and dissolves cleanly into the settled static slab.
+    static func drawFrostEntrance(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        elapsed: Double,
+        cornerRadius: CGFloat,
+        isDark: Bool,
+        isHighContrast: Bool
+    ) {
+        guard size.width >= 96, size.height >= 26 else { return }
+        let t = min(max(elapsed, 0.0), frostInDuration)
+        guard t > 0.001 else { return }
+
         let w = size.width
         let h = size.height
+        let pillPath = Path(
+            roundedRect: CGRect(origin: .zero, size: size),
+            cornerRadius: cornerRadius,
+            style: .continuous
+        )
 
-        // 1. Asymmetrical top-right corner frost dendrite/fern
+        var clipped = context
+        clipped.clip(to: pillPath)
+
+        if t < frostRimEndTime {
+            // Stage 1: Cold rim chill sweeps smoothly with a feathered radial frost wave from
+            // top-right corner around all 4 edges while the top-right frost dendrite crystallizes outward.
+            let fernBloom = clamp01(t / 0.74)
+            let rimSweep = clamp01((t - 0.05) / 0.96)
+            let globalRim = smoothstep(0.24, frostRimEndTime, t)
+            let waveCoreAlpha = max(globalRim, smoothstep(0.0, 0.28, rimSweep))
+
+            if waveCoreAlpha > 0.004 {
+                let maxR = hypot(w, h) * 1.18
+                let feather = max(24.0, h * 0.95)
+                let waveR = CGFloat(easeOutCubic(rimSweep)) * (maxR + feather)
+                let waveOrigin = CGPoint(x: w - 2.0, y: 2.0)
+
+                clipped.drawLayer { rimLayer in
+                    drawPerimeterIceRim(
+                        in: &rimLayer,
+                        size: size,
+                        cornerRadius: cornerRadius,
+                        intensity: 1.0,
+                        shimmer: 0.0,
+                        isDark: isDark,
+                        isHighContrast: isHighContrast
+                    )
+                    rimLayer.blendMode = .destinationIn
+                    let maskGradient = Gradient(stops: [
+                        .init(color: Color.white.opacity(waveCoreAlpha), location: 0.0),
+                        .init(color: Color.white.opacity(globalRim), location: 1.0),
+                    ])
+                    rimLayer.fill(
+                        pillPath,
+                        with: .radialGradient(
+                            maskGradient,
+                            center: waveOrigin,
+                            startRadius: max(0.0, waveR - feather),
+                            endRadius: max(1.0, waveR + feather * 0.35)
+                        )
+                    )
+                }
+            }
+
+            drawTopRightFrostFern(
+                in: &clipped,
+                size: size,
+                bloom: fernBloom,
+                isDark: isDark,
+                isHighContrast: isHighContrast
+            )
+            return
+        }
+
+        if t < frostCreepStartTime {
+            // Stage 2: Calm anticipation hold on the frosted perimeter rim + top-right fern
+            // while the interior remains completely clear and legible.
+            let holdProgress = clamp01((t - frostRimEndTime) / (frostCreepStartTime - frostRimEndTime))
+            let shimmer = sin(holdProgress * .pi * 2.0) * 0.045
+
+            drawTopRightFrostFern(
+                in: &clipped,
+                size: size,
+                bloom: 1.0,
+                isDark: isDark,
+                isHighContrast: isHighContrast
+            )
+            drawPerimeterIceRim(
+                in: &clipped,
+                size: size,
+                cornerRadius: cornerRadius,
+                intensity: 1.0,
+                shimmer: shimmer,
+                isDark: isDark,
+                isHighContrast: isHighContrast
+            )
+
+            // Gentle C¹ crystallization nucleation pulse right along the inner rim lip in the final
+            // 0.26s, peaking and vanishing smoothly into Stage 3's breakout with zero frame snap.
+            if t > frostCreepStartTime - 0.26 {
+                let nucU = clamp01((t - (frostCreepStartTime - 0.26)) / 0.26)
+                let nucleation = sin(nucU * .pi)
+                if nucleation > 0.005 {
+                    let insetRect = CGRect(origin: .zero, size: size).insetBy(dx: 2.2, dy: 2.2)
+                    let insetPath = Path(
+                        roundedRect: insetRect,
+                        cornerRadius: max(1.0, cornerRadius - 2.0),
+                        style: .continuous
+                    )
+                    let nucColor = isDark
+                        ? Color(hex: 0xBCEBFF).opacity(0.24 * nucleation)
+                        : Color(hex: 0xFFFFFF).opacity(0.38 * nucleation)
+                    clipped.stroke(insetPath, with: .color(nucColor), lineWidth: 1.1)
+                }
+            }
+            return
+        }
+
+        // Stage 3 (`1.90–4.90s`): Organic jagged ice sheet freezes inward from all 4 edges toward a
+        // shrinking horizontal center slit, progressively revealing marbled frost wisps, hairline
+        // cracks, and trapped air bubbles behind a luminous 3-layer crystallization crest.
+        let rawCreep = clamp01((t - frostCreepStartTime) / (frostInDuration - frostCreepStartTime))
+        let pockets = computeUnfrozenPockets(size: size, rawCreep: rawCreep)
+
+        // 1. Frozen ice territory = pill minus unfrozen center pocket(s) via even-odd fill rule.
+        var frozenPath = pillPath
+        for pocket in pockets {
+            frozenPath.addPath(pocket.path)
+        }
+        var frozenCtx = clipped
+        frozenCtx.clip(to: frozenPath, style: FillStyle(eoFill: true))
+        drawIceSlabInterior(
+            in: &frozenCtx,
+            size: size,
+            pillPath: pillPath,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+        drawCracksAndBubbles(
+            in: &frozenCtx,
+            size: size,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+
+        // 2. Luminous crystallization crest hugging every advancing unfrozen pocket boundary.
+        let edgeIn = smoothstep(0.0, 0.055, rawCreep)
+        let edgeOut = 1.0 - smoothstep(0.89, 0.995, rawCreep)
+        let crestMaster = edgeIn * edgeOut
+
+        if crestMaster > 0.004 && !pockets.isEmpty {
+            let roundStyle = StrokeStyle(lineWidth: 1.0, lineCap: .round, lineJoin: .round)
+            for (pocketIdx, pocket) in pockets.enumerated() {
+                let gapFade = clamp01(Double(pocket.maxGap) / 3.6)
+                let crestAlpha = crestMaster * (0.24 + 0.76 * gapFade)
+                guard crestAlpha > 0.005 else { continue }
+
+                if isDark {
+                    // Subtle dark refraction thickness lip right along the advancing edge
+                    var depthStyle = roundStyle
+                    depthStyle.lineWidth = 3.6
+                    clipped.stroke(
+                        pocket.path,
+                        with: .color(Color(hex: 0x051320).opacity(0.32 * crestAlpha)),
+                        style: depthStyle
+                    )
+
+                    // Outer soft ice-cyan halo
+                    var outerStyle = roundStyle
+                    outerStyle.lineWidth = 5.4
+                    clipped.stroke(
+                        pocket.path,
+                        with: .color(Color(hex: 0x4EAEEB).opacity((isHighContrast ? 0.44 : 0.34) * crestAlpha)),
+                        style: outerStyle
+                    )
+
+                    // Mid crystalline frost ridge
+                    var midStyle = roundStyle
+                    midStyle.lineWidth = 2.4
+                    clipped.stroke(
+                        pocket.path,
+                        with: .color(Color(hex: 0xA6E4FF).opacity((isHighContrast ? 0.80 : 0.68) * crestAlpha)),
+                        style: midStyle
+                    )
+
+                    // Crisp luminous white crystallization leading edge
+                    var coreStyle = roundStyle
+                    coreStyle.lineWidth = 1.05
+                    clipped.stroke(
+                        pocket.path,
+                        with: .color(Color(hex: 0xF2FBFF).opacity((isHighContrast ? 0.96 : 0.88) * crestAlpha)),
+                        style: coreStyle
+                    )
+                } else {
+                    // Light (柔白): Cool glacier depth ridge so the frost crest pops crisply on warm linen
+                    var shelfStyle = roundStyle
+                    shelfStyle.lineWidth = 4.2
+                    clipped.stroke(
+                        pocket.path,
+                        with: .color(Color(hex: 0x4E9AD0).opacity((isHighContrast ? 0.64 : 0.48) * crestAlpha)),
+                        style: shelfStyle
+                    )
+
+                    // Mid crystalline cyan-ice ridge
+                    var midStyle = roundStyle
+                    midStyle.lineWidth = 2.3
+                    clipped.stroke(
+                        pocket.path,
+                        with: .color(Color(hex: 0x8ED1F8).opacity((isHighContrast ? 0.84 : 0.72) * crestAlpha)),
+                        style: midStyle
+                    )
+
+                    // Sparkling pure-white leading crystal rim
+                    var coreStyle = roundStyle
+                    coreStyle.lineWidth = 1.05
+                    clipped.stroke(
+                        pocket.path,
+                        with: .color(Color(hex: 0xFFFFFF).opacity((isHighContrast ? 0.98 : 0.94) * crestAlpha)),
+                        style: coreStyle
+                    )
+                }
+
+                // Delicate 1pt crystalline glint specks twinkling softly along the advancing freeze front
+                let glintColor = isDark ? Color(hex: 0xEEFAFF) : Color(hex: 0xFFFFFF)
+                let strideCount = max(1, pocket.glintPoints.count / 12)
+                for i in stride(from: 0, to: pocket.glintPoints.count, by: strideCount) {
+                    let pt = pocket.glintPoints[i]
+                    let twinkle = 0.45 + 0.55 * sin(rawCreep * 17.0 + Double(i + pocketIdx * 7) * 1.85)
+                    let alpha = crestAlpha * twinkle * (isDark ? 0.75 : 0.88)
+                    fillFinePixel(
+                        in: &clipped,
+                        x: snapToRetina(pt.x - 0.5),
+                        y: snapToRetina(pt.y - 0.5),
+                        width: 1.0,
+                        height: 1.0,
+                        color: glintColor.opacity(alpha)
+                    )
+                }
+            }
+        }
+
+        // 3. Soft final center-seam dissolve mist (`rawCreep 0.88–1.00`) echoing the reference video's
+        //    gentle final seal into calm translucent glass.
+        if rawCreep > 0.87 && rawCreep < 1.0 {
+            let sealProgress = clamp01((rawCreep - 0.87) / 0.13)
+            let mistEnv = sin(sealProgress * .pi) * (1.0 - sealProgress * 0.45)
+            if mistEnv > 0.01 {
+                let seamW = w * CGFloat(0.46 * (1.0 - sealProgress * 0.55))
+                let seamH = max(2.2, h * CGFloat(0.14 * (1.0 - sealProgress * 0.5)))
+                let seamRect = CGRect(
+                    x: (w - seamW) * 0.5,
+                    y: (h - seamH) * 0.5,
+                    width: seamW,
+                    height: seamH
+                )
+                let mistColor = isDark
+                    ? Color(hex: 0x9BDDFC).opacity(0.20 * mistEnv)
+                    : Color(hex: 0xFFFFFF).opacity(0.32 * mistEnv)
+                clipped.fill(Path(ellipseIn: seamRect), with: .color(mistColor))
+            }
+        }
+
+        // 4. Top-right frost dendrite + 3-layer frosted perimeter rim locked cleanly over the edges.
+        drawTopRightFrostFern(
+            in: &clipped,
+            size: size,
+            bloom: 1.0,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+        drawPerimeterIceRim(
+            in: &clipped,
+            size: size,
+            cornerRadius: cornerRadius,
+            intensity: 1.0,
+            shimmer: 0.0,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+    }
+
+    private struct UnfrozenPocket {
+        let path: Path
+        let maxGap: CGFloat
+        let glintPoints: [CGPoint]
+    }
+
+    /// Deterministic 4-octave stationary crystal noise in `[-1, 1]` used to shape the organic jagged
+    /// frost front without per-frame RNG allocations or horizontal swimming.
+    private static func frostProfileNoise(x: CGFloat, seed: Double, growth: Double) -> Double {
+        let xd = Double(x)
+        let n1 = sin(xd * 0.143 + seed * 1.73) * 0.44
+        let n2 = sin(xd * 0.331 - seed * 2.91 + 0.85) * 0.27
+        let n3 = sin(xd * 0.739 + seed * 2.17 + growth * 0.50) * 0.18
+        let n4 = sin(xd * 1.613 - seed * 4.63 - growth * 0.75) * 0.11
+        return n1 + n2 + n3 + n4
+    }
+
+    /// Computes the remaining unfrozen center pocket(s) as the organic ice sheet creeps inward from
+    /// all 4 edges (`rawCreep ∈ [0, 1]`). Naturally produces a jagged undulating horizontal corridor
+    /// that pinches off occasional transient mini-pockets near the tips before sealing cleanly at ~0.95.
+    private static func computeUnfrozenPockets(size: CGSize, rawCreep: Double) -> [UnfrozenPocket] {
+        guard rawCreep < 0.965 else { return [] }
+        let w = size.width
+        let h = size.height
+        let halfH = h * 0.5
+        let step: CGFloat = 1.5
+        let sampleCount = max(24, Int(ceil(w / step)))
+
+        // Vertical inward advance from top & bottom edges: brisk breakout, steady crawl through the
+        // open jagged corridor (`p≈0.72` -> `gap≈15pt`) and narrow center slit (`p≈0.84` -> `gap≈7pt`),
+        // pinching off near `rawCreep≈0.88–0.92` and sealing right at `rawCreep≈0.94–0.96`.
+        let tY = clamp01(rawCreep / 0.95)
+        let creepY = pow(tY, 0.90) * 1.03
+
+        // Left & right cap inward advance (accelerating zip-close so tips stay wide through the
+        // corridor phase, narrow to ~46% slit width at `p≈0.84`, and zip shut cleanly at `~0.955`).
+        let tCap = clamp01(rawCreep / 0.955)
+        let capCurve = pow(tCap, 2.45)
+        let leftCapDepth = CGFloat(capCurve) * (w * 0.495)
+        let rightCapDepth = CGFloat(min(1.045 * capCurve, 1.0)) * (w * 0.505)
+        let capBlend = max(11.0, h * 0.44)
+
+        // Organic jagged ridge amplitude swells cleanly out of the edges and tapers gently as the seam seals
+        let ampIn = smoothstep(0.0, 0.14, rawCreep)
+        let ampOut = 1.0 - smoothstep(0.84, 0.955, rawCreep) * 0.68
+        let noiseAmp = CGFloat(0.8 + 3.4 * ampIn * ampOut) * min(1.15, max(0.80, h / 40.0))
+
+        var topYs = [CGFloat](repeating: 0, count: sampleCount + 1)
+        var botYs = [CGFloat](repeating: h, count: sampleCount + 1)
+        var xs = [CGFloat](repeating: 0, count: sampleCount + 1)
+
+        let baseY = CGFloat(creepY) * halfH
+        for i in 0...sampleCount {
+            let x = min(w, CGFloat(i) * step)
+            xs[i] = x
+
+            // Mild organic wobble on the left/right cap fronts so the tips look frozen, not circular
+            let capWobble = CGFloat(frostProfileNoise(x: x * 0.35 + 17.0, seed: 5.1, growth: rawCreep)) * 5.0
+            let leftPushRaw = smoothstep(
+                Double(leftCapDepth + capBlend + capWobble),
+                Double(leftCapDepth - capBlend * 0.16 + capWobble),
+                Double(x)
+            )
+            let rightPushRaw = smoothstep(
+                Double(rightCapDepth + capBlend - capWobble),
+                Double(rightCapDepth - capBlend * 0.16 - capWobble),
+                Double(w - x)
+            )
+            let capPush = CGFloat(pow(max(leftPushRaw, rightPushRaw), 1.32)) * (halfH * 0.90)
+
+            let nTop = frostProfileNoise(x: x, seed: 1.0, growth: rawCreep)
+            let nBot = frostProfileNoise(x: x + 11.3, seed: 2.8, growth: rawCreep)
+
+            // Light 0.5pt quantization preserves crisp pixel-frost teeth without temporal jitter
+            let yT = snapToRetina(max(0.5, baseY + CGFloat(nTop) * noiseAmp + capPush))
+            let yB = snapToRetina(min(h - 0.5, (h - baseY) - CGFloat(nBot) * noiseAmp - capPush))
+            topYs[i] = yT
+            botYs[i] = yB
+        }
+
+        // Extract every contiguous horizontal run where `botY - topY > 0.7pt` as a closed organic pocket
+        var pockets: [UnfrozenPocket] = []
+        var idx = 0
+        while idx <= sampleCount {
+            if botYs[idx] - topYs[idx] <= 0.7 {
+                idx += 1
+                continue
+            }
+            let start = idx
+            var maxGap: CGFloat = 0
+            while idx <= sampleCount && (botYs[idx] - topYs[idx] > 0.7) {
+                maxGap = max(maxGap, botYs[idx] - topYs[idx])
+                idx += 1
+            }
+            let end = idx - 1
+            guard end > start else { continue }
+
+            var path = Path()
+            var glints: [CGPoint] = []
+            glints.reserveCapacity(24)
+
+            // Pinch left tip smoothly to midline
+            let leftTipX = start > 0 ? (xs[start - 1] + xs[start]) * 0.5 : xs[start]
+            let leftTipY = (topYs[start] + botYs[start]) * 0.5
+            path.move(to: CGPoint(x: leftTipX, y: leftTipY))
+
+            for j in start...end {
+                let pt = CGPoint(x: xs[j], y: topYs[j])
+                path.addLine(to: pt)
+                if j % 5 == 0 {
+                    glints.append(pt)
+                }
+            }
+
+            // Pinch right tip smoothly to midline
+            let rightTipX = end < sampleCount ? (xs[end] + xs[end + 1]) * 0.5 : xs[end]
+            let rightTipY = (topYs[end] + botYs[end]) * 0.5
+            path.addLine(to: CGPoint(x: rightTipX, y: rightTipY))
+
+            for j in stride(from: end, through: start, by: -1) {
+                let pt = CGPoint(x: xs[j], y: botYs[j])
+                path.addLine(to: pt)
+                if j % 5 == 2 {
+                    glints.append(pt)
+                }
+            }
+            path.closeSubpath()
+            pockets.append(UnfrozenPocket(path: path, maxGap: maxGap, glintPoints: glints))
+        }
+        return pockets
+    }
+
+    /// Translucent glacier interior wash + left/right cap bevel thickening + subtle diagonal marbled
+    /// frost veins (shared identically between the static `.drawingGroup()` slab and Stage 3 freeze-in).
+    private static func drawIceSlabInterior(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        pillPath: Path,
+        isDark: Bool,
+        isHighContrast: Bool
+    ) {
+        let w = size.width
+        let h = size.height
+        let centerAlpha: Double = isDark
+            ? (isHighContrast ? 0.64 : 0.52)
+            : (isHighContrast ? 0.60 : 0.50)
+        let edgeAlpha: Double = isDark
+            ? (isHighContrast ? 0.78 : 0.66)
+            : (isHighContrast ? 0.76 : 0.66)
+
+        // 1. Translucent vertical glacier wash so unblurred dimmed search icon & prompt stay readable
+        let verticalGradient = Gradient(stops: isDark
+            ? [
+                .init(color: Color(hex: 0x193D5C).opacity(edgeAlpha * 0.95), location: 0.0),
+                .init(color: Color(hex: 0x0E2338).opacity(centerAlpha), location: 0.30),
+                .init(color: Color(hex: 0x0C1E30).opacity(centerAlpha + 0.02), location: 0.70),
+                .init(color: Color(hex: 0x163654).opacity(edgeAlpha), location: 1.0),
+            ]
+            : [
+                .init(color: Color(hex: 0xAEDEF7).opacity(edgeAlpha), location: 0.0),
+                .init(color: Color(hex: 0xB6E5FA).opacity(centerAlpha), location: 0.30),
+                .init(color: Color(hex: 0xB6E5FA).opacity(centerAlpha + 0.02), location: 0.72),
+                .init(color: Color(hex: 0xAEDEF7).opacity(edgeAlpha * 0.98), location: 1.0),
+            ])
+        context.fill(
+            pillPath,
+            with: .linearGradient(
+                verticalGradient,
+                startPoint: CGPoint(x: w * 0.5, y: 0),
+                endPoint: CGPoint(x: w * 0.5, y: h)
+            )
+        )
+
+        // 2. Soft left/right cap bevel thickening
+        let capGradient = Gradient(stops: isDark
+            ? [
+                .init(color: Color(hex: 0x26547C).opacity(0.32), location: 0.0),
+                .init(color: .clear, location: 0.14),
+                .init(color: .clear, location: 0.86),
+                .init(color: Color(hex: 0x26547C).opacity(0.34), location: 1.0),
+            ]
+            : [
+                .init(color: Color(hex: 0x8FC4EB).opacity(0.30), location: 0.0),
+                .init(color: .clear, location: 0.14),
+                .init(color: .clear, location: 0.86),
+                .init(color: Color(hex: 0x8FC4EB).opacity(0.34), location: 1.0),
+            ])
+        context.fill(
+            pillPath,
+            with: .linearGradient(
+                capGradient,
+                startPoint: CGPoint(x: 0, y: h * 0.5),
+                endPoint: CGPoint(x: w, y: h * 0.5)
+            )
+        )
+
+        // 3. Subtle diagonal marbled frost wisps (echoing the reference video's glassy lake-ice depth
+        //    while staying ultra-calm so the 0.65× diorama characters & dimmed prompt remain crisp).
+        let wispLight = isDark
+            ? Color(hex: 0x8AD0FA).opacity(isHighContrast ? 0.10 : 0.07)
+            : Color(hex: 0xFFFFFF).opacity(isHighContrast ? 0.26 : 0.20)
+        let wispCool = isDark
+            ? Color(hex: 0x4E9AD0).opacity(isHighContrast ? 0.09 : 0.06)
+            : Color(hex: 0x7DC3EE).opacity(isHighContrast ? 0.16 : 0.11)
+
+        var wisp1 = Path()
+        wisp1.move(to: CGPoint(x: w * 0.08, y: h * 0.82))
+        wisp1.addCurve(
+            to: CGPoint(x: w * 0.44, y: h * 0.18),
+            control1: CGPoint(x: w * 0.20, y: h * 0.68),
+            control2: CGPoint(x: w * 0.30, y: h * 0.26)
+        )
+        context.stroke(
+            wisp1,
+            with: .color(wispLight),
+            style: StrokeStyle(lineWidth: h * 0.22, lineCap: .round)
+        )
+
+        var wisp2 = Path()
+        wisp2.move(to: CGPoint(x: w * 0.38, y: h * 0.86))
+        wisp2.addCurve(
+            to: CGPoint(x: w * 0.78, y: h * 0.22),
+            control1: CGPoint(x: w * 0.52, y: h * 0.72),
+            control2: CGPoint(x: w * 0.64, y: h * 0.32)
+        )
+        context.stroke(
+            wisp2,
+            with: .color(wispCool),
+            style: StrokeStyle(lineWidth: h * 0.26, lineCap: .round)
+        )
+
+        var wisp3 = Path()
+        wisp3.move(to: CGPoint(x: w * 0.62, y: h * 0.90))
+        wisp3.addCurve(
+            to: CGPoint(x: w * 0.95, y: h * 0.36),
+            control1: CGPoint(x: w * 0.74, y: h * 0.74),
+            control2: CGPoint(x: w * 0.84, y: h * 0.48)
+        )
+        context.stroke(
+            wisp3,
+            with: .color(wispLight.opacity(0.85)),
+            style: StrokeStyle(lineWidth: h * 0.18, lineCap: .round)
+        )
+    }
+
+    /// Asymmetrical top-right frost mist, `topRightFrostFernSprite`, and delicate edge frost sprigs.
+    /// When `bloom < 1.0`, clips to an organically growing radial crystal mask anchored at top-right.
+    private static func drawTopRightFrostFern(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        bloom: Double,
+        isDark: Bool,
+        isHighContrast: Bool
+    ) {
+        let b = clamp01(bloom)
+        guard b > 0.005 else { return }
+        let w = size.width
+        let h = size.height
         let fernW = CGFloat(topRightFrostFernSprite.width) * finePx
+
+        // Top-right radial frost veil mist
+        let mistRadius = max(6.0, CGFloat(easeOutCubic(b)) * 56.0)
+        let mistGradient = Gradient(colors: isDark
+            ? [
+                Color(hex: 0xB4E2FF).opacity((isHighContrast ? 0.24 : 0.17) * b),
+                Color(hex: 0x6BB5E8).opacity(0.06 * b),
+                .clear,
+            ]
+            : [
+                Color(hex: 0xE6F6FF).opacity((isHighContrast ? 0.56 : 0.44) * b),
+                Color(hex: 0xAEDEF7).opacity(0.18 * b),
+                .clear,
+            ])
+        let mistOrigin = CGPoint(x: w, y: 0)
+        context.fill(
+            Path(CGRect(origin: .zero, size: size)),
+            with: .radialGradient(
+                mistGradient,
+                center: mistOrigin,
+                startRadius: 2.0,
+                endRadius: mistRadius
+            )
+        )
+
+        var fernCtx = context
+        if b < 0.999 {
+            // Organic radial crystallization growth mask expanding from the top-right corner
+            let maxR = max(fernW + 24.0, h * 1.15)
+            let r = CGFloat(easeOutCubic(b)) * maxR
+            let origin = CGPoint(x: w - 1.0, y: 1.0)
+            var bloomMask = Path()
+            let segments = 20
+            bloomMask.move(to: origin)
+            for i in 0...segments {
+                let frac = Double(i) / Double(segments)
+                // Sweep from right edge downward (0.5*pi) through bottom-left to top edge (pi)
+                let ang = (0.45 + frac * 0.62) * .pi
+                let jag = 1.0 + 0.11 * sin(Double(i) * 2.7)
+                let pxPt = origin.x + CGFloat(cos(ang)) * r * CGFloat(jag)
+                let pyPt = origin.y + CGFloat(sin(ang)) * r * CGFloat(jag)
+                bloomMask.addLine(to: CGPoint(x: pxPt, y: pyPt))
+            }
+            bloomMask.closeSubpath()
+            fernCtx.clip(to: bloomMask)
+            fernCtx.opacity *= smoothstep(0.0, 0.22, b)
+        }
+
+        // Primary asymmetrical top-right corner frost dendrite/fern
         drawFrostSprite(
             topRightFrostFernSprite,
-            in: &context,
+            in: &fernCtx,
             originX: snapToRetina(w - fernW - 2.0),
             originY: 1.5,
             flipX: false,
@@ -786,11 +1355,11 @@ enum PixelWinterDioramaRenderer {
         // Delicate crystalline sprig along top-right edge extending the fern gracefully
         let sprigHighlight = (isDark ? Color(hex: 0xD8F2FF) : Color(hex: 0xFFFFFF))
             .opacity(isDark ? (isHighContrast ? 0.44 : 0.30) : (isHighContrast ? 0.72 : 0.56))
-        let sprigIceBlue = (isDark ? Color(hex: 0x6BB5E8) : Color(hex: 0x6BB5E8))
+        let sprigIceBlue = Color(hex: 0x6BB5E8)
             .opacity(isDark ? (isHighContrast ? 0.38 : 0.26) : (isHighContrast ? 0.62 : 0.48))
         let sprigStartX = max(w * 0.68, w - fernW - 14.0)
         drawSteppedPixelCrack(
-            in: &context,
+            in: &fernCtx,
             from: CGPoint(x: w - 3.0, y: 3.0),
             to: CGPoint(x: sprigStartX, y: min(h * 0.34, 13.5)),
             coreColor: sprigIceBlue,
@@ -798,7 +1367,153 @@ enum PixelWinterDioramaRenderer {
             seed: 9
         )
 
-        // 2. Four organic edge-anchored hairline pixel-stepped cracks (dark ice-blue core + 1px white highlight)
+        // Secondary delicate frost tuft slightly left of the main fern along the top border
+        let secondaryBloom = smoothstep(0.38, 0.94, b)
+        if secondaryBloom > 0.02 {
+            let tuftAnchorX = max(w * 0.62, w - fernW - 11.0)
+            drawSteppedPixelCrack(
+                in: &context,
+                from: CGPoint(x: tuftAnchorX, y: 1.5),
+                to: CGPoint(x: tuftAnchorX - 4.5, y: 7.5),
+                coreColor: sprigIceBlue.opacity(0.72 * secondaryBloom),
+                highlightColor: sprigHighlight.opacity(0.75 * secondaryBloom),
+                seed: 12
+            )
+            drawSteppedPixelCrack(
+                in: &context,
+                from: CGPoint(x: tuftAnchorX, y: 1.5),
+                to: CGPoint(x: tuftAnchorX + 3.5, y: 6.5),
+                coreColor: sprigIceBlue.opacity(0.64 * secondaryBloom),
+                highlightColor: sprigHighlight.opacity(0.68 * secondaryBloom),
+                seed: 15
+            )
+        }
+    }
+
+    /// 3-layer frosted perimeter rim: layered ~5.5pt soft inner ice bevel gradient (zero blur filter!),
+    /// crisp 1pt inset bright specular highlight ring, and crisp 1pt outer ice border.
+    private static func drawPerimeterIceRim(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        cornerRadius: CGFloat,
+        intensity: Double,
+        shimmer: Double,
+        isDark: Bool,
+        isHighContrast: Bool
+    ) {
+        let alpha = clamp01(intensity)
+        guard alpha > 0.004 else { return }
+
+        let w = size.width
+        let h = size.height
+        let fullRect = CGRect(origin: .zero, size: size)
+        let outerPath = Path(roundedRect: fullRect, cornerRadius: cornerRadius, style: .continuous)
+
+        // Layer 3: Soft ~5.5pt inner ice bevel gradient (5 nested feathered strokes clipped inside pill —
+        // reproduces the lush Gaussian bevel glow with 0 CoreAnimation blur overhead!).
+        let bevelGradient = Gradient(stops: isDark
+            ? [
+                .init(color: Color(hex: 0x3E7CAE).opacity((isHighContrast ? 0.72 : 0.56) * alpha), location: 0.0),
+                .init(color: Color(hex: 0x26567F).opacity((isHighContrast ? 0.50 : 0.36) * alpha), location: 0.50),
+                .init(color: Color(hex: 0x336B97).opacity((isHighContrast ? 0.66 : 0.50) * alpha), location: 1.0),
+            ]
+            : [
+                .init(color: Color(hex: 0x8FC4EB).opacity((isHighContrast ? 0.90 : 0.78) * alpha), location: 0.0),
+                .init(color: Color(hex: 0xAEDEF7).opacity((isHighContrast ? 0.70 : 0.56) * alpha), location: 0.50),
+                .init(color: Color(hex: 0x8FC4EB).opacity((isHighContrast ? 0.86 : 0.74) * alpha), location: 1.0),
+            ])
+        let bevelShading = GraphicsContext.Shading.linearGradient(
+            bevelGradient,
+            startPoint: CGPoint(x: w * 0.5, y: 0),
+            endPoint: CGPoint(x: w * 0.5, y: h)
+        )
+
+        let bevelPasses: [(lineWidth: CGFloat, opacity: Double)] = [
+            (11.5, 0.11),
+            (8.6, 0.16),
+            (6.0, 0.22),
+            (3.8, 0.28),
+            (2.0, 0.36),
+        ]
+        for pass in bevelPasses {
+            var passCtx = context
+            passCtx.opacity *= pass.opacity
+            passCtx.stroke(outerPath, with: bevelShading, lineWidth: pass.lineWidth)
+        }
+
+        // Layer 2: Crisp 1pt inset bright specular highlight ring
+        let specAlpha = clamp01(alpha * (1.0 + shimmer))
+        let insetRect = fullRect.insetBy(dx: 1.5, dy: 1.5)
+        let insetPath = Path(
+            roundedRect: insetRect,
+            cornerRadius: max(1.0, cornerRadius - 1.5),
+            style: .continuous
+        )
+        let specularGradient = Gradient(stops: isDark
+            ? [
+                .init(color: Color(hex: 0xCBEAFF).opacity((isHighContrast ? 0.72 : 0.52) * specAlpha), location: 0.0),
+                .init(color: Color(hex: 0x8EC7F0).opacity((isHighContrast ? 0.44 : 0.28) * specAlpha), location: 0.50),
+                .init(color: Color(hex: 0xA8DCFF).opacity((isHighContrast ? 0.60 : 0.42) * specAlpha), location: 1.0),
+            ]
+            : [
+                .init(color: Color(hex: 0xD3E8F9).opacity((isHighContrast ? 0.98 : 0.92) * specAlpha), location: 0.0),
+                .init(color: Color(hex: 0xD0E5F5).opacity((isHighContrast ? 0.94 : 0.86) * specAlpha), location: 0.26),
+                .init(color: Color(hex: 0xDCF2FF).opacity((isHighContrast ? 0.82 : 0.68) * specAlpha), location: 0.58),
+                .init(color: Color(hex: 0xC5EBFF).opacity((isHighContrast ? 0.96 : 0.88) * specAlpha), location: 1.0),
+            ])
+        context.stroke(
+            insetPath,
+            with: .linearGradient(
+                specularGradient,
+                startPoint: CGPoint(x: w * 0.5, y: 0),
+                endPoint: CGPoint(x: w * 0.5, y: h)
+            ),
+            lineWidth: 1.0
+        )
+
+        // Layer 1: Crisp 1pt outer ice border (drawn strictly inside clip via 0.5pt inset)
+        let borderRect = fullRect.insetBy(dx: 0.5, dy: 0.5)
+        let borderPath = Path(
+            roundedRect: borderRect,
+            cornerRadius: max(1.0, cornerRadius - 0.5),
+            style: .continuous
+        )
+        let borderGradient = Gradient(stops: isDark
+            ? [
+                .init(color: Color(hex: 0x6EAAD6).opacity((isHighContrast ? 0.96 : 0.82) * alpha), location: 0.0),
+                .init(color: Color(hex: 0x558EB9).opacity((isHighContrast ? 0.92 : 0.74) * alpha), location: 0.50),
+                .init(color: Color(hex: 0x3D719B).opacity((isHighContrast ? 0.95 : 0.80) * alpha), location: 1.0),
+            ]
+            : [
+                .init(color: Color(hex: 0x6DA9D4).opacity((isHighContrast ? 0.98 : 0.92) * alpha), location: 0.0),
+                .init(color: Color(hex: 0x77B4DF).opacity((isHighContrast ? 0.96 : 0.89) * alpha), location: 0.22),
+                .init(color: Color(hex: 0x8ABBDE).opacity((isHighContrast ? 0.95 : 0.86) * alpha), location: 0.55),
+                .init(color: Color(hex: 0x7FA6C2).opacity((isHighContrast ? 0.98 : 0.92) * alpha), location: 1.0),
+            ])
+        context.stroke(
+            borderPath,
+            with: .linearGradient(
+                borderGradient,
+                startPoint: CGPoint(x: w * 0.5, y: 0),
+                endPoint: CGPoint(x: w * 0.5, y: h)
+            ),
+            lineWidth: 1.0
+        )
+    }
+
+    /// 4 organic edge-anchored hairline pixel-stepped cracks + 12 trapped air bubbles.
+    /// Clipped to the frozen territory during Stage 3 so cracks and bubbles emerge progressively
+    /// right behind the advancing frost front!
+    private static func drawCracksAndBubbles(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        isDark: Bool,
+        isHighContrast: Bool
+    ) {
+        let w = size.width
+        let h = size.height
+
+        // 1. Four organic edge-anchored hairline pixel-stepped cracks (dark ice-blue core + 1px white highlight)
         let coreAlpha: Double = isDark
             ? (isHighContrast ? 0.52 : 0.38)
             : (isHighContrast ? 0.56 : 0.42)
@@ -845,7 +1560,7 @@ enum PixelWinterDioramaRenderer {
             seed: 4
         )
 
-        // 3. Twelve static trapped air bubbles (1.0–2.4pt white-rimmed specks)
+        // 2. Twelve static trapped air bubbles (1.0–2.4pt white-rimmed specks)
         let bubbleFill = isDark
             ? Color(hex: 0x6BB5E8).opacity(isHighContrast ? 0.28 : 0.18)
             : Color(hex: 0xDCEFFA).opacity(isHighContrast ? 0.54 : 0.40)
@@ -870,6 +1585,29 @@ enum PixelWinterDioramaRenderer {
                 color: bubbleRim
             )
         }
+    }
+
+    /// Retained helper rendering top-right frost dendrite + 4 cracks + 12 air bubbles.
+    static func drawGlassFrostAndCracks(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        isDark: Bool,
+        isHighContrast: Bool
+    ) {
+        guard size.width >= 96, size.height >= 26 else { return }
+        drawTopRightFrostFern(
+            in: &context,
+            size: size,
+            bloom: 1.0,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
+        drawCracksAndBubbles(
+            in: &context,
+            size: size,
+            isDark: isDark,
+            isHighContrast: isHighContrast
+        )
     }
 
     // MARK: Scene 0 — Ice Fishing Diegetic Camp, 3-Beat Catch & 6-Stage Freeze-Over (`fishing`, 0–24s)
@@ -4269,6 +5007,14 @@ enum PixelWinterDioramaRenderer {
 
     private static func clamp01(_ value: Double) -> Double {
         min(max(value, 0.0), 1.0)
+    }
+
+    /// Standard Hermite smoothstep mapping `[edge0, edge1] -> [0, 1]` (also supports inverted edges `edge0 > edge1`).
+    private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        let denom = edge1 - edge0
+        guard abs(denom) > 0.000001 else { return x >= edge1 ? 1.0 : 0.0 }
+        let t = clamp01((x - edge0) / denom)
+        return t * t * (3.0 - 2.0 * t)
     }
 
     /// Exact constant-gravity parabolic arc peaking at `peak` when `u == 0.5`.

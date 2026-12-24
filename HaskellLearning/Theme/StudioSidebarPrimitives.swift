@@ -523,7 +523,7 @@ public struct StudioSidebarSearchField: View {
                 } else {
                     tx.disablesAnimations = false
                     tx.animation = isOverlayVisiblyShown
-                        ? .easeOut(duration: 0.45)
+                        ? .easeOut(duration: 0.50)
                         : .easeOut(duration: 0.15)
                 }
             }
@@ -669,7 +669,7 @@ public struct StudioSidebarSearchField: View {
                     tx.animation = .easeOut(duration: 0.15)
                 } else {
                     tx.disablesAnimations = false
-                    tx.animation = .easeOut(duration: 0.55)
+                    tx.animation = .easeOut(duration: 0.50)
                 }
             }
             .allowsHitTesting(false)
@@ -703,11 +703,14 @@ public struct StudioSidebarSearchField: View {
         unmountTask = nil
 
         // Mount invisibly on Frame 0 so the static frosted texture rasterizes once before fade-in.
+        // In production idle mode, keep the TimelineView paused on the calm empty frosted pane
+        // while the 0.50s crystal frost-in settles, then release Wave 1 smoothly from the edge.
+        let hasDebugOverride = (debugEasterEggScene != nil) || (debugEasterEggOffset != nil)
         var mountTx = Transaction()
         mountTx.disablesAnimations = true
         withTransaction(mountTx) {
             isDismissingEasterEgg = false
-            isEasterEggRunning = true
+            isEasterEggRunning = hasDebugOverride
             if !isEasterEggMounted {
                 easterEggOpacity = 0.0
                 isEasterEggMounted = true
@@ -719,6 +722,25 @@ public struct StudioSidebarSearchField: View {
             return
         }
         easterEggOpacity = 1.0
+
+        if !hasDebugOverride {
+            do {
+                try await Task.sleep(nanoseconds: 520_000_000)
+            } catch {
+                return
+            }
+            while !Task.isCancelled && (store?.isReaderActivelyScrolling ?? false) {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard !Task.isCancelled, canShowEasterEgg, isEasterEggMounted, !isDismissingEasterEgg else {
+                return
+            }
+            var startTx = Transaction()
+            startTx.disablesAnimations = true
+            withTransaction(startTx) {
+                isEasterEggRunning = true
+            }
+        }
     }
 }
 

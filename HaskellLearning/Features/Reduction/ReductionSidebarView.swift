@@ -128,8 +128,6 @@ private struct ReductionSidebarTopHeader: View {
 private struct ReductionEquationalSidebarPane: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Binding var searchQuery: String
@@ -374,8 +372,6 @@ private struct ReductionEquationalSidebarPane: View {
 /// 0ms list diffing on sub-tab switches and O(2) per-row isolation on playground selection.
 private struct ReductionPlaygroundsSidebarPane: View {
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
 
     @Binding var playgroundSearchQuery: String
 

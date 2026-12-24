@@ -134,7 +134,6 @@ public struct PatternsSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectionStore = PatternsSidebarSelectionStore()

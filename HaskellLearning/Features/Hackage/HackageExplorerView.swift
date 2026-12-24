@@ -686,7 +686,7 @@ struct HackageReverseLinksSection: View {
             VStack(alignment: .leading, spacing: 14) {
                 EditorialSectionHeader(title: "延伸精读")
 
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     HStack(spacing: 10) {
                         ForEach(chapters) { chapter in
                             StudioCrossLinkPill(
@@ -713,6 +713,7 @@ struct HackageReverseLinksSection: View {
                     }
                     .padding(.trailing, 16)
                 }
+                .scrollIndicators(.hidden)
             }
         }
     }
@@ -736,7 +737,7 @@ struct HeroDeclarationPlate: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 Text(highlighted)
                     .font(EditorialFonts.scaledCode(17.5, weight: .medium, scale: fontScale))
                     .foregroundStyle(palette.codeInk)
@@ -746,11 +747,12 @@ struct HeroDeclarationPlate: View {
                     .padding(.horizontal, 20)
                     .padding(.vertical, 20)
             }
+            .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HairlineDivider()
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 Text(importLine)
                     .font(EditorialFonts.scaledCodeCaption(fontScale))
                     .foregroundStyle(palette.secondaryInk)
@@ -758,6 +760,7 @@ struct HeroDeclarationPlate: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .accessibilityLabel("导入语句：\(importLine)")
             }
+            .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.vertical, 11)

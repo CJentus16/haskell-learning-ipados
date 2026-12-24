@@ -624,7 +624,7 @@ private struct PatternEditorialArticleView: View {
             EditorialSectionHeader(title: "核心要点")
 
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(pattern.keyTakeaways.enumerated()), id: \.offset) { index, takeaway in
+                ForEach(Array(pattern.keyTakeaways.enumerated()), id: \.element) { index, takeaway in
                     HStack(alignment: .top, spacing: 15) {
                         Text(String(format: "%02d", index + 1))
                             .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale).monospacedDigit())
@@ -681,7 +681,7 @@ private struct PatternEditorialArticleView: View {
             VStack(alignment: .leading, spacing: 14) {
                 EditorialSectionHeader(title: "延伸精读")
 
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     HStack(spacing: 10) {
                         ForEach(pattern.relatedChapterIds, id: \.self) { chapterId in
                             let title = repository.chapter(id: chapterId)?.title ?? "第 \(String(format: "%02d", chapterId)) 章"
@@ -708,6 +708,7 @@ private struct PatternEditorialArticleView: View {
                         }
                     }
                 }
+                .scrollIndicators(.hidden)
             }
         }
     }

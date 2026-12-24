@@ -1793,25 +1793,11 @@ public extension Color {
 
 // MARK: - Environment Keys (iPadOS 17.0+)
 
-private struct EditorialPaletteKey: EnvironmentKey {
-    static let defaultValue: EditorialPalette = .light
-}
-
-private struct StudioFontScaleKey: EnvironmentKey {
-    static let defaultValue: ReaderFontScale = .standard
-}
-
 public extension EnvironmentValues {
-    var editorialPalette: EditorialPalette {
-        get { self[EditorialPaletteKey.self] }
-        set { self[EditorialPaletteKey.self] = newValue }
-    }
+    @Entry var editorialPalette: EditorialPalette = .light
 
     /// Global app-wide typography scale (`小 / 标准 / 大`) injected at root and observed by every module.
-    var studioFontScale: ReaderFontScale {
-        get { self[StudioFontScaleKey.self] }
-        set { self[StudioFontScaleKey.self] = newValue }
-    }
+    @Entry var studioFontScale: ReaderFontScale = .standard
 }
 
 public extension View {

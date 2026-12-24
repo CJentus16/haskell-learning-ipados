@@ -110,7 +110,7 @@ struct RootShellView: View {
                 max: EditorialMetrics.sidebarMaxWidth
             )
             .modifier(SidebarTitleSyncModifier())
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
         } detail: {
             ZStack {
                 // Single opaque 128x128 tiled paper-grain backdrop behind keep-alive detail views.
@@ -129,7 +129,7 @@ struct RootShellView: View {
                     .modifier(LiveStudioPaletteProvider())
             }
             .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 regularDetailToolbar
             }
@@ -1070,7 +1070,7 @@ private struct CompactRootWorkspaceView: View {
                 .environment(\.owningWorkspaceMode, .reader)
                 .background(palette.canvas.ignoresSafeArea())
                 .navigationTitle(compactReaderTitle)
-                .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         compactDirectoryButton(for: .reader, label: "章节目录")
@@ -1092,7 +1092,7 @@ private struct CompactRootWorkspaceView: View {
                 .environment(\.owningWorkspaceMode, .reduction)
                 .background(palette.canvas.ignoresSafeArea())
                 .navigationTitle(AppMode.reduction.title)
-                .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         compactDirectoryButton(for: .reduction, label: "归约场景目录")
@@ -1114,7 +1114,7 @@ private struct CompactRootWorkspaceView: View {
                 .environment(\.owningWorkspaceMode, .typeclass)
                 .background(palette.canvas.ignoresSafeArea())
                 .navigationTitle(AppMode.typeclass.title)
-                .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         compactDirectoryButton(for: .typeclass, label: "类型类与 Typed Holes 目录")
@@ -1134,7 +1134,7 @@ private struct CompactRootWorkspaceView: View {
         NavigationStack(path: $compactMorePath) {
             CompactReferenceHubView(modes: Self.referenceModes)
                 .navigationTitle("速查与精进")
-                .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         StudioAppearanceButton()
@@ -1145,7 +1145,7 @@ private struct CompactRootWorkspaceView: View {
                         .environment(\.owningWorkspaceMode, mode)
                         .background(palette.canvas.ignoresSafeArea())
                         .navigationTitle(mode.title)
-                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .topBarTrailing) {
                                 compactDirectoryButton(for: mode, label: "\(mode.title)目录")
@@ -1178,7 +1178,7 @@ private struct CompactRootWorkspaceView: View {
         NavigationStack {
             compactSidebarView(for: mode)
                 .navigationTitle(mode.title)
-                .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("完成") {
@@ -1295,15 +1295,9 @@ private struct RootHudToastOverlayView: View {
 private struct RootScratchpadSheetModifier: ViewModifier {
     @Environment(AppStateStore.self) private var store
 
-    private var isPresentedBinding: Binding<Bool> {
-        Binding(
-            get: { store.showScratchpad },
-            set: { store.showScratchpad = $0 }
-        )
-    }
-
     func body(content: Content) -> some View {
-        content.sheet(isPresented: isPresentedBinding) {
+        @Bindable var store = store
+        content.sheet(isPresented: $store.showScratchpad) {
             PencilScratchpadView(chapterId: store.activeChapterId)
                 .modifier(LiveStudioAppearanceProvider())
                 .presentationDetents([.large])

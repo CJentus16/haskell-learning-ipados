@@ -203,7 +203,7 @@ struct StudioModeSwitcherCapsule: View {
         .fixedSize(horizontal: true, vertical: false)
         .contentShape(Capsule())
         .highPriorityGesture(liquidScrubGesture)
-        .coordinateSpace(name: Self.trackSpaceName)
+        .coordinateSpace(.named(Self.trackSpaceName))
 
         if #available(iOS 26.0, *) {
             strip

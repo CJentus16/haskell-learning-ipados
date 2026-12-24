@@ -478,12 +478,13 @@ public struct CodePlateView: View {
                         .font(EditorialFonts.scaledCode(11, weight: .semibold, scale: fontScale))
                         .foregroundStyle(palette.jade)
                         .padding(.top, 2)
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollView(.horizontal) {
                         Text(expectedOutput)
                             .font(EditorialFonts.scaledCodeCaption(fontScale))
                             .foregroundStyle(palette.codeInk.opacity(0.92))
                             .textSelection(.enabled)
                     }
+                    .scrollIndicators(.hidden)
                 }
             }
 
@@ -625,13 +626,14 @@ public struct PitfallCalloutView: View {
                 .font(EditorialFonts.scaledCode(12, weight: .semibold, scale: fontScale))
                 .foregroundStyle(accent)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 Text(HaskellSyntaxHighlighter.highlight(code))
                     .font(EditorialFonts.scaledCodeInline(fontScale))
                     .foregroundStyle(palette.ink)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
             }
+            .scrollIndicators(.hidden)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

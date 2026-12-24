@@ -380,7 +380,6 @@ struct AppleBooksReadingFolioPill: View {
     let onJumpToAnchor: (String, Int?) -> Void
     let onJumpToChapterAnchor: (Int, String?) -> Void
 
-    @Environment(\.editorialPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var isScrubberPresented: Bool = false
@@ -452,7 +451,6 @@ struct AppleBooksReadingFolioLivePill: View, Equatable {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     private var totalSections: Int {
@@ -773,7 +771,7 @@ private struct AppleBooksSectionScrubberPopover: View {
 
     // Compact Touch Section Jump List (+ Active Checkpoint Quick Jump)
     private var sectionJumpList: some View {
-        ScrollView(.vertical, showsIndicators: false) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(prepared.sectionsMeta) { section in
                     let isCurrent = section.index == activeSectionIndex
@@ -852,6 +850,7 @@ private struct AppleBooksSectionScrubberPopover: View {
                 }
             }
         }
+        .scrollIndicators(.hidden)
         .frame(maxHeight: 236)
     }
 
@@ -990,7 +989,7 @@ private struct AppleBooksSectionScrubberPopover: View {
             }
             .padding(.vertical, 8)
         } else {
-            ScrollView(.vertical, showsIndicators: false) {
+            ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(entries) { entry in
                         Button {
@@ -1049,6 +1048,7 @@ private struct AppleBooksSectionScrubberPopover: View {
                 }
                 .padding(.vertical, 2)
             }
+            .scrollIndicators(.hidden)
             .frame(maxHeight: 286)
         }
     }

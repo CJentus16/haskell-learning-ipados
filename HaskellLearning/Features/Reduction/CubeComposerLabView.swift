@@ -354,7 +354,7 @@ public struct CubeComposerLabView: View {
     // MARK: Puzzle Selector Strip
 
     private var puzzleSelectorStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(Array(CubeComposerPuzzle.all.enumerated()), id: \.element.id) { idx, item in
                     let isSelected = !isSandboxMode && idx == puzzleIndex
@@ -426,6 +426,7 @@ public struct CubeComposerLabView: View {
             }
             .padding(.vertical, 2)
         }
+        .scrollIndicators(.hidden)
     }
 
     // MARK: Open Architectural Puzzle Header

@@ -441,7 +441,7 @@ struct StandaloneChapterWindowView: View {
             }
             .background(activePalette.canvas.ignoresSafeArea())
             .navigationTitle(windowTitle)
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button {

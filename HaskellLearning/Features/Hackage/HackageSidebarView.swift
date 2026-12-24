@@ -1150,7 +1150,7 @@ private struct HackageFilterChipBar: View {
 
     var body: some View {
         ScrollViewReader { scrollProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 ZStack(alignment: .leading) {
                     // Layer 1: Resting chip capsules behind the sliding active pill.
                     ForEach(items) { item in
@@ -1193,8 +1193,9 @@ private struct HackageFilterChipBar: View {
                     .padding(.trailing, 24)
                 }
                 .padding(.vertical, 3)
-                .coordinateSpace(name: chipSpaceId)
+                .coordinateSpace(.named(chipSpaceId))
             }
+            .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
             .mask(
                 HStack(spacing: 0) {

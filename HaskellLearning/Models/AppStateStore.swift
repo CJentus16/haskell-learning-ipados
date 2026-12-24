@@ -57,24 +57,9 @@ public enum AppMode: String, CaseIterable, Identifiable, Codable, Hashable, Send
 
 // MARK: - Shared Workspace Environment Keys & Active Mode Guard
 
-private struct OwningWorkspaceModeKey: EnvironmentKey {
-    static let defaultValue: AppMode? = nil
-}
-
-private struct StudioSidebarVisibleKey: EnvironmentKey {
-    static let defaultValue: Bool = true
-}
-
 public extension EnvironmentValues {
-    var owningWorkspaceMode: AppMode? {
-        get { self[OwningWorkspaceModeKey.self] }
-        set { self[OwningWorkspaceModeKey.self] = newValue }
-    }
-
-    var isStudioSidebarVisible: Bool {
-        get { self[StudioSidebarVisibleKey.self] }
-        set { self[StudioSidebarVisibleKey.self] = newValue }
-    }
+    @Entry var owningWorkspaceMode: AppMode? = nil
+    @Entry var isStudioSidebarVisible: Bool = true
 }
 
 public struct WorkspaceActiveModeGuard: View {

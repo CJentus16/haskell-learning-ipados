@@ -975,7 +975,7 @@ public struct StudioSidebarFilterStrip: View {
     }
 
     public var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 ForEach(options) { option in
                     StudioSidebarFilterChip(
@@ -994,6 +994,7 @@ public struct StudioSidebarFilterStrip: View {
             )
             .padding(.vertical, 1)
         }
+        .scrollIndicators(.hidden)
     }
 }
 

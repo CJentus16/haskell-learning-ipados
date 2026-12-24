@@ -2,15 +2,8 @@ import SwiftUI
 
 // MARK: - Playground Viewport Width Environment
 
-private struct StudioPlaygroundWidthKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
 internal extension EnvironmentValues {
-    var studioPlaygroundWidth: CGFloat {
-        get { self[StudioPlaygroundWidthKey.self] }
-        set { self[StudioPlaygroundWidthKey.self] = newValue }
-    }
+    @Entry var studioPlaygroundWidth: CGFloat = 0
 }
 
 // MARK: - Interactive Playgrounds Entry & Sidebar Components
@@ -219,9 +212,6 @@ private struct InteractivePlaygroundMasthead: View {
 /// Reusable sidebar rows for the 4 Interactive FP Instruments, ready to embed inside `ReductionSidebarView`.
 public struct InteractivePlaygroundSidebarRows: View {
     @Environment(AppStateStore.self) private var store
-    @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init() {}
 

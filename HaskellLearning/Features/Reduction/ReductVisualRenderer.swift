@@ -647,7 +647,15 @@ private struct ReductRedexCapsuleNodeView: View {
 
 private struct ReductTappableRedexWrapperView<Content: View>: View {
     let context: ReductVisualRenderContext
-    @ViewBuilder let content: () -> Content
+    let content: Content
+
+    init(
+        context: ReductVisualRenderContext,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.context = context
+        self.content = content()
+    }
 
     var body: some View {
         let isHybrid = context.isHybrid
@@ -694,7 +702,7 @@ private struct ReductTappableRedexWrapperView<Content: View>: View {
                 }
             }
 
-            content()
+            content
                 .fixedSize()
         }
         .fixedSize()

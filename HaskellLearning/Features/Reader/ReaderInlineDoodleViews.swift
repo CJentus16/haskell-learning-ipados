@@ -941,7 +941,6 @@ public struct ReaderDoodleFloatingDock: View {
     public let onDone: () -> Void
 
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.studioFontScale) private var fontScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

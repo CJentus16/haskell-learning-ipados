@@ -541,12 +541,14 @@ public struct StrudelSongStudioView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollView(.horizontal) {
                         scalePickerContent
                     }
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    .scrollIndicators(.hidden)
+                    ScrollView(.horizontal) {
                         barCreativeActionsContent
                     }
+                    .scrollIndicators(.hidden)
                 }
             }
         }
@@ -727,7 +729,7 @@ public struct StrudelSongStudioView: View {
 
         return Group {
             if isCompactWidth {
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(StudioInstrument.allCases) { inst in
                             mixerChannelCard(instrument: inst, bar: activeBar)
@@ -735,6 +737,7 @@ public struct StrudelSongStudioView: View {
                         }
                     }
                 }
+                .scrollIndicators(.hidden)
             } else {
                 HStack(spacing: 8) {
                     ForEach(StudioInstrument.allCases) { inst in

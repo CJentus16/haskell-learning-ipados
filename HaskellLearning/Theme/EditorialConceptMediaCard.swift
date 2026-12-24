@@ -674,7 +674,7 @@ public struct EditorialConceptMediaCard: View {
 
     private var lottieSpeedSelector: some View {
         HStack(spacing: 2) {
-            ForEach(Array(Self.speedOptions.enumerated()), id: \.offset) { idx, option in
+            ForEach(Array(Self.speedOptions.enumerated()), id: \.element) { idx, option in
                 let isSelected = (lottieSpeedIndex % Self.speedOptions.count) == idx
                 let label = Self.speedLabel(for: option)
 

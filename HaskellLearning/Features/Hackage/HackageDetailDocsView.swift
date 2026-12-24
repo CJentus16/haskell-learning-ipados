@@ -286,7 +286,7 @@ struct CuratedSignatureDocView: View {
                     showCodeBackground: false
                 )
 
-                ScrollView(.horizontal, showsIndicators: false) {
+                ScrollView(.horizontal) {
                     Text(highlightedLawsById[law.id] ?? AttributedString(law.equation))
                         .font(EditorialFonts.scaledCodeInline(fontScale))
                         .foregroundStyle(palette.codeInk)
@@ -295,6 +295,7 @@ struct CuratedSignatureDocView: View {
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                 }
+                .scrollIndicators(.hidden)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: StudioRadius.sm, style: .continuous)

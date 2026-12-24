@@ -114,7 +114,6 @@ public struct PencilScratchpadView: View {
     @Environment(AppStateStore.self) private var store: AppStateStore?
     @Environment(\.editorialPalette) private var palette
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.dismiss) private var dismiss
     @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -138,7 +137,7 @@ public struct PencilScratchpadView: View {
         NavigationStack {
             canvasStack
                 .navigationTitle("第 \(String(format: "%02d", chapterId)) 章 · 草稿纸")
-                .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     scratchpadToolbarContent
                 }

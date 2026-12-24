@@ -1092,7 +1092,7 @@ public struct OpticsLensLabView: View {
                 if lensOp == .set {
                     controlGroup(title: "目标新值") {
                         EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 8) {
-                            ForEach(Array(lensPath.presetSetValues.enumerated()), id: \.offset) { idx, val in
+                            ForEach(Array(lensPath.presetSetValues.enumerated()), id: \.element) { idx, val in
                                 opticChip("\"\(val)\"", isSelected: lensSetChoiceIndex == idx) {
                                     lensSetChoiceIndex = idx
                                     triggerBeamSweep()

@@ -190,7 +190,7 @@ internal struct ReductionHeroStage: View, Equatable {
 
     private func heroExpressionCanvas(redexAccent: Color, canTapRedex: Bool) -> some View {
         ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 Group {
                     if !compact && fadingLevel != .code {
                         ReductVisualExpressionView(
@@ -229,7 +229,8 @@ internal struct ReductionHeroStage: View, Equatable {
                 .padding(.top, showTopBar ? (compact ? 14 : 20) : (compact ? 24 : 32))
                 .padding(.bottom, compact ? 24 : 28)
             }
-            .coordinateSpace(name: ReductionChoreography.stageCoordinateSpace)
+            .scrollIndicators(.hidden)
+            .coordinateSpace(.named(ReductionChoreography.stageCoordinateSpace))
             .frame(maxWidth: .infinity, minHeight: compact ? 76 : 120, alignment: .leading)
             .onGeometryChange(for: CGSize.self) { proxy in
                 proxy.size
@@ -337,7 +338,7 @@ internal struct ReductionHeroStage: View, Equatable {
     private func transformationDiffContent(redexAccent: Color) -> some View {
         if hideContractumSpoiler {
             let redexPreview = step.outgoingDiff?.fromRedex ?? step.redex
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 HStack(alignment: .center, spacing: 9) {
                     Text(redexPreview)
                         .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
@@ -366,11 +367,12 @@ internal struct ReductionHeroStage: View, Equatable {
                     .fixedSize(horizontal: true, vertical: false)
                 }
             }
+            .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("预测挑战：\(redexPreview) 将归约为什么？")
         } else if let outgoing = step.outgoingDiff {
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     Text(outgoing.fromRedex)
                         .font(EditorialFonts.scaledCode(13.5, weight: .medium, scale: fontScale))
@@ -388,6 +390,7 @@ internal struct ReductionHeroStage: View, Equatable {
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
+            .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("归约变换：\(outgoing.fromRedex) 归约为 \(outgoing.toContractum)")

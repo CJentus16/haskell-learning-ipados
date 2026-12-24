@@ -286,7 +286,7 @@ public struct StudioLiquidSegmentedControl<Option: Hashable & Identifiable>: Vie
             }
         }
         .padding(Self.trackPadding)
-        .coordinateSpace(name: trackSpaceId)
+        .coordinateSpace(.named(trackSpaceId))
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { newWidth in
@@ -836,7 +836,7 @@ public struct StudioLiquidFilterChipBar<Item: Hashable & Identifiable>: View {
 
     public var body: some View {
         ScrollViewReader { scrollProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal) {
                 ZStack(alignment: .leading) {
                     // Layer 1: Resting chip capsules behind the gliding liquid pill so the active pill
                     // always slides cleanly OVER inactive tracks and UNDER foreground labels.
@@ -890,8 +890,9 @@ public struct StudioLiquidFilterChipBar<Item: Hashable & Identifiable>: View {
                     .padding(.trailing, 20)
                 }
                 .padding(.vertical, 3)
-                .coordinateSpace(name: chipSpaceId)
+                .coordinateSpace(.named(chipSpaceId))
             }
+            .scrollIndicators(.hidden)
             .mask(
                 HStack(spacing: 0) {
                     Color.black

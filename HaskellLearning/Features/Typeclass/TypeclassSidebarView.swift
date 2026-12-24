@@ -10,7 +10,6 @@ public struct TypeclassSidebarView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.studioFontScale) private var fontScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var studio = TypeclassStudioCoordinator.shared
@@ -607,7 +606,6 @@ public struct TypeclassSidebarView: View {
 private struct TypeclassSidebarSelectionBridge: View {
     @Environment(AppStateStore.self) private var store
     @Environment(CurriculumRepository.self) private var repository
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let selectionStore: TypeclassSidebarSelectionStore
     let defaultNodeId: String?

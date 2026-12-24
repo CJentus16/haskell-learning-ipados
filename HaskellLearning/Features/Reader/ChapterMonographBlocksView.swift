@@ -418,7 +418,6 @@ struct MonographObjectivesIndexView: View {
     let fontScale: ReaderFontScale
 
     @Environment(\.editorialPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     @State private var isExpanded: Bool = false
@@ -1701,7 +1700,7 @@ struct MonographCrossLinksView: View {
                     Text("Hackage 签名")
                         .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
                         .foregroundStyle(palette.mutedInk)
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollView(.horizontal) {
                         HStack(spacing: 8) {
                             ForEach(links.hackageRefs) { item in
                                 ReaderLightweightCrossLinkPill(
@@ -1718,6 +1717,7 @@ struct MonographCrossLinksView: View {
                             }
                         }
                     }
+                    .scrollIndicators(.hidden)
                 }
             }
         }

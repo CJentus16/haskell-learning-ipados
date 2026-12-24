@@ -441,7 +441,7 @@ private struct ReductionConceptMediaSheetView: View {
 
     private var mediaSwitcherBar: some View {
         let labels = pillTitles
-        return ScrollView(.horizontal, showsIndicators: false) {
+        return ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(Array(animations.enumerated()), id: \.element.id) { idx, item in
                     let isSelected = idx == safeSelectedIndex
@@ -489,6 +489,7 @@ private struct ReductionConceptMediaSheetView: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 8)
         }
+        .scrollIndicators(.hidden)
         .background(palette.canvas)
     }
 }
@@ -1518,7 +1519,7 @@ private struct ReductionLottieSpeedControlView: View {
         let safeIdx = speedOptions.isEmpty ? 0 : (speedIndex % speedOptions.count)
         if showExpandedPills {
             HStack(spacing: 2) {
-                ForEach(Array(speedOptions.enumerated()), id: \.offset) { idx, option in
+                ForEach(Array(speedOptions.enumerated()), id: \.element) { idx, option in
                     let isSelected = safeIdx == idx
                     Button {
                         onSelectSpeedIndex(idx)

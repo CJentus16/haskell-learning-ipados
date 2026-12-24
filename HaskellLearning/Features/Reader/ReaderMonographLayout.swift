@@ -851,30 +851,50 @@ final class ReaderMonographLayout: UICollectionViewLayout {
         rebuildGeometry()
     }
 
+    struct HeightUpdateResult {
+        let changed: Bool
+        let oldFrame: CGRect
+        let delta: CGFloat
+    }
+
     /// O(N - idx) incremental height shift for hosted interactive cells (Quiz debrief, Exercise blank-fill,
     /// Opener goals) when `.onGeometryChange` reports a settled height delta (`> 1pt`).
-    /// Returns `true` if layout geometry actually changed.
+    /// Allocates fresh `UICollectionViewLayoutAttributes` instances for all shifted items (NEVER mutating
+    /// previously returned instances in-place) so UIKit reliably applies every new frame with 0pt overlap.
     @discardableResult
-    func updateHeight(at index: Int, forBlockId blockId: String, to newHeight: CGFloat) -> Bool {
+    func updateHeight(at index: Int, forBlockId blockId: String, to newHeight: CGFloat) -> HeightUpdateResult {
         let clampedH = max(1, ceil(newHeight))
         hostedHeightOverrides[blockId] = clampedH
 
-        guard index >= 0, index < itemFrames.count else { return false }
+        guard index >= 0, index < itemFrames.count else {
+            return HeightUpdateResult(changed: false, oldFrame: .zero, delta: 0)
+        }
         let oldFrame = itemFrames[index]
         let delta = clampedH - oldFrame.height
-        guard abs(delta) > 1.0 else { return false }
+        guard abs(delta) > 1.0 else {
+            return HeightUpdateResult(changed: false, oldFrame: oldFrame, delta: 0)
+        }
 
         itemFrames[index].size.height = clampedH
-        cachedAttributes[index].frame = itemFrames[index]
+        let updatedTargetAttr = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: index, section: 0))
+        updatedTargetAttr.frame = itemFrames[index]
+        cachedAttributes[index] = updatedTargetAttr
 
         if index + 1 < itemFrames.count {
             for i in (index + 1)..<itemFrames.count {
                 itemFrames[i].origin.y += delta
-                cachedAttributes[i].frame = itemFrames[i]
+                let shiftedAttr = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: i, section: 0))
+                shiftedAttr.frame = itemFrames[i]
+                cachedAttributes[i] = shiftedAttr
             }
         }
         totalContentHeight = max(0, totalContentHeight + delta)
-        return true
+        return HeightUpdateResult(changed: true, oldFrame: oldFrame, delta: delta)
+    }
+
+    func blockFrame(at index: Int) -> CGRect? {
+        guard index >= 0, index < itemFrames.count else { return nil }
+        return itemFrames[index]
     }
 
     func blockOriginY(at index: Int) -> CGFloat? {
@@ -969,8 +989,9 @@ final class ReaderMonographLayout: UICollectionViewLayout {
             if frame.minY > rect.maxY {
                 break
             }
-            if frame.maxY >= rect.minY {
-                visible.append(cachedAttributes[i])
+            if frame.maxY >= rect.minY,
+               let copied = cachedAttributes[i].copy() as? UICollectionViewLayoutAttributes {
+                visible.append(copied)
             }
         }
         return visible
@@ -982,7 +1003,7 @@ final class ReaderMonographLayout: UICollectionViewLayout {
               indexPath.item < cachedAttributes.count else {
             return nil
         }
-        return cachedAttributes[indexPath.item]
+        return cachedAttributes[indexPath.item].copy() as? UICollectionViewLayoutAttributes
     }
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {

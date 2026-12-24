@@ -1,20 +1,45 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Persistent Expansion State for Hosted Monograph Disclosures (Survives UICollectionView Cell Recycling)
+
+@MainActor
+@Observable
+final class ReaderMonographExpansionState {
+    private var goalsExpandedByChapter: [Int: Bool] = [:]
+
+    func isGoalsExpanded(for chapterId: Int) -> Bool {
+        goalsExpandedByChapter[chapterId] ?? false
+    }
+
+    func setGoalsExpanded(_ expanded: Bool, for chapterId: Int) {
+        if goalsExpandedByChapter[chapterId] != expanded {
+            goalsExpandedByChapter[chapterId] = expanded
+        }
+    }
+}
+
 // MARK: - 1. Museum-Grade Swiss-Japanese Monograph Opener (Zero Numeral Overlap)
 
 struct MonographOpenerView: View {
     let opener: PreparedOpener
     let fontScale: ReaderFontScale
     let isWideDetail: Bool
+    let expansionState: ReaderMonographExpansionState?
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    init(opener: PreparedOpener, fontScale: ReaderFontScale, isWideDetail: Bool) {
+    init(
+        opener: PreparedOpener,
+        fontScale: ReaderFontScale,
+        isWideDetail: Bool,
+        expansionState: ReaderMonographExpansionState? = nil
+    ) {
         self.opener = opener
         self.fontScale = fontScale
         self.isWideDetail = isWideDetail
+        self.expansionState = expansionState
     }
 
     var body: some View {
@@ -92,11 +117,13 @@ struct MonographOpenerView: View {
                     )
                 }
 
-                // 4. Clean Hairline-Bounded Preface Objectives (Silky EditorialFluidDisclosure, collapsed by default)
+                // 4. Clean Hairline-Bounded Preface Objectives (Silky EditorialFluidDisclosure, persisted across recycling)
                 if !opener.learningGoals.isEmpty {
                     MonographObjectivesIndexView(
+                        chapterId: opener.chapterId,
                         goals: opener.learningGoals,
-                        fontScale: fontScale
+                        fontScale: fontScale,
+                        expansionState: expansionState
                     )
                 } else {
                     HairlineDivider(structural: true)
@@ -313,25 +340,21 @@ struct MonographEpigraphBlockView: View {
         let railColor = isHighlighted
             ? archival.rail
             : palette.accent.opacity(palette.isHighContrast ? 0.90 : 0.55)
-        let activeQuoteSurface = isWideDetail ? quoteWideSurface : quoteNarrowSurface
-
         let quoteContent = HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 8) {
-                if !isHighlighted, let activeQuoteSurface {
-                    MonographProseSurfaceRepresentable(surface: activeQuoteSurface)
-                        .equatable()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
-                    Text(quote)
-                        .font(.system(size: round((isWideDetail ? 16.5 : 16) * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
-                        .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
-                        .lineSpacing(isWideDetail ? 8 : 7.5)
-                }
+                Text(quote)
+                    .font(.system(size: round((isWideDetail ? 16.5 : 16) * fontScale.scaleFactor), weight: .regular, design: .serif).italic())
+                    .foregroundStyle(isHighlighted ? palette.ink : palette.secondaryInk)
+                    .lineSpacing(isWideDetail ? 8 : 7.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let source {
                     Text("— \(source)")
                         .font(EditorialFonts.scaledFootnote(fontScale).italic())
                         .foregroundStyle(isHighlighted ? palette.secondaryInk : palette.mutedInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -413,21 +436,58 @@ struct MonographEpigraphBlockView: View {
 }
 
 /// Isolated silky collapsible index for chapter learning goals (`研读目标`).
+/// Persists expanded state via `ReaderMonographExpansionState` so scrolling the opener cell
+/// off-screen and back on never collapses expanded goals or mismatches cached layout height.
 struct MonographObjectivesIndexView: View {
+    let chapterId: Int
     let goals: [PreparedLearningGoal]
     let fontScale: ReaderFontScale
+    let expansionState: ReaderMonographExpansionState?
 
     @Environment(\.editorialPalette) private var palette
     @Environment(\.legibilityWeight) private var legibilityWeight
 
-    @State private var isExpanded: Bool = false
+    @State private var localIsExpanded: Bool = false
+
+    init(
+        chapterId: Int = 0,
+        goals: [PreparedLearningGoal],
+        fontScale: ReaderFontScale,
+        expansionState: ReaderMonographExpansionState? = nil
+    ) {
+        self.chapterId = chapterId
+        self.goals = goals
+        self.fontScale = fontScale
+        self.expansionState = expansionState
+    }
+
+    private var isExpanded: Bool {
+        if let expansionState {
+            return expansionState.isGoalsExpanded(for: chapterId)
+        }
+        return localIsExpanded
+    }
+
+    private var isExpandedBinding: Binding<Bool> {
+        Binding(
+            get: { isExpanded },
+            set: { newValue in
+                ReaderInteractiveTapGate.markHandled()
+                if let expansionState {
+                    expansionState.setGoalsExpanded(newValue, for: chapterId)
+                } else {
+                    localIsExpanded = newValue
+                }
+            }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HairlineDivider()
 
             EditorialFluidDisclosure(
-                isExpanded: $isExpanded,
+                isExpanded: isExpandedBinding,
                 showChevron: true,
                 chevronTint: palette.accent,
                 headerPadding: EdgeInsets(top: 12, leading: 4, bottom: 12, trailing: 4),
@@ -467,9 +527,6 @@ struct MonographObjectivesIndexView: View {
                 .padding(.bottom, 18)
             }
             .accessibilityValue(isExpanded ? "已展开" : "已收起")
-            .onChange(of: isExpanded) { _, _ in
-                ReaderInteractiveTapGate.markHandled()
-            }
 
             HairlineDivider(structural: true)
         }

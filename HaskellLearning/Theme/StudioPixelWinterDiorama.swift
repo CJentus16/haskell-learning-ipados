@@ -969,9 +969,17 @@ enum PixelWinterDioramaRenderer {
             let sledW = CGFloat(sledSprite.width) * px
             let sledH = CGFloat(sledSprite.height) * px
             let sledY = layout.iceBaseY - sledH
-            drawContactShadow(in: &context, centerX: layout.sledParkX + sledW * 0.5, baselineY: layout.iceBaseY, radiusX: sledW * 0.48, isDark: isDark)
-            drawIceReflection(sledSprite, in: &context, originX: layout.sledParkX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
-            drawSprite(sledSprite, in: &context, originX: layout.sledParkX, originY: sledY, maxWidth: layout.width, flipX: false, isDark: isDark)
+            // Subtle damped settle rock when sled parks at 1.80s, and soft load-drop squash when tent loads at 20.15s
+            var sledPhysics = ActorPhysicsTransform.identity
+            if localT < 2.25 {
+                let settle = dampedSpring(elapsed: localT - 1.80, damping: 8.5, omega: 18.0)
+                sledPhysics.tiltAngle = settle * 0.032
+            } else if localT >= 20.15 && localT < 20.65 {
+                sledPhysics = landingSquash(elapsed: localT - 20.15, strength: 0.08, damping: 10.0, omega: 20.0)
+            }
+            drawContactShadow(in: &context, centerX: layout.sledParkX + sledW * 0.5, baselineY: layout.iceBaseY, radiusX: sledW * 0.48 * sledPhysics.scaleX, isDark: isDark)
+            drawIceReflection(sledSprite, in: &context, originX: layout.sledParkX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark, scaleX: sledPhysics.scaleX, scaleY: sledPhysics.scaleY, tiltAngle: sledPhysics.tiltAngle)
+            drawSprite(sledSprite, in: &context, originX: layout.sledParkX, originY: sledY, maxWidth: layout.width, flipX: false, isDark: isDark, scaleX: sledPhysics.scaleX, scaleY: sledPhysics.scaleY, tiltAngle: sledPhysics.tiltAngle)
         }
 
         // 4. Laid Auger Beside Ice Hole (present strictly between laying down at 4.50s and picking up at 17.25s)
@@ -979,43 +987,62 @@ enum PixelWinterDioramaRenderer {
             let augW = CGFloat(augerLaidSprite.width) * px
             let augH = CGFloat(augerLaidSprite.height) * px
             let augY = layout.iceBaseY - augH
+            let settle = localT < 4.95 ? landingSquash(elapsed: localT - 4.50, strength: 0.07, damping: 11.0, omega: 22.0) : .identity
             drawContactShadow(in: &context, centerX: layout.augerRestX + augW * 0.5, baselineY: layout.iceBaseY, radiusX: augW * 0.46, isDark: isDark)
-            drawIceReflection(augerLaidSprite, in: &context, originX: layout.augerRestX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
-            drawSprite(augerLaidSprite, in: &context, originX: layout.augerRestX, originY: augY, maxWidth: layout.width, flipX: false, isDark: isDark)
+            drawIceReflection(augerLaidSprite, in: &context, originX: layout.augerRestX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark, scaleX: settle.scaleX, scaleY: settle.scaleY, tiltAngle: settle.tiltAngle)
+            drawSprite(augerLaidSprite, in: &context, originX: layout.augerRestX, originY: augY, maxWidth: layout.width, flipX: false, isDark: isDark, scaleX: settle.scaleX, scaleY: settle.scaleY, tiltAngle: settle.tiltAngle)
         }
 
         // 5. Angler Choreography + Dragged Sled / Spinning Auger / Fishing Rod & 3-Beat Ballistic Catch
         if localT < 1.80 {
-            // Enter from Left edge dragging loaded sled (true sub-pixel glide, ZERO alpha fade)
+            // Enter from Left edge dragging loaded sled with rhythmic pull-surge inertia & slack-to-taut catenary tow rope
             let norm = clamp01(localT / 1.80)
             let u = easeOutCubic(norm)
             let speed = 1.15 * (1.0 - norm) * (1.0 - norm)
             let pullPhase = u * 5.0
             let pullIdx = coupledStrideIndex(u: u, cycles: 5.0, frameCount: anglerPullSledFrames.count, speed: speed)
             let bob = strideMicroBob(u: norm, stridePhase: pullPhase)
+            let moveEnv = sin(norm * .pi)
+            let haulEffort = max(0.0, 1.0 - norm * 1.12)
 
             let sledW = CGFloat(woodenSledLoadedSprite.width) * px
             let sledH = CGFloat(woodenSledLoadedSprite.height) * px
-            let sledX = lerpCG(-sledW - 26.0 * px, layout.sledParkX, u)
+            let baseSledX = lerpCG(-sledW - 26.0 * px, layout.sledParkX, u)
+            // Sled trails with subtle inertia surge synced to angler footsteps, then coasts smoothly into park (`0` at norm=1!)
+            let surgeLag = CGFloat(sin(pullPhase * 2.0 * .pi - 0.85) * 0.72 * moveEnv) * px
+            let coastGlide = CGFloat(sin(clamp01((norm - 0.62) / 0.38) * .pi) * 1.05) * px
+            let sledX = baseSledX + surgeLag + coastGlide
             let sledY = layout.iceBaseY - sledH
-            let anglerX = sledX + sledW + 2.0 * px
+            let anglerX = baseSledX + sledW + 2.0 * px
             let anglerSprite = anglerPullSledFrames[pullIdx]
             let anglerY = layout.iceBaseY - CGFloat(anglerSprite.height) * px - bob
 
-            // Tow rope bridging sled front runner seamlessly to built-in rope exit (col 0, rows 16–17)
-            drawSteppedLine(
+            // Dynamic forward lean into heavy haul resistance + rhythmic breathing heave + stride compression
+            let heavePulse = sin(pullPhase * 2.0 * .pi) * moveEnv
+            let anglerPhysics = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.045 * haulEffort + 0.028 * heavePulse),
+                scaleY: CGFloat(1.0 - 0.045 * haulEffort - 0.028 * heavePulse),
+                tiltAngle: (0.17 * haulEffort + 0.036 * heavePulse)
+            ).composed(with: idleBreathing(time: localT, amplitude: 0.012))
+
+            // Tow rope snaps taut during active haul and droops into a natural catenary curve as sled coasts to a stop
+            let ropeTension = clamp01(haulEffort * 1.45 - Double(coastGlide / (1.4 * px)) * 0.45)
+            let ropeSag = CGFloat((1.0 - ropeTension) * 2.6 + 0.25) * px
+            let sledTilt = Double(heavePulse) * 0.022
+            drawCatenaryLine(
                 in: &context,
                 from: CGPoint(x: sledX + sledW - 2.0 * px, y: layout.iceBaseY - 3.5 * px),
-                to: CGPoint(x: anglerX + 0.5 * px, y: anglerY + 16.5 * px),
+                to: CGPoint(x: anglerX + 0.8 * px, y: anglerY + 16.5 * px),
+                sag: ropeSag,
                 color: lineColor
             )
             drawContactShadow(in: &context, centerX: sledX + sledW * 0.5, baselineY: layout.iceBaseY, radiusX: sledW * 0.48, isDark: isDark)
-            drawIceReflection(woodenSledLoadedSprite, in: &context, originX: sledX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
-            drawSprite(woodenSledLoadedSprite, in: &context, originX: sledX, originY: sledY, maxWidth: layout.width, flipX: false, isDark: isDark)
+            drawIceReflection(woodenSledLoadedSprite, in: &context, originX: sledX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark, tiltAngle: sledTilt)
+            drawSprite(woodenSledLoadedSprite, in: &context, originX: sledX, originY: sledY, maxWidth: layout.width, flipX: false, isDark: isDark, tiltAngle: sledTilt)
 
-            drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark)
+            drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark, physics: anglerPhysics)
         } else if localT < 3.10 {
-            // Unload bundle from sled (1.80..2.25s) & pitch tent (2.25..3.10s)
+            // Unload bundle from sled (1.80..2.25s) & pitch tent with effort heave (2.25..3.10s)
             let norm = clamp01((localT - 1.80) / 0.45)
             let u = easeInOutCubic(norm)
             let speed = localT < 2.25 ? (1.2 * sin(norm * .pi)) : 0.0
@@ -1027,23 +1054,50 @@ enum PixelWinterDioramaRenderer {
                 ? anglerCarryBundleFrames[carryIdx]
                 : anglerCrouchSprite
             let flipX = localT >= 2.25
-            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: flipX, isDark: isDark)
+
+            let physics: ActorPhysicsTransform
+            if localT < 2.25 {
+                let env = sin(norm * .pi)
+                physics = ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.045 * env),
+                    scaleY: CGFloat(1.0 - 0.045 * env),
+                    tiltAngle: 0.11 * env
+                ).composed(with: strideSquash(u: norm, stridePhase: carryPhase, strength: 0.024))
+            } else {
+                // Rhythmic tent-pitching squat & effort rock synced to tent pop-up at 2.55s & 2.85s
+                let pitchU = clamp01((localT - 2.25) / 0.85)
+                let env = sin(pitchU * .pi)
+                let heave = sin(pitchU * 3.0 * .pi)
+                physics = ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.055 * env + 0.03 * heave * env),
+                    scaleY: CGFloat(1.0 - 0.055 * env - 0.03 * heave * env),
+                    tiltAngle: -0.09 * env - 0.045 * heave * env
+                ).composed(with: idleBreathing(time: localT))
+            }
+            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: flipX, isDark: isDark, physics: physics)
         } else if localT < 3.55 {
-            // Walk right to drill position
+            // Walk right to drill position with velocity-derived lean & stride squash
             let norm = clamp01((localT - 3.10) / 0.45)
             let u = easeInOutCubic(norm)
             let walkPhase = u * 2.5
             let walkIdx = coupledStrideIndex(u: u, cycles: 2.5, frameCount: anglerWalkEmptyFrames.count, speed: max(0.30, sin(norm * .pi)))
             let bob = strideMicroBob(u: norm, stridePhase: walkPhase)
             let anglerX = lerpCG(layout.tentX + 16.0 * px, layout.drillStandX, u)
-            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark)
+            let env = sin(norm * .pi)
+            let physics = ActorPhysicsTransform(
+                scaleX: 1.0,
+                scaleY: 1.0,
+                tiltAngle: 0.095 * env
+            ).composed(with: strideSquash(u: norm, stridePhase: walkPhase))
+            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark, physics: physics)
         } else if localT < 4.50 {
-            // Auger Drill + smooth sinusoidal torso heave + circular white snow-spray ring!
+            // Auger Drill: brief anticipation wind-up -> dynamic forward torque lean + rhythmic downward heave!
             let drillPhase = localT - 3.55
             let drillU = clamp01(drillPhase / 0.95)
             let env = sin(drillU * .pi)
             let jitterX = CGFloat(sin(drillPhase * 32.0) * 0.45 * env) * px
-            let torsoHeave = CGFloat((0.5 - 0.5 * cos(drillPhase * 14.0)) * 0.65 * env) * px
+            let heaveWave = (0.5 - 0.5 * cos(drillPhase * 14.0)) * env
+            let torsoHeave = CGFloat(heaveWave * 0.65) * px
             let anglerSprite = anglerDrillFrames[drillTick]
             let augerSprite = augerDrillFrames[augerSpinTick]
             let augerW = CGFloat(augerSprite.width) * px
@@ -1051,8 +1105,19 @@ enum PixelWinterDioramaRenderer {
             let augerX = layout.holeCenterX - augerW * 0.5 + jitterX
             let augerY = layout.iceBaseY - augerH + 1.5 * px + torsoHeave * 0.45
 
-            drawGroundedActor(anglerSprite, in: &context, x: layout.drillStandX + jitterX, baselineY: layout.iceBaseY, hop: torsoHeave, maxWidth: layout.width, flipX: false, isDark: isDark)
-            drawSprite(augerSprite, in: &context, originX: augerX, originY: augerY, maxWidth: layout.width, flipX: false, isDark: isDark)
+            // Brief anticipation crouch/brace before leaning into heavy ice-drilling torque
+            let windUp = drillPhase < 0.14
+                ? anticipationCrouch(norm: drillPhase / 0.14, squash: 0.065, leanBack: 0.07, facingRight: true)
+                : .identity
+            let drillEffort = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.058 * heaveWave),
+                scaleY: CGFloat(1.0 - 0.058 * heaveWave),
+                tiltAngle: (0.145 * env + 0.042 * sin(drillPhase * 14.0) * env)
+            )
+            let augerWobble = sin(drillPhase * 24.0) * 0.038 * env
+
+            drawGroundedActor(anglerSprite, in: &context, x: layout.drillStandX + jitterX, baselineY: layout.iceBaseY, hop: torsoHeave * 0.65, maxWidth: layout.width, flipX: false, isDark: isDark, physics: windUp.composed(with: drillEffort))
+            drawSprite(augerSprite, in: &context, originX: augerX, originY: augerY, maxWidth: layout.width, flipX: false, isDark: isDark, tiltAngle: augerWobble)
             drawAugerSnowSprayRing(
                 in: &context,
                 centerX: layout.holeCenterX,
@@ -1061,16 +1126,22 @@ enum PixelWinterDioramaRenderer {
                 isDark: isDark
             )
         } else if localT < 5.10 {
-            // Step smoothly left from hole to casting spot after laying auger
+            // Step smoothly left from hole to casting spot with smooth turnaround banking
             let norm = clamp01((localT - 4.50) / 0.60)
             let u = easeInOutCubic(norm)
             let walkPhase = u * 3.5
             let walkIdx = coupledStrideIndex(u: u, cycles: 3.5, frameCount: anglerWalkEmptyFrames.count, speed: max(0.30, sin(norm * .pi)))
             let bob = strideMicroBob(u: norm, stridePhase: walkPhase)
             let anglerX = lerpCG(layout.drillStandX, layout.anglerFishX, u)
-            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: u < 0.78, isDark: isDark)
+            let env = sin(norm * .pi)
+            let physics = ActorPhysicsTransform(
+                scaleX: 1.0,
+                scaleY: 1.0,
+                tiltAngle: -0.095 * env
+            ).composed(with: strideSquash(u: norm, stridePhase: walkPhase))
+            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: u < 0.78, isDark: isDark, physics: physics)
         } else if localT < 16.60 {
-            // Cast (5.10..5.65s), Calm Bobbing (5.65..8.60s), 3-Beat Ballistic Catch (8.60..12.95s), Calm Resume (12.95..16.60s)
+            // Cast (5.10..5.68s), Damped Buoyancy Idle (5.68..8.60s), 3-Beat Ballistic Catch (8.60..12.95s), Calm Resume (12.95..16.60s)
             drawFishingActivePhase(
                 in: &context,
                 layout: layout,
@@ -1080,7 +1151,7 @@ enum PixelWinterDioramaRenderer {
                 isDark: isDark
             )
         } else if localT < 17.30 {
-            // Stow rod & walk right to pick up laid auger
+            // Stow rod & walk right to pick up laid auger (ends with crouch anticipation)
             let norm = clamp01((localT - 16.60) / 0.70)
             let u = easeInOutCubic(norm)
             let walkPhase = u * 4.0
@@ -1088,18 +1159,32 @@ enum PixelWinterDioramaRenderer {
             let bob = localT >= 17.05 ? 0 : strideMicroBob(u: norm, stridePhase: walkPhase)
             let anglerX = lerpCG(layout.anglerFishX, layout.augerRestX - 12.0 * px, u)
             let sprite = localT >= 17.05 ? anglerCrouchSprite : anglerWalkEmptyFrames[walkIdx]
-            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark)
+            let physics: ActorPhysicsTransform
+            if localT >= 17.05 {
+                let cNorm = clamp01((localT - 17.05) / 0.25)
+                physics = anticipationCrouch(norm: cNorm, squash: 0.065, leanBack: -0.08, facingRight: true)
+            } else {
+                physics = ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: 0.095 * sin(norm * .pi))
+                    .composed(with: strideSquash(u: norm, stridePhase: walkPhase))
+            }
+            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: false, isDark: isDark, physics: physics)
         } else if localT < 18.25 {
-            // Carry auger left around tent to sled
+            // Carry auger left around tent to sled (heavy carry lean & load squash)
             let norm = clamp01((localT - 17.30) / 0.95)
             let u = easeInOutCubic(norm)
             let carryPhase = u * 5.5
             let carryIdx = coupledStrideIndex(u: u, cycles: 5.5, frameCount: anglerCarryBundleFrames.count, speed: max(0.30, sin(norm * .pi)))
             let bob = strideMicroBob(u: norm, stridePhase: carryPhase)
             let anglerX = lerpCG(layout.augerRestX - 12.0 * px, layout.sledParkX + 16.0 * px, u)
-            drawGroundedActor(anglerCarryBundleFrames[carryIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark)
+            let env = sin(norm * .pi)
+            let physics = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.042 * env),
+                scaleY: CGFloat(1.0 - 0.042 * env),
+                tiltAngle: -0.115 * env
+            ).composed(with: strideSquash(u: norm, stridePhase: carryPhase, strength: 0.024))
+            drawGroundedActor(anglerCarryBundleFrames[carryIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark, physics: physics)
         } else if localT < 19.65 {
-            // Walk back to tent (18.25..18.60s) & collapse tent in stepped frames (18.60..19.65s)
+            // Walk back to tent (18.25..18.60s) & collapse tent with effort squats (18.60..19.65s)
             let norm = clamp01((localT - 18.25) / 0.35)
             let walkU = easeInOutCubic(norm)
             let walkPhase = walkU * 2.0
@@ -1108,18 +1193,38 @@ enum PixelWinterDioramaRenderer {
             let anglerX = lerpCG(layout.sledParkX + 16.0 * px, layout.tentX + 14.0 * px, walkU)
             let sprite = localT < 18.60 ? anglerWalkEmptyFrames[walkIdx] : anglerCrouchSprite
             let flipX = localT >= 18.60
-            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: flipX, isDark: isDark)
+            let physics: ActorPhysicsTransform
+            if localT < 18.60 {
+                physics = ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: 0.085 * sin(norm * .pi))
+                    .composed(with: strideSquash(u: norm, stridePhase: walkPhase))
+            } else {
+                let cu = clamp01((localT - 18.60) / 1.05)
+                let env = sin(cu * .pi)
+                let pulse = sin(cu * 4.0 * .pi) * env
+                physics = ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.055 * env + 0.03 * pulse),
+                    scaleY: CGFloat(1.0 - 0.055 * env - 0.03 * pulse),
+                    tiltAngle: -0.095 * env - 0.04 * pulse
+                ).composed(with: idleBreathing(time: localT))
+            }
+            drawGroundedActor(sprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: flipX, isDark: isDark, physics: physics)
         } else if localT < 20.15 {
-            // Carry rolled tent bundle left from tentX + 14*px (exact continuity!) to right of sled & load onto sled
+            // Carry rolled tent bundle left from tentX + 14*px to right of sled & load onto sled
             let norm = clamp01((localT - 19.65) / 0.50)
             let u = easeInOutCubic(norm)
             let carryPhase = u * 3.0
             let carryIdx = coupledStrideIndex(u: u, cycles: 3.0, frameCount: anglerCarryBundleFrames.count, speed: max(0.30, sin(norm * .pi)))
             let bob = strideMicroBob(u: norm, stridePhase: carryPhase)
             let anglerX = lerpCG(layout.tentX + 14.0 * px, layout.sledParkX + 16.0 * px, u)
-            drawGroundedActor(anglerCarryBundleFrames[carryIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark)
+            let env = sin(norm * .pi)
+            let physics = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.045 * env),
+                scaleY: CGFloat(1.0 - 0.045 * env),
+                tiltAngle: -0.11 * env
+            ).composed(with: strideSquash(u: norm, stridePhase: carryPhase, strength: 0.024))
+            drawGroundedActor(anglerCarryBundleFrames[carryIdx], in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark, physics: physics)
         } else if localT < 20.70 {
-            // Smooth 0.55s walk-around-sled sub-phase from right of sled to left tow position (eliminates 36pt teleport!)
+            // Smooth 0.55s walk-around-sled sub-phase from right of sled to left tow position
             let norm = clamp01((localT - 20.15) / 0.55)
             let u = easeInOutCubic(norm)
             let walkPhase = u * 3.2
@@ -1129,9 +1234,11 @@ enum PixelWinterDioramaRenderer {
             let towStartX = layout.sledParkX - anglerW - 2.0 * px
             let anglerX = lerpCG(layout.sledParkX + 16.0 * px, towStartX, u)
             let stepAroundY = layout.iceBaseY + CGFloat(sin(norm * .pi) * 1.4) * px
-            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: stepAroundY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark)
+            let physics = ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: -0.09 * sin(norm * .pi))
+                .composed(with: strideSquash(u: norm, stridePhase: walkPhase))
+            drawGroundedActor(anglerWalkEmptyFrames[walkIdx], in: &context, x: anglerX, baselineY: stepAroundY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark, physics: physics)
         } else if localT < 22.15 {
-            // Drag loaded sled smoothly off the LEFT edge cleanly clipped by rounded-rect border (ZERO alpha fade!)
+            // Drag loaded sled smoothly off LEFT edge: static-friction breakaway anticipation -> taut tow rope -> rhythmic haul surge!
             let norm = clamp01((localT - 20.70) / 1.45)
             let u = easeInCubic(norm)
             let speed = 0.25 + 1.05 * norm * norm
@@ -1145,22 +1252,43 @@ enum PixelWinterDioramaRenderer {
             let anglerW = CGFloat(anglerSprite.width) * px
             let towStartX = layout.sledParkX - anglerW - 2.0 * px
             let anglerX = lerpCG(towStartX, -anglerW - sledW - 14.0 * px, u)
-            let sledX = anglerX + anglerW + 2.0 * px
+            // Sled resists briefly under static ice friction (20.70..20.84s) before breaking free & surging behind angler
+            let sledBreakawayNorm = clamp01((localT - 20.79) / 1.36)
+            let sledU = easeInCubic(sledBreakawayNorm)
+            let surgeEnv = sin(sledBreakawayNorm * .pi)
+            let surge = CGFloat(sin(pullPhase * 2.0 * .pi - 0.75) * 0.65 * surgeEnv) * px
+            let sledX = lerpCG(layout.sledParkX, -sledW - 12.0 * px, sledU) + surge
             let sledY = layout.iceBaseY - sledH
             let anglerY = layout.iceBaseY - CGFloat(anglerSprite.height) * px - bob
 
-            // Tow rope bridging mirrored rope exit (col 21, rows 16–17) seamlessly to trailing sled runner
-            drawSteppedLine(
+            // Anticipation brace into heavy load (0..0.18s) blending smoothly into sustained leftward haul lean + heave
+            let rampIn = easeOutCubic(clamp01((localT - 20.70) / 0.22))
+            let heavePulse = sin(pullPhase * 2.0 * .pi) * rampIn
+            let breakawaySquash = localT < 20.92
+                ? anticipationCrouch(norm: (localT - 20.70) / 0.22, squash: 0.075, leanBack: 0.0, facingRight: false)
+                : .identity
+            let anglerPhysics = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.042 * rampIn + 0.028 * heavePulse),
+                scaleY: CGFloat(1.0 - 0.042 * rampIn - 0.028 * heavePulse),
+                tiltAngle: -(0.19 * rampIn + 0.038 * heavePulse)
+            ).composed(with: breakawaySquash)
+
+            // Tow rope starts slack at 20.70s and snaps taut as angler leans into static friction!
+            let ropeTension = easeOutCubic(clamp01((localT - 20.70) / 0.18))
+            let ropeSag = CGFloat((1.0 - ropeTension) * 2.5 + 0.20) * px
+            let sledTilt = -Double(heavePulse) * 0.022
+            drawCatenaryLine(
                 in: &context,
-                from: CGPoint(x: anglerX + anglerW - 0.5 * px, y: anglerY + 16.5 * px),
+                from: CGPoint(x: anglerX + anglerW - 0.8 * px, y: anglerY + 16.5 * px),
                 to: CGPoint(x: sledX + 2.0 * px, y: layout.iceBaseY - 3.5 * px),
+                sag: ropeSag,
                 color: lineColor
             )
             drawContactShadow(in: &context, centerX: sledX + sledW * 0.5, baselineY: layout.iceBaseY, radiusX: sledW * 0.48, isDark: isDark)
-            drawIceReflection(woodenSledLoadedSprite, in: &context, originX: sledX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: true, isDark: isDark)
-            drawSprite(woodenSledLoadedSprite, in: &context, originX: sledX, originY: sledY, maxWidth: layout.width, flipX: true, isDark: isDark)
+            drawIceReflection(woodenSledLoadedSprite, in: &context, originX: sledX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: true, isDark: isDark, tiltAngle: sledTilt)
+            drawSprite(woodenSledLoadedSprite, in: &context, originX: sledX, originY: sledY, maxWidth: layout.width, flipX: true, isDark: isDark, tiltAngle: sledTilt)
 
-            drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark)
+            drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: bob, maxWidth: layout.width, flipX: true, isDark: isDark, physics: anglerPhysics)
         }
     }
 
@@ -1175,21 +1303,32 @@ enum PixelWinterDioramaRenderer {
 
         let tentSprite: PixelSprite
         let lanternActive: Bool
+        var tentPhysics = ActorPhysicsTransform.identity
         if localT < 2.55 {
             tentSprite = fishingTentFlatBundleSprite
             lanternActive = false
+            tentPhysics = landingSquash(elapsed: localT - 2.25, strength: 0.09, damping: 10.0, omega: 20.0)
         } else if localT < 2.85 {
             tentSprite = fishingTentHalfCollapsedSprite
             lanternActive = false
+            // Springy pop-up overshoot as tent frame unfolds
+            let pop = dampedSpring(elapsed: localT - 2.55, damping: 9.5, omega: 22.0)
+            tentPhysics = ActorPhysicsTransform(scaleX: CGFloat(1.0 - 0.08 * pop), scaleY: CGFloat(1.0 + 0.09 * pop), tiltAngle: 0)
         } else if localT < 18.65 {
             tentSprite = fishingTentPitchedSprite
             lanternActive = true
+            if localT < 3.40 {
+                let pop = dampedSpring(elapsed: localT - 2.85, damping: 8.5, omega: 20.0)
+                tentPhysics = ActorPhysicsTransform(scaleX: CGFloat(1.0 - 0.075 * pop), scaleY: CGFloat(1.0 + 0.085 * pop), tiltAngle: 0)
+            }
         } else if localT < 19.15 {
             tentSprite = fishingTentHalfCollapsedSprite
             lanternActive = false
+            tentPhysics = landingSquash(elapsed: localT - 18.65, strength: 0.11, damping: 9.5, omega: 19.0)
         } else {
             tentSprite = fishingTentFlatBundleSprite
             lanternActive = false
+            tentPhysics = landingSquash(elapsed: localT - 19.15, strength: 0.11, damping: 10.0, omega: 20.0)
         }
 
         let tw = CGFloat(tentSprite.width) * px
@@ -1210,9 +1349,9 @@ enum PixelWinterDioramaRenderer {
             )
         }
 
-        drawContactShadow(in: &context, centerX: drawX + tw * 0.5, baselineY: layout.iceBaseY, radiusX: tw * 0.48, isDark: isDark)
-        drawIceReflection(tentSprite, in: &context, originX: drawX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
-        drawSprite(tentSprite, in: &context, originX: drawX, originY: drawY, maxWidth: layout.width, flipX: false, isDark: isDark)
+        drawContactShadow(in: &context, centerX: drawX + tw * 0.5, baselineY: layout.iceBaseY, radiusX: tw * 0.48 * tentPhysics.scaleX, isDark: isDark)
+        drawIceReflection(tentSprite, in: &context, originX: drawX, baselineY: layout.iceBaseY, hopHeight: 0, maxWidth: layout.width, flipX: false, isDark: isDark, scaleX: tentPhysics.scaleX, scaleY: tentPhysics.scaleY, tiltAngle: tentPhysics.tiltAngle)
+        drawSprite(tentSprite, in: &context, originX: drawX, originY: drawY, maxWidth: layout.width, flipX: false, isDark: isDark, scaleX: tentPhysics.scaleX, scaleY: tentPhysics.scaleY, tiltAngle: tentPhysics.tiltAngle)
 
         // Tiny white snow-dust puffs on stepped tent pitch & collapse transitions!
         if localT >= 2.55 && localT < 3.05 {
@@ -1239,8 +1378,8 @@ enum PixelWinterDioramaRenderer {
         let isBeat2 = localT >= 10.30 && localT < 11.75
         let isBeat3 = localT >= 11.90 && localT < 12.95
 
-        // Smooth continuous sinusoidal rod bob synced softly to bobber motion
-        let calmBob = CGFloat(sin(localT * 3.8 - 0.4) * 0.65) * px
+        // Smooth continuous sinusoidal rod breath synced softly to calm water ripples
+        let calmBob = CGFloat(sin(localT * 3.2 - 0.4) * 0.55) * px
 
         let anglerSprite: PixelSprite
         let rodTipOffsetX: CGFloat
@@ -1254,9 +1393,9 @@ enum PixelWinterDioramaRenderer {
             rodTipOffsetX = 20.5 * px
             rodTipOffsetY = 2.0 * px
         } else if isBeat2 && localT < 11.05 {
-            anglerSprite = (localT < 10.55) ? anglerTugHardSprite : anglerReelSprite
+            anglerSprite = (localT < 10.58) ? anglerTugHardSprite : anglerReelSprite
             rodTipOffsetX = 20.5 * px
-            rodTipOffsetY = (localT < 10.55 ? 4.0 : 2.0) * px
+            rodTipOffsetY = (localT < 10.58 ? 4.0 : 2.0) * px
         } else if isBeat3 && localT < 12.50 {
             anglerSprite = anglerTugHardSprite
             rodTipOffsetX = 20.5 * px
@@ -1267,51 +1406,176 @@ enum PixelWinterDioramaRenderer {
             rodTipOffsetY = 5.5 * px + calmBob
         }
 
-        let tugStrainX: CGFloat
-        if isBeat2 && localT < 10.55 {
-            let env = sin(clamp01((localT - 10.30) / 0.25) * .pi)
-            tugStrainX = CGFloat((sin(localT * 28.0) * 0.7 - 0.8) * env) * px
-        } else if isBeat3 && localT < 12.35 {
-            let env = sin(clamp01((localT - 11.90) / 0.45) * .pi)
-            tugStrainX = CGFloat((sin(localT * 28.0) * 0.7 - 0.8) * env) * px
+        // Physical anticipation, recoil, heavy-load lean, rod-flex load, and living idle breathing!
+        var anglerPhysics = idleBreathing(time: localT, amplitude: 0.015)
+        var rodFlexLoad: Double = 0.0 // 0 = relaxed rod tip, 1 = heavy downward bend toward hole
+        var tugStrainX: CGFloat = 0
+
+        if localT < 5.32 {
+            // Backswing cast anticipation crouch & lean back
+            let cNorm = clamp01((localT - 5.10) / 0.22)
+            anglerPhysics = anglerPhysics.composed(with: anticipationCrouch(norm: cNorm, squash: 0.075, leanBack: 0.16, facingRight: true))
+            rodFlexLoad = 0.22 * sin(cNorm * .pi)
+        } else if localT < 5.68 {
+            // Forward cast whip follow-through & damped spring settle
+            let dt = localT - 5.32
+            let whip = dampedSpring(elapsed: dt, damping: 8.5, omega: 16.0)
+            let stretch = sin(clamp01(dt / 0.16) * .pi) * 0.05
+            anglerPhysics = anglerPhysics.composed(with: ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 - stretch),
+                scaleY: CGFloat(1.0 + stretch),
+                tiltAngle: 0.14 * whip
+            ))
+            rodFlexLoad = 0.35 * max(0, whip)
+        } else if isBeat1 {
+            if localT < 8.80 {
+                // Bite tug pulls angler slightly forward, then quick anticipation crouch before setting the hook
+                let bNorm = clamp01((localT - 8.60) / 0.20)
+                anglerPhysics = anglerPhysics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.07 * sin(bNorm * .pi)),
+                    scaleY: CGFloat(1.0 - 0.07 * sin(bNorm * .pi)),
+                    tiltAngle: 0.08 * sin(bNorm * .pi)
+                ))
+                rodFlexLoad = 0.72 * sin(bNorm * .pi * 0.5)
+            } else {
+                // Hook-set backward heave + damped recovery settle
+                let dt = localT - 8.80
+                let yank = dampedSpring(elapsed: dt, damping: 4.2, omega: 9.0)
+                anglerPhysics = anglerPhysics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.045 * max(0, yank)),
+                    scaleY: CGFloat(1.0 - 0.045 * max(0, yank)),
+                    tiltAngle: -0.17 * yank
+                ))
+                rodFlexLoad = max(0, 0.85 * exp(-dt * 2.2))
+            }
+        } else if isBeat2 {
+            if localT < 10.58 {
+                // Heavy boot snag: deep backward counter-lean against resistance force + rhythmic heave
+                let env = sin(clamp01((localT - 10.30) / 0.28) * .pi)
+                let pulse = sin(localT * 26.0) * env
+                tugStrainX = CGFloat((pulse * 0.65 - 0.85) * env) * px
+                anglerPhysics = anglerPhysics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.08 * env + 0.025 * pulse),
+                    scaleY: CGFloat(1.0 - 0.08 * env - 0.025 * pulse),
+                    tiltAngle: -(0.22 * env + 0.04 * pulse)
+                ))
+                rodFlexLoad = 1.0 * env
+            } else {
+                // Boot pops free -> backward recoil settle via damped spring
+                let dt = localT - 10.58
+                let recoil = dampedSpring(elapsed: dt, damping: 5.0, omega: 11.0)
+                anglerPhysics = anglerPhysics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.04 * abs(recoil)),
+                    scaleY: CGFloat(1.0 - 0.04 * abs(recoil)),
+                    tiltAngle: -0.14 * recoil
+                ))
+                rodFlexLoad = max(0, 0.55 * exp(-dt * 2.6))
+            }
+        } else if isBeat3 {
+            if localT < 12.35 {
+                let env = sin(clamp01((localT - 11.90) / 0.45) * .pi)
+                let pulse = sin(localT * 28.0) * env
+                tugStrainX = CGFloat((pulse * 0.55 - 0.70) * env) * px
+                anglerPhysics = anglerPhysics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.06 * env),
+                    scaleY: CGFloat(1.0 - 0.06 * env),
+                    tiltAngle: -(0.16 * env + 0.03 * pulse)
+                ))
+                rodFlexLoad = 0.78 * env
+            } else {
+                let dt = localT - 12.35
+                let settle = dampedSpring(elapsed: dt, damping: 6.5, omega: 13.0)
+                anglerPhysics = anglerPhysics.composed(with: ActorPhysicsTransform(
+                    scaleX: 1.0,
+                    scaleY: 1.0,
+                    tiltAngle: -0.09 * settle
+                ))
+                rodFlexLoad = max(0, 0.32 * exp(-dt * 4.0))
+            }
         } else {
-            tugStrainX = 0
+            // Gentle living sway while calmly watching the buoyant bobber
+            anglerPhysics.tiltAngle += sin(localT * 1.45) * 0.016
         }
+
         let anglerX = layout.anglerFishX + tugStrainX
         let anglerY = layout.iceBaseY - CGFloat(anglerSprite.height) * px
-        let rodTip = CGPoint(x: anglerX + rodTipOffsetX, y: anglerY + rodTipOffsetY)
+        let spriteW = CGFloat(anglerSprite.width) * px
+        let spriteH = CGFloat(anglerSprite.height) * px
+        // Compute rod tip rotated around foot pivot so fishing line stays glued to the flexed rod tip!
+        let localTipX = (rodTipOffsetX - spriteW * 0.5) * anglerPhysics.scaleX
+        let localTipY = (rodTipOffsetY - spriteH) * anglerPhysics.scaleY
+        let cosT = CGFloat(cos(anglerPhysics.tiltAngle))
+        let sinT = CGFloat(sin(anglerPhysics.tiltAngle))
+        let rotTipX = anglerX + spriteW * 0.5 + localTipX * cosT - localTipY * sinT
+        let rotTipY = layout.iceBaseY + localTipX * sinT + localTipY * cosT
+        let rodFlexDrop = CGFloat(rodFlexLoad) * 3.4 * px
+        let rodFlexForward = CGFloat(rodFlexLoad) * 2.2 * px
+        let rodTip = CGPoint(x: rotTipX + rodFlexForward, y: rotTipY + rodFlexDrop)
 
-        drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: false, isDark: isDark)
+        drawGroundedActor(anglerSprite, in: &context, x: anglerX, baselineY: layout.iceBaseY, hop: 0, maxWidth: layout.width, flipX: false, isDark: isDark, physics: anglerPhysics)
 
-        // Casting arc (5.32..5.68s)
+        // Subtle curved rod-flex extension tip bending under bite/haul tension
+        if rodFlexLoad > 0.08 {
+            let rodWoodColor = isDark ? Color(hex: 0xD7AE7B).opacity(0.85) : Color(hex: 0x734E33).opacity(0.85)
+            drawCatenaryLine(
+                in: &context,
+                from: CGPoint(x: rotTipX - 1.2 * px, y: rotTipY + 0.2 * px),
+                to: rodTip,
+                sag: -CGFloat(rodFlexLoad) * 0.85 * px,
+                color: rodWoodColor,
+                lineWidth: animPx * 1.1
+            )
+        }
+
+        // Casting ballistic gravity arc (5.32..5.68s)
         if localT < 5.68 {
-            let castU = easeOutCubic(clamp01((localT - 5.32) / 0.36))
+            let castU = clamp01((localT - 5.32) / 0.36)
             let target = CGPoint(x: layout.holeCenterX, y: layout.holeCenterY - 0.5 * px)
-            let mid = lerpPoint(rodTip, target, CGFloat(castU))
-            let bobberPt = CGPoint(x: mid.x, y: mid.y - parabolicArc(castU, peak: 5.5 * px))
-            drawSteppedLine(in: &context, from: rodTip, to: bobberPt, color: lineColor)
+            // Horizontal travel with slight air drag + true gravity arc `v0*t - 0.5*g*t²`
+            let horizU = easeOutCubic(castU)
+            let bx = lerpCG(rodTip.x, target.x, horizU)
+            let by = lerpCG(rodTip.y, target.y, castU) - parabolicArc(castU, peak: 6.2 * px)
+            let bobberPt = CGPoint(x: bx, y: by)
+            drawCatenaryLine(in: &context, from: rodTip, to: bobberPt, sag: CGFloat(1.0 - castU) * 1.2 * px, color: lineColor)
             drawRedBobber(in: &context, at: bobberPt)
             return
         }
 
-        // Beat 1 (8.60..10.15s): Silver fish parabolic gravity arc with smooth trajectory tilt + water splashes!
+        // Beat 1 (8.60..10.15s): Silver fish true gravity arc (`v0*t - 0.5*g*t²`) with velocity-tangent pitch (`atan2(vy, vx)`)!
         if isBeat1 {
             if localT < 8.80 {
                 let dip = CGFloat(1.8 + sin((localT - 8.60) * 40.0) * 1.1) * px
                 let pt = CGPoint(x: layout.holeCenterX, y: layout.holeCenterY + dip)
-                drawSteppedLine(in: &context, from: rodTip, to: pt, color: lineColor)
+                drawCatenaryLine(in: &context, from: rodTip, to: pt, sag: 0, color: lineColor)
                 drawRedBobber(in: &context, at: pt)
             } else {
                 let u = clamp01((localT - 8.80) / 1.30)
+                let peak: CGFloat = 15.8 * px
                 let fishX = layout.holeCenterX - CGFloat(sin(u * .pi) * 6.0) * px
-                let fishY = layout.holeCenterY - 1.0 * px - parabolicArc(u, peak: 15.5 * px)
-                drawSteppedLine(in: &context, from: rodTip, to: CGPoint(x: fishX + 2.0 * px, y: fishY + 1.0 * px), color: lineColor)
+                let fishY = layout.holeCenterY - 1.0 * px - parabolicArc(u, peak: peak)
+                // Analytic velocity vector `(dx/du, dy/du)` for true velocity-tangent pitch angle!
+                let dx = -Double(6.0 * px) * .pi * cos(u * .pi)
+                let dy = -Double(4.0 * peak) * (1.0 - 2.0 * u)
+                let tangentPitch = atan2(dy, max(abs(dx), 14.0 * Double(px))) * 0.72
+                let flightStretch = 0.06 * abs(1.0 - 2.0 * u)
+
+                drawCatenaryLine(in: &context, from: rodTip, to: CGPoint(x: fishX + 2.0 * px, y: fishY + 1.0 * px), sag: 0, color: lineColor)
 
                 let fishSprite = leapingFishFrames[fishWiggleTick]
                 let fx = fishX - CGFloat(fishSprite.width) * px * 0.5
                 let fy = fishY - CGFloat(fishSprite.height) * px * 0.5
-                let fishTilt = (u - 0.5) * 0.78
-                drawSprite(fishSprite, in: &context, originX: fx, originY: fy, maxWidth: layout.width, flipX: false, isDark: isDark, rotationAngle: fishTilt)
+                drawSprite(
+                    fishSprite,
+                    in: &context,
+                    originX: fx,
+                    originY: fy,
+                    maxWidth: layout.width,
+                    flipX: false,
+                    isDark: isDark,
+                    rotationAngle: tangentPitch,
+                    scaleX: CGFloat(1.0 + flightStretch),
+                    scaleY: CGFloat(1.0 - flightStretch * 0.7)
+                )
 
                 if u < 0.42 {
                     drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: u / 0.42, isDark: isDark)
@@ -1322,22 +1586,24 @@ enum PixelWinterDioramaRenderer {
             return
         }
 
-        // Beat 2 (10.30..11.75s): Smooth continuously rotating boot parabolic arc + water splashes + `?`
+        // Beat 2 (10.30..11.75s): Heavy boot strain -> gravity arc with angular-momentum tumble + splashes + `?`
         if isBeat2 {
             let u = clamp01((localT - 10.30) / 1.38)
-            let bootX = layout.holeCenterX - CGFloat(sin(u * .pi) * 9.0) * px
-            let bootY = layout.holeCenterY - 1.0 * px - parabolicArc(u, peak: 14.5 * px)
-            drawSteppedLine(in: &context, from: rodTip, to: CGPoint(x: bootX, y: bootY), color: lineColor)
+            // Brief heavy breakaway drag (`u < 0.16`) before popping free on true gravity parabola
+            let liftU = clamp01((u - 0.12) / 0.88)
+            let bootX = layout.holeCenterX - CGFloat(sin(liftU * .pi) * 9.0) * px
+            let bootY = layout.holeCenterY - 1.0 * px - parabolicArc(liftU, peak: 14.2 * px)
+            drawCatenaryLine(in: &context, from: rodTip, to: CGPoint(x: bootX, y: bootY), sag: 0, color: lineColor)
 
-            let bootAngle = -u * 3.5 * .pi
+            let bootAngle = -liftU * 3.5 * .pi
             let bx = bootX - CGFloat(oldBootSprite.width) * px * 0.5
             let by = bootY - CGFloat(oldBootSprite.height) * px * 0.5
             drawSprite(oldBootSprite, in: &context, originX: bx, originY: by, maxWidth: layout.width, flipX: false, isDark: isDark, rotationAngle: bootAngle)
 
-            if u < 0.36 {
-                drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: u / 0.36, isDark: isDark)
-            } else if u > 0.80 {
-                drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: (u - 0.80) / 0.20, isDark: isDark)
+            if liftU > 0.01 && liftU < 0.36 {
+                drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: liftU / 0.36, isDark: isDark)
+            } else if liftU > 0.80 {
+                drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: (liftU - 0.80) / 0.20, isDark: isDark)
             }
 
             if localT >= 10.75 && localT < 11.65 {
@@ -1354,12 +1620,16 @@ enum PixelWinterDioramaRenderer {
             return
         }
 
-        // Beat 3 (11.90..12.95s): Short fish tug & rim splash with subtle leap tilt!
+        // Beat 3 (11.90..12.95s): Short fish tug & rim splash with true velocity-tangent pitch!
         if isBeat3 {
             let u = clamp01((localT - 11.90) / 0.95)
-            let fishX = layout.holeCenterX - CGFloat(sin(u * .pi) * 2.5) * px
-            let fishY = layout.holeCenterY - 1.0 * px - parabolicArc(u, peak: 6.5 * px)
-            drawSteppedLine(in: &context, from: rodTip, to: CGPoint(x: fishX + 1.0 * px, y: fishY), color: lineColor)
+            let peak: CGFloat = 6.8 * px
+            let fishX = layout.holeCenterX - CGFloat(sin(u * .pi) * 2.6) * px
+            let fishY = layout.holeCenterY - 1.0 * px - parabolicArc(u, peak: peak)
+            let dy = -Double(4.0 * peak) * (1.0 - 2.0 * u)
+            let tangentPitch = atan2(dy, 18.0 * Double(px)) * 0.65
+
+            drawCatenaryLine(in: &context, from: rodTip, to: CGPoint(x: fishX + 1.0 * px, y: fishY), sag: 0, color: lineColor)
 
             let fishSprite = leapingFishFrames[fishWiggleTick]
             drawSprite(
@@ -1370,7 +1640,7 @@ enum PixelWinterDioramaRenderer {
                 maxWidth: layout.width,
                 flipX: false,
                 isDark: isDark,
-                rotationAngle: (u - 0.5) * 0.45
+                rotationAngle: tangentPitch
             )
             drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: u, isDark: isDark)
 
@@ -1388,11 +1658,22 @@ enum PixelWinterDioramaRenderer {
             return
         }
 
-        // Calm Fishing Idle (5.68..8.60s and 12.95..16.60s)
-        let bobDip = CGFloat(sin(localT * 3.8) * 0.8) * px
+        // Calm Fishing Idle (5.68..8.60s and 12.95..16.60s):
+        // True damped buoyancy `exp(-k*t) * cos(w*t)` right after splash + natural slack catenary line!
+        let splashElapsed = localT < 8.60 ? (localT - 5.68) : (localT - 12.95)
+        let buoyancy = dampedSpring(elapsed: splashElapsed, damping: 2.8, omega: 13.5) * 2.15
+        let gentleWave = sin(localT * 3.2) * 0.55
+        let bobDip = CGFloat(buoyancy + gentleWave) * px
         let waterPt = CGPoint(x: layout.holeCenterX, y: layout.holeCenterY - 0.5 * px + bobDip)
-        drawSteppedLine(in: &context, from: rodTip, to: waterPt, color: lineColor)
+        let slackSag = CGFloat(2.45 + 0.45 * sin(localT * 3.2 - 0.6) - buoyancy * 0.35) * px
+
+        drawCatenaryLine(in: &context, from: rodTip, to: waterPt, sag: max(0.3 * px, slackSag), color: lineColor)
         drawRedBobber(in: &context, at: waterPt)
+
+        // Crisp water splash droplets immediately when cast bobber hits the hole (5.68..6.04s)
+        if localT >= 5.68 && localT < 6.04 {
+            drawWaterSplashDroplets(in: &context, centerX: layout.holeCenterX, centerY: layout.holeCenterY, progress: (localT - 5.68) / 0.36, isDark: isDark)
+        }
 
         if localT >= 6.40 && localT < 8.10 {
             let dotIdx = Int(floor((localT - 6.40) * 2.2)) % max(1, emoteDotsFrames.count)
@@ -1575,10 +1856,14 @@ enum PixelWinterDioramaRenderer {
         let x: CGFloat
         let y: CGFloat
         let hop: CGFloat
+        let hopVy: CGFloat
         let speed: Double
         let stridePhase: Double
         let flipX: Bool
         let active: Bool
+        let physics: ActorPhysicsTransform
+        let brakeIntensity: Double
+        let brakeSprayDir: CGFloat
     }
 
     private struct HockeyGoalieState {
@@ -1593,210 +1878,435 @@ enum PixelWinterDioramaRenderer {
         let crouching: Bool
         let active: Bool
         let goalActive: Bool
+        let goaliePhysics: ActorPhysicsTransform
+        let goalTilt: Double
+    }
+
+    /// Raw C¹-continuous horizontal coordinate for Left Center (used for analytic velocity & acceleration lean).
+    private static func hockeyLeftCenterRawX(at t: Double, width: CGFloat) -> CGFloat {
+        let spriteW: CGFloat = 22.0 * px
+        let faceOffX = width * 0.44 - spriteW * 0.5
+        if t <= 0.0 {
+            return -spriteW - 6.0 * px
+        } else if t < 2.75 {
+            return lerpCG(-spriteW - 6.0 * px, faceOffX, easeOutCubic(t / 2.75))
+        } else if t < 4.45 {
+            return faceOffX
+        } else if t < 6.40 {
+            return lerpCG(faceOffX, width * 0.37 - spriteW * 0.5, easeInOutCubic((t - 4.45) / 1.95))
+        } else if t < 9.20 {
+            return lerpCG(width * 0.37 - spriteW * 0.5, width * 0.31 - spriteW * 0.5, easeInOutCubic((t - 6.40) / 2.80))
+        } else if t < 12.65 {
+            return lerpCG(width * 0.31 - spriteW * 0.5, width * 0.54 - spriteW * 0.5, easeInOutCubic((t - 9.20) / 3.45))
+        } else if t < 16.40 {
+            // Smooth recoil glide after slap-shot (C¹ continuous at 12.65s!)
+            let norm = clamp01((t - 12.65) / 1.55)
+            return lerpCG(width * 0.54 - spriteW * 0.5, width * 0.46 - spriteW * 0.5, easeInOutCubic(norm))
+        } else if t < 17.15 {
+            return lerpCG(width * 0.46 - spriteW * 0.5, width * 0.42 - spriteW * 0.5, easeInOutCubic((t - 16.40) / 0.75))
+        } else {
+            return lerpCG(width * 0.42 - spriteW * 0.5, -spriteW - 8.0 * px, easeInCubic((t - 17.15) / 3.45))
+        }
+    }
+
+    private static func hockeyRightCenterRawX(at t: Double, width: CGFloat) -> CGFloat {
+        let spriteW: CGFloat = 22.0 * px
+        let faceOffX = width * 0.56 - spriteW * 0.5
+        if t <= 0.0 {
+            return width + 6.0 * px
+        } else if t < 2.75 {
+            return lerpCG(width + 6.0 * px, faceOffX, easeOutCubic(t / 2.75))
+        } else if t < 4.45 {
+            return faceOffX
+        } else if t < 7.40 {
+            return lerpCG(faceOffX, width * 0.48 - spriteW * 0.5, easeInOutCubic((t - 4.45) / 2.95))
+        } else if t < 9.35 {
+            return lerpCG(width * 0.48 - spriteW * 0.5, width * 0.39 - spriteW * 0.5, easeInOutCubic((t - 7.40) / 1.95))
+        } else if t < 13.45 {
+            return lerpCG(width * 0.39 - spriteW * 0.5, width * 0.61 - spriteW * 0.5, easeInOutCubic((t - 9.35) / 4.10))
+        } else if t < 17.15 {
+            return lerpCG(width * 0.61 - spriteW * 0.5, width * 0.58 - spriteW * 0.5, easeInOutCubic((t - 13.45) / 3.70))
+        } else {
+            return lerpCG(width * 0.58 - spriteW * 0.5, width + 8.0 * px, easeInCubic((t - 17.15) / 3.45))
+        }
+    }
+
+    private static func hockeyLeftWingerRawX(at t: Double, width: CGFloat) -> CGFloat {
+        let spriteW: CGFloat = 22.0 * px
+        let flankX = width * 0.27 - spriteW * 0.5
+        if t <= 1.53 {
+            return -spriteW - 6.0 * px
+        } else if t < 3.75 {
+            return lerpCG(-spriteW - 6.0 * px, flankX, easeOutCubic((t - 1.53) / 2.22))
+        } else if t < 16.40 {
+            let weaveU = clamp01((t - 3.75) / (16.40 - 3.75))
+            let s = sin(weaveU * .pi)
+            let weaveEnv = s * s // C¹ zero-derivative envelope at both 3.75s & 16.40s
+            let weaveAmp = min(12.0 * px, width * 0.045)
+            return flankX + CGFloat(sin((t - 3.75) * 1.45) * weaveEnv) * weaveAmp
+        } else {
+            return lerpCG(flankX, -spriteW - 8.0 * px, easeInCubic((t - 16.40) / 3.20))
+        }
+    }
+
+    private static func hockeyRightWingerRawX(at t: Double, width: CGFloat) -> CGFloat {
+        let spriteW: CGFloat = 22.0 * px
+        let flankX = width * 0.73 - spriteW * 0.5
+        if t <= 1.53 {
+            return width + 6.0 * px
+        } else if t < 3.75 {
+            return lerpCG(width + 6.0 * px, flankX, easeOutCubic((t - 1.53) / 2.22))
+        } else if t < 16.40 {
+            let weaveU = clamp01((t - 3.75) / (16.40 - 3.75))
+            let s = sin(weaveU * .pi)
+            let weaveEnv = s * s
+            let weaveAmp = min(12.0 * px, width * 0.045)
+            return flankX + CGFloat(sin((t - 3.75) * 1.45 + .pi) * weaveEnv) * weaveAmp
+        } else {
+            return lerpCG(flankX, width + 8.0 * px, easeInCubic((t - 16.40) / 3.20))
+        }
+    }
+
+    /// Computes authentic skating lean, brake-carve compression, directional snow-shave intensity & stride pump from `(vx, ax)`.
+    private static func computeSkaterKinematicsPhysics(
+        vx: Double,
+        ax: Double,
+        stridePhase: Double,
+        speed: Double,
+        time: Double,
+        breathOffset: Double
+    ) -> (physics: ActorPhysicsTransform, brakeIntensity: Double, brakeSprayDir: CGFloat) {
+        let lean = velocityDerivedLean(vx: vx, ax: ax, velGain: 0.0040, accGain: 0.0022, maxRadians: 0.22)
+        // Hockey-stop brake detection: acceleration strongly opposes velocity (`vx * ax < 0`)
+        let isBraking = (vx * ax < -60.0) && abs(vx) > 6.0
+        let brakeIntensity = isBraking ? clamp01((-vx * ax - 60.0) / 1400.0) : 0.0
+        let brakeSprayDir: CGFloat = vx >= 0 ? 1.0 : -1.0
+        let strideKneePump = sin(stridePhase * 2.0 * .pi) * 0.026 * min(1.0, speed)
+        let brakeSquash = brakeIntensity * 0.075
+
+        let base = ActorPhysicsTransform(
+            scaleX: CGFloat(1.0 + brakeSquash + strideKneePump),
+            scaleY: CGFloat(1.0 - brakeSquash - strideKneePump),
+            tiltAngle: lean
+        )
+        return (base.composed(with: idleBreathing(time: time, phaseOffset: breathOffset, amplitude: 0.015)), brakeIntensity, brakeSprayDir)
     }
 
     private static func hockeyLeftCenterPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
         let spriteW: CGFloat = 22.0 * px
-        let faceOffX = width * 0.44 - spriteW * 0.5
         let baseY = iceBaseY - 2.6 * px
 
-        if t < 0.0 || t > 20.65 {
-            return HockeySkaterPose(x: -spriteW - 6.0 * px, y: baseY, hop: 0, speed: 0, stridePhase: 0, flipX: false, active: false)
-        } else if t < 2.75 {
-            // Wave 1 (+0.00s): Smooth curved skate inward from Left edge with realistic decel glide tail
+        guard t >= 0.0 && t <= 20.65 else {
+            return HockeySkaterPose(x: -spriteW - 6.0 * px, y: baseY, hop: 0, hopVy: 0, speed: 0, stridePhase: 0, flipX: false, active: false, physics: .identity, brakeIntensity: 0, brakeSprayDir: 1)
+        }
+
+        let x = hockeyLeftCenterRawX(at: t, width: width)
+        let (vx, ax) = sampleKinematics(at: t) { hockeyLeftCenterRawX(at: $0, width: width) }
+
+        var y = baseY
+        var hop: CGFloat = 0
+        var hopVy: CGFloat = 0
+        var speed: Double = 0.05
+        var stridePhase: Double = 0
+        var flipX = false
+        var extraPhysics = ActorPhysicsTransform.identity
+
+        if t < 2.75 {
             let norm = clamp01(t / 2.75)
             let u = easeOutCubic(norm)
-            let speed = 1.15 * (1.0 - norm) * (1.0 - norm)
-            let x = lerpCG(-spriteW - 6.0 * px, faceOffX, u)
-            let y = baseY - CGFloat(sin(u * .pi) * 3.0) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 10.0, flipX: false, active: true)
+            speed = 1.15 * (1.0 - norm) * (1.0 - norm)
+            y = baseY - CGFloat(sin(u * .pi) * 3.0) * px
+            stridePhase = u * 10.0
         } else if t < 4.45 {
-            // Crisp center face-off hold beat
-            return HockeySkaterPose(x: faceOffX, y: baseY, hop: 0, speed: 0.05, stridePhase: 0, flipX: false, active: true)
+            // Crouched ready face-off stance + subtle anticipation twitch before winning the draw
+            let holdEnv = clamp01((t - 2.75) / 0.25) * clamp01((4.45 - t) / 0.15)
+            extraPhysics = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.045 * holdEnv),
+                scaleY: CGFloat(1.0 - 0.045 * holdEnv),
+                tiltAngle: 0.085 * holdEnv
+            )
+            if t >= 4.28 {
+                extraPhysics = extraPhysics.composed(with: anticipationCrouch(norm: (t - 4.28) / 0.17, squash: 0.055, leanBack: 0.05, facingRight: true))
+            }
         } else if t < 6.40 {
-            // Wins face-off, stick-handles & passes to left winger
             let norm = clamp01((t - 4.45) / 1.95)
             let u = easeInOutCubic(norm)
-            let speed = 0.72 * sin(norm * .pi)
-            let x = lerpCG(faceOffX, width * 0.37 - spriteW * 0.5, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 1.4) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 9.0, flipX: t < 5.60, active: true)
+            speed = 0.72 * sin(norm * .pi)
+            y = baseY + CGFloat(sin(u * .pi) * 1.4) * px
+            stridePhase = u * 9.0
+            flipX = t < 5.60
+            // Crisp pass flick follow-through at 5.35..5.65s
+            if t >= 5.35 && t < 5.65 {
+                let pNorm = (t - 5.35) / 0.30
+                extraPhysics.tiltAngle += (flipX ? -0.10 : 0.10) * sin(pNorm * .pi)
+            }
         } else if t < 9.20 {
-            // Tracks back toward left defensive zone
             let norm = clamp01((t - 6.40) / 2.80)
             let u = easeInOutCubic(norm)
-            let speed = 0.78 * sin(norm * .pi)
-            let x = lerpCG(width * 0.37 - spriteW * 0.5, width * 0.31 - spriteW * 0.5, u)
-            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.6) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 14.0, flipX: false, active: true)
+            speed = 0.78 * sin(norm * .pi)
+            y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.6) * px
+            stridePhase = u * 14.0
         } else if t < 12.65 {
-            // Counter-attack rush across center ice for slap-shot!
             let norm = clamp01((t - 9.20) / 3.45)
             let u = easeInOutCubic(norm)
-            let speed = 0.28 + 0.92 * sin(norm * .pi)
-            let x = lerpCG(width * 0.31 - spriteW * 0.5, width * 0.54 - spriteW * 0.5, u)
-            let y = baseY + CGFloat(sin(u * 2.0 * .pi) * 1.5) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 24.0, flipX: false, active: true)
+            speed = 0.28 + 0.92 * sin(norm * .pi)
+            y = baseY + CGFloat(sin(u * 2.0 * .pi) * 1.5) * px
+            stridePhase = u * 24.0
+            // Rocket slap-shot anticipation wind-up (`12.10..12.65s`): deep back-lean & crouch!
+            if t >= 12.10 {
+                let wNorm = clamp01((t - 12.10) / 0.55)
+                let env = sin(wNorm * .pi * 0.5)
+                extraPhysics = ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.08 * env),
+                    scaleY: CGFloat(1.0 - 0.08 * env),
+                    tiltAngle: -0.20 * env
+                )
+            }
         } else if t < 16.40 {
-            // Slap-shot follow-through & clean integer-cycle celebratory victory hops!
-            let norm = clamp01((t - 12.65) / 1.40)
-            let u = easeOutCubic(norm)
-            let speed = 0.55 * (1.0 - norm) * (1.0 - norm)
-            let x = lerpCG(width * 0.54 - spriteW * 0.5, width * 0.46 - spriteW * 0.5, u)
-            let hop: CGFloat = (t >= 13.45 && t < 15.80)
-                ? decayedIntegerHops((t - 13.45) / (15.80 - 13.45), cycles: 3.0, height: 3.6 * px)
-                : 0
-            return HockeySkaterPose(x: x, y: baseY, hop: hop, speed: speed, stridePhase: u * 3.2, flipX: false, active: true)
+            let norm = clamp01((t - 12.65) / 1.55)
+            let u = easeInOutCubic(norm)
+            speed = 0.55 * sin(norm * .pi)
+            stridePhase = u * 3.2
+            // Explosive slap-shot follow-through snap (`12.65..13.15s`) -> physical victory hops (`13.45..15.80s`)!
+            if t < 13.20 {
+                let dt = t - 12.65
+                let snap = dampedSpring(elapsed: dt, damping: 6.5, omega: 14.0)
+                let stretch = sin(clamp01(dt / 0.20) * .pi) * 0.06
+                extraPhysics = ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 - stretch),
+                    scaleY: CGFloat(1.0 + stretch),
+                    tiltAngle: 0.24 * snap
+                )
+            } else if t >= 13.45 && t < 15.80 {
+                let h = physicalDecayedHops(u: (t - 13.45) / (15.80 - 13.45), cycles: 3.0, height: 3.8 * px)
+                hop = h.hop
+                hopVy = h.vy
+                extraPhysics = h.physics
+            }
         } else if t < 17.15 {
-            // Glides smoothly back toward left exit line
             let norm = clamp01((t - 16.40) / 0.75)
             let u = easeInOutCubic(norm)
-            let speed = 0.48 * sin(norm * .pi)
-            let x = lerpCG(width * 0.46 - spriteW * 0.5, width * 0.42 - spriteW * 0.5, u)
-            return HockeySkaterPose(x: x, y: baseY, hop: 0, speed: speed, stridePhase: u * 3.2, flipX: true, active: true)
+            speed = 0.48 * sin(norm * .pi)
+            stridePhase = u * 3.2
+            flipX = true
         } else {
-            // Diegetic exit smoothly off LEFT edge cleanly clipped by rounded-rect border (ZERO alpha fade!)
             let norm = clamp01((t - 17.15) / 3.45)
             let u = easeInCubic(norm)
-            let speed = 0.24 + 1.05 * norm * norm
-            let x = lerpCG(width * 0.42 - spriteW * 0.5, -spriteW - 8.0 * px, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 2.4) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 12.0, flipX: true, active: true)
+            speed = 0.24 + 1.05 * norm * norm
+            y = baseY + CGFloat(sin(u * .pi) * 2.4) * px
+            stridePhase = u * 12.0
+            flipX = true
         }
+
+        let kin = computeSkaterKinematicsPhysics(vx: vx, ax: ax, stridePhase: stridePhase, speed: speed, time: t, breathOffset: 0.0)
+        return HockeySkaterPose(
+            x: x, y: y, hop: hop, hopVy: hopVy, speed: speed, stridePhase: stridePhase,
+            flipX: flipX, active: true,
+            physics: kin.physics.composed(with: extraPhysics),
+            brakeIntensity: kin.brakeIntensity,
+            brakeSprayDir: kin.brakeSprayDir
+        )
     }
 
     private static func hockeyRightCenterPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
-        let spriteW: CGFloat = 22.0 * px
-        let faceOffX = width * 0.56 - spriteW * 0.5
         let baseY = iceBaseY - 1.4 * px
 
-        if t < 0.0 || t > 20.65 {
-            return HockeySkaterPose(x: width + 6.0 * px, y: baseY, hop: 0, speed: 0, stridePhase: 0, flipX: true, active: false)
-        } else if t < 2.75 {
-            // Wave 1 (+0.00s): Symmetrical smooth curved skate inward from Right edge to center face-off
+        guard t >= 0.0 && t <= 20.65 else {
+            return HockeySkaterPose(x: width + 6.0 * px, y: baseY, hop: 0, hopVy: 0, speed: 0, stridePhase: 0, flipX: true, active: false, physics: .identity, brakeIntensity: 0, brakeSprayDir: -1)
+        }
+
+        let x = hockeyRightCenterRawX(at: t, width: width)
+        let (vx, ax) = sampleKinematics(at: t) { hockeyRightCenterRawX(at: $0, width: width) }
+
+        var y = baseY
+        var speed: Double = 0.05
+        var stridePhase: Double = 0
+        var flipX = true
+        var extraPhysics = ActorPhysicsTransform.identity
+
+        if t < 2.75 {
             let norm = clamp01(t / 2.75)
             let u = easeOutCubic(norm)
-            let speed = 1.15 * (1.0 - norm) * (1.0 - norm)
-            let x = lerpCG(width + 6.0 * px, faceOffX, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 2.8) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 10.0 + 3.0, flipX: true, active: true)
+            speed = 1.15 * (1.0 - norm) * (1.0 - norm)
+            y = baseY + CGFloat(sin(u * .pi) * 2.8) * px
+            stridePhase = u * 10.0 + 3.0
         } else if t < 4.45 {
-            // Crisp center face-off hold beat nose-to-nose over puck
-            return HockeySkaterPose(x: faceOffX, y: baseY, hop: 0, speed: 0.05, stridePhase: 0, flipX: true, active: true)
+            let holdEnv = clamp01((t - 2.75) / 0.25) * clamp01((4.45 - t) / 0.15)
+            extraPhysics = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.045 * holdEnv),
+                scaleY: CGFloat(1.0 - 0.045 * holdEnv),
+                tiltAngle: -0.085 * holdEnv
+            )
+            if t >= 4.28 {
+                extraPhysics = extraPhysics.composed(with: anticipationCrouch(norm: (t - 4.28) / 0.17, squash: 0.055, leanBack: 0.05, facingRight: false))
+            }
         } else if t < 7.40 {
-            // Presses across center & intercepts pass
             let norm = clamp01((t - 4.45) / 2.95)
             let u = easeInOutCubic(norm)
-            let speed = 0.25 + 0.72 * sin(norm * .pi)
-            let x = lerpCG(faceOffX, width * 0.48 - spriteW * 0.5, u)
-            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.8) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 14.0 + 2.0, flipX: true, active: true)
+            speed = 0.25 + 0.72 * sin(norm * .pi)
+            y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.8) * px
+            stridePhase = u * 14.0 + 2.0
         } else if t < 9.35 {
-            // Drives toward Left crease & shoots!
             let norm = clamp01((t - 7.40) / 1.95)
             let u = easeInOutCubic(norm)
-            let speed = 0.28 + 0.78 * sin(norm * .pi)
-            let x = lerpCG(width * 0.48 - spriteW * 0.5, width * 0.39 - spriteW * 0.5, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 1.4) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 12.5, flipX: true, active: true)
+            speed = 0.28 + 0.78 * sin(norm * .pi)
+            y = baseY + CGFloat(sin(u * .pi) * 1.4) * px
+            stridePhase = u * 12.5
+            // Crimson shot wind-up (`8.10..8.50s`) & follow-through whip (`8.50..8.90s`)!
+            if t >= 8.10 && t < 8.50 {
+                let wNorm = clamp01((t - 8.10) / 0.40)
+                let env = sin(wNorm * .pi * 0.5)
+                extraPhysics = ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.075 * env),
+                    scaleY: CGFloat(1.0 - 0.075 * env),
+                    tiltAngle: 0.17 * env
+                )
+            } else if t >= 8.50 && t < 8.95 {
+                let dt = t - 8.50
+                let snap = dampedSpring(elapsed: dt, damping: 7.0, omega: 15.0)
+                let stretch = sin(clamp01(dt / 0.18) * .pi) * 0.05
+                extraPhysics = ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 - stretch),
+                    scaleY: CGFloat(1.0 + stretch),
+                    tiltAngle: -0.21 * snap
+                )
+            }
         } else if t < 13.45 {
-            // Recovers back toward center ice
             let norm = clamp01((t - 9.35) / 4.10)
             let u = easeInOutCubic(norm)
-            let speed = 0.25 + 0.75 * sin(norm * .pi)
-            let x = lerpCG(width * 0.39 - spriteW * 0.5, width * 0.61 - spriteW * 0.5, u)
-            let y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.5) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 20.0 + 4.0, flipX: t >= 12.60, active: true)
+            speed = 0.25 + 0.75 * sin(norm * .pi)
+            y = baseY - CGFloat(sin(u * 2.0 * .pi) * 1.5) * px
+            stridePhase = u * 20.0 + 4.0
+            flipX = t >= 12.60
         } else if t < 17.15 {
-            // Good-sport glide toward right exit
             let norm = clamp01((t - 13.45) / 3.70)
             let u = easeInOutCubic(norm)
-            let speed = 0.34 * sin(norm * .pi)
-            let x = lerpCG(width * 0.61 - spriteW * 0.5, width * 0.58 - spriteW * 0.5, u)
-            return HockeySkaterPose(x: x, y: baseY, hop: 0, speed: speed, stridePhase: u * 10.0, flipX: t < 16.40, active: true)
+            speed = 0.34 * sin(norm * .pi)
+            stridePhase = u * 10.0
+            flipX = t < 16.40
         } else {
-            // Diegetic exit smoothly off RIGHT edge cleanly clipped by rounded-rect border (ZERO alpha fade!)
             let norm = clamp01((t - 17.15) / 3.45)
             let u = easeInCubic(norm)
-            let speed = 0.24 + 1.05 * norm * norm
-            let x = lerpCG(width * 0.58 - spriteW * 0.5, width + 8.0 * px, u)
-            let y = baseY - CGFloat(sin(u * .pi) * 2.2) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 12.0 + 3.0, flipX: false, active: true)
+            speed = 0.24 + 1.05 * norm * norm
+            y = baseY - CGFloat(sin(u * .pi) * 2.2) * px
+            stridePhase = u * 12.0 + 3.0
+            flipX = false
         }
+
+        let kin = computeSkaterKinematicsPhysics(vx: vx, ax: ax, stridePhase: stridePhase, speed: speed, time: t, breathOffset: 1.4)
+        return HockeySkaterPose(
+            x: x, y: y, hop: 0, hopVy: 0, speed: speed, stridePhase: stridePhase,
+            flipX: flipX, active: true,
+            physics: kin.physics.composed(with: extraPhysics),
+            brakeIntensity: kin.brakeIntensity,
+            brakeSprayDir: kin.brakeSprayDir
+        )
     }
 
     private static func hockeyLeftWingerPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
         let spriteW: CGFloat = 22.0 * px
-        let flankX = width * 0.27 - spriteW * 0.5
         let baseY = iceBaseY - 3.6 * px
 
-        if t < 1.53 || t > 19.65 {
-            return HockeySkaterPose(x: -spriteW - 6.0 * px, y: baseY, hop: 0, speed: 0, stridePhase: 0, flipX: false, active: false)
-        } else if t < 3.75 {
-            // Wave 3 (+1.53s): Skates in from Left edge past goal to flank position
+        guard t >= 1.53 && t <= 19.65 else {
+            return HockeySkaterPose(x: -spriteW - 6.0 * px, y: baseY, hop: 0, hopVy: 0, speed: 0, stridePhase: 0, flipX: false, active: false, physics: .identity, brakeIntensity: 0, brakeSprayDir: 1)
+        }
+
+        let x = hockeyLeftWingerRawX(at: t, width: width)
+        let (vx, ax) = sampleKinematics(at: t) { hockeyLeftWingerRawX(at: $0, width: width) }
+
+        var y = baseY
+        var hop: CGFloat = 0
+        var hopVy: CGFloat = 0
+        var speed: Double = 0.14
+        var stridePhase: Double = 0
+        var flipX = false
+        var extraPhysics = ActorPhysicsTransform.identity
+
+        if t < 3.75 {
             let norm = clamp01((t - 1.53) / 2.22)
             let u = easeOutCubic(norm)
-            let speed = 1.05 * (1.0 - norm) * (1.0 - norm)
-            let x = lerpCG(-spriteW - 6.0 * px, flankX, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 2.0) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 8.0, flipX: false, active: true)
+            speed = 1.05 * (1.0 - norm) * (1.0 - norm)
+            y = baseY + CGFloat(sin(u * .pi) * 2.0) * px
+            stridePhase = u * 8.0
         } else if t < 16.40 {
-            // Smoothly windowed flank weave (returns cleanly to 0 at 3.75s & 16.40s — zero 6pt teleport!)
             let weaveU = clamp01((t - 3.75) / (16.40 - 3.75))
-            let weaveEnv = sin(weaveU * .pi)
-            let weaveAmp = min(12.0 * px, width * 0.045)
-            let weave = CGFloat(sin((t - 3.75) * 1.45) * weaveEnv) * weaveAmp
-            let weaveVel = abs(cos((t - 3.75) * 1.45)) * weaveEnv
-            let hop: CGFloat = (t >= 13.70 && t < 15.70)
-                ? decayedIntegerHops((t - 13.70) / (15.70 - 13.70), cycles: 3.0, height: 3.0 * px)
-                : 0
-            return HockeySkaterPose(x: flankX + weave, y: baseY, hop: hop, speed: 0.14 + 0.42 * weaveVel, stridePhase: (t - 3.75) * 6.0, flipX: false, active: true)
+            let s = sin(weaveU * .pi)
+            let weaveVel = abs(cos((t - 3.75) * 1.45)) * s * s
+            speed = 0.14 + 0.42 * weaveVel
+            stridePhase = (t - 3.75) * 6.0
+            if t >= 13.70 && t < 15.70 {
+                let h = physicalDecayedHops(u: (t - 13.70) / (15.70 - 13.70), cycles: 3.0, height: 3.2 * px)
+                hop = h.hop
+                hopVy = h.vy
+                extraPhysics = h.physics
+            }
         } else {
-            // Diegetic bilateral exit off LEFT edge cleanly clipped!
             let norm = clamp01((t - 16.40) / 3.20)
             let u = easeInCubic(norm)
-            let speed = 0.24 + 0.98 * norm * norm
-            let x = lerpCG(flankX, -spriteW - 8.0 * px, u)
-            let y = baseY - CGFloat(sin(u * .pi) * 1.8) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 11.0, flipX: true, active: true)
+            speed = 0.24 + 0.98 * norm * norm
+            y = baseY - CGFloat(sin(u * .pi) * 1.8) * px
+            stridePhase = u * 11.0
+            flipX = true
         }
+
+        let kin = computeSkaterKinematicsPhysics(vx: vx, ax: ax, stridePhase: stridePhase, speed: speed, time: t, breathOffset: 2.3)
+        return HockeySkaterPose(
+            x: x, y: y, hop: hop, hopVy: hopVy, speed: speed, stridePhase: stridePhase,
+            flipX: flipX, active: true,
+            physics: kin.physics.composed(with: extraPhysics),
+            brakeIntensity: kin.brakeIntensity,
+            brakeSprayDir: kin.brakeSprayDir
+        )
     }
 
     private static func hockeyRightWingerPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> HockeySkaterPose {
-        let spriteW: CGFloat = 22.0 * px
-        let flankX = width * 0.73 - spriteW * 0.5
         let baseY = iceBaseY - 3.4 * px
 
-        if t < 1.53 || t > 19.65 {
-            return HockeySkaterPose(x: width + 6.0 * px, y: baseY, hop: 0, speed: 0, stridePhase: 0, flipX: true, active: false)
-        } else if t < 3.75 {
-            // Wave 3 (+1.53s): Skates in from Right edge past goal to flank position
+        guard t >= 1.53 && t <= 19.65 else {
+            return HockeySkaterPose(x: width + 6.0 * px, y: baseY, hop: 0, hopVy: 0, speed: 0, stridePhase: 0, flipX: true, active: false, physics: .identity, brakeIntensity: 0, brakeSprayDir: -1)
+        }
+
+        let x = hockeyRightWingerRawX(at: t, width: width)
+        let (vx, ax) = sampleKinematics(at: t) { hockeyRightWingerRawX(at: $0, width: width) }
+
+        var y = baseY
+        var speed: Double = 0.14
+        var stridePhase: Double = 0
+        var flipX = true
+
+        if t < 3.75 {
             let norm = clamp01((t - 1.53) / 2.22)
             let u = easeOutCubic(norm)
-            let speed = 1.05 * (1.0 - norm) * (1.0 - norm)
-            let x = lerpCG(width + 6.0 * px, flankX, u)
-            let y = baseY - CGFloat(sin(u * .pi) * 2.0) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 8.0 + 3.0, flipX: true, active: true)
+            speed = 1.05 * (1.0 - norm) * (1.0 - norm)
+            y = baseY - CGFloat(sin(u * .pi) * 2.0) * px
+            stridePhase = u * 8.0 + 3.0
         } else if t < 16.40 {
             let weaveU = clamp01((t - 3.75) / (16.40 - 3.75))
-            let weaveEnv = sin(weaveU * .pi)
-            let weaveAmp = min(12.0 * px, width * 0.045)
-            let weave = CGFloat(sin((t - 3.75) * 1.45 + .pi) * weaveEnv) * weaveAmp
-            let weaveVel = abs(cos((t - 3.75) * 1.45 + .pi)) * weaveEnv
-            return HockeySkaterPose(x: flankX + weave, y: baseY, hop: 0, speed: 0.14 + 0.42 * weaveVel, stridePhase: (t - 3.75) * 6.0 + 3.0, flipX: true, active: true)
+            let s = sin(weaveU * .pi)
+            let weaveVel = abs(cos((t - 3.75) * 1.45 + .pi)) * s * s
+            speed = 0.14 + 0.42 * weaveVel
+            stridePhase = (t - 3.75) * 6.0 + 3.0
         } else {
-            // Diegetic bilateral exit off RIGHT edge cleanly clipped!
             let norm = clamp01((t - 16.40) / 3.20)
             let u = easeInCubic(norm)
-            let speed = 0.24 + 0.98 * norm * norm
-            let x = lerpCG(flankX, width + 8.0 * px, u)
-            let y = baseY + CGFloat(sin(u * .pi) * 1.8) * px
-            return HockeySkaterPose(x: x, y: y, hop: 0, speed: speed, stridePhase: u * 11.0 + 3.0, flipX: false, active: true)
+            speed = 0.24 + 0.98 * norm * norm
+            y = baseY + CGFloat(sin(u * .pi) * 1.8) * px
+            stridePhase = u * 11.0 + 3.0
+            flipX = false
         }
+
+        let kin = computeSkaterKinematicsPhysics(vx: vx, ax: ax, stridePhase: stridePhase, speed: speed, time: t, breathOffset: 3.1)
+        return HockeySkaterPose(
+            x: x, y: y, hop: 0, hopVy: 0, speed: speed, stridePhase: stridePhase,
+            flipX: flipX, active: true,
+            physics: kin.physics,
+            brakeIntensity: kin.brakeIntensity,
+            brakeSprayDir: kin.brakeSprayDir
+        )
     }
 
-    /// Wave 2 (+0.58s): Goalies physically push red-framed goal cages in from L & R, plant them,
-    /// skate around to crouch in their creases, and at 17.50–22.05s push both nets back off L & R edges!
+    /// Wave 2 (+0.58s): Goalies physically push red-framed goal cages in from L & R with heavy push lean & effort heave,
+    /// plant them with damped settle rock, guard creases with clutch save reflex, and brace-push both nets back off L & R edges!
     private static func computeHockeyGoalieState(
         isLeft: Bool,
         localT: Double,
@@ -1815,7 +2325,6 @@ enum PixelWinterDioramaRenderer {
         let crouchX: CGFloat = isLeft
             ? (parkedGoalX + goalW - 5.0 * px)
             : (parkedGoalX - goalieW + 5.0 * px)
-        // Pushing gloves sit at cols 17–19 (rightward) / cols 2–4 (mirrored leftward) of 22px goalie sprite
         let pushInBehindX: CGFloat = isLeft
             ? (parkedGoalX - 18.0 * px)
             : (parkedGoalX + goalW - 4.0 * px)
@@ -1825,66 +2334,126 @@ enum PixelWinterDioramaRenderer {
         let offGoalX: CGFloat = isLeft ? (-goalW - 24.0 * px) : (width + 24.0 * px)
         let offGoalieX: CGFloat = isLeft ? (-goalW - goalieW - 18.0 * px) : (width + goalW + 18.0 * px)
 
-        // Net rattle when Left center scores into Right net (13.30..14.20s)
+        // Net elastic recoil & damped tilt when Left center scores into Right net (13.30..14.30s) + subtle plant settle at 2.35s
         let rattleX: CGFloat
-        if !isLeft && localT >= 13.30 && localT < 14.20 {
-            let rp = (localT - 13.30) / 0.90
-            rattleX = CGFloat(sin(rp * 7.0 * .pi) * pow(1.0 - rp, 1.5) * 2.2) * px
+        var goalTilt: Double = 0.0
+        if !isLeft && localT >= 13.30 && localT < 14.35 {
+            let dt = localT - 13.30
+            let recoil = dampedSpring(elapsed: dt, damping: 5.5, omega: 24.0)
+            rattleX = CGFloat(recoil * 2.5) * px
+            goalTilt = recoil * 0.085
         } else {
             rattleX = 0
+            if localT >= 2.35 && localT < 2.85 {
+                let settle = dampedSpring(elapsed: localT - 2.35, damping: 10.0, omega: 22.0)
+                goalTilt = (isLeft ? 1.0 : -1.0) * settle * 0.036
+            }
         }
 
         if localT < 0.58 || localT > 22.08 {
             return HockeyGoalieState(
                 x: offGoalieX, y: goalieY, goalX: offGoalX, goalY: goalY,
-                speed: 0, stridePhase: 0, flipGoalieX: !isLeft, pushing: false, crouching: false, active: false, goalActive: false
+                speed: 0, stridePhase: 0, flipGoalieX: !isLeft, pushing: false, crouching: false, active: false, goalActive: false,
+                goaliePhysics: .identity, goalTilt: 0
             )
         } else if localT < 2.35 {
-            // Wave 2 Push-In: Goalie physically pushes goal cage from edge to crease!
+            // Wave 2 Push-In: Goalie leans deeply INTO the heavy goal frame with rhythmic push heaves!
             let norm = clamp01((localT - 0.58) / 1.77)
             let u = easeOutCubic(norm)
             let gx = lerpCG(offGoalX, parkedGoalX, u)
             let goalieX = isLeft ? (gx - 18.0 * px) : (gx + goalW - 4.0 * px)
+            let pushEffort = max(0.0, 1.0 - norm * 1.08)
+            let pushPulse = sin(u * 5.0 * 2.0 * .pi) * sin(norm * .pi)
+            let dir: Double = isLeft ? 1.0 : -1.0
+            let physics = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.048 * pushEffort + 0.028 * pushPulse),
+                scaleY: CGFloat(1.0 - 0.048 * pushEffort - 0.028 * pushPulse),
+                tiltAngle: dir * (0.19 * pushEffort + 0.038 * pushPulse)
+            )
             return HockeyGoalieState(
                 x: goalieX, y: goalieY, goalX: gx, goalY: goalY,
-                speed: 0.95 * (1.0 - norm) * (1.0 - norm), stridePhase: u * 5.0, flipGoalieX: !isLeft, pushing: true, crouching: false, active: true, goalActive: true
+                speed: 0.95 * (1.0 - norm) * (1.0 - norm), stridePhase: u * 5.0, flipGoalieX: !isLeft, pushing: true, crouching: false, active: true, goalActive: true,
+                goaliePhysics: physics, goalTilt: dir * 0.025 * pushEffort
             )
         } else if localT < 3.25 {
-            // Skates smoothly around front of planted net to crease position
+            // Skates smoothly around front of planted net to crease position with turn lean
             let norm = clamp01((localT - 2.35) / 0.90)
             let u = easeInOutCubic(norm)
             let goalieX = lerpCG(pushInBehindX, crouchX, u)
             let arcY = goalieY + CGFloat(sin(u * .pi) * 2.2) * px
+            let dir: Double = isLeft ? 1.0 : -1.0
+            let physics = ActorPhysicsTransform(
+                scaleX: 1.0,
+                scaleY: 1.0,
+                tiltAngle: dir * 0.11 * sin(norm * .pi)
+            ).composed(with: strideSquash(u: norm, stridePhase: u * 4.0))
             return HockeyGoalieState(
                 x: goalieX, y: arcY, goalX: parkedGoalX, goalY: goalY,
-                speed: 0.65 * sin(norm * .pi), stridePhase: u * 4.0, flipGoalieX: !isLeft, pushing: false, crouching: false, active: true, goalActive: true
+                speed: 0.65 * sin(norm * .pi), stridePhase: u * 4.0, flipGoalieX: !isLeft, pushing: false, crouching: false, active: true, goalActive: true,
+                goaliePhysics: physics, goalTilt: goalTilt
             )
         } else if localT < 17.50 {
-            // Crouched alertly in crease guarding the net; shiftY smoothly enveloped to 0 at 3.25s & 17.50s!
+            // Crouched alertly in crease with living idle breathing & clutch pad-save squash reflex (`9.08..9.62s`)!
             let shiftEnv = clamp01((localT - 3.25) / 0.35) * clamp01((17.50 - localT) / 0.50)
             let shiftY: CGFloat = CGFloat(sin(localT * 2.6 + (isLeft ? 0 : 1.5)) * 0.45 * shiftEnv) * px
+            var physics = idleBreathing(time: localT, phaseOffset: isLeft ? 0.5 : 2.1, amplitude: 0.017)
+            physics.tiltAngle = sin(localT * 1.9 + (isLeft ? 0 : 1.8)) * 0.025 * shiftEnv
+            if isLeft && localT >= 9.08 && localT < 9.65 {
+                let dt = localT - 9.08
+                let saveSquash = landingSquash(elapsed: dt, strength: 0.12, damping: 8.5, omega: 20.0)
+                let blockLean = dampedSpring(elapsed: dt, damping: 7.5, omega: 16.0) * 0.12
+                physics = physics.composed(with: saveSquash)
+                physics.tiltAngle += blockLean
+            } else if !isLeft && localT >= 13.28 && localT < 13.85 {
+                // Right goalie startle/recoil on rocket goal!
+                let dt = localT - 13.28
+                let recoil = dampedSpring(elapsed: dt, damping: 7.0, omega: 15.0)
+                physics = physics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.07 * max(0, recoil)),
+                    scaleY: CGFloat(1.0 - 0.07 * max(0, recoil)),
+                    tiltAngle: 0.11 * recoil
+                ))
+            }
             return HockeyGoalieState(
                 x: crouchX, y: goalieY + shiftY, goalX: parkedGoalX + rattleX, goalY: goalY,
-                speed: 0.05, stridePhase: 0, flipGoalieX: !isLeft, pushing: false, crouching: true, active: true, goalActive: true
+                speed: 0.05, stridePhase: 0, flipGoalieX: !isLeft, pushing: false, crouching: true, active: true, goalActive: true,
+                goaliePhysics: physics, goalTilt: goalTilt
             )
         } else if localT < 18.10 {
-            // Turns toward net frame and plants gloves flush on the goal post for pack-out
+            // Turns toward net frame and plants gloves flush on the goal post with brace anticipation
             let norm = clamp01((localT - 17.50) / 0.60)
             let u = easeInOutCubic(norm)
             let goalieX = lerpCG(crouchX, pushOutGrabX, u)
+            let dir: Double = isLeft ? -1.0 : 1.0
+            let physics = ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: dir * 0.09 * sin(norm * .pi))
+                .composed(with: idleBreathing(time: localT))
             return HockeyGoalieState(
                 x: goalieX, y: goalieY, goalX: parkedGoalX, goalY: goalY,
-                speed: 0.45 * sin(norm * .pi), stridePhase: u * 2.5, flipGoalieX: isLeft, pushing: true, crouching: false, active: true, goalActive: true
+                speed: 0.45 * sin(norm * .pi), stridePhase: u * 2.5, flipGoalieX: isLeft, pushing: true, crouching: false, active: true, goalActive: true,
+                goaliePhysics: physics, goalTilt: 0
             )
         } else {
-            // Diegetic Pack-Out: Goalie physically pushes goal cage smoothly back off the edge!
+            // Diegetic Pack-Out: brief static-friction brace crouch -> sustained heavy push off the edge!
             let norm = clamp01((localT - 18.10) / 3.92)
-            let u = easeInCubic(norm)
+            let breakawayNorm = clamp01((localT - 18.22) / 3.80)
+            let u = easeInCubic(breakawayNorm)
             let gx = lerpCG(parkedGoalX, offGoalX, u)
             let goalieX = isLeft ? (gx + goalW - 4.0 * px) : (gx - 18.0 * px)
+            let dir: Double = isLeft ? -1.0 : 1.0
+            let rampIn = easeOutCubic(clamp01((localT - 18.10) / 0.28))
+            let pushPulse = sin(u * 10.0 * 2.0 * .pi) * rampIn
+            let brace = localT < 18.36
+                ? anticipationCrouch(norm: (localT - 18.10) / 0.26, squash: 0.075, leanBack: 0.0, facingRight: !isLeft)
+                : .identity
+            let physics = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.045 * rampIn + 0.028 * pushPulse),
+                scaleY: CGFloat(1.0 - 0.045 * rampIn - 0.028 * pushPulse),
+                tiltAngle: dir * (0.20 * rampIn + 0.036 * pushPulse)
+            ).composed(with: brace)
             return HockeyGoalieState(
                 x: goalieX, y: goalieY, goalX: gx, goalY: goalY,
-                speed: 0.25 + 0.90 * norm * norm, stridePhase: u * 10.0, flipGoalieX: isLeft, pushing: true, crouching: false, active: true, goalActive: true
+                speed: 0.25 + 0.90 * norm * norm, stridePhase: u * 10.0, flipGoalieX: isLeft, pushing: true, crouching: false, active: true, goalActive: true,
+                goaliePhysics: physics, goalTilt: dir * 0.025 * rampIn
             )
         }
     }
@@ -2023,36 +2592,37 @@ enum PixelWinterDioramaRenderer {
             // Left center carries puck cleanly onto the ice from the left edge!
             puckPos = lcBlade
         } else if localT < 4.45 {
-            // Face-off drop at center ice!
+            // Face-off drop at center ice with low-friction ice slide!
             let centerIce = CGPoint(x: w * 0.50, y: iceBaseY - 1.8 * px)
-            let dropU = easeOutCubic(clamp01((localT - 2.55) / 0.30))
+            let dropU = iceGlideOut(clamp01((localT - 2.55) / 0.32), drag: 2.0)
             puckPos = lerpPoint(lcBlade, centerIce, CGFloat(dropU))
         } else if localT < 5.35 {
             puckPos = lcBlade
         } else if localT < 6.00 {
-            let u = easeOutCubic((localT - 5.35) / 0.65)
+            // Low-friction ice glide pass to left winger
+            let u = iceGlideOut((localT - 5.35) / 0.65, drag: 1.35)
             puckPos = lerpPoint(lcBlade, lwBlade, CGFloat(u))
             puckVelX = lwBlade.x - lcBlade.x
             puckInFlight = true
             if localT < 5.65 { p1Frame = 9 }
         } else if localT < 7.20 {
-            let u = easeOutCubic((localT - 6.00) / 1.20)
+            let u = iceGlideOut((localT - 6.00) / 1.20, drag: 1.6)
             puckPos = lerpPoint(lwBlade, rcBlade, CGFloat(u))
             puckVelX = rcBlade.x - lwBlade.x
-            puckInFlight = u < 0.75
+            puckInFlight = u < 0.78
         } else if localT < 8.50 {
             puckPos = rcBlade
             if localT >= 8.10 { p2Frame = 8 } // Crimson wind-up!
         } else if localT < 9.10 {
-            // Rising shot toward Left goalie crease!
-            let u = easeOutCubic((localT - 8.50) / 0.60)
+            // Fast low-friction shot toward Left goalie pad!
+            let u = iceGlideOut((localT - 8.50) / 0.60, drag: 0.85)
             puckPos = lerpPoint(rcBlade, leftNetFront, CGFloat(u))
             puckVelX = leftNetFront.x - rcBlade.x
             puckInFlight = true
             if localT < 8.85 { p2Frame = 9 }
         } else if localT < 9.75 {
-            // Clutch goalie rebound pass out to Left center!
-            let u = easeOutCubic((localT - 9.10) / 0.65)
+            // Crisp elastic pad rebound off Left goalie out to Left center!
+            let u = iceGlideOut((localT - 9.10) / 0.65, drag: 1.55)
             puckPos = lerpPoint(leftNetFront, lcBlade, CGFloat(u))
             puckVelX = lcBlade.x - leftNetFront.x
             puckInFlight = true
@@ -2060,14 +2630,16 @@ enum PixelWinterDioramaRenderer {
             puckPos = lcBlade
             if localT >= 12.10 { p1Frame = 8 } // Rocket slap-shot wind-up!
         } else if localT < 13.30 {
-            // Glowing `λ` slap-shot into Right goal!
-            let u = easeOutCubic((localT - 12.65) / 0.65)
+            // Rocket glowing `λ` slap-shot with near-zero ice drag into Right goal!
+            let u = iceGlideOut((localT - 12.65) / 0.65, drag: 0.65)
             puckPos = lerpPoint(lcBlade, rightNetInterior, CGFloat(u))
             puckVelX = rightNetInterior.x - lcBlade.x
             puckInFlight = true
             p1Frame = 9
         } else if localT < 17.15 {
-            puckPos = rightNetInterior
+            // Crisp elastic mesh bounce inside Right goal crease settling smoothly via damped spring!
+            let rebound = dampedSpring(elapsed: localT - 13.30, damping: 6.2, omega: 19.0) * 3.2
+            puckPos = CGPoint(x: rightNetInterior.x - CGFloat(rebound) * px, y: rightNetInterior.y)
             if localT >= 13.45 && localT < 16.20 { p1Frame = 10 }
         } else {
             // Right center scoops puck out of net and skates it cleanly off the Right edge!
@@ -2174,14 +2746,14 @@ enum PixelWinterDioramaRenderer {
             guard state.goalActive else { return }
             let gx = state.goalX
             drawContactShadow(in: &ctx, centerX: gx + goalW * 0.5, baselineY: iceBaseY, radiusX: goalW * 0.52, isDark: isDark)
-            drawIceReflection(hockeyGoalSprite, in: &ctx, originX: gx, baselineY: iceBaseY, hopHeight: 0, maxWidth: width, flipX: isLeft, isDark: isDark)
-            drawSprite(hockeyGoalSprite, in: &ctx, originX: gx, originY: state.goalY, maxWidth: width, flipX: isLeft, isDark: isDark)
+            drawIceReflection(hockeyGoalSprite, in: &ctx, originX: gx, baselineY: iceBaseY, hopHeight: 0, maxWidth: width, flipX: isLeft, isDark: isDark, tiltAngle: state.goalTilt)
+            drawSprite(hockeyGoalSprite, in: &ctx, originX: gx, originY: state.goalY, maxWidth: width, flipX: isLeft, isDark: isDark, tiltAngle: state.goalTilt)
         }
 
         let drawGoalie: (inout GraphicsContext) -> Void = { ctx in
             guard state.active else { return }
             let sprite: PixelSprite = state.pushing ? pushSprite : (state.crouching ? crouchSprite : skateSprite)
-            drawGroundedActor(sprite, in: &ctx, x: state.x, baselineY: state.y, hop: 0, maxWidth: width, flipX: state.flipGoalieX, isDark: isDark)
+            drawGroundedActor(sprite, in: &ctx, x: state.x, baselineY: state.y, hop: 0, maxWidth: width, flipX: state.flipGoalieX, isDark: isDark, physics: state.goaliePhysics)
         }
 
         // When crouched in front of the crease, draw net behind goalie; when pushing from behind, draw goalie behind net.
@@ -2212,27 +2784,43 @@ enum PixelWinterDioramaRenderer {
         guard pose.active else { return }
         let drawX = pose.x
         let drawY = pose.y - spriteH - pose.hop
+        let phys = pose.physics
         let shadowScale = max(0.62, 1.0 - Double(pose.hop / px) * 0.08)
 
-        drawContactShadow(in: &context, centerX: drawX + spriteW * 0.45, baselineY: pose.y, radiusX: 8.5 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
-        drawIceReflection(sprite, in: &context, originX: drawX, baselineY: pose.y, hopHeight: pose.hop, maxWidth: width, flipX: pose.flipX, isDark: isDark)
+        drawContactShadow(in: &context, centerX: drawX + spriteW * 0.45, baselineY: pose.y, radiusX: 8.5 * px * CGFloat(shadowScale) * phys.scaleX, opacityScale: shadowScale, isDark: isDark)
+        drawIceReflection(sprite, in: &context, originX: drawX, baselineY: pose.y, hopHeight: pose.hop, maxWidth: width, flipX: pose.flipX, isDark: isDark, scaleX: phys.scaleX, scaleY: phys.scaleY, tiltAngle: phys.tiltAngle)
 
         let scarfAnchorX = pose.flipX ? (drawX + 14.0 * px) : (drawX + 8.0 * px)
+        let leanShiftX = CGFloat(sin(phys.tiltAngle)) * 10.5 * px
         drawFlowingScarfTail(
             in: &context,
-            anchorX: scarfAnchorX,
-            anchorY: drawY + 9.5 * px,
+            anchorX: scarfAnchorX + leanShiftX,
+            anchorY: drawY + 9.5 * px + (1.0 - phys.scaleY) * 10.0 * px,
             trailDir: pose.flipX ? 1.0 : -1.0,
             speed: pose.speed,
             time: localT + scarfTimeOffset,
             highlight: scarfHighlight,
             shadow: scarfShadow,
             segments: 5,
-            opacity: 0.92
+            opacity: 0.92,
+            verticalVelocity: pose.hopVy
         )
 
-        drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: width, flipX: pose.flipX, isDark: isDark)
-        if pose.hop < 0.2 * px && pose.speed > 0.38 && allowIceSpray {
+        drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: width, flipX: pose.flipX, isDark: isDark, scaleX: phys.scaleX, scaleY: phys.scaleY, tiltAngle: phys.tiltAngle)
+
+        // Directional hockey-stop snow-shave burst when carving hard against momentum
+        if pose.hop < 0.2 * px && pose.brakeIntensity > 0.14 {
+            let skateEdgeX = pose.brakeSprayDir > 0 ? (drawX + spriteW - 3.5 * px) : (drawX + 3.5 * px)
+            drawBrakeSnowShave(
+                in: &context,
+                originX: skateEdgeX,
+                baselineY: pose.y - 0.8 * px,
+                sprayDirX: pose.brakeSprayDir,
+                intensity: pose.brakeIntensity,
+                phase: localT + sprayPhaseOffset,
+                isDark: isDark
+            )
+        } else if pose.hop < 0.2 * px && pose.speed > 0.38 && allowIceSpray {
             drawIceSpraySparks(
                 in: &context,
                 originX: pose.flipX ? (drawX + spriteW - 4.0 * px) : (drawX + 4.0 * px),
@@ -2279,123 +2867,271 @@ enum PixelWinterDioramaRenderer {
         let x: CGFloat
         let groundY: CGFloat
         let hopHeight: CGFloat
+        let hopVy: CGFloat
         let speed: Double
         let flipX: Bool
         let frame: Int
         let carving: Bool
         let tumbled: Bool
         let active: Bool
+        let physics: ActorPhysicsTransform
+        let brakeIntensity: Double
+    }
+
+    /// Raw C¹-continuous horizontal position for Alpine Skier across carving, hockey-stop brake, tuck, ramp climb, ballistic flight, landing slide & finale carve.
+    private static func skierRawX(at t: Double, width: CGFloat) -> CGFloat {
+        let margin: CGFloat = 30.0 * px
+        let rampX = min(max(width * 0.38, 76.0 * px), width - 114.0 * px)
+        let rampLipX = rampX + CGFloat(skiRampSprite.width) * px - 10.0 * px
+        let landX = min(width - 50.0 * px, rampLipX + 52.0 * px)
+        let tumbleX = landX + 8.0 * px
+        let runUpX = max(14.0 * px, rampX - 58.0 * px)
+        let brakeStartX = rampX + 2.0 * px
+        let brakeEndX = rampX + 12.0 * px
+        let rampEntryX = rampX - 4.0 * px
+
+        if t <= 0.0 {
+            return -margin
+        } else if t < 3.40 {
+            // Hermite entrance matching the exact initial hockey-stop brake velocity at t = 3.40s (C¹ continuous!)
+            let norm = clamp01(t / 3.40)
+            let dx = brakeStartX - (-margin)
+            let vEndPerSec = 3.0 * (brakeEndX - brakeStartX) / 1.30
+            let vEndNorm = vEndPerSec * 3.40
+            let vStartNorm = dx * 1.25
+            return hermiteCG(-margin, brakeStartX, v0: vStartNorm, v1: vEndNorm, t: norm)
+        } else if t < 4.70 {
+            // Hockey-stop ice-friction brake carve piling up the snow kicker
+            let norm = clamp01((t - 3.40) / 1.30)
+            return lerpCG(brakeStartX, brakeEndX, easeOutCubic(norm))
+        } else if t < 6.00 {
+            return lerpCG(brakeEndX, runUpX, easeInOutCubic((t - 4.70) / 1.30))
+        } else if t < 7.35 {
+            // Aerodynamic tuck accelerating cleanly into the exact ramp-climb velocity at t = 7.35s (C¹ continuous!)
+            let norm = clamp01((t - 6.00) / 1.35)
+            let vRampPerSec = (rampLipX - rampEntryX) / 0.75
+            let vEndNorm = vRampPerSec * 1.35
+            return hermiteCG(runUpX, rampEntryX, v0: 0, v1: vEndNorm, t: norm)
+        } else if t < 8.10 {
+            // Constant-momentum climb up the curved snow kicker lip
+            let u = clamp01((t - 7.35) / 0.75)
+            return lerpCG(rampEntryX, rampLipX, u)
+        } else if t < 10.30 {
+            // Constant horizontal momentum in mid-air ballistic gravity flight
+            let u = clamp01((t - 8.10) / 2.20)
+            return lerpCG(rampLipX, landX, u)
+        } else if t < 10.95 {
+            // Ice-friction landing slide decelerating smoothly to rest at tumbleX
+            let u = iceGlideOut((t - 10.30) / 0.65, drag: 2.8)
+            return lerpCG(landX, tumbleX, u)
+        } else if t < 14.70 {
+            return tumbleX
+        } else if t < 16.30 {
+            return lerpCG(tumbleX, max(12.0 * px, rampX - 30.0 * px), easeInOutCubic((t - 14.70) / 1.60))
+        } else {
+            return lerpCG(max(12.0 * px, rampX - 30.0 * px), width + margin, easeInCubic((t - 16.30) / 4.60))
+        }
     }
 
     private static func skierStoryPose(at t: Double, width: CGFloat, iceBaseY: CGFloat) -> SkierStoryPose {
         let margin: CGFloat = 30.0 * px
         let baseY = iceBaseY - 2.0 * px
         guard t >= 0.0 && t <= 20.95 else {
-            return SkierStoryPose(x: t < 0 ? -margin : width + margin, groundY: baseY, hopHeight: 0, speed: 0, flipX: false, frame: 0, carving: false, tumbled: false, active: false)
+            return SkierStoryPose(x: t < 0 ? -margin : width + margin, groundY: baseY, hopHeight: 0, hopVy: 0, speed: 0, flipX: false, frame: 0, carving: false, tumbled: false, active: false, physics: .identity, brakeIntensity: 0)
         }
 
         let rampX = min(max(width * 0.38, 76.0 * px), width - 114.0 * px)
         let rampLipX = rampX + CGFloat(skiRampSprite.width) * px - 10.0 * px
         let landX = min(width - 50.0 * px, rampLipX + 52.0 * px)
-        let tumbleX = landX + 8.0 * px
-        let runUpX = max(14.0 * px, rampX - 58.0 * px)
+        let x = skierRawX(at: t, width: width)
+        let (vx, ax) = sampleKinematics(at: t) { skierRawX(at: $0, width: width) }
 
         if t < 3.40 {
-            // Enter cleanly from Left edge carving crisp S-turns (velocity-coupled carving cadence)
+            // Enter cleanly from Left edge carving crisp S-turns with curve-coupled carve lean & knee pump
             let norm = clamp01(t / 3.40)
             let u = easeOutCubic(norm)
-            let speed = 1.15 * (1.0 - norm) * (1.0 - norm)
-            let x = lerpCG(-margin, rampX + 4.0 * px, u)
+            let speed = 0.45 + 0.70 * (1.0 - norm * 0.55)
             let gy = baseY + CGFloat(sin(u * 3.0 * .pi) * 2.2) * px
             let frame = coupledStrideIndex(u: u, cycles: 11.5, frameCount: 6, speed: speed)
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: speed, flipX: false, frame: frame, carving: true, tumbled: false, active: true)
+            let carveLean = cos(u * 3.0 * .pi) * 0.075 * sin(norm * .pi)
+            let kinLean = velocityDerivedLean(vx: vx, ax: ax, velGain: 0.0036, accGain: 0.0016, maxRadians: 0.22)
+            let kneePump = abs(sin(u * 3.0 * .pi)) * 0.045 * sin(norm * .pi)
+            let phys = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + kneePump),
+                scaleY: CGFloat(1.0 - kneePump),
+                tiltAngle: kinLean + carveLean
+            )
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, hopVy: 0, speed: speed, flipX: false, frame: frame, carving: true, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         } else if t < 4.70 {
-            // Diegetic Hockey-Stop Carve piling up the snow jump ramp in 3 stepped stages!
+            // Diegetic Hockey-Stop Carve: leans BACK against sliding momentum + deep knee squat + forward snow-shave burst!
             let norm = clamp01((t - 3.40) / 1.30)
             let u = easeOutCubic(norm)
-            let x = lerpCG(rampX + 4.0 * px, rampX + 12.0 * px, u)
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, speed: 0.65 * (1.0 - u), flipX: false, frame: 10, carving: u < 0.75, tumbled: false, active: true)
+            let brakeEnv = sin(norm * .pi)
+            let phys = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.095 * brakeEnv),
+                scaleY: CGFloat(1.0 - 0.095 * brakeEnv),
+                tiltAngle: -0.23 * brakeEnv
+            ).composed(with: idleBreathing(time: t, amplitude: 0.012))
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, hopVy: 0, speed: 0.65 * (1.0 - u), flipX: false, frame: 10, carving: u < 0.78, tumbled: false, active: true, physics: phys, brakeIntensity: brakeEnv * (1.0 - u * 0.4))
         } else if t < 6.00 {
-            // Glides smoothly left to take a run-up
+            // Glides smoothly left to take a run-up with velocity-derived carve lean
             let norm = clamp01((t - 4.70) / 1.30)
             let u = easeInOutCubic(norm)
             let speed = 0.25 + 0.75 * sin(norm * .pi)
-            let x = lerpCG(rampX + 12.0 * px, runUpX, u)
             let gy = baseY - CGFloat(sin(u * .pi) * 1.4) * px
             let frame = coupledStrideIndex(u: u, cycles: 6.5, frameCount: 6, speed: speed)
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: speed, flipX: u < 0.88, frame: frame, carving: true, tumbled: false, active: true)
+            let lean = velocityDerivedLean(vx: vx, ax: ax, velGain: 0.0038, accGain: 0.0018, maxRadians: 0.20)
+            let phys = ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: lean)
+                .composed(with: strideSquash(u: norm, stridePhase: u * 6.5, strength: 0.025))
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, hopVy: 0, speed: speed, flipX: u < 0.88, frame: frame, carving: true, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         } else if t < 7.35 {
-            // Aerodynamic speed tuck approaching ramp
+            // Aerodynamic speed tuck accelerating hard toward ramp
             let norm = clamp01((t - 6.00) / 1.35)
             let u = easeInOutCubic(norm)
-            let speed = 0.45 + 0.85 * sin(norm * .pi)
-            let x = lerpCG(runUpX, rampX - 4.0 * px, u)
+            let speed = 0.45 + 0.85 * sin(norm * .pi * 0.75)
             let tuckFrame = 6 + (Int(floor(u * 8.0)) % 2)
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, speed: speed, flipX: false, frame: tuckFrame, carving: true, tumbled: false, active: true)
+            let tuckEnv = easeOutCubic(norm)
+            let phys = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.065 * tuckEnv),
+                scaleY: CGFloat(1.0 - 0.065 * tuckEnv),
+                tiltAngle: 0.19 * tuckEnv
+            )
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, hopVy: 0, speed: speed, flipX: false, frame: tuckFrame, carving: true, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         } else if t < 8.10 {
-            // Climbing smoothly up the curved snow ramp lip
+            // Climbing smoothly up the curved snow ramp (`lift = 8.5*px * u²`, C¹ smooth entry!) + pre-launch ski compression anticipation!
             let u = clamp01((t - 7.35) / 0.75)
-            let x = lerpCG(rampX - 4.0 * px, rampLipX, u)
-            let lift = CGFloat(pow(u, 1.2) * 8.5) * px
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: lift, speed: 1.25, flipX: false, frame: 6, carving: false, tumbled: false, active: true)
+            let lift = CGFloat(u * u * 8.5) * px
+            let vyNorm = CGFloat(u * 2.1)
+            // Pitch smoothly upward along curved ramp tangent (`+0.19` tuck -> `-0.30` launch lip angle)
+            let slopeTilt = lerpCG(0.19, -0.30, easeInOutCubic(u))
+            // Pre-jump compression crouch loading energy right before the lip (`u ∈ 0.55..1.0`)
+            let loadU = clamp01((u - 0.55) / 0.45)
+            let loadSquash = sin(loadU * .pi) * 0.095
+            let phys = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.04 * (1.0 - u) + loadSquash),
+                scaleY: CGFloat(1.0 - 0.04 * (1.0 - u) - loadSquash),
+                tiltAngle: Double(slopeTilt)
+            )
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: lift, hopVy: vyNorm, speed: 1.25, flipX: false, frame: 6, carving: false, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         } else if t < 10.30 {
-            // Unclamped pure smooth gravity parabola mid-air grab spin!
-            let u = clamp01((t - 8.10) / 2.20)
-            let x = lerpCG(rampLipX, landX, u)
-            let startLift: CGFloat = 8.5 * px
-            let lift = startLift * CGFloat(1.0 - u) + parabolicArc(u, peak: 8.5 * px)
+            // True constant-gravity ballistic flight (`y = y0 + vy0*dt - 0.5*g*dt²`, C¹ continuous with ramp launch!)
+            let dt = t - 8.10
+            let flightDur = 2.20
+            let u = clamp01(dt / flightDur)
+            let y0: Double = 8.5
+            let vy0: Double = 17.0 / 0.75 // exact vertical launch velocity from `8.5 * u²` over 0.75s
+            let g: Double = 2.0 * (y0 + vy0 * flightDur) / (flightDur * flightDur)
+            let liftPx = max(0.0, y0 + vy0 * dt - 0.5 * g * dt * dt)
+            let vy = vy0 - g * dt
+            let vxPx = Double((landX - rampLipX) / px) / flightDur
+            // Velocity-tangent flight pitch (`atan2(-vy, vx)` tilts nose-up on ascent, level at apex, nose-down on descent!)
+            let flightPitch = min(max(atan2(-vy, max(vxPx, 12.0)) * 0.48, -0.34), 0.30)
+
             let isGrab = u >= 0.20 && u <= 0.78
             let isSpinFlip = u >= 0.38 && u <= 0.58
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: lift, speed: 1.35, flipX: isSpinFlip, frame: isGrab ? 9 : 8, carving: false, tumbled: false, active: true)
+            // Smooth 3D foreshortening during the mid-air spin (`0.30..0.66`) + takeoff spring stretch!
+            let takeoffStretch = sin(clamp01(u / 0.16) * .pi) * 0.10
+            var spinScaleX: Double = 1.0 - takeoffStretch * 0.85
+            if u >= 0.30 && u <= 0.66 {
+                let sp = (u - 0.30) / 0.36
+                let cosSpin = abs(cos(sp * .pi))
+                spinScaleX = max(0.28, cosSpin)
+            }
+            let phys = ActorPhysicsTransform(
+                scaleX: CGFloat(spinScaleX),
+                scaleY: CGFloat(1.0 + takeoffStretch),
+                tiltAngle: flightPitch
+            )
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: CGFloat(liftPx) * px, hopVy: CGFloat(vy * 0.12), speed: 1.35, flipX: isSpinFlip, frame: isGrab ? 9 : 8, carving: false, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         } else if t < 10.95 {
-            // Landing squash -> comic snow tumble
-            let u = easeOutCubic((t - 10.30) / 0.65)
-            let x = lerpCG(landX, tumbleX, u)
-            let isSquash = u < 0.28
-            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, speed: isSquash ? 0.55 : 0.08, flipX: false, frame: isSquash ? 10 : 11, carving: false, tumbled: !isSquash, active: true)
+            // Heavy landing impact compression (`scaleX: 1.15, scaleY: 0.85`) rolling into comic snow tumble!
+            let dt = t - 10.30
+            let u = clamp01(dt / 0.65)
+            let isSquash = u < 0.30
+            let impact = landingSquash(elapsed: dt, strength: 0.15, damping: 8.5, omega: 20.0)
+            let pitchForward = sin(clamp01(dt / 0.28) * .pi) * 0.22
+            let phys = impact.composed(with: ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: pitchForward))
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, hopVy: 0, speed: isSquash ? 0.55 : 0.08, flipX: false, frame: isSquash ? 10 : 11, carving: false, tumbled: !isSquash, active: true, physics: phys, brakeIntensity: isSquash ? (1.0 - u / 0.30) : 0)
         } else if t < 12.50 {
-            // Comic dizzy pause (`?` + orbiting gold stars)
-            return SkierStoryPose(x: tumbleX, groundY: baseY, hopHeight: 0, speed: 0.04, flipX: false, frame: 11, carving: false, tumbled: true, active: true)
+            // Comic dizzy pause with weary breathing & soft dazed sway
+            let dt = t - 10.95
+            let swayEnv = sin(clamp01(dt / 1.55) * .pi)
+            var phys = idleBreathing(time: t, amplitude: 0.022)
+            phys.tiltAngle = sin(dt * 3.4) * 0.045 * swayEnv
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: 0, hopVy: 0, speed: 0.04, flipX: false, frame: 11, carving: false, tumbled: true, active: true, physics: phys, brakeIntensity: 0)
         } else if t < 13.60 {
-            // Energetic snow shake-off (smoothly enveloped at endpoints)
+            // Energetic snow shake-off with damped torso whip & squash/stretch!
             let norm = clamp01((t - 12.50) / 1.10)
-            let shake = CGFloat(sin(norm * .pi) * sin((t - 12.50) * 30.0) * 1.2) * px
-            return SkierStoryPose(x: tumbleX + shake, groundY: baseY, hopHeight: 0, speed: 0.28, flipX: false, frame: 12, carving: false, tumbled: false, active: true)
+            let env = sin(norm * .pi)
+            let osc = sin((t - 12.50) * 28.0)
+            let shake = CGFloat(env * osc * 1.1) * px
+            let phys = ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.06 * abs(osc) * env),
+                scaleY: CGFloat(1.0 - 0.05 * abs(osc) * env),
+                tiltAngle: osc * 0.12 * env
+            )
+            return SkierStoryPose(x: x + shake, groundY: baseY, hopHeight: 0, hopVy: 0, speed: 0.28, flipX: false, frame: 12, carving: false, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         } else if t < 14.70 {
-            // Spring hop back onto skis (`!` emote)
+            // Recovery spring hop: deep anticipation crouch -> vertical stretch arc -> damped spring landing squash!
             let u = clamp01((t - 13.60) / 1.10)
             let springHop: CGFloat
+            let hopVy: CGFloat
             let frame: Int
-            if u < 0.16 {
+            let phys: ActorPhysicsTransform
+            if u < 0.18 {
                 springHop = 0
+                hopVy = 0
                 frame = 10
-            } else if u < 0.62 {
-                springHop = parabolicArc((u - 0.16) / 0.46, peak: 5.8 * px)
+                phys = anticipationCrouch(norm: u / 0.18, squash: 0.105, leanBack: 0.08, facingRight: true)
+            } else if u < 0.64 {
+                let hu = (u - 0.18) / 0.46
+                springHop = parabolicArc(hu, peak: 6.2 * px)
+                let vyNorm = 1.0 - 2.0 * hu
+                hopVy = CGFloat(vyNorm * 2.4)
                 frame = 8
+                let stretch = 0.095 * abs(vyNorm) * sin(hu * .pi)
+                phys = ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 - stretch),
+                    scaleY: CGFloat(1.0 + stretch),
+                    tiltAngle: -vyNorm * 0.08
+                )
             } else {
                 springHop = 0
+                hopVy = 0
                 frame = 0
+                let landElapsed = (u - 0.64) * 1.10
+                phys = landingSquash(elapsed: landElapsed, strength: 0.125, damping: 9.0, omega: 22.0)
+                    .composed(with: idleBreathing(time: t))
             }
-            return SkierStoryPose(x: tumbleX, groundY: baseY, hopHeight: springHop, speed: 0.35, flipX: false, frame: frame, carving: false, tumbled: false, active: true)
+            return SkierStoryPose(x: x, groundY: baseY, hopHeight: springHop, hopVy: hopVy, speed: 0.35, flipX: false, frame: frame, carving: false, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         } else if t < 16.30 {
             // Glides left behind kicker to sweep it clear on the finale run!
             let norm = clamp01((t - 14.70) / 1.60)
             let u = easeInOutCubic(norm)
             let speed = 0.26 + 0.78 * sin(norm * .pi)
-            let x = lerpCG(tumbleX, max(12.0 * px, rampX - 30.0 * px), u)
             let gy = baseY + CGFloat(sin(u * .pi) * 2.0) * px
             let frame = coupledStrideIndex(u: u, cycles: 8.0, frameCount: 6, speed: speed)
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: speed, flipX: u < 0.88, frame: frame, carving: true, tumbled: false, active: true)
+            let lean = velocityDerivedLean(vx: vx, ax: ax, velGain: 0.0038, accGain: 0.0018, maxRadians: 0.21)
+            let phys = ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: lean)
+                .composed(with: strideSquash(u: norm, stridePhase: u * 8.0, strength: 0.026))
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, hopVy: 0, speed: speed, flipX: u < 0.88, frame: frame, carving: true, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         } else {
-            // Celebratory finale carve sweeping through & scattering the snow kicker into powder, waving cleanly off RIGHT edge!
+            // Celebratory finale carve sweeping through & scattering snow kicker into powder, leaning into every S-turn!
             let norm = clamp01((t - 16.30) / 4.60)
             let u = easeInCubic(norm)
             let speed = 0.30 + 1.10 * norm * norm
-            let x = lerpCG(max(12.0 * px, rampX - 30.0 * px), width + margin, u)
             let gy = baseY + CGFloat(sin(u * 3.5 * .pi) * 2.2) * px
             let isWaving = t >= 17.80 && t <= 19.70
             let frame = isWaving ? 13 : coupledStrideIndex(u: u, cycles: 16.0, frameCount: 6, speed: speed)
-            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, speed: speed, flipX: false, frame: frame, carving: true, tumbled: false, active: true)
+            let kinLean = velocityDerivedLean(vx: vx, ax: ax, velGain: 0.0034, accGain: 0.0016, maxRadians: 0.22)
+            let carveRoll = cos(u * 3.5 * .pi) * 0.065 * sin(norm * .pi)
+            var phys = ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: kinLean + carveRoll)
+                .composed(with: strideSquash(u: norm, stridePhase: u * 16.0, strength: 0.025))
+            // Subtle impact compression when carving straight through the snow kicker mound (`17.20..17.65s`)
+            if t >= 17.20 && t < 17.75 {
+                phys = phys.composed(with: landingSquash(elapsed: t - 17.20, strength: 0.09, damping: 10.0, omega: 20.0))
+            }
+            return SkierStoryPose(x: x, groundY: gy, hopHeight: 0, hopVy: 0, speed: speed, flipX: false, frame: frame, carving: true, tumbled: false, active: true, physics: phys, brakeIntensity: 0)
         }
     }
 
@@ -2492,10 +3228,24 @@ enum PixelWinterDioramaRenderer {
         let spriteH = CGFloat(sprite.height) * px
         let drawX = pose.x
         let drawY = pose.groundY - spriteH - pose.hopHeight
+        let phys = pose.physics
 
         let shadowScale = max(0.48, 1.0 - Double(pose.hopHeight / px) * 0.042)
-        drawContactShadow(in: &context, centerX: drawX + spriteW * 0.5, baselineY: pose.groundY, radiusX: 10.5 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
-        drawIceReflection(sprite, in: &context, originX: drawX, baselineY: pose.groundY, hopHeight: pose.hopHeight, maxWidth: w, flipX: pose.flipX, isDark: isDark)
+        drawContactShadow(in: &context, centerX: drawX + spriteW * 0.5, baselineY: pose.groundY, radiusX: 10.5 * px * CGFloat(shadowScale) * max(0.75, phys.scaleX), opacityScale: shadowScale, isDark: isDark)
+        drawIceReflection(sprite, in: &context, originX: drawX, baselineY: pose.groundY, hopHeight: pose.hopHeight, maxWidth: w, flipX: pose.flipX, isDark: isDark, scaleX: phys.scaleX, scaleY: phys.scaleY, tiltAngle: phys.tiltAngle)
+
+        // Directional brake snow-shave burst during hockey-stop snow-kicker carve & landing skid
+        if pose.brakeIntensity > 0.10 && pose.hopHeight < 0.4 * px {
+            drawBrakeSnowShave(
+                in: &context,
+                originX: drawX + spriteW - 4.0 * px,
+                baselineY: pose.groundY - 1.0 * px,
+                sprayDirX: 1.0,
+                intensity: pose.brakeIntensity,
+                phase: localT,
+                isDark: isDark
+            )
+        }
 
         // Dynamic powder carve rooster-tail
         if pose.carving && pose.hopHeight < 0.5 * px {
@@ -2534,9 +3284,22 @@ enum PixelWinterDioramaRenderer {
         if !pose.tumbled {
             let scarfX = pose.flipX ? (drawX + 14.5 * px) : (drawX + 9.5 * px)
             let scarfY = drawY + ((pose.frame == 6 || pose.frame == 7 || pose.frame == 10) ? 10.5 : 8.5) * px
-            drawFlowingScarfTail(in: &context, anchorX: scarfX, anchorY: scarfY, trailDir: pose.flipX ? 1.0 : -1.0, speed: pose.speed, time: localT, highlight: Color(hex: 0xDF898F), shadow: Color(hex: 0xE0B865), segments: 5, opacity: 0.92)
+            let leanShiftX = CGFloat(sin(phys.tiltAngle)) * 11.0 * px
+            drawFlowingScarfTail(
+                in: &context,
+                anchorX: scarfX + leanShiftX,
+                anchorY: scarfY + (1.0 - phys.scaleY) * 10.0 * px,
+                trailDir: pose.flipX ? 1.0 : -1.0,
+                speed: pose.speed,
+                time: localT,
+                highlight: Color(hex: 0xDF898F),
+                shadow: Color(hex: 0xE0B865),
+                segments: 5,
+                opacity: 0.92,
+                verticalVelocity: pose.hopVy
+            )
         }
-        drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: w, flipX: pose.flipX, isDark: isDark)
+        drawSprite(sprite, in: &context, originX: drawX, originY: drawY, maxWidth: w, flipX: pose.flipX, isDark: isDark, scaleX: phys.scaleX, scaleY: phys.scaleY, tiltAngle: phys.tiltAngle)
 
         // Emotes: dizzy `?` + orbiting stars, recovery `!`, finale wave `♪`
         if localT >= 10.95 && localT < 12.50 {
@@ -2617,72 +3380,111 @@ enum PixelWinterDioramaRenderer {
             }
         }
 
-        // 2. Living Snowman (built in place 4.80..11.80s, awakens 11.80..16.70s, then HOPS OFF RIGHT EDGE WITH TRAVELER 16.70..21.85s — ZERO alpha fade!)
+        // 2. Living Snowman (built in place with tier-landing squash 4.80..11.80s, awakens 11.80..16.70s, then HOPS OFF RIGHT EDGE WITH TRAVELER 16.70..21.85s!)
         if localT >= 4.80 && localT < 21.85 {
             let sSprite: PixelSprite
             var smOriginX = layout.snowmanOriginX
             var smBounceY: CGFloat = 0
+            var smHopVy: CGFloat = 0
             var smAlive = false
             var smScarfSpeed = 0.45
+            var smPhysics = ActorPhysicsTransform.identity
 
             if localT < 7.40 {
                 sSprite = snowmanStage1Base
+                if localT < 5.35 {
+                    smPhysics = landingSquash(elapsed: localT - 4.80, strength: 0.11, damping: 9.5, omega: 20.0)
+                }
             } else if localT < 9.40 {
                 sSprite = snowmanStage2Torso
+                if localT < 7.95 {
+                    smPhysics = landingSquash(elapsed: localT - 7.40, strength: 0.125, damping: 9.0, omega: 21.0)
+                }
             } else if localT < 10.65 {
                 sSprite = snowmanStage3Bare
+                if localT < 9.95 {
+                    smPhysics = landingSquash(elapsed: localT - 9.40, strength: 0.12, damping: 9.0, omega: 21.0)
+                }
             } else if localT < 11.80 {
                 sSprite = snowmanStage4HatCarrot
+                if localT < 11.20 {
+                    smPhysics = landingSquash(elapsed: localT - 10.65, strength: 0.085, damping: 10.0, omega: 22.0)
+                }
             } else if localT < 15.20 {
                 smAlive = true
                 let mt = localT - 11.80
                 let seq = [1, 0, 2, 3, 4, 1, 2, 3, 0, 4]
                 let idx = seq[Int(floor(mt * 4.5)) % seq.count]
                 sSprite = snowmanAliveFrames[idx]
-                if idx == 2 {
-                    smBounceY = CGFloat(abs(sin(mt * 4.5 * .pi)) * 2.6) * px
-                }
+                // Springy magic awakening pop-stretch at 11.80s + joyful living dance sway & bounce squash!
+                let wakePop = dampedSpring(elapsed: mt, damping: 6.5, omega: 18.0) * 0.11
+                let danceEnv = clamp01(mt / 0.25) * clamp01((15.20 - localT) / 0.30)
+                let hopSample = physicalHopCycle(phase: mt / 0.68, peakHeight: 2.5 * px * CGFloat(danceEnv), squashStrength: 0.085 * danceEnv, leanForward: 0.0)
+                smBounceY = hopSample.hop
+                smHopVy = hopSample.vy
+                smPhysics = hopSample.physics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 - wakePop * 0.8),
+                    scaleY: CGFloat(1.0 + wakePop),
+                    tiltAngle: sin(mt * 5.2) * 0.085 * danceEnv
+                ))
             } else if localT < 16.70 {
                 smAlive = true
                 let waveTick = Int(floor((localT - 15.20) * 4.0)) % 2
                 sSprite = snowmanAliveFrames[waveTick == 0 ? 5 : 0]
+                let wt = localT - 15.20
+                let waveEnv = sin(clamp01(wt / 1.50) * .pi)
+                smPhysics = idleBreathing(time: localT, phaseOffset: 0.9, amplitude: 0.018)
+                smPhysics.tiltAngle = sin(wt * 4.2) * 0.055 * waveEnv
             } else {
-                // Diegetic Companion Exit: Living Snowman hops merrily right off the edge alongside Traveler!
+                // Diegetic Companion Exit: Living Snowman hops merrily right off the edge with full anticipation -> gravity stretch -> landing squash!
                 smAlive = true
-                let u = easeInCubic(clamp01((localT - 16.70) / 5.05))
+                let norm = clamp01((localT - 16.70) / 5.05)
+                let u = easeInCubic(norm)
                 smOriginX = lerpCG(layout.snowmanOriginX, w + layout.margin, u)
-                smBounceY = CGFloat(dampedHop((localT - 16.70) / 0.58, height: 3.4)) * px
+                let hopSample = physicalHopCycle(
+                    phase: (localT - 16.70) / 0.62,
+                    peakHeight: 3.6 * px,
+                    squashStrength: 0.11,
+                    leanForward: 0.11 + 0.06 * u
+                )
+                smBounceY = hopSample.hop
+                smHopVy = hopSample.vy
+                smPhysics = hopSample.physics
                 let hopIdx = smBounceY > 1.2 * px ? 2 : 0
                 sSprite = snowmanAliveFrames[hopIdx]
                 smScarfSpeed = 0.55 + 0.85 * u
             }
 
             let shadowScale = max(0.65, 1.0 - Double(smBounceY / px) * 0.08)
-            drawContactShadow(in: &context, centerX: smOriginX + snowmanW * 0.5, baselineY: iceBaseY, radiusX: 8.5 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
-            drawIceReflection(sSprite, in: &context, originX: smOriginX, baselineY: iceBaseY, hopHeight: smBounceY, maxWidth: w, flipX: false, isDark: isDark)
+            drawContactShadow(in: &context, centerX: smOriginX + snowmanW * 0.5, baselineY: iceBaseY, radiusX: 8.5 * px * CGFloat(shadowScale) * smPhysics.scaleX, opacityScale: shadowScale, isDark: isDark)
+            drawIceReflection(sSprite, in: &context, originX: smOriginX, baselineY: iceBaseY, hopHeight: smBounceY, maxWidth: w, flipX: false, isDark: isDark, scaleX: smPhysics.scaleX, scaleY: smPhysics.scaleY, tiltAngle: smPhysics.tiltAngle)
             if smAlive {
+                let leanShiftX = CGFloat(sin(smPhysics.tiltAngle)) * 10.0 * px
                 drawFlowingScarfTail(
                     in: &context,
-                    anchorX: smOriginX + (localT >= 16.70 ? 6.0 : 12.5) * px,
-                    anchorY: layout.snowmanOriginY - smBounceY + 10.0 * px,
+                    anchorX: smOriginX + (localT >= 16.70 ? 6.0 : 12.5) * px + leanShiftX,
+                    anchorY: layout.snowmanOriginY - smBounceY + 10.0 * px + (1.0 - smPhysics.scaleY) * 10.0 * px,
                     trailDir: localT >= 16.70 ? -1.0 : 1.0,
                     speed: smScarfSpeed,
                     time: localT,
                     highlight: Color(hex: 0xDF898F),
                     shadow: Color(hex: 0xBE5E68),
                     segments: 4,
-                    opacity: 0.92
+                    opacity: 0.92,
+                    verticalVelocity: smHopVy
                 )
             }
-            drawSprite(sSprite, in: &context, originX: smOriginX, originY: layout.snowmanOriginY - smBounceY, maxWidth: w, flipX: false, isDark: isDark)
+            drawSprite(sSprite, in: &context, originX: smOriginX, originY: layout.snowmanOriginY - smBounceY, maxWidth: w, flipX: false, isDark: isDark, scaleX: smPhysics.scaleX, scaleY: smPhysics.scaleY, tiltAngle: smPhysics.tiltAngle)
         }
 
-        // 3. Traveler Building & Departing Alongside Living Snowman (velocity-coupled strides + micro-bob)
+        // 3. Traveler Building & Departing Alongside Living Snowman (heavy push lean, anticipation toss, rolling snowball physics & living breath)
         var travX: CGFloat = layout.buildStandX
         var travHop: CGFloat = 0
+        var travHopVy: CGFloat = 0
         var travSpeed: Double = 0.2
         var travFlipX = false
         var travSprite: PixelSprite = travelerWalkFrames[0]
+        var travPhysics = idleBreathing(time: localT, amplitude: 0.015)
         var travActive = true
 
         if localT < 4.80 {
@@ -2696,15 +3498,27 @@ enum PixelWinterDioramaRenderer {
             travSprite = travelerPushFrames[pushIdx]
             travSpeed = speed
 
+            // Dynamic push lean proportional to growing snowball mass + rhythmic pushing heave!
+            let massFactor = 0.55 + 0.45 * norm
+            let pushEffort = max(0.0, 1.0 - norm * 1.08) * massFactor
+            let pushPulse = sin(pushPhase * 2.0 * .pi) * sin(norm * .pi)
+            travPhysics = travPhysics.composed(with: ActorPhysicsTransform(
+                scaleX: CGFloat(1.0 + 0.048 * pushEffort + 0.028 * pushPulse),
+                scaleY: CGFloat(1.0 - 0.048 * pushEffort - 0.028 * pushPulse),
+                tiltAngle: 0.20 * pushEffort + 0.036 * pushPulse
+            ))
+
             let ballSprite: PixelSprite = localT < 1.60 ? snowballSmallSprite : (localT < 3.20 ? snowballMediumSprite : snowballLargeSprite)
             let bw = CGFloat(ballSprite.width) * px
             let bh = CGFloat(ballSprite.height) * px
-            let rollBob = CGFloat(abs(sin(p * 12.0 * .pi)) * 0.7 * sin(norm * .pi)) * px
+            let rollBob = CGFloat(abs(sin(p * 12.0 * .pi)) * 0.55 * sin(norm * .pi)) * px
             let bx = travX + 17.5 * px
             let by = iceBaseY - bh - rollBob
-            drawContactShadow(in: &context, centerX: bx + bw * 0.5, baselineY: iceBaseY, radiusX: bw * 0.44, isDark: isDark)
+            // True rolling angular rotation proportional to distance traveled (`distance / radius`) + subtle soft-snow squash
+            let rollAngle = Double(travX + layout.margin) / max(Double(bw * 0.5), 2.5)
+            drawContactShadow(in: &context, centerX: bx + bw * 0.5, baselineY: iceBaseY, radiusX: bw * 0.46, isDark: isDark)
             drawIceReflection(ballSprite, in: &context, originX: bx, baselineY: iceBaseY, hopHeight: rollBob, maxWidth: w, flipX: false, isDark: isDark)
-            drawSprite(ballSprite, in: &context, originX: bx, originY: by, maxWidth: w, flipX: false, isDark: isDark)
+            drawSprite(ballSprite, in: &context, originX: bx, originY: by, maxWidth: w, flipX: false, isDark: isDark, rotationAngle: rollAngle, scaleX: 1.03, scaleY: 0.97)
         } else if localT < 5.55 {
             let norm = clamp01((localT - 4.80) / 0.75)
             let u = easeInOutCubic(norm)
@@ -2715,6 +3529,8 @@ enum PixelWinterDioramaRenderer {
             travFlipX = u < 0.85
             travSprite = travelerWalkFrames[walkIdx]
             travSpeed = 0.65 * sin(norm * .pi)
+            travPhysics = travPhysics.composed(with: ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: -0.10 * sin(norm * .pi)))
+                .composed(with: strideSquash(u: norm, stridePhase: walkPhase))
         } else if localT < 7.40 {
             if localT < 6.70 {
                 let norm = clamp01((localT - 5.55) / 1.15)
@@ -2725,17 +3541,40 @@ enum PixelWinterDioramaRenderer {
                 travHop = strideMicroBob(u: norm, stridePhase: pushPhase)
                 travSprite = travelerPushFrames[pushIdx]
                 travSpeed = 0.60 * sin(norm * .pi)
+                let env = sin(norm * .pi)
+                let pulse = sin(pushPhase * 2.0 * .pi) * env
+                travPhysics = travPhysics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.045 * env + 0.026 * pulse),
+                    scaleY: CGFloat(1.0 - 0.045 * env - 0.026 * pulse),
+                    tiltAngle: 0.16 * env + 0.032 * pulse
+                ))
                 let bw = CGFloat(snowballMediumSprite.width) * px
                 let bh = CGFloat(snowballMediumSprite.height) * px
                 let bx = travX + 17.5 * px
+                let rollAngle = Double(travX - (layout.buildStandX - 18.0 * px)) / max(Double(bw * 0.5), 2.5)
                 drawContactShadow(in: &context, centerX: bx + bw * 0.5, baselineY: iceBaseY, radiusX: bw * 0.44, isDark: isDark)
-                drawSprite(snowballMediumSprite, in: &context, originX: bx, originY: iceBaseY - bh, maxWidth: w, flipX: false, isDark: isDark)
+                drawSprite(snowballMediumSprite, in: &context, originX: bx, originY: iceBaseY - bh, maxWidth: w, flipX: false, isDark: isDark, rotationAngle: rollAngle, scaleX: 1.02, scaleY: 0.98)
             } else {
-                let u = easeOutCubic((localT - 6.70) / 0.70)
+                // Anticipation crouch (`0..0.22`) -> upward heave toss -> ballistic gravity snowball arc!
+                let rawU = clamp01((localT - 6.70) / 0.70)
                 travX = layout.buildStandX
-                travSprite = u < 0.16 ? travelerCrouchSprite : travelerLiftSprite
-                let pt = lerpPoint(CGPoint(x: layout.buildStandX + 17.5 * px, y: iceBaseY - 11.0 * px), CGPoint(x: layout.snowmanCenterX - 5.5 * px, y: iceBaseY - 16.0 * px), CGFloat(u))
-                drawSprite(snowballMediumSprite, in: &context, originX: pt.x, originY: pt.y - parabolicArc(u, peak: 4.5 * px), maxWidth: w, flipX: false, isDark: isDark)
+                if rawU < 0.22 {
+                    travSprite = travelerCrouchSprite
+                    travPhysics = travPhysics.composed(with: anticipationCrouch(norm: rawU / 0.22, squash: 0.095, leanBack: 0.09, facingRight: true))
+                    drawSprite(snowballMediumSprite, in: &context, originX: layout.buildStandX + 17.5 * px, originY: iceBaseY - CGFloat(snowballMediumSprite.height) * px, maxWidth: w, flipX: false, isDark: isDark, scaleX: 1.04, scaleY: 0.96)
+                } else {
+                    let tossU = (rawU - 0.22) / 0.78
+                    travSprite = travelerLiftSprite
+                    let heaveEnv = sin(tossU * .pi)
+                    travPhysics = travPhysics.composed(with: ActorPhysicsTransform(
+                        scaleX: CGFloat(1.0 - 0.055 * heaveEnv),
+                        scaleY: CGFloat(1.0 + 0.065 * heaveEnv),
+                        tiltAngle: 0.13 * heaveEnv
+                    ))
+                    let pt = lerpPoint(CGPoint(x: layout.buildStandX + 17.5 * px, y: iceBaseY - 11.0 * px), CGPoint(x: layout.snowmanCenterX - 5.5 * px, y: iceBaseY - 16.0 * px), CGFloat(tossU))
+                    let ballStretch = 0.05 * abs(1.0 - 2.0 * tossU)
+                    drawSprite(snowballMediumSprite, in: &context, originX: pt.x, originY: pt.y - parabolicArc(tossU, peak: 5.2 * px), maxWidth: w, flipX: false, isDark: isDark, rotationAngle: tossU * 1.4, scaleX: CGFloat(1.0 - ballStretch), scaleY: CGFloat(1.0 + ballStretch))
+                }
             }
         } else if localT < 9.40 {
             if localT < 8.10 {
@@ -2748,6 +3587,8 @@ enum PixelWinterDioramaRenderer {
                 travFlipX = u < 0.80
                 travSprite = travelerWalkFrames[walkIdx]
                 travSpeed = 0.55 * sin(norm * .pi)
+                travPhysics = travPhysics.composed(with: ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: -0.095 * sin(norm * .pi)))
+                    .composed(with: strideSquash(u: norm, stridePhase: walkPhase))
             } else if localT < 8.75 {
                 let norm = clamp01((localT - 8.10) / 0.65)
                 let u = easeInOutCubic(norm)
@@ -2757,44 +3598,79 @@ enum PixelWinterDioramaRenderer {
                 travHop = strideMicroBob(u: norm, stridePhase: pushPhase)
                 travSprite = travelerPushFrames[pushIdx]
                 travSpeed = 0.55 * sin(norm * .pi)
-                drawSprite(snowballSmallSprite, in: &context, originX: travX + 17.5 * px, originY: iceBaseY - CGFloat(snowballSmallSprite.height) * px, maxWidth: w, flipX: false, isDark: isDark)
+                let env = sin(norm * .pi)
+                travPhysics = travPhysics.composed(with: ActorPhysicsTransform(
+                    scaleX: CGFloat(1.0 + 0.036 * env),
+                    scaleY: CGFloat(1.0 - 0.036 * env),
+                    tiltAngle: 0.13 * env
+                ))
+                let bw = CGFloat(snowballSmallSprite.width) * px
+                let rollAngle = Double(travX - (layout.buildStandX - 11.0 * px)) / max(Double(bw * 0.5), 2.0)
+                drawSprite(snowballSmallSprite, in: &context, originX: travX + 17.5 * px, originY: iceBaseY - CGFloat(snowballSmallSprite.height) * px, maxWidth: w, flipX: false, isDark: isDark, rotationAngle: rollAngle)
             } else {
-                let u = easeOutCubic((localT - 8.75) / 0.65)
+                // Anticipation crouch -> springy hop-lift placing snowman head!
+                let rawU = clamp01((localT - 8.75) / 0.65)
                 travX = layout.buildStandX + 1.0 * px
-                travHop = parabolicArc(u, peak: 2.5 * px)
-                travSprite = u < 0.16 ? travelerCrouchSprite : travelerLiftSprite
-                let pt = lerpPoint(CGPoint(x: travX + 16.5 * px, y: iceBaseY - 11.0 * px), CGPoint(x: layout.snowmanCenterX - 4.0 * px, y: iceBaseY - 19.0 * px), CGFloat(u))
-                drawSprite(snowballSmallSprite, in: &context, originX: pt.x, originY: pt.y - parabolicArc(u, peak: 4.0 * px), maxWidth: w, flipX: false, isDark: isDark)
+                if rawU < 0.22 {
+                    travSprite = travelerCrouchSprite
+                    travPhysics = travPhysics.composed(with: anticipationCrouch(norm: rawU / 0.22, squash: 0.09, leanBack: 0.08, facingRight: true))
+                    drawSprite(snowballSmallSprite, in: &context, originX: travX + 17.0 * px, originY: iceBaseY - CGFloat(snowballSmallSprite.height) * px, maxWidth: w, flipX: false, isDark: isDark)
+                } else {
+                    let tossU = (rawU - 0.22) / 0.78
+                    travHop = parabolicArc(tossU, peak: 2.8 * px)
+                    travHopVy = CGFloat((1.0 - 2.0 * tossU) * 1.8)
+                    travSprite = travelerLiftSprite
+                    let stretch = 0.07 * sin(tossU * .pi)
+                    travPhysics = travPhysics.composed(with: ActorPhysicsTransform(
+                        scaleX: CGFloat(1.0 - stretch),
+                        scaleY: CGFloat(1.0 + stretch),
+                        tiltAngle: 0.11 * sin(tossU * .pi)
+                    ))
+                    let pt = lerpPoint(CGPoint(x: travX + 16.5 * px, y: iceBaseY - 11.0 * px), CGPoint(x: layout.snowmanCenterX - 4.0 * px, y: iceBaseY - 19.0 * px), CGFloat(tossU))
+                    drawSprite(snowballSmallSprite, in: &context, originX: pt.x, originY: pt.y - parabolicArc(tossU, peak: 4.5 * px), maxWidth: w, flipX: false, isDark: isDark, rotationAngle: tossU * 1.8)
+                }
             }
         } else if localT < 11.80 {
-            // Smooth easeInOutCubic step from +1.0*px to +2.5*px (eliminates +1.5pt teleport at t=9.40s!)
+            // Smooth easeInOutCubic step from +1.0*px to +2.5*px + springy reach to place top hat & crimson scarf
             let stepU = easeInOutCubic(clamp01((localT - 9.40) / 0.45))
             travX = lerpCG(layout.buildStandX + 1.0 * px, layout.buildStandX + 2.5 * px, stepU)
             travSprite = (localT >= 9.95 && localT < 11.75) ? travelerLiftSprite : travelerWalkFrames[0]
-            if localT >= 9.95 && localT < 10.65 {
-                travHop = parabolicArc((localT - 9.95) / 0.70, peak: 2.2 * px)
-            }
-            if localT >= 10.85 && localT < 11.78 {
+            if localT >= 9.40 && localT < 9.85 {
+                travPhysics = travPhysics.composed(with: landingSquash(elapsed: localT - 9.40, strength: 0.085, damping: 10.0, omega: 20.0))
+            } else if localT >= 9.95 && localT < 10.65 {
+                let hu = (localT - 9.95) / 0.70
+                travHop = parabolicArc(hu, peak: 2.3 * px)
+                travHopVy = CGFloat((1.0 - 2.0 * hu) * 1.5)
+                let st = 0.06 * sin(hu * .pi)
+                travPhysics = travPhysics.composed(with: ActorPhysicsTransform(scaleX: CGFloat(1.0 - st), scaleY: CGFloat(1.0 + st), tiltAngle: 0.09 * sin(hu * .pi)))
+            } else if localT >= 10.85 && localT < 11.78 {
                 let sw = easeInOutCubic((localT - 10.85) / 0.93)
+                travPhysics.tiltAngle += 0.10 * sin(sw * .pi)
                 let sx = lerpCG(travX + 15.0 * px, layout.snowmanOriginX + 5.5 * px, sw)
-                let sy = layout.snowmanOriginY + 9.5 * px
+                let sy = layout.snowmanOriginY + 9.5 * px - CGFloat(sin(sw * .pi) * 1.4) * px
                 fillFinePixel(in: &context, x: sx, y: sy, width: 7.0 * px, height: 2.0 * px, color: Color(hex: 0xDF898F))
                 fillFinePixel(in: &context, x: sx + 1.0 * px, y: sy + 1.5 * px, width: 5.0 * px, height: 1.0 * px, color: Color(hex: 0x8A3E4A))
             }
         } else if localT < 15.20 {
-            // Exact 4 integer celebratory hop cycles landing cleanly at 0.0 at t=15.20s!
+            // Exact 4 physical celebratory hop cycles (anticipation crouch -> vertical stretch -> landing squash!)
             let u = easeOutCubic(min(1.0, (localT - 11.80) / 0.65))
             travX = lerpCG(layout.buildStandX + 2.5 * px, layout.buildStandX - 9.0 * px, u)
             travSprite = travelerJumpSprite
-            travHop = decayedIntegerHops((localT - 11.80) / (15.20 - 11.80), cycles: 4.0, height: 4.0 * px)
+            let h = physicalDecayedHops(u: (localT - 11.80) / (15.20 - 11.80), cycles: 4.0, height: 4.2 * px)
+            travHop = h.hop
+            travHopVy = h.vy
+            travPhysics = h.physics
             travSpeed = 0.50 * (1.0 - 0.6 * clamp01((localT - 11.80) / 3.40))
         } else if localT < 16.70 {
             travX = layout.buildStandX - 9.0 * px
             let wTick = Int(floor((localT - 15.20) * 6.5)) % max(1, travelerWaveFrames.count)
             travSprite = travelerWaveFrames[wTick]
             travSpeed = 0.15
+            let wt = localT - 15.20
+            let waveEnv = sin(clamp01(wt / 1.50) * .pi)
+            travPhysics.tiltAngle += sin(wt * 5.2) * 0.048 * waveEnv
         } else if localT < 21.55 {
-            // Traveler strolls off RIGHT edge right beside the hopping living snowman!
+            // Traveler strolls off RIGHT edge beside the hopping living snowman with velocity-derived lean & stride bounce!
             let norm = clamp01((localT - 16.70) / 4.75)
             let u = easeInCubic(norm)
             let speed = 0.28 + 0.95 * norm * norm
@@ -2804,6 +3680,9 @@ enum PixelWinterDioramaRenderer {
             travHop = strideMicroBob(u: norm, stridePhase: walkPhase)
             travSprite = travelerWalkFrames[walkIdx]
             travSpeed = speed
+            let lean = (0.04 + 0.12 * norm) * easeOutCubic(clamp01(norm * 4.0))
+            travPhysics = travPhysics.composed(with: ActorPhysicsTransform(scaleX: 1.0, scaleY: 1.0, tiltAngle: lean))
+                .composed(with: strideSquash(u: norm, stridePhase: walkPhase))
         } else {
             travActive = false
         }
@@ -2811,14 +3690,27 @@ enum PixelWinterDioramaRenderer {
         if travActive {
             let travY = iceBaseY - layout.travH - travHop
             let shadowScale = max(0.62, 1.0 - Double(travHop / px) * 0.08)
-            drawContactShadow(in: &context, centerX: travX + 9.5 * px, baselineY: iceBaseY, radiusX: 8.0 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
-            drawIceReflection(travSprite, in: &context, originX: travX, baselineY: iceBaseY, hopHeight: travHop, maxWidth: w, flipX: travFlipX, isDark: isDark)
+            drawContactShadow(in: &context, centerX: travX + 9.5 * px, baselineY: iceBaseY, radiusX: 8.0 * px * CGFloat(shadowScale) * travPhysics.scaleX, opacityScale: shadowScale, isDark: isDark)
+            drawIceReflection(travSprite, in: &context, originX: travX, baselineY: iceBaseY, hopHeight: travHop, maxWidth: w, flipX: travFlipX, isDark: isDark, scaleX: travPhysics.scaleX, scaleY: travPhysics.scaleY, tiltAngle: travPhysics.tiltAngle)
 
             if localT < 10.85 {
                 let scarfX = travFlipX ? (travX + 12.5 * px) : (travX + 7.5 * px)
-                drawFlowingScarfTail(in: &context, anchorX: scarfX, anchorY: travY + 10.5 * px, trailDir: travFlipX ? 1.0 : -1.0, speed: travSpeed, time: localT, highlight: Color(hex: 0xDF898F), shadow: Color(hex: 0xBE5E68), segments: 4, opacity: 0.92)
+                let leanShiftX = CGFloat(sin(travPhysics.tiltAngle)) * 10.0 * px
+                drawFlowingScarfTail(
+                    in: &context,
+                    anchorX: scarfX + leanShiftX,
+                    anchorY: travY + 10.5 * px + (1.0 - travPhysics.scaleY) * 10.0 * px,
+                    trailDir: travFlipX ? 1.0 : -1.0,
+                    speed: travSpeed,
+                    time: localT,
+                    highlight: Color(hex: 0xDF898F),
+                    shadow: Color(hex: 0xBE5E68),
+                    segments: 4,
+                    opacity: 0.92,
+                    verticalVelocity: travHopVy
+                )
             }
-            drawSprite(travSprite, in: &context, originX: travX, originY: travY, maxWidth: w, flipX: travFlipX, isDark: isDark)
+            drawSprite(travSprite, in: &context, originX: travX, originY: travY, maxWidth: w, flipX: travFlipX, isDark: isDark, scaleX: travPhysics.scaleX, scaleY: travPhysics.scaleY, tiltAngle: travPhysics.tiltAngle)
         }
 
         // 4. Tier Snow-Dust Sparkles & Emotes
@@ -2847,7 +3739,29 @@ enum PixelWinterDioramaRenderer {
         }
     }
 
-    // MARK: Shared Grounding, Warm Lantern Spill, Reflections & Pixel Primitives
+    // MARK: Shared Grounding, Foot-Anchored Physics Transforms, Warm Lantern Spill, Reflections & Pixel Primitives
+
+    /// Zero-allocation foot-anchored (`bottom-center` pivot) physical deformation state for characters & props.
+    /// `tiltAngle` is in radians (positive = lean right / clockwise around the planted feet).
+    private struct ActorPhysicsTransform {
+        var scaleX: CGFloat = 1.0
+        var scaleY: CGFloat = 1.0
+        var tiltAngle: Double = 0.0
+
+        static let identity = ActorPhysicsTransform()
+
+        var isNeutral: Bool {
+            abs(scaleX - 1.0) < 0.0005 && abs(scaleY - 1.0) < 0.0005 && abs(tiltAngle) < 0.0005
+        }
+
+        func composed(with other: ActorPhysicsTransform) -> ActorPhysicsTransform {
+            ActorPhysicsTransform(
+                scaleX: min(max(scaleX * other.scaleX, 0.72), 1.30),
+                scaleY: min(max(scaleY * other.scaleY, 0.78), 1.24),
+                tiltAngle: min(max(tiltAngle + other.tiltAngle, -0.52), 0.52)
+            )
+        }
+    }
 
     private static func drawGroundedActor(
         _ sprite: PixelSprite,
@@ -2857,16 +3771,76 @@ enum PixelWinterDioramaRenderer {
         hop: CGFloat,
         maxWidth: CGFloat,
         flipX: Bool,
-        isDark: Bool
+        isDark: Bool,
+        scaleX: CGFloat = 1.0,
+        scaleY: CGFloat = 1.0,
+        tiltAngle: Double = 0.0
     ) {
         let w = CGFloat(sprite.width) * px
         let h = CGFloat(sprite.height) * px
         let drawY = baselineY - h - hop
         let shadowScale = max(0.62, 1.0 - Double(hop / px) * 0.08)
+        let footXScale = max(0.75, min(1.25, abs(scaleX)))
 
-        drawContactShadow(in: &context, centerX: x + w * 0.45, baselineY: baselineY, radiusX: 8.5 * px * CGFloat(shadowScale), opacityScale: shadowScale, isDark: isDark)
-        drawIceReflection(sprite, in: &context, originX: x, baselineY: baselineY, hopHeight: hop, maxWidth: maxWidth, flipX: flipX, isDark: isDark)
-        drawSprite(sprite, in: &context, originX: x, originY: drawY, maxWidth: maxWidth, flipX: flipX, isDark: isDark)
+        drawContactShadow(
+            in: &context,
+            centerX: x + w * 0.45,
+            baselineY: baselineY,
+            radiusX: 8.5 * px * CGFloat(shadowScale) * footXScale,
+            opacityScale: shadowScale,
+            isDark: isDark
+        )
+        drawIceReflection(
+            sprite,
+            in: &context,
+            originX: x,
+            baselineY: baselineY,
+            hopHeight: hop,
+            maxWidth: maxWidth,
+            flipX: flipX,
+            isDark: isDark,
+            scaleX: scaleX,
+            scaleY: scaleY,
+            tiltAngle: tiltAngle
+        )
+        drawSprite(
+            sprite,
+            in: &context,
+            originX: x,
+            originY: drawY,
+            maxWidth: maxWidth,
+            flipX: flipX,
+            isDark: isDark,
+            scaleX: scaleX,
+            scaleY: scaleY,
+            tiltAngle: tiltAngle
+        )
+    }
+
+    private static func drawGroundedActor(
+        _ sprite: PixelSprite,
+        in context: inout GraphicsContext,
+        x: CGFloat,
+        baselineY: CGFloat,
+        hop: CGFloat,
+        maxWidth: CGFloat,
+        flipX: Bool,
+        isDark: Bool,
+        physics: ActorPhysicsTransform
+    ) {
+        drawGroundedActor(
+            sprite,
+            in: &context,
+            x: x,
+            baselineY: baselineY,
+            hop: hop,
+            maxWidth: maxWidth,
+            flipX: flipX,
+            isDark: isDark,
+            scaleX: physics.scaleX,
+            scaleY: physics.scaleY,
+            tiltAngle: physics.tiltAngle
+        )
     }
 
     /// Warm amber lantern glow spill cast onto the ice beside the pitched fishing tent doorway.
@@ -2930,7 +3904,10 @@ enum PixelWinterDioramaRenderer {
         maxWidth: CGFloat,
         flipX: Bool,
         isDark: Bool,
-        opacity: Double = 1.0
+        opacity: Double = 1.0,
+        scaleX: CGFloat = 1.0,
+        scaleY: CGFloat = 1.0,
+        tiltAngle: Double = 0.0
     ) {
         let hopFade = max(0.0, 1.0 - Double(hopHeight / px) * 0.085)
         let baseAlpha = (isDark ? 0.12 : 0.09) * opacity * hopFade
@@ -2952,16 +3929,27 @@ enum PixelWinterDioramaRenderer {
         var ctx = context
         ctx.opacity *= baseAlpha
         let image = Image(decorative: cgImage, scale: 2.0).interpolation(.low)
-        if flipX {
-            ctx.translateBy(x: originX + drawW, y: refY)
-            ctx.scaleBy(x: -1, y: 1)
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: drawW, height: refH))
+        let isNeutral = abs(scaleX - 1.0) < 0.0005 && abs(scaleY - 1.0) < 0.0005 && abs(tiltAngle) < 0.0005
+        if isNeutral {
+            if flipX {
+                ctx.translateBy(x: originX + drawW, y: refY)
+                ctx.scaleBy(x: -1, y: 1)
+                ctx.draw(image, in: CGRect(x: 0, y: 0, width: drawW, height: refH))
+            } else {
+                ctx.draw(image, in: CGRect(x: originX, y: refY, width: drawW, height: refH))
+            }
         } else {
-            ctx.draw(image, in: CGRect(x: originX, y: refY, width: drawW, height: refH))
+            // Mirror squash-stretch and lean gently around the top-center foot contact line
+            ctx.translateBy(x: originX + drawW * 0.5, y: refY)
+            if abs(tiltAngle) > 0.0005 {
+                ctx.rotate(by: .radians(-tiltAngle * 0.65))
+            }
+            ctx.scaleBy(x: (flipX ? -1.0 : 1.0) * scaleX, y: scaleY)
+            ctx.draw(image, in: CGRect(x: -drawW * 0.5, y: 0, width: drawW, height: refH))
         }
     }
 
-    /// Native-VSync independent secondary scarf & ribbon physics (sub-pixel floating-point).
+    /// Native-VSync independent secondary scarf & ribbon physics with velocity-coupled drag & vertical bounce lag.
     private static func drawFlowingScarfTail(
         in context: inout GraphicsContext,
         anchorX: CGFloat,
@@ -2972,19 +3960,24 @@ enum PixelWinterDioramaRenderer {
         highlight: Color,
         shadow: Color,
         segments: Int,
-        opacity: Double
+        opacity: Double,
+        verticalVelocity: CGFloat = 0
     ) {
         guard opacity > 0.02 else { return }
-        let clampedSpeed = min(max(speed, 0.0), 1.4)
-        let freq = 7.2 + clampedSpeed * 4.8
-        let stretch = (1.15 + clampedSpeed * 0.55) * Double(px)
-        let droopPerSeg = max(0.12, 0.55 - clampedSpeed * 0.32) * Double(px)
+        let clampedSpeed = min(max(speed, 0.0), 1.5)
+        let freq = 6.8 + clampedSpeed * 5.2
+        let stretch = (1.10 + clampedSpeed * 0.62) * Double(px)
+        let droopPerSeg = max(0.08, 0.58 - clampedSpeed * 0.36) * Double(px)
+        // Rising upward pulls trailing scarf tips down; falling/landing billows scarf tips upward with follow-through lag
+        let clampedVy = Double(min(max(verticalVelocity, -3.2), 3.2))
 
         for i in 0..<segments {
             let idx = Double(i)
-            let wave = sin(time * freq - idx * 0.88) * (0.55 + clampedSpeed * 0.55) * Double(px)
+            let lagFactor = (idx + 0.6) / Double(max(1, segments))
+            let wave = sin(time * freq - idx * 0.92) * (0.48 + clampedSpeed * 0.58) * Double(px) * (0.55 + 0.55 * lagFactor)
+            let bounceLag = -clampedVy * lagFactor * lagFactor * 1.15 * Double(px)
             let sx = anchorX + trailDir * CGFloat(idx * stretch + 0.8 * Double(px))
-            let sy = anchorY + CGFloat(wave + idx * droopPerSeg)
+            let sy = anchorY + CGFloat(wave + idx * droopPerSeg + bounceLag)
             let segW: CGFloat = ((i == segments - 1) ? 1.0 : 1.5) * animPx
             let segColor = (i % 2 == 0) ? highlight : shadow
 
@@ -3072,17 +4065,51 @@ enum PixelWinterDioramaRenderer {
         }
     }
 
-    /// Smooth sub-pixel thin line for animated tow ropes and fishing lines (zero quantization pop).
-    private static func drawSteppedLine(
+    /// Physical catenary rope / fishing line: sags naturally under gravity when slack (`sag > 0`)
+    /// and pulls crisp & straight when taut (`sag ≈ 0`).
+    private static func drawCatenaryLine(
         in context: inout GraphicsContext,
         from start: CGPoint,
         to end: CGPoint,
-        color: Color
+        sag: CGFloat,
+        color: Color,
+        lineWidth: CGFloat = animPx
     ) {
         var path = Path()
         path.move(to: start)
-        path.addLine(to: end)
-        context.stroke(path, with: .color(color), lineWidth: animPx)
+        if abs(sag) < 0.08 {
+            path.addLine(to: end)
+        } else {
+            let mid = CGPoint(x: (start.x + end.x) * 0.5, y: (start.y + end.y) * 0.5 + sag * 2.0)
+            path.addQuadCurve(to: end, control: mid)
+        }
+        context.stroke(path, with: .color(color), lineWidth: lineWidth)
+    }
+
+    /// Directional hockey-stop / ski-brake snow-shave burst spraying forward-opposite braking force.
+    private static func drawBrakeSnowShave(
+        in context: inout GraphicsContext,
+        originX: CGFloat,
+        baselineY: CGFloat,
+        sprayDirX: CGFloat,
+        intensity: Double,
+        phase: Double,
+        isDark: Bool
+    ) {
+        let clamped = clamp01(intensity)
+        guard clamped > 0.06 else { return }
+        let snowColor = isDark ? Color(hex: 0xE2F6FF) : Color(hex: 0xFFFFFF)
+        let count = 6
+        for i in 0..<count {
+            let cycle = (phase * 4.2 + Double(i) * 0.17).truncatingRemainder(dividingBy: 1.0)
+            let dist = CGFloat(easeOutCubic(cycle)) * (4.0 + CGFloat(i % 3) * 2.4 + CGFloat(clamped) * 5.0) * px
+            let lift = CGFloat(sin(cycle * .pi)) * (2.6 + CGFloat(i % 2) * 1.8) * px * CGFloat(0.6 + 0.4 * clamped)
+            let sx = originX + sprayDirX * dist
+            let sy = baselineY - 0.8 * px - lift
+            let alpha = max(0.0, (1.0 - cycle) * clamped * (isDark ? 0.82 : 0.90))
+            let sz: CGFloat = (i % 2 == 0 ? 1.45 : 1.05) * animPx
+            fillFinePixel(in: &context, x: sx, y: sy, width: sz, height: sz, color: snowColor.opacity(alpha))
+        }
     }
 
     private static func drawEmote(
@@ -3150,29 +4177,49 @@ enum PixelWinterDioramaRenderer {
         isDark: Bool,
         opacity: Double = 1.0,
         scale: CGFloat = px,
-        rotationAngle: Double = 0.0
+        rotationAngle: Double = 0.0,
+        scaleX: CGFloat = 1.0,
+        scaleY: CGFloat = 1.0,
+        tiltAngle: Double = 0.0
     ) {
         let recessedAlpha: Double = isDark ? 0.94 : 0.90
         let effectiveOpacity = opacity * recessedAlpha
         guard effectiveOpacity > 0.01 else { return }
         let drawW = CGFloat(sprite.width) * scale
         let drawH = CGFloat(sprite.height) * scale
-        let pad: CGFloat = abs(rotationAngle) > 0.0001 ? max(drawW, drawH) * 0.5 : 0
+        let hasCenterRot = abs(rotationAngle) > 0.0001
+        let hasFootTransform = abs(scaleX - 1.0) > 0.0005 || abs(scaleY - 1.0) > 0.0005 || abs(tiltAngle) > 0.0005
+        let pad: CGFloat = (hasCenterRot || hasFootTransform) ? max(drawW, drawH) * 0.6 : 0
         if originX + drawW + pad < 0 || originX - pad > maxWidth { return }
         guard let cgImage = sprite.cachedImage(forPalette: isDark) else { return }
 
         var ctx = context
         ctx.opacity *= effectiveOpacity
         let image = Image(decorative: cgImage, scale: 2.0).interpolation(.low)
-        if abs(rotationAngle) > 0.0001 {
+        if hasCenterRot {
+            // Center-pivot rotation for tumbling/leaping airborne props (fish, boot, rolling snowball)
             let cx = originX + drawW * 0.5
             let cy = originY + drawH * 0.5
             ctx.translateBy(x: cx, y: cy)
             ctx.rotate(by: .radians(rotationAngle))
-            if flipX {
-                ctx.scaleBy(x: -1, y: 1)
+            let sx = (flipX ? -1.0 : 1.0) * scaleX
+            if abs(sx - 1.0) > 0.0005 || abs(scaleY - 1.0) > 0.0005 {
+                ctx.scaleBy(x: sx, y: scaleY)
             }
             ctx.draw(image, in: CGRect(x: -drawW * 0.5, y: -drawH * 0.5, width: drawW, height: drawH))
+        } else if hasFootTransform {
+            // Foot-anchored (`bottom-center` pivot) squash-stretch & physics lean so feet stay planted on the ice
+            let footX = originX + drawW * 0.5
+            let footY = originY + drawH
+            ctx.translateBy(x: footX, y: footY)
+            if abs(tiltAngle) > 0.0005 {
+                ctx.rotate(by: .radians(tiltAngle))
+            }
+            let sx = (flipX ? -1.0 : 1.0) * scaleX
+            if abs(sx - 1.0) > 0.0005 || abs(scaleY - 1.0) > 0.0005 {
+                ctx.scaleBy(x: sx, y: scaleY)
+            }
+            ctx.draw(image, in: CGRect(x: -drawW * 0.5, y: -drawH, width: drawW, height: drawH))
         } else if flipX {
             ctx.translateBy(x: originX + drawW, y: originY)
             ctx.scaleBy(x: -1, y: 1)
@@ -3230,10 +4277,181 @@ enum PixelWinterDioramaRenderer {
         return 4.0 * peak * CGFloat(c * (1.0 - c))
     }
 
+    /// Damped harmonic spring response `exp(-damping * t) * cos(omega * t)` for physical bounce/buoyancy settlement.
+    private static func dampedSpring(elapsed: Double, damping: Double, omega: Double) -> Double {
+        guard elapsed >= 0 else { return 0 }
+        let decay = exp(-damping * elapsed)
+        if decay < 0.0015 { return 0 }
+        return decay * cos(omega * elapsed)
+    }
+
+    /// C¹-smooth landing compression (`scaleX > 1, scaleY < 1`) that compresses rapidly on impact
+    /// and settles back to `(1, 1)` via underdamped spring oscillation (`sin` onset ensures `0` snap at `t == 0`).
+    private static func landingSquash(
+        elapsed: Double,
+        strength: Double = 0.12,
+        damping: Double = 9.0,
+        omega: Double = 21.0
+    ) -> ActorPhysicsTransform {
+        guard elapsed > 0 else { return .identity }
+        let decay = exp(-damping * elapsed)
+        guard decay > 0.002 else { return .identity }
+        // Fast onset ramp into damped cosine settle so impact hits full squash cleanly within ~0.045s
+        let onset = 1.0 - exp(-elapsed * 52.0)
+        let s = strength * onset * decay * cos(omega * elapsed)
+        return ActorPhysicsTransform(
+            scaleX: CGFloat(1.0 + s),
+            scaleY: CGFloat(1.0 - s),
+            tiltAngle: 0
+        )
+    }
+
+    /// Smooth anticipation weight-shift crouch & backward lean (`norm ∈ [0, 1]`, vanishes cleanly at `0` and `1`).
+    private static func anticipationCrouch(
+        norm: Double,
+        squash: Double = 0.07,
+        leanBack: Double = 0.09,
+        facingRight: Bool = true
+    ) -> ActorPhysicsTransform {
+        let env = sin(clamp01(norm) * .pi)
+        let dir: Double = facingRight ? -1.0 : 1.0
+        return ActorPhysicsTransform(
+            scaleX: CGFloat(1.0 + squash * env),
+            scaleY: CGFloat(1.0 - squash * env),
+            tiltAngle: dir * leanBack * env
+        )
+    }
+
+    /// Volume-preserving gentle idle breathing (`±1.5% scaleY`) so standing actors never look like frozen cardboard.
+    private static func idleBreathing(
+        time: Double,
+        phaseOffset: Double = 0.0,
+        amplitude: Double = 0.015
+    ) -> ActorPhysicsTransform {
+        let b = sin(time * 2.4 + phaseOffset) * amplitude
+        return ActorPhysicsTransform(
+            scaleX: CGFloat(1.0 - b * 0.55),
+            scaleY: CGFloat(1.0 + b),
+            tiltAngle: 0
+        )
+    }
+
+    /// Physical 3-phase hop cycle (`phase ∈ [0, 1]`):
+    ///   `0.00..0.16`: anticipation crouch (`hop = 0`, `scaleX > 1, scaleY < 1`)
+    ///   `0.16..0.84`: true gravity parabola (`v0*t - 0.5*g*t²`) with velocity-coupled vertical stretch
+    ///   `0.84..1.00`: landing impact compression smoothly blending into the next cycle's crouch!
+    private static func physicalHopCycle(
+        phase: Double,
+        peakHeight: CGFloat,
+        squashStrength: Double = 0.10,
+        leanForward: Double = 0.0
+    ) -> (hop: CGFloat, vy: CGFloat, physics: ActorPhysicsTransform) {
+        let wrapped = phase.truncatingRemainder(dividingBy: 1.0)
+        let p = wrapped < 0 ? wrapped + 1.0 : wrapped
+        if p < 0.16 {
+            let c = p / 0.16
+            let env = sin(c * .pi * 0.5) // ramps smoothly into takeoff crouch
+            let s = squashStrength * (0.45 + 0.55 * env)
+            return (0, 0, ActorPhysicsTransform(scaleX: CGFloat(1.0 + s), scaleY: CGFloat(1.0 - s), tiltAngle: leanForward * 0.45))
+        } else if p < 0.84 {
+            let u = (p - 0.16) / 0.68
+            let hop = 4.0 * peakHeight * CGFloat(u * (1.0 - u))
+            // Normalized vertical velocity (+1 at launch, 0 at apex, -1 at touchdown)
+            let vyNorm = 1.0 - 2.0 * u
+            let stretch = 0.08 * abs(vyNorm) * sin(u * .pi)
+            // Transition smoothly out of crouch at launch and into impact at touchdown
+            let edgeBlend = min(1.0, min(u, 1.0 - u) / 0.12)
+            let baseSquash = (1.0 - edgeBlend) * squashStrength * 0.45
+            let sx = 1.0 - stretch + baseSquash
+            let sy = 1.0 + stretch - baseSquash
+            return (hop, CGFloat(vyNorm * 2.2), ActorPhysicsTransform(scaleX: CGFloat(sx), scaleY: CGFloat(sy), tiltAngle: leanForward * (0.7 + 0.4 * vyNorm)))
+        } else {
+            let c = (p - 0.84) / 0.16
+            let env = sin(c * .pi)
+            let s = squashStrength * (0.45 + 0.72 * env)
+            return (0, -0.35 * CGFloat(1.0 - c), ActorPhysicsTransform(scaleX: CGFloat(1.0 + s), scaleY: CGFloat(1.0 - s), tiltAngle: leanForward * 0.35))
+        }
+    }
+
+    /// Physical decayed integer victory hops (`u ∈ [0, 1]`, exact `cycles` hops returning cleanly to `0` at `u = 1`).
+    private static func physicalDecayedHops(
+        u: Double,
+        cycles: Double,
+        height: CGFloat
+    ) -> (hop: CGFloat, vy: CGFloat, physics: ActorPhysicsTransform) {
+        let c = clamp01(u)
+        let decay = pow(1.0 - c, 0.65)
+        let cyclePos = c * cycles
+        let phase = cyclePos.truncatingRemainder(dividingBy: 1.0)
+        // Smoothly vanish squash/stretch at start (`c == 0`) and end (`c == 1`) for C¹ continuity
+        let edgeEnv = sin(c * .pi)
+        let sample = physicalHopCycle(
+            phase: phase,
+            peakHeight: height * CGFloat(decay),
+            squashStrength: 0.10 * decay * min(1.0, edgeEnv * 4.0)
+        )
+        return sample
+    }
+
+    /// Exponential ice-friction deceleration curve normalized onto `[0, 1]`:
+    /// starts briskly and glides naturally under low kinetic ice friction (`drag`).
+    private static func iceGlideOut(_ t: Double, drag: Double = 2.6) -> Double {
+        let u = clamp01(t)
+        let denom = 1.0 - exp(-drag)
+        guard denom > 0.0001 else { return u }
+        return (1.0 - exp(-drag * u)) / denom
+    }
+
+    /// C¹-continuous cubic Hermite interpolation over `t ∈ [0, 1]` with explicit endpoint derivatives `v0`, `v1` (in units per normalized `t`).
+    private static func hermiteCG(_ p0: CGFloat, _ p1: CGFloat, v0: CGFloat, v1: CGFloat, t: Double) -> CGFloat {
+        let u = CGFloat(clamp01(t))
+        let u2 = u * u
+        let u3 = u2 * u
+        let h00 = 2.0 * u3 - 3.0 * u2 + 1.0
+        let h10 = u3 - 2.0 * u2 + u
+        let h01 = -2.0 * u3 + 3.0 * u2
+        let h11 = u3 - u2
+        return h00 * p0 + h10 * v0 + h01 * p1 + h11 * v1
+    }
+
+    /// Smooth C¹ velocity & acceleration central finite difference for deriving natural lean & brake-carve physics.
+    private static func sampleKinematics(
+        at t: Double,
+        dt: Double = 0.04,
+        position: (Double) -> CGFloat
+    ) -> (vx: Double, ax: Double) {
+        let xm = position(t - dt)
+        let x0 = position(t)
+        let xp = position(t + dt)
+        let vx = Double(xp - xm) / (2.0 * dt)
+        let ax = Double(xp - 2.0 * x0 + xm) / (dt * dt)
+        return (vx, ax)
+    }
+
+    /// Maps horizontal velocity `vx` and acceleration `ax` (in points/sec, points/sec²) into an authentic
+    /// ice-skating / alpine-skiing torso lean angle (leans forward into acceleration/cruise, leans BACK when braking!).
+    private static func velocityDerivedLean(
+        vx: Double,
+        ax: Double,
+        velGain: Double = 0.0042,
+        accGain: Double = 0.0018,
+        maxRadians: Double = 0.23
+    ) -> Double {
+        let raw = vx * velGain + ax * accGain
+        return min(max(raw, -maxRadians), maxRadians)
+    }
+
     /// Continuous velocity-coupled sinusoidal stride micro-bob windowed to `0` at segment endpoints.
     private static func strideMicroBob(u: Double, stridePhase: Double) -> CGFloat {
         let env = sin(clamp01(u) * .pi)
         return CGFloat(env * abs(sin(stridePhase * .pi)) * 0.35) * px
+    }
+
+    /// Subtle stride knee-compression squash synced to footsteps (`0` at segment endpoints).
+    private static func strideSquash(u: Double, stridePhase: Double, strength: Double = 0.028) -> ActorPhysicsTransform {
+        let env = sin(clamp01(u) * .pi)
+        let pulse = sin(stridePhase * 2.0 * .pi) * strength * env
+        return ActorPhysicsTransform(scaleX: CGFloat(1.0 + pulse), scaleY: CGFloat(1.0 - pulse), tiltAngle: 0)
     }
 
     /// Velocity-coupled stride frame index from monotonic eased segment progress `u` (`0...1`).
@@ -3241,15 +4459,6 @@ enum PixelWinterDioramaRenderer {
         guard frameCount > 1, speed >= 0.22 else { return 0 }
         let idx = Int(floor(max(0.0, u) * cycles)) % frameCount
         return idx < 0 ? idx + frameCount : idx
-    }
-
-    /// Exact integer hop cycles with decaying amplitude so every celebratory hop lands cleanly at `0.0`.
-    private static func decayedIntegerHops(_ u: Double, cycles: Double, height: CGFloat) -> CGFloat {
-        let c = clamp01(u)
-        let phase = (c * cycles).truncatingRemainder(dividingBy: 1.0)
-        let arc = 4.0 * phase * (1.0 - phase)
-        let decay = pow(1.0 - c, 0.7)
-        return CGFloat(arc * decay) * height
     }
 
     private static func easeOutCubic(_ t: Double) -> Double {
@@ -3272,13 +4481,6 @@ enum PixelWinterDioramaRenderer {
         let c1 = 1.45
         let c3 = c1 + 1.0
         return 1.0 + c3 * pow(u - 1.0, 3.0) + c1 * pow(u - 1.0, 2.0)
-    }
-
-    /// Smooth parabolic hop with soft deceleration near apex.
-    private static func dampedHop(_ cyclePhase: Double, height: Double) -> Double {
-        let frac = cyclePhase.truncatingRemainder(dividingBy: 1.0)
-        let u = frac < 0 ? frac + 1.0 : frac
-        return 4.0 * u * (1.0 - u) * height
     }
 
     private static func lerpCG(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat {

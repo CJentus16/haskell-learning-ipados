@@ -815,17 +815,17 @@ enum HackageLabels {
     }
 
     static func conciseComplexity(_ raw: String) -> String {
-        if let range = raw.range(of: "（") {
-            return String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = trimmed.range(of: "（") {
+            return String(trimmed[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
         }
-        if let range = raw.range(of: "("), range.lowerBound > raw.index(raw.startIndex, offsetBy: min(3, raw.count)) {
-            // Keep O(n) intact; only strip trailing parenthetical notes like "O(n) (fused)"
-            let prefix = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-            if prefix.contains(")") {
-                return prefix
-            }
+        if let closeParen = trimmed.firstIndex(of: ")"),
+           let noteStart = trimmed.range(of: " (", range: closeParen..<trimmed.endIndex) {
+            // Keep Big-O expressions like O(n) or O(log min(i, n-i)) intact;
+            // only strip trailing parenthetical prose notes like "O(n) (fused)".
+            return String(trimmed[..<noteStart.lowerBound]).trimmingCharacters(in: .whitespaces)
         }
-        return raw
+        return trimmed
     }
 
     static func importStatement(module: String, symbol: String) -> String {

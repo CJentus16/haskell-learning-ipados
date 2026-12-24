@@ -342,6 +342,28 @@ final class ChapterSidebarSelectionStore {
     @ObservationIgnored let scrollHelper = SidebarScrollAnchorHelper()
     @ObservationIgnored lazy var actionRouter = ChapterSidebarActionRouter(selectionStore: self)
 
+    // Imperative O(1) UIKit sidebar callbacks (ZERO SwiftUI body re-evaluations on tap/status/section updates)
+    @ObservationIgnored var onSelectionOrExpansionChanged: (
+        (_ changedChapterIds: Set<Int>, _ expansionChanged: Bool, _ animated: Bool, _ pulseChapterId: Int?) -> Void
+    )?
+    @ObservationIgnored var onStatusesChanged: ((_ changedChapterIds: Set<Int>) -> Void)?
+    @ObservationIgnored var onActiveSectionChanged: ((_ chapterId: Int, _ oldSectionId: String?, _ newSectionId: String?) -> Void)?
+    @ObservationIgnored var onScrollToChapterRequested: ((_ chapterId: Int) -> Void)?
+
+    var currentExpandedChapterId: Int? { expandedChapterId }
+
+    func isChapterCompleted(_ chapterId: Int) -> Bool {
+        syncedCompletedIds.contains(chapterId)
+    }
+
+    func isChapterBookmarked(_ chapterId: Int) -> Bool {
+        syncedBookmarkedIds.contains(chapterId)
+    }
+
+    func activeSectionId(for chapterId: Int) -> String? {
+        activeSectionIdByChapter[chapterId]
+    }
+
     func updateChapterOrderIndex(from groups: [PreparedSidebarStageGroup]) {
         var total = 0
         for group in groups {
@@ -452,16 +474,26 @@ final class ChapterSidebarSelectionStore {
                 }
             }
         }
+
+        var changedIds: Set<Int> = [previousChapterId, chapterId]
+        if let previousExpandedId { changedIds.insert(previousExpandedId) }
+        onSelectionOrExpansionChanged?(
+            changedIds,
+            previousExpandedId != expandedChapterId,
+            false,
+            reduceMotion ? nil : chapterId
+        )
     }
 
     func toggleExpanded(for chapterId: Int, hasSections: Bool, reduceMotion: Bool) {
         guard hasSections else { return }
         StudioHaptics.selection()
 
-        let box = chapterState(for: chapterId, hasSections: hasSections)
-        let nextExpanded = !box.isExpanded
+        let previousExpanded = expandedChapterId
+        let nextExpanded = (expandedChapterId != chapterId)
         expandedChapterId = nextExpanded ? chapterId : nil
 
+        let box = chapterState(for: chapterId, hasSections: hasSections)
         if reduceMotion {
             var instant = Transaction()
             instant.disablesAnimations = true
@@ -473,6 +505,10 @@ final class ChapterSidebarSelectionStore {
                 box.isExpanded = nextExpanded
             }
         }
+
+        var changedIds: Set<Int> = [chapterId]
+        if let previousExpanded { changedIds.insert(previousExpanded) }
+        onSelectionOrExpansionChanged?(changedIds, true, !reduceMotion, nil)
     }
 
     // MARK: Frame 0 Instant Section Tap
@@ -517,16 +553,24 @@ final class ChapterSidebarSelectionStore {
         if targetChapterId != currentChapterId {
             applyChapterSelection(to: targetChapterId, expandIfPossible: true, reduceMotion: true)
             scheduleExternalScrollIfNeeded(for: targetChapterId)
-        } else if let box = chapterStates[targetChapterId] {
-            var tx = Transaction()
-            tx.disablesAnimations = true
-            withTransaction(tx) {
-                if !box.isSelected { box.isSelected = true }
-                let canExpand = chapterHasSectionsById[targetChapterId] ?? true
-                if canExpand && !box.isExpanded {
-                    box.isExpanded = true
-                    expandedChapterId = targetChapterId
+        } else {
+            let canExpand = chapterHasSectionsById[targetChapterId] ?? true
+            let didChangeExpansion = canExpand && (expandedChapterId != targetChapterId)
+            if canExpand {
+                expandedChapterId = targetChapterId
+            }
+            if let box = chapterStates[targetChapterId] {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    if !box.isSelected { box.isSelected = true }
+                    if canExpand && !box.isExpanded {
+                        box.isExpanded = true
+                    }
                 }
+            }
+            if didChangeExpansion {
+                onSelectionOrExpansionChanged?([targetChapterId], true, false, nil)
             }
         }
 
@@ -586,6 +630,10 @@ final class ChapterSidebarSelectionStore {
     }
 
     private func scheduleExternalScrollIfNeeded(for chapterId: Int) {
+        if let onScrollToChapterRequested {
+            onScrollToChapterRequested(chapterId)
+            return
+        }
         let index = chapterOrderIndexById[chapterId] ?? max(0, chapterId - 1)
         scrollHelper.snapChapterIntoViewIfNeeded(
             chapterIndex: index,
@@ -599,6 +647,9 @@ final class ChapterSidebarSelectionStore {
         guard !completedDelta.isEmpty || !bookmarkedDelta.isEmpty else { return }
 
         let affectedIds = completedDelta.union(bookmarkedDelta)
+        syncedCompletedIds = completedIds
+        syncedBookmarkedIds = bookmarkedIds
+
         var tx = Transaction()
         tx.disablesAnimations = true
         withTransaction(tx) {
@@ -615,8 +666,7 @@ final class ChapterSidebarSelectionStore {
             }
         }
 
-        syncedCompletedIds = completedIds
-        syncedBookmarkedIds = bookmarkedIds
+        onStatusesChanged?(affectedIds)
     }
 
     func syncLastReadSections(_ newMap: [Int: String], isInitialSync: Bool = false) {
@@ -680,6 +730,10 @@ final class ChapterSidebarSelectionStore {
         } else {
             withAnimation(Self.accordionSpring, mutate)
         }
+
+        var changedIds: Set<Int> = [previousChapterId, chapterId]
+        if let previousExpandedId { changedIds.insert(previousExpandedId) }
+        onSelectionOrExpansionChanged?(changedIds, previousExpandedId != expandedChapterId, !reduceMotion, nil)
     }
 
     private func setActiveSection(_ sectionId: String?, for chapterId: Int, animated: Bool) {
@@ -709,6 +763,8 @@ final class ChapterSidebarSelectionStore {
             tx.disablesAnimations = true
             withTransaction(tx, mutate)
         }
+
+        onActiveSectionChanged?(chapterId, previousSectionId, sectionId)
     }
 
     private func sectionKey(chapterId: Int, sectionId: String) -> String {
@@ -841,6 +897,72 @@ enum SidebarOpaqueColors {
 
     static func inactiveSectionRail(isHighContrast: Bool) -> Color {
         isHighContrast ? inactiveSectionRailHC : inactiveSectionRailStd
+    }
+
+    // Direct 100% opaque `UIColor` tokens for pure-UIKit recycled sidebar cells
+    private static func opaqueHex(_ hex: UInt32) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(hex & 0xFF) / 255.0,
+            alpha: 1.0
+        )
+    }
+
+    private static let selectedRowLightStdUI = opaqueHex(0xE2E4EB)
+    private static let selectedRowDarkStdUI = opaqueHex(0x1D2436)
+    private static let selectedRowLightHCUI = opaqueHex(0xD5D8E5)
+    private static let selectedRowDarkHCUI = opaqueHex(0x2E3649)
+
+    private static let activeSectionLightStdUI = opaqueHex(0xE6E7EC)
+    private static let activeSectionDarkStdUI = opaqueHex(0x1A1F2F)
+    private static let activeSectionLightHCUI = opaqueHex(0xDDDEE7)
+    private static let activeSectionDarkHCUI = opaqueHex(0x272D3C)
+
+    private static let completedBadgeLightStdUI = opaqueHex(0xE3E9E3)
+    private static let completedBadgeDarkStdUI = opaqueHex(0x152727)
+    private static let completedBadgeLightHCUI = opaqueHex(0xD5DED7)
+    private static let completedBadgeDarkHCUI = opaqueHex(0x213A37)
+
+    private static let inactiveSectionRailLightStdUI = opaqueHex(0xDFDEDB)
+    private static let inactiveSectionRailDarkStdUI = opaqueHex(0x23262C)
+    private static let inactiveSectionRailLightHCUI = opaqueHex(0xBCBBB9)
+    private static let inactiveSectionRailDarkHCUI = opaqueHex(0x484B51)
+
+    static func selectedRowUIColor(isDark: Bool, isHighContrast: Bool) -> UIColor {
+        switch (isDark, isHighContrast) {
+        case (false, false): return selectedRowLightStdUI
+        case (false, true): return selectedRowLightHCUI
+        case (true, false): return selectedRowDarkStdUI
+        case (true, true): return selectedRowDarkHCUI
+        }
+    }
+
+    static func activeSectionUIColor(isDark: Bool, isHighContrast: Bool) -> UIColor {
+        switch (isDark, isHighContrast) {
+        case (false, false): return activeSectionLightStdUI
+        case (false, true): return activeSectionLightHCUI
+        case (true, false): return activeSectionDarkStdUI
+        case (true, true): return activeSectionDarkHCUI
+        }
+    }
+
+    static func completedBadgeUIColor(isDark: Bool, isHighContrast: Bool) -> UIColor {
+        switch (isDark, isHighContrast) {
+        case (false, false): return completedBadgeLightStdUI
+        case (false, true): return completedBadgeLightHCUI
+        case (true, false): return completedBadgeDarkStdUI
+        case (true, true): return completedBadgeDarkHCUI
+        }
+    }
+
+    static func inactiveSectionRailUIColor(isDark: Bool, isHighContrast: Bool) -> UIColor {
+        switch (isDark, isHighContrast) {
+        case (false, false): return inactiveSectionRailLightStdUI
+        case (false, true): return inactiveSectionRailLightHCUI
+        case (true, false): return inactiveSectionRailDarkStdUI
+        case (true, true): return inactiveSectionRailDarkHCUI
+        }
     }
 }
 

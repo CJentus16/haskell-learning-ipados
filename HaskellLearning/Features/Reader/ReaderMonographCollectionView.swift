@@ -42,6 +42,8 @@ final class ReaderHostedBlockCell: UICollectionViewCell {
         super.init(frame: frame)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
+        clipsToBounds = true
+        contentView.clipsToBounds = true
         shouldGroupAccessibilityChildren = false
     }
 
@@ -75,7 +77,17 @@ final class ReaderHostedBlockCell: UICollectionViewCell {
 
 final class ReaderMonographCollectionView: UICollectionView {
     weak var actionRouter: ReaderBlockActionRouter?
+    var onBoundsWidthChanged: ((CGFloat) -> Void)?
     private var registeredWindowId: ObjectIdentifier?
+    private var lastNotifiedBoundsWidth: CGFloat = 0
+
+    override func layoutSubviews() {
+        if bounds.width > 120 && abs(bounds.width - lastNotifiedBoundsWidth) > 0.5 {
+            lastNotifiedBoundsWidth = bounds.width
+            onBoundsWidthChanged?(bounds.width)
+        }
+        super.layoutSubviews()
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -239,12 +251,20 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
 
         private var activePrepared: PreparedChapterContent
         private var currentEnv: ReaderLayoutEnvironment
+        private let expansionState = ReaderMonographExpansionState()
         private var hostedHeightOverrides: [String: CGFloat] = [:]
+        private var measuredHostedBlockIds: Set<String> = []
+        private var queuedHostedHeightUpdates: [String: CGFloat] = [:]
+        private var isHostedHeightFlushScheduled: Bool = false
         private var pendingHostedHeightUpdates: [String: CGFloat] = [:]
         private var lastHighlightSignature: Int = 0
         private var lastPaletteSignature: (isDark: Bool, isHighContrast: Bool)?
         private var lastAppliedBoundsWidth: CGFloat = 0
         private var lastPrewarmedKey: String = ""
+        private var isReconfigureVisibleScheduled: Bool = false
+        #if DEBUG
+        private var didTriggerDebugExpandGoals: Bool = false
+        #endif
 
         // Non-blocking tap-to-toggle chrome recognizer
         private var chromeTapRecognizer: UITapGestureRecognizer?
@@ -284,6 +304,10 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
             self.collectionView = cv
             self.layout = layout
 
+            cv.onBoundsWidthChanged = { [weak self] liveWidth in
+                self?.syncLiveBoundsWidthIfNeeded(liveWidth, fromLayoutPass: true)
+            }
+
             parent.scrollBridgeController.currentScrollView = cv
             parent.scrollBridgeController.onSyncNow = { [weak self] in
                 self?.syncMetricsNow()
@@ -303,6 +327,7 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
         }
 
         func detach() {
+            collectionView?.onBoundsWidthChanged = nil
             stopActiveScrollIfNeeded()
             if let tap = chromeTapRecognizer, let cv = collectionView {
                 cv.removeGestureRecognizer(tap)
@@ -393,6 +418,8 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
 
             if isInitialMount || isCrossChapter {
                 hostedHeightOverrides.removeAll(keepingCapacity: true)
+                measuredHostedBlockIds.removeAll(keepingCapacity: true)
+                queuedHostedHeightUpdates.removeAll(keepingCapacity: true)
                 pendingHostedHeightUpdates.removeAll(keepingCapacity: true)
                 activePrepared = next.prepared
                 currentEnv = nextEnv
@@ -408,6 +435,17 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
                 )
                 cv.reloadData()
                 triggerExactPrewarmForActiveChapter()
+                #if DEBUG
+                if isInitialMount,
+                   !didTriggerDebugExpandGoals,
+                   ProcessInfo.processInfo.arguments.contains("-expandGoals") {
+                    didTriggerDebugExpandGoals = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                        guard let self else { return }
+                        self.expansionState.setGoalsExpanded(true, for: self.activePrepared.chapterId)
+                    }
+                }
+                #endif
                 return
             }
 
@@ -417,6 +455,8 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
                 let savedAnchor = layout.topVisibleAnchor(forOffsetY: currentOffsetY)
 
                 hostedHeightOverrides.removeAll(keepingCapacity: true)
+                measuredHostedBlockIds.removeAll(keepingCapacity: true)
+                queuedHostedHeightUpdates.removeAll(keepingCapacity: true)
                 pendingHostedHeightUpdates.removeAll(keepingCapacity: true)
                 activePrepared = next.prepared
                 currentEnv = nextEnv
@@ -602,6 +642,9 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
             _ collectionView: UICollectionView,
             cellForItemAt indexPath: IndexPath
         ) -> UICollectionViewCell {
+            if collectionView.bounds.width > 120 {
+                syncLiveBoundsWidthIfNeeded(collectionView.bounds.width, fromLayoutPass: true)
+            }
             let block = activePrepared.blocks[indexPath.item]
 
             // Fast path: 17 Pure-UIKit block kinds (~92% of scrolling content)
@@ -740,8 +783,8 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
             let canShowMediaDiptych = parent.canShowMediaDiptych
             let actionRouter = parent.actionRouter
             let scratchpadRefreshSignal = parent.scratchpadRefreshSignal
+            let expansionState = self.expansionState
             let blockId = block.id
-            let colW = currentEnv.columnWidth(isBreakout: block.isBreakout)
 
             cell.contentConfiguration = UIHostingConfiguration {
                 VStack(alignment: .leading, spacing: 0) {
@@ -752,19 +795,21 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
                         isWideDetail: isWideDetail,
                         canShowMediaDiptych: canShowMediaDiptych,
                         actionRouter: actionRouter,
-                        scratchpadRefreshSignal: scratchpadRefreshSignal
+                        scratchpadRefreshSignal: scratchpadRefreshSignal,
+                        expansionState: expansionState
                     )
-                    .frame(width: colW, alignment: .topLeading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height
-                    } action: { [weak self] newHeight in
+                    } action: { [weak self, weak cell] newHeight in
+                        guard let cell, cell.hostedBlockId == blockId else { return }
                         self?.handleHostedCellHeightChange(blockId: blockId, newHeight: newHeight)
                     }
 
                     Spacer(minLength: 0)
                 }
-                .frame(width: colW, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .environment(store)
                 .environment(\.editorialPalette, palette)
                 .environment(\.studioFontScale, fontScale)
@@ -777,12 +822,16 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
         private func handleHostedCellHeightChange(blockId: String, newHeight: CGFloat) {
             guard newHeight.isFinite && newHeight > 1 else { return }
             let roundedH = ceil(newHeight)
-            let oldH = hostedHeightOverrides[blockId]
-            if let oldH, abs(roundedH - oldH) <= 1.0 {
+
+            if let idx = activePrepared.blockIndexById[blockId],
+               let currentFrame = layout?.blockFrame(at: idx),
+               abs(roundedH - currentFrame.height) <= 1.0 {
+                hostedHeightOverrides[blockId] = roundedH
+                measuredHostedBlockIds.insert(blockId)
                 return
             }
 
-            guard let cv = collectionView, let layout else {
+            guard let cv = collectionView, layout != nil else {
                 hostedHeightOverrides[blockId] = roundedH
                 return
             }
@@ -790,23 +839,45 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
             // NEVER mutate layout while actively dragging or decelerating (prevents 120Hz scroll jitter!)
             if cv.isDragging || cv.isDecelerating {
                 pendingHostedHeightUpdates[blockId] = roundedH
+                scheduleIdleCheckIfNeeded()
                 return
             }
 
-            applyHostedHeightOverride(blockId: blockId, newHeight: roundedH, collectionView: cv, layout: layout)
+            queuedHostedHeightUpdates[blockId] = roundedH
+            scheduleQueuedHostedHeightFlush()
         }
 
-        private func applyHostedHeightOverride(
-            blockId: String,
-            newHeight: CGFloat,
-            collectionView cv: UICollectionView,
-            layout: ReaderMonographLayout
-        ) {
-            hostedHeightOverrides[blockId] = newHeight
-            guard let idx = activePrepared.blockIndexById[blockId] else { return }
-            if layout.updateHeight(at: idx, forBlockId: blockId, to: newHeight) {
-                layout.invalidateLayout()
+        private func scheduleQueuedHostedHeightFlush() {
+            guard !isHostedHeightFlushScheduled else { return }
+            isHostedHeightFlushScheduled = true
+            // Coalesce onto next turn of main runloop so `layoutIfNeeded()` never runs re-entrantly
+            // inside SwiftUI's `onGeometryChange` / `layoutSubviews()` pass.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isHostedHeightFlushScheduled = false
+                self.flushQueuedHostedHeightUpdates()
             }
+        }
+
+        private func flushQueuedHostedHeightUpdates() {
+            guard !queuedHostedHeightUpdates.isEmpty,
+                  let cv = collectionView,
+                  let layout else {
+                return
+            }
+
+            if cv.isDragging || cv.isDecelerating {
+                for (blockId, newH) in queuedHostedHeightUpdates {
+                    pendingHostedHeightUpdates[blockId] = newH
+                }
+                queuedHostedHeightUpdates.removeAll(keepingCapacity: true)
+                scheduleIdleCheckIfNeeded()
+                return
+            }
+
+            let updates = queuedHostedHeightUpdates
+            queuedHostedHeightUpdates.removeAll(keepingCapacity: true)
+            applyBatchedHostedHeightUpdates(updates, collectionView: cv, layout: layout, allowAnimation: true)
         }
 
         private func flushPendingHostedHeightUpdatesIfNeeded() {
@@ -819,18 +890,71 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
             }
             let pending = pendingHostedHeightUpdates
             pendingHostedHeightUpdates.removeAll(keepingCapacity: true)
+            applyBatchedHostedHeightUpdates(pending, collectionView: cv, layout: layout, allowAnimation: false)
+        }
+
+        private func applyBatchedHostedHeightUpdates(
+            _ updates: [String: CGFloat],
+            collectionView cv: UICollectionView,
+            layout: ReaderMonographLayout,
+            allowAnimation: Bool
+        ) {
+            let visibleTopY = cv.contentOffset.y + cv.adjustedContentInset.top
             var didChange = false
-            for (blockId, newH) in pending {
-                hostedHeightOverrides[blockId] = newH
-                if let idx = activePrepared.blockIndexById[blockId] {
-                    if layout.updateHeight(at: idx, forBlockId: blockId, to: newH) {
-                        didChange = true
+            var shouldAnimateInteractiveChange = false
+            var aboveViewportDelta: CGFloat = 0
+
+            // Apply in ascending block order so `oldFrame.maxY` comparisons remain accurate
+            let sortedUpdates = updates.compactMap { (blockId, newH) -> (idx: Int, blockId: String, newH: CGFloat)? in
+                guard let idx = activePrepared.blockIndexById[blockId] else { return nil }
+                return (idx, blockId, newH)
+            }.sorted { $0.idx < $1.idx }
+
+            for entry in sortedUpdates {
+                let wasAlreadyMeasured = measuredHostedBlockIds.contains(entry.blockId)
+                hostedHeightOverrides[entry.blockId] = entry.newH
+                measuredHostedBlockIds.insert(entry.blockId)
+
+                let result = layout.updateHeight(at: entry.idx, forBlockId: entry.blockId, to: entry.newH)
+                if result.changed {
+                    didChange = true
+                    if result.oldFrame.maxY <= visibleTopY + 1.0 {
+                        aboveViewportDelta += result.delta
+                    } else if wasAlreadyMeasured {
+                        shouldAnimateInteractiveChange = true
                     }
                 }
             }
-            if didChange {
-                layout.invalidateLayout()
+
+            guard didChange else { return }
+
+            if abs(aboveViewportDelta) > 0.5 {
+                // Compensate offset when an off-screen cell above the viewport resized -> 0 scroll jump!
+                UIView.performWithoutAnimation {
+                    layout.invalidateLayout()
+                    cv.layoutIfNeeded()
+                    let minOffsetY = -cv.adjustedContentInset.top
+                    let maxOffsetY = max(minOffsetY, layout.totalContentHeight - cv.bounds.height + cv.adjustedContentInset.bottom)
+                    let compensatedY = min(max(cv.contentOffset.y + aboveViewportDelta, minOffsetY), maxOffsetY)
+                    cv.setContentOffset(CGPoint(x: cv.contentOffset.x, y: compensatedY), animated: false)
+                }
+            } else if allowAnimation && shouldAnimateInteractiveChange && !parent.reduceMotion {
+                UIView.animate(
+                    withDuration: 0.22,
+                    delay: 0,
+                    options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+                ) {
+                    layout.invalidateLayout()
+                    cv.layoutIfNeeded()
+                }
+            } else {
+                UIView.performWithoutAnimation {
+                    layout.invalidateLayout()
+                    cv.layoutIfNeeded()
+                }
             }
+
+            handleScrollGeometryUpdate(cv, isOffsetChange: false)
         }
 
         // MARK: - UICollectionViewDelegate (Media Teardown + Bounds Sync)
@@ -885,23 +1009,47 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
             }
         }
 
+        // MARK: - Live Bounds Width Sync (Immediate on First Layout, Rotation & Split View Resize)
+
+        private func syncLiveBoundsWidthIfNeeded(_ liveWidth: CGFloat, fromLayoutPass: Bool) {
+            guard liveWidth > 120, abs(liveWidth - lastAppliedBoundsWidth) > 0.5 else { return }
+            lastAppliedBoundsWidth = liveWidth
+            let nextEnv = computeEnvironment(from: parent, viewportWidth: liveWidth)
+            guard abs(nextEnv.viewportWidth - currentEnv.viewportWidth) > 0.5
+                    || nextEnv.isWideDetail != currentEnv.isWideDetail else {
+                return
+            }
+            currentEnv = nextEnv
+            hostedHeightOverrides.removeAll(keepingCapacity: true)
+            measuredHostedBlockIds.removeAll(keepingCapacity: true)
+            queuedHostedHeightUpdates.removeAll(keepingCapacity: true)
+            pendingHostedHeightUpdates.removeAll(keepingCapacity: true)
+            layout?.update(
+                blocks: activePrepared.blocks,
+                environment: currentEnv,
+                hostedHeightOverrides: hostedHeightOverrides
+            )
+            layout?.invalidateLayout()
+            triggerExactPrewarmForActiveChapter()
+
+            if fromLayoutPass {
+                guard let cv = collectionView, !cv.visibleCells.isEmpty, !isReconfigureVisibleScheduled else { return }
+                isReconfigureVisibleScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.isReconfigureVisibleScheduled = false
+                    self.reconfigureVisibleHostedCells()
+                }
+            } else {
+                reconfigureVisibleHostedCells()
+            }
+        }
+
         // MARK: - Direct UIScrollViewDelegate (Zero KVO, Zero @Observable Writes During 120Hz Scroll!)
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            // Detect live bounds width change on first layout pass
-            if scrollView.bounds.width > 120 && abs(scrollView.bounds.width - lastAppliedBoundsWidth) > 0.5 {
-                lastAppliedBoundsWidth = scrollView.bounds.width
-                let nextEnv = computeEnvironment(from: parent, viewportWidth: scrollView.bounds.width)
-                if abs(nextEnv.viewportWidth - currentEnv.viewportWidth) > 0.5 {
-                    currentEnv = nextEnv
-                    layout?.update(
-                        blocks: activePrepared.blocks,
-                        environment: currentEnv,
-                        hostedHeightOverrides: hostedHeightOverrides
-                    )
-                    layout?.invalidateLayout()
-                    triggerExactPrewarmForActiveChapter()
-                }
+            if scrollView.bounds.width > 120 {
+                syncLiveBoundsWidthIfNeeded(scrollView.bounds.width, fromLayoutPass: false)
             }
             handleScrollGeometryUpdate(scrollView, isOffsetChange: true)
         }
@@ -1066,14 +1214,18 @@ struct ReaderMonographCollectionViewRepresentable: UIViewRepresentable {
             guard !isIdleCheckScheduled else { return }
             isIdleCheckScheduled = true
             let elapsed = CACurrentMediaTime() - lastScrollEventTimestamp
-            let delay = max(0.02, 0.24 - elapsed)
+            let delay = max(0.04, 0.24 - elapsed)
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self else { return }
                 self.isIdleCheckScheduled = false
+                if let cv = self.collectionView, cv.isDragging || cv.isDecelerating {
+                    self.scheduleIdleCheckIfNeeded()
+                    return
+                }
+                self.flushPendingHostedHeightUpdatesIfNeeded()
                 guard self.isLocallyScrolling else { return }
                 let sinceLast = CACurrentMediaTime() - self.lastScrollEventTimestamp
                 if sinceLast >= 0.23 {
-                    self.flushPendingHostedHeightUpdatesIfNeeded()
                     self.markScrollingSettled()
                 } else {
                     self.scheduleIdleCheckIfNeeded()
@@ -1164,11 +1316,17 @@ private struct ReaderHostedBlockSwiftUIRoot: View {
     let canShowMediaDiptych: Bool
     let actionRouter: ReaderBlockActionRouter
     let scratchpadRefreshSignal: ReaderScratchpadRefreshSignal
+    let expansionState: ReaderMonographExpansionState
 
     var body: some View {
         switch block.kind {
         case .opener(let opener):
-            MonographOpenerView(opener: opener, fontScale: fontScale, isWideDetail: isWideDetail)
+            MonographOpenerView(
+                opener: opener,
+                fontScale: fontScale,
+                isWideDetail: isWideDetail,
+                expansionState: expansionState
+            )
 
         case .conceptMedia(let media):
             MonographConceptMediaBlockView(

@@ -1691,7 +1691,10 @@ private final class ReaderKeyPointRowView: UIView {
 
         let textX = idxX + ReaderBlockMetrics.keyPointsIndexWidth + ReaderBlockMetrics.keyPointsIndexGap
         let textW = max(120, btnX - ReaderBlockMetrics.keyPointsButtonGap - textX)
-        let textFrame = CGRect(x: textX, y: vPad, width: textW, height: max(proseHeight, h - vPad * 2))
+        // Use exact `proseHeight` (rather than stretching to the 44pt minimum tap-target row height)
+        // so single-line key points align cleanly at the top with `indexLabel` in both rasterized
+        // (`proseView`) and highlighted (`UILabel`) modes.
+        let textFrame = CGRect(x: textX, y: vPad, width: textW, height: max(1, proseHeight))
         proseView.frame = textFrame
         highlightedTextLabel.frame = textFrame
     }

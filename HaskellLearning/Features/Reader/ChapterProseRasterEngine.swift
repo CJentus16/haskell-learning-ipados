@@ -805,8 +805,8 @@ final class MonographProseSurfaceUIView: UIView {
         isUserInteractionEnabled = false
         accessibilityTraits = .staticText
 
+        contentMode = .topLeft
         layer.isOpaque = true
-        layer.contentsGravity = .topLeft
         layer.magnificationFilter = .nearest
         layer.minificationFilter = .linear
 

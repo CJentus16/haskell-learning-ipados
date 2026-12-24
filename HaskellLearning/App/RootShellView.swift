@@ -256,6 +256,7 @@ private struct KeepAliveSidebarHost: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .background(
             SidebarBackdropLeaf()
                 .modifier(LiveStudioPaletteProvider())
@@ -611,7 +612,9 @@ private struct KeepAliveSlotAppearanceProvider: ViewModifier {
         let resolved = resolveAppearance()
 
         if isSidebar {
+            // Opaque per-slot sidebar backing guarantees underlying zIndex(0) sidebar slots can NEVER bleed through.
             content
+                .background(resolved.palette.sidebarBackground.ignoresSafeArea())
                 .environment(\.editorialPalette, resolved.palette)
                 .environment(\.studioFontScale, resolved.fontScale)
         } else {
@@ -880,6 +883,7 @@ private struct KeepAliveVisibilityModifier: ViewModifier {
         if isSidebar {
             isolatedContent
                 .opacity(isActive ? 1 : 0)
+                .offset(x: isActive ? 0 : -10_000)
                 .allowsHitTesting(isActive)
                 .disabled(!isActive)
                 .accessibilityHidden(!isActive)

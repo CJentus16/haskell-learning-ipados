@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import SwiftUI
 import UIKit
 
@@ -167,7 +168,7 @@ public struct ChapterSidebarView: View {
             .padding(.top, 4)
             .padding(.bottom, 24)
             .background {
-                SidebarScrollViewProbe(
+                ChapterSidebarScrollViewVisibilityProbe(
                     helper: selectionStore.scrollHelper,
                     backgroundUIColor: UIColor(palette.sidebarBackground)
                 )
@@ -314,14 +315,34 @@ private struct ChapterSidebarActiveChapterObserver: View {
     }
 }
 
+/// Isolated leaf observing ONLY `store.activeMode == .reader` so `ChapterSidebarView.body`
+/// never reads `store.activeMode`, while directly hiding/showing the opaque `UIScrollView`
+/// inside `CATransaction` so it can never bleed over sibling keep-alive sidebars on iPadOS 17+.
+private struct ChapterSidebarScrollViewVisibilityProbe: View {
+    let helper: SidebarScrollAnchorHelper
+    let backgroundUIColor: UIColor
+
+    @Environment(AppStateStore.self) private var store
+
+    var body: some View {
+        SidebarScrollViewProbe(
+            helper: helper,
+            backgroundUIColor: backgroundUIColor,
+            isActive: store.activeMode == .reader
+        )
+    }
+}
+
 private struct SidebarScrollViewProbe: UIViewRepresentable {
     let helper: SidebarScrollAnchorHelper
     let backgroundUIColor: UIColor
+    let isActive: Bool
 
     func makeUIView(context: Context) -> ProbeView {
         let view = ProbeView()
         view.helper = helper
         view.backgroundUIColor = backgroundUIColor
+        view.isActiveSlot = isActive
         view.isHidden = true
         view.isUserInteractionEnabled = false
         return view
@@ -330,6 +351,7 @@ private struct SidebarScrollViewProbe: UIViewRepresentable {
     func updateUIView(_ uiView: ProbeView, context: Context) {
         uiView.helper = helper
         uiView.backgroundUIColor = backgroundUIColor
+        uiView.isActiveSlot = isActive
         uiView.attachIfNeeded()
         uiView.applyOpaqueScrollStyle()
     }
@@ -337,6 +359,7 @@ private struct SidebarScrollViewProbe: UIViewRepresentable {
     final class ProbeView: UIView {
         weak var helper: SidebarScrollAnchorHelper?
         var backgroundUIColor: UIColor = .systemBackground
+        var isActiveSlot: Bool = true
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -362,6 +385,17 @@ private struct SidebarScrollViewProbe: UIViewRepresentable {
             if !scrollView.canCancelContentTouches {
                 scrollView.canCancelContentTouches = true
             }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let shouldHide = !isActiveSlot
+            if scrollView.isHidden != shouldHide {
+                scrollView.isHidden = shouldHide
+            }
+            let targetAlpha: CGFloat = isActiveSlot ? 1.0 : 0.0
+            if scrollView.alpha != targetAlpha {
+                scrollView.alpha = targetAlpha
+            }
+            CATransaction.commit()
         }
 
         func attachIfNeeded() {
@@ -370,10 +404,7 @@ private struct SidebarScrollViewProbe: UIViewRepresentable {
             while let current = cursor {
                 if let scrollView = current as? UIScrollView {
                     helper.scrollView = scrollView
-                    scrollView.backgroundColor = backgroundUIColor
-                    scrollView.isOpaque = true
-                    scrollView.delaysContentTouches = false
-                    scrollView.canCancelContentTouches = true
+                    applyOpaqueScrollStyle()
                     DispatchQueue.main.async { [weak helper] in
                         helper?.flushPendingSnapIfReady()
                     }

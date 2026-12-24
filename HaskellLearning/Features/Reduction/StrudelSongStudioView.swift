@@ -18,63 +18,6 @@ private enum StrudelStudioLoopMode: String, CaseIterable, Identifiable, Hashable
     }
 }
 
-private struct StrudelDestructiveDialogsModifier: ViewModifier {
-    @Binding var showClearWholeSong: Bool
-    @Binding var pendingClearSlot: StudioDraftSlot?
-    let onConfirmClearWholeSong: () -> Void
-    let onConfirmClearSlot: (StudioDraftSlot) -> Void
-
-    private var slotDialogPresented: Binding<Bool> {
-        Binding(
-            get: { pendingClearSlot != nil },
-            set: { presented in
-                if !presented {
-                    pendingClearSlot = nil
-                }
-            }
-        )
-    }
-
-    private var slotDialogTitle: String {
-        if let slot = pendingClearSlot {
-            return "清空\(slot.title)已保存的草稿？"
-        }
-        return "清空槽位草稿？"
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .confirmationDialog(
-                "清空整首 4 小节曲目？",
-                isPresented: $showClearWholeSong,
-                titleVisibility: .visible
-            ) {
-                Button("清空整曲", role: .destructive) {
-                    onConfirmClearWholeSong()
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("将清空当前全部 4 小节的音符与鼓点编排，此操作无法撤销。")
-            }
-            .confirmationDialog(
-                slotDialogTitle,
-                isPresented: slotDialogPresented,
-                titleVisibility: .visible,
-                presenting: pendingClearSlot
-            ) { slot in
-                Button("清空\(slot.title)", role: .destructive) {
-                    onConfirmClearSlot(slot)
-                    pendingClearSlot = nil
-                }
-                Button("取消", role: .cancel) {
-                    pendingClearSlot = nil
-                }
-            } message: { slot in
-                Text("将永久删除\(slot.title)中保存的编曲草稿。")
-            }
-    }
-}
-
 public struct StrudelSongStudioView: View {
     @Environment(AppStateStore.self) private var store
     @Environment(\.editorialPalette) private var palette
@@ -180,14 +123,6 @@ public struct StrudelSongStudioView: View {
             StudioActivityShareSheet(url: item.url)
                 .ignoresSafeArea()
         }
-        .modifier(
-            StrudelDestructiveDialogsModifier(
-                showClearWholeSong: $showClearWholeSongConfirmation,
-                pendingClearSlot: $pendingClearSlot,
-                onConfirmClearWholeSong: clearWholeSong,
-                onConfirmClearSlot: clearSlot
-            )
-        )
         .background(ReductionActiveModeAudioGuard {
             stopPlaybackAndFlushDraft()
         })
@@ -421,6 +356,28 @@ public struct StrudelSongStudioView: View {
                     }
                     .accessibilityLabel("\(slot.title)\(hasSaved ? "，已保存草稿" : "，空槽位")")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .confirmationDialog(
+                        "清空\(slot.title)已保存的草稿？",
+                        isPresented: Binding(
+                            get: { pendingClearSlot == slot },
+                            set: { presented in
+                                if !presented && pendingClearSlot == slot {
+                                    pendingClearSlot = nil
+                                }
+                            }
+                        ),
+                        titleVisibility: .visible
+                    ) {
+                        Button("清空\(slot.title)", role: .destructive) {
+                            clearSlot(slot)
+                            pendingClearSlot = nil
+                        }
+                        Button("取消", role: .cancel) {
+                            pendingClearSlot = nil
+                        }
+                    } message: {
+                        Text("将永久删除\(slot.title)中保存的编曲草稿。")
+                    }
                 }
 
                 Button {
@@ -741,13 +698,25 @@ public struct StrudelSongStudioView: View {
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "trash")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                     Text("清空整曲")
                         .font(EditorialFonts.scaled(11.5, weight: .medium, scale: fontScale))
                 }
             }
             .buttonStyle(EditorialOutlineButtonStyle(compact: true, tint: palette.vermilion))
             .accessibilityLabel("清空整首 4 小节曲目")
+            .confirmationDialog(
+                "清空整首 4 小节曲目？",
+                isPresented: $showClearWholeSongConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("清空整曲", role: .destructive) {
+                    clearWholeSong()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将清空当前全部 4 小节的音符与鼓点编排，此操作无法撤销。")
+            }
         }
     }
 

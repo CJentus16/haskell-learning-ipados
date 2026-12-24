@@ -208,13 +208,11 @@ public struct ChapterReaderView: View {
                 subtitle: activeChapter?.title
             )
         } else {
-            VStack(spacing: 14) {
-                Image(systemName: "book.closed")
-                    .font(.largeTitle)
-                    .foregroundStyle(palette.mutedInk)
-                Text("未找到第 \(effectiveChapterId) 章内容")
-                    .font(EditorialFonts.scaledHeading(studioFontScale))
-                    .foregroundStyle(palette.ink)
+            ContentUnavailableView {
+                Label("未找到第 \(effectiveChapterId) 章内容", systemImage: "book.closed")
+            } description: {
+                Text("该章节可能尚未加载或编号无效。")
+            } actions: {
                 Button("返回第 01 章") {
                     navigateToChapter(1)
                 }

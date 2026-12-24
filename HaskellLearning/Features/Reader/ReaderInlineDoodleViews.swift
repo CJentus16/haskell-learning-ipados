@@ -963,19 +963,6 @@ public struct ReaderDoodleFloatingDock: View {
     }
 
     public var body: some View {
-        let dockContent = HStack(spacing: isCompactWidth ? 5 : 9) {
-            toolPickerGroup
-            dockDivider
-            colorPaletteGroup
-            dockDivider
-            handInputToggleButton
-            dockDivider
-            historyControlsGroup
-            finishButton
-        }
-        .padding(.horizontal, isCompactWidth ? 8 : 12)
-        .padding(.vertical, 2)
-
         ZStack(alignment: .bottom) {
             LinearGradient(
                 colors: [
@@ -990,26 +977,48 @@ public struct ReaderDoodleFloatingDock: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
 
-            dockCapsuleSurface(dockContent)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 12)
-        }
-        .confirmationDialog(
-            "清空第 \(chapterNumber) 章全部涂鸦？",
-            isPresented: $showClearConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("清空全部涂鸦", role: .destructive) {
-                StudioHaptics.tap()
-                doodleStore.clearAll()
+            ViewThatFits(in: .horizontal) {
+                dockCapsuleSurface(
+                    HStack(spacing: 6) {
+                        toolPickerGroup
+                        dockDivider
+                        colorPaletteGroup
+                        dockDivider
+                        handInputToggleButton
+                        dockDivider
+                        historyControlsGroup
+                        finishButton
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 2)
+                )
+
+                dockCompactPanelSurface(
+                    VStack(spacing: 4) {
+                        HStack(spacing: 6) {
+                            toolPickerGroup
+                            dockDivider
+                            colorPaletteGroup
+                        }
+                        HStack(spacing: 6) {
+                            handInputToggleButton
+                            dockDivider
+                            historyControlsGroup
+                            finishButton
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                )
             }
-            Button("取消", role: .cancel) {}
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
         }
     }
 
     // 1. Tools: 钢笔 | 荧光笔 | 橡皮
     private var toolPickerGroup: some View {
-        HStack(spacing: isCompactWidth ? 2 : 3) {
+        HStack(spacing: 2) {
             ForEach(ReaderDoodleTool.allCases) { tool in
                 let isSelected = doodleStore.selectedTool == tool
                 Button {
@@ -1023,17 +1032,17 @@ public struct ReaderDoodleFloatingDock: View {
                                 ? (tool == .eraser ? palette.vermilion : palette.accent)
                                 : palette.secondaryInk
                         )
-                        .frame(width: isCompactWidth ? 30 : 38, height: 34)
-                        .background(
-                            Capsule(style: .continuous)
+                        .frame(width: 38, height: 34)
+                        .background {
+                            Capsule()
                                 .fill(
                                     isSelected
                                         ? (tool == .eraser ? palette.vermilionTint : palette.accentTint)
                                         : Color.clear
                                 )
-                        )
-                        .frame(minHeight: EditorialMetrics.minTapTarget)
-                        .contentShape(Capsule())
+                        }
+                        .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
                 .hoverEffect(.highlight)
@@ -1045,7 +1054,7 @@ public struct ReaderDoodleFloatingDock: View {
 
     // 2. 2 Curated Default Swatches (黑色 + 红色) + Native Custom ColorPicker
     private var colorPaletteGroup: some View {
-        HStack(spacing: isCompactWidth ? 4 : 7) {
+        HStack(spacing: 2) {
             let effectiveTool = doodleStore.selectedTool == .eraser
                 ? doodleStore.lastInkingTool
                 : doodleStore.selectedTool
@@ -1065,12 +1074,12 @@ public struct ReaderDoodleFloatingDock: View {
                         Circle()
                             .fill(dotColor)
                             .frame(width: isSelected ? 16 : 18, height: isSelected ? 16 : 18)
-                            .overlay(
+                            .overlay {
                                 Circle()
                                     .strokeBorder(palette.hairline, lineWidth: 0.5)
-                            )
+                            }
                     }
-                    .frame(width: isCompactWidth ? 26 : 30, height: EditorialMetrics.minTapTarget)
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
@@ -1105,14 +1114,14 @@ public struct ReaderDoodleFloatingDock: View {
                 }
             }
             .foregroundStyle(doodleStore.allowsFingerDrawing ? palette.ink : palette.accent)
-            .padding(.horizontal, isCompactWidth ? 7 : 10)
-            .frame(height: 32)
-            .background(
-                Capsule(style: .continuous)
+            .padding(.horizontal, isCompactWidth ? 10 : 10)
+            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: 34)
+            .background {
+                Capsule()
                     .fill(doodleStore.allowsFingerDrawing ? palette.linen : palette.accentTint)
-            )
-            .frame(minHeight: EditorialMetrics.minTapTarget)
-            .contentShape(Capsule())
+            }
+            .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+            .contentShape(Rectangle())
         }
         .buttonStyle(StudioTactileButtonStyle(pressedScale: 0.95, pressedOpacity: 0.88))
         .hoverEffect(.highlight)
@@ -1121,7 +1130,7 @@ public struct ReaderDoodleFloatingDock: View {
 
     // 4. Undo, Redo & Clear
     private var historyControlsGroup: some View {
-        HStack(spacing: isCompactWidth ? 1 : 2) {
+        HStack(spacing: 0) {
             Button {
                 StudioHaptics.tap()
                 doodleStore.undo()
@@ -1129,8 +1138,8 @@ public struct ReaderDoodleFloatingDock: View {
                 Image(systemName: "arrow.uturn.backward")
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(doodleStore.canUndo ? palette.ink : palette.mutedInk.opacity(0.38))
-                    .frame(width: isCompactWidth ? 30 : 34, height: EditorialMetrics.minTapTarget)
-                    .contentShape(Circle())
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
             .disabled(!doodleStore.canUndo)
@@ -1144,8 +1153,8 @@ public struct ReaderDoodleFloatingDock: View {
                 Image(systemName: "arrow.uturn.forward")
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(doodleStore.canRedo ? palette.ink : palette.mutedInk.opacity(0.38))
-                    .frame(width: isCompactWidth ? 30 : 34, height: EditorialMetrics.minTapTarget)
-                    .contentShape(Circle())
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
             .disabled(!doodleStore.canRedo)
@@ -1159,13 +1168,24 @@ public struct ReaderDoodleFloatingDock: View {
                 Image(systemName: "trash")
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(doodleStore.hasStrokes ? palette.vermilion : palette.mutedInk.opacity(0.38))
-                    .frame(width: isCompactWidth ? 30 : 34, height: EditorialMetrics.minTapTarget)
-                    .contentShape(Circle())
+                    .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
             .disabled(!doodleStore.hasStrokes)
             .hoverEffect(.highlight)
             .accessibilityLabel("清空本章涂鸦")
+            .confirmationDialog(
+                "清空第 \(chapterNumber) 章全部涂鸦？",
+                isPresented: $showClearConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("清空全部涂鸦", role: .destructive) {
+                    StudioHaptics.tap()
+                    doodleStore.clearAll()
+                }
+                Button("取消", role: .cancel) {}
+            }
         }
     }
 
@@ -1179,11 +1199,11 @@ public struct ReaderDoodleFloatingDock: View {
             Text("完成")
                 .font(EditorialFonts.scaled(12.5, weight: .semibold, scale: fontScale))
                 .foregroundStyle(palette.accentForeground)
-                .padding(.horizontal, isCompactWidth ? 10 : 14)
-                .frame(height: 32)
+                .padding(.horizontal, 14)
+                .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: 34)
                 .background(palette.accent, in: Capsule())
-                .frame(minHeight: EditorialMetrics.minTapTarget)
-                .contentShape(Capsule())
+                .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
         .hoverEffect(.highlight)
@@ -1206,22 +1226,56 @@ public struct ReaderDoodleFloatingDock: View {
                     in: Capsule()
                 )
                 .glassEffect(.regular.interactive(), in: Capsule())
-                .overlay(
+                .overlay {
                     Capsule()
                         .strokeBorder(palette.hairline, lineWidth: 0.5)
-                )
+                }
         } else {
             // Sculpted 100% opaque surface on iPadOS 17–25: zero CABackdropLayer blur & zero alpha-blending over scrolling prose
             content
-                .background(
+                .background {
                     Capsule()
                         .fill(palette.elevatedSurface)
-                )
-                .overlay(
+                }
+                .overlay {
                     Capsule()
                         .strokeBorder(palette.hairline, lineWidth: 0.5)
-                )
+                }
                 .studioTopHighlight(cornerRadius: StudioRadius.pill, palette: palette)
+        }
+    }
+
+    @ViewBuilder
+    private func dockCompactPanelSurface<Content: View>(_ content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: StudioRadius.lg)
+        if #available(iOS 26.0, *) {
+            content
+                .background(
+                    Color(uiColor: UIColor { traits in
+                        let isDark = traits.userInterfaceStyle == .dark
+                        return EditorialRasterColors
+                            .resolve(isDark: isDark, isHighContrast: false)
+                            .elevatedSurface
+                            .withAlphaComponent(isDark ? 0.62 : 0.76)
+                    }),
+                    in: shape
+                )
+                .glassEffect(.regular.interactive(), in: shape)
+                .overlay {
+                    shape
+                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                }
+        } else {
+            content
+                .background {
+                    shape
+                        .fill(palette.elevatedSurface)
+                }
+                .overlay {
+                    shape
+                        .strokeBorder(palette.hairline, lineWidth: 0.5)
+                }
+                .studioTopHighlight(cornerRadius: StudioRadius.lg, palette: palette)
         }
     }
 
@@ -1246,13 +1300,14 @@ public struct ReaderDoodleFloatingDock: View {
 
             ColorPicker("", selection: customColorBinding, supportsOpacity: false)
                 .labelsHidden()
-                .scaleEffect(isCompactWidth ? 0.84 : 0.90)
+                .scaleEffect(0.90)
                 .accessibilityLabel("自选颜色")
                 .accessibilityValue(isCustomSelected ? "已选中" : "未选中")
                 .accessibilityHint("打开系统取色器自定义涂鸦颜色")
                 .accessibilityAddTraits(isCustomSelected ? .isSelected : [])
         }
-        .frame(width: isCompactWidth ? 30 : 32, height: 34)
+        .frame(minWidth: EditorialMetrics.minTapTarget, minHeight: EditorialMetrics.minTapTarget)
+        .contentShape(Rectangle())
         .opacity(doodleStore.selectedTool == .eraser ? 0.45 : 1.0)
     }
 

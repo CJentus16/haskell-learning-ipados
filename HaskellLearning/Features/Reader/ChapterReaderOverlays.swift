@@ -964,30 +964,29 @@ private struct AppleBooksSectionScrubberPopover: View {
         HairlineDivider()
 
         if entries.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "highlighter")
-                    .font(.title3)
-                    .foregroundStyle(palette.mutedInk.opacity(0.65))
-                    .accessibilityHidden(true)
-
-                Text(annotationScope == .currentChapter ? "本章暂无书摘或笔记" : "暂无书摘与笔记")
-                    .font(EditorialFonts.scaled(13, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(palette.secondaryInk)
-
+            ContentUnavailableView {
+                Label(
+                    annotationScope == .currentChapter ? "本章暂无书摘或笔记" : "暂无书摘与笔记",
+                    systemImage: "highlighter"
+                )
+                .font(EditorialFonts.scaled(14, weight: .semibold, scale: fontScale))
+            } description: {
+                Text(
+                    annotationScope == .currentChapter
+                        ? "选中正文段落即可添加高亮书摘或批注。"
+                        : "在精读章节中选中文字即可保存书摘与笔记。"
+                )
+                .font(EditorialFonts.scaled(12, scale: fontScale))
+            } actions: {
                 if annotationScope == .currentChapter && totalAnnotationsCount > 0 {
                     Button("查看全部章节（\(totalAnnotationsCount) 条）") {
                         StudioHaptics.selection()
                         annotationScope = .allChapters
                     }
-                    .font(EditorialFonts.scaled(12, weight: .semibold, scale: fontScale))
-                    .foregroundStyle(palette.accent)
-                    .padding(.top, 2)
-                    .buttonStyle(StudioLiteTactileButtonStyle(reduceMotion: reduceMotion))
+                    .buttonStyle(EditorialOutlineButtonStyle(compact: true))
                 }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 26)
+            .padding(.vertical, 8)
         } else {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 6) {

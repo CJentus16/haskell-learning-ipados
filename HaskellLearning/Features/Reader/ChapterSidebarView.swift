@@ -632,7 +632,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                     )
                 }
                 .padding(.leading, 9)
-                .padding(.trailing, (isSelected && meta.hasSections) ? 2 : 9)
+                .padding(.trailing, (isSelected && meta.hasSections) ? 0 : 9)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: EditorialMetrics.minTapTarget, alignment: .leading)
                 .contentShape(Rectangle())
@@ -649,7 +649,7 @@ private struct ChapterSidebarChapterRow: View, Equatable {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(palette.accent)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 30, height: EditorialMetrics.minTapTarget)
+                        .frame(width: EditorialMetrics.minTapTarget, height: EditorialMetrics.minTapTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.72))

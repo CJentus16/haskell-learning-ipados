@@ -901,13 +901,10 @@ public struct ReductionStepperView: View {
     }
 
     private var emptyScenarioPlaceholder: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "arrow.triangle.branch")
-                .foregroundStyle(palette.mutedInk)
-                .accessibilityHidden(true)
-            Text("当前归约场景暂无可用步骤。")
-                .font(EditorialFonts.scaledCaption(fontScale))
-                .foregroundStyle(palette.secondaryInk)
+        ContentUnavailableView {
+            Label("当前归约场景暂无可用步骤", systemImage: "arrow.triangle.branch")
+        } description: {
+            Text("请从左侧目录选择其他等式归约场景。")
         }
         .padding(.vertical, 12)
     }

@@ -1008,10 +1008,14 @@ struct PreparedPlaygroundCrossLink: Identifiable, Equatable, Sendable {
 }
 
 struct PreparedCrossLinks: Equatable, Sendable {
+    let chapterId: Int
     let reductions: [PreparedCrossLinkItem]
+    let advancedReductions: [PreparedCrossLinkItem]
     let typeclasses: [PreparedCrossLinkItem]
+    let typedHoles: [PreparedCrossLinkItem]
     let playgrounds: [PreparedPlaygroundCrossLink]
     let hackageRefs: [PreparedCrossLinkItem]
+    let collapsedGhcExtensions: [PreparedGhcExtension]
 }
 
 struct PreparedGhcExtension: Equatable, Sendable {

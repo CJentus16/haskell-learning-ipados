@@ -7,6 +7,8 @@ import UIKit
 @Observable
 final class ReaderMonographExpansionState {
     private var goalsExpandedByChapter: [Int: Bool] = [:]
+    private var advancedPreviewExpandedByChapter: [Int: Bool] = [:]
+    private var introExtensionsExpandedByChapter: [Int: Bool] = [:]
 
     func isGoalsExpanded(for chapterId: Int) -> Bool {
         goalsExpandedByChapter[chapterId] ?? false
@@ -15,6 +17,26 @@ final class ReaderMonographExpansionState {
     func setGoalsExpanded(_ expanded: Bool, for chapterId: Int) {
         if goalsExpandedByChapter[chapterId] != expanded {
             goalsExpandedByChapter[chapterId] = expanded
+        }
+    }
+
+    func isAdvancedPreviewExpanded(for chapterId: Int) -> Bool {
+        advancedPreviewExpandedByChapter[chapterId] ?? false
+    }
+
+    func setAdvancedPreviewExpanded(_ expanded: Bool, for chapterId: Int) {
+        if advancedPreviewExpandedByChapter[chapterId] != expanded {
+            advancedPreviewExpandedByChapter[chapterId] = expanded
+        }
+    }
+
+    func isIntroExtensionsExpanded(for chapterId: Int) -> Bool {
+        introExtensionsExpandedByChapter[chapterId] ?? false
+    }
+
+    func setIntroExtensionsExpanded(_ expanded: Bool, for chapterId: Int) {
+        if introExtensionsExpandedByChapter[chapterId] != expanded {
+            introExtensionsExpandedByChapter[chapterId] = expanded
         }
     }
 }
@@ -1669,13 +1691,57 @@ struct MonographCrossLinksView: View {
     let links: PreparedCrossLinks
     let palette: EditorialPalette
     let fontScale: ReaderFontScale
+    let isWideDetail: Bool
+    let expansionState: ReaderMonographExpansionState?
 
     @Environment(AppStateStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(links: PreparedCrossLinks, palette: EditorialPalette, fontScale: ReaderFontScale) {
+    @State private var localAdvancedExpanded: Bool = false
+    @State private var localExtensionsExpanded: Bool = false
+
+    init(
+        links: PreparedCrossLinks,
+        palette: EditorialPalette,
+        fontScale: ReaderFontScale,
+        isWideDetail: Bool = true,
+        expansionState: ReaderMonographExpansionState? = nil
+    ) {
         self.links = links
         self.palette = palette
         self.fontScale = fontScale
+        self.isWideDetail = isWideDetail
+        self.expansionState = expansionState
+    }
+
+    private var isAdvancedExpanded: Bool {
+        expansionState?.isAdvancedPreviewExpanded(for: links.chapterId) ?? localAdvancedExpanded
+    }
+
+    private var isExtensionsExpanded: Bool {
+        expansionState?.isIntroExtensionsExpanded(for: links.chapterId) ?? localExtensionsExpanded
+    }
+
+    private func toggleAdvancedPreview() {
+        ReaderInteractiveTapGate.markHandled()
+        StudioHaptics.selection()
+        let next = !isAdvancedExpanded
+        if let expansionState {
+            expansionState.setAdvancedPreviewExpanded(next, for: links.chapterId)
+        } else {
+            localAdvancedExpanded = next
+        }
+    }
+
+    private func toggleIntroExtensions() {
+        ReaderInteractiveTapGate.markHandled()
+        StudioHaptics.selection()
+        let next = !isExtensionsExpanded
+        if let expansionState {
+            expansionState.setIntroExtensionsExpanded(next, for: links.chapterId)
+        } else {
+            localExtensionsExpanded = next
+        }
     }
 
     var body: some View {
@@ -1752,6 +1818,31 @@ struct MonographCrossLinksView: View {
                 }
             }
 
+            if !links.typedHoles.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("本章 Typed Holes 推导")
+                        .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                        .foregroundStyle(palette.mutedInk)
+                    EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
+                        ForEach(links.typedHoles) { item in
+                            ReaderLightweightCrossLinkPill(
+                                destination: .typeclass,
+                                title: item.label,
+                                prominence: .subtle,
+                                tint: palette.accent,
+                                palette: palette,
+                                fontScale: fontScale
+                            ) {
+                                ReaderInteractiveTapGate.markHandled()
+                                store.jumpToTypedHole(item.target)
+                            }
+                            .accessibilityLabel("挑战 Typed Hole：\(item.label)")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+
             if !links.hackageRefs.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Hackage 签名")
@@ -1775,6 +1866,108 @@ struct MonographCrossLinksView: View {
                         }
                     }
                     .scrollIndicators(.hidden)
+                }
+            }
+
+            if !links.advancedReductions.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Rectangle()
+                        .fill(palette.hairline)
+                        .frame(height: 0.5)
+                        .accessibilityHidden(true)
+
+                    Button(action: toggleAdvancedPreview) {
+                        HStack(spacing: 8) {
+                            Text("高阶前瞻 · 学到后续章节再回看")
+                                .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                            Text("\(links.advancedReductions.count) 项")
+                                .font(EditorialFonts.scaledCode(11.5, scale: fontScale).monospacedDigit())
+                                .foregroundStyle(palette.mutedInk)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .rotationEffect(.degrees(isAdvancedExpanded ? 180 : 0))
+                                .animation(
+                                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                    value: isAdvancedExpanded
+                                )
+                        }
+                        .frame(minHeight: EditorialMetrics.minTapTarget)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.72))
+                    .accessibilityLabel(isAdvancedExpanded ? "收起高阶前瞻" : "展开高阶前瞻")
+
+                    if isAdvancedExpanded {
+                        EditorialFlowLayout(horizontalSpacing: 8, verticalSpacing: 6) {
+                            ForEach(links.advancedReductions) { item in
+                                ReaderLightweightCrossLinkPill(
+                                    destination: .reduction,
+                                    title: item.label,
+                                    prominence: .subtle,
+                                    tint: palette.secondaryInk,
+                                    palette: palette,
+                                    fontScale: fontScale
+                                ) {
+                                    ReaderInteractiveTapGate.markHandled()
+                                    store.jumpToReduction(item.target)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 10)
+                    }
+                }
+            }
+
+            if !links.collapsedGhcExtensions.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    Rectangle()
+                        .fill(palette.hairline)
+                        .frame(height: 0.5)
+                        .accessibilityHidden(true)
+
+                    Button(action: toggleIntroExtensions) {
+                        HStack(spacing: 8) {
+                            Text("进阶 GHC 语言扩展（入门可先跳过）")
+                                .font(EditorialFonts.scaled(13, weight: .medium, scale: fontScale))
+                                .foregroundStyle(palette.secondaryInk)
+                            Text("\(links.collapsedGhcExtensions.count) 项")
+                                .font(EditorialFonts.scaledCode(11.5, scale: fontScale).monospacedDigit())
+                                .foregroundStyle(palette.mutedInk)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .rotationEffect(.degrees(isExtensionsExpanded ? 180 : 0))
+                                .animation(
+                                    EditorialMotion.resolve(EditorialMotion.snappy, reduceMotion: reduceMotion),
+                                    value: isExtensionsExpanded
+                                )
+                        }
+                        .frame(minHeight: EditorialMetrics.minTapTarget)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ReaderQuietPressButtonStyle(pressedOpacity: 0.72))
+                    .accessibilityLabel(isExtensionsExpanded ? "收起进阶 GHC 语言扩展" : "展开进阶 GHC 语言扩展")
+
+                    if isExtensionsExpanded {
+                        VStack(alignment: .leading, spacing: 18) {
+                            ForEach(links.collapsedGhcExtensions, id: \.name) { ext in
+                                MonographGhcExtensionLeaf(
+                                    ext: ext,
+                                    fontScale: fontScale,
+                                    isWideDetail: isWideDetail,
+                                    palette: palette
+                                )
+                                .equatable()
+                            }
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 6)
+                    }
                 }
             }
         }
@@ -1813,8 +2006,10 @@ struct MonographGhcExtensionLeaf: View, Equatable {
                         .strokeBorder(palette.hairline, lineWidth: 0.5)
                 )
 
-            MonographProseSurfaceRepresentable(surface: ext.summarySurface)
-                .equatable()
+            Text(ext.summary)
+                .font(EditorialFonts.scaledCaption(fontScale))
+                .foregroundStyle(palette.secondaryInk)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             MonographCodePlateLeaf(plate: ext.example, fontScale: fontScale, isWideDetail: isWideDetail, palette: palette)

@@ -14,6 +14,7 @@ enum PreparedChapterBuilder {
         let nextChapter: (id: Int, formattedNumber: String, title: String)?
         let reductionsById: [String: ReductionScenario]
         let hackageItems: [HackageSignature]
+        let typedHoles: [TypedHoleChallenge]
         let isHighContrast: Bool
         let fontScale: ReaderFontScale
         let dynamicTypeSize: DynamicTypeSize
@@ -893,12 +894,18 @@ enum PreparedChapterBuilder {
         let chapter = ctx.chapter
         let knowledge = ctx.snapshot.knowledge
         let playgroundLinks = Self.resolveRelatedLabPlaygrounds(for: chapter)
+        let isIntroductoryChapter = chapter.id <= 8
         let hasExtensions = !(knowledge?.ghcExtensions.isEmpty ?? true)
         let hasInsights = !(knowledge?.deepInsights.isEmpty ?? true)
+        let hasAdvancedReductions = !(knowledge?.advancedReductionIds.isEmpty ?? true)
+        let hasTypedHoles = !ctx.snapshot.typedHoles.isEmpty
         let hasLinks = !(knowledge?.relatedReductionIds.isEmpty ?? true)
+            || hasAdvancedReductions
             || !(knowledge?.relatedTypeclassIds.isEmpty ?? true)
+            || hasTypedHoles
             || !playgroundLinks.isEmpty
             || !ctx.snapshot.hackageItems.isEmpty
+            || (isIntroductoryChapter && hasExtensions)
         let hasAppendix = hasExtensions || hasInsights || hasLinks
 
         if hasAppendix {
@@ -916,6 +923,26 @@ enum PreparedChapterBuilder {
                 )
             )
 
+            let preparedExtensions: [PreparedGhcExtension] = (knowledge?.ghcExtensions ?? []).map { ext in
+                PreparedGhcExtension(
+                    name: ext.name,
+                    status: ext.status,
+                    since: ext.since,
+                    isDefault: ext.status.contains("默认"),
+                    pragma: ext.pragma,
+                    summary: ctx.inline(ext.summary, codeSize: ctx.smallCodeSize),
+                    summarySurface: ctx.registerProse(
+                        ext.summary,
+                        style: .caption,
+                        inkTone: .secondaryInk,
+                        background: .canvas,
+                        codeSize: ctx.smallCodeSize,
+                        widthInset: 0
+                    ),
+                    example: ctx.buildCodePlate(title: nil, code: ext.example)
+                )
+            }
+
             if hasLinks {
                 let reductionLinks = (knowledge?.relatedReductionIds ?? []).map { rid in
                     PreparedCrossLinkItem(
@@ -924,8 +951,31 @@ enum PreparedChapterBuilder {
                         target: rid
                     )
                 }
+                let advancedReductionLinks = (knowledge?.advancedReductionIds ?? []).map { rid in
+                    let scenario = ctx.snapshot.reductionsById[rid]
+                    let title = scenario?.shortTitle ?? rid
+                    let label: String
+                    if let targetCh = scenario?.relatedChapterId {
+                        label = "\(title) · 第 \(String(format: "%02d", targetCh)) 章"
+                    } else {
+                        label = title
+                    }
+                    return PreparedCrossLinkItem(
+                        id: "adv-red-\(rid)",
+                        label: label,
+                        target: rid
+                    )
+                }
                 let typeclassLinks = (knowledge?.relatedTypeclassIds ?? []).map { tid in
                     PreparedCrossLinkItem(id: "tc-\(tid)", label: tid, target: tid)
+                }
+                let typedHoleLinks = ctx.snapshot.typedHoles.map { hole in
+                    let label = hole.difficulty.map { "\(hole.title) · \($0)" } ?? hole.title
+                    return PreparedCrossLinkItem(
+                        id: "hole-\(hole.id)",
+                        label: label,
+                        target: hole.id
+                    )
                 }
                 let hackageLinks = ctx.snapshot.hackageItems.map { sig in
                     PreparedCrossLinkItem(
@@ -940,17 +990,21 @@ enum PreparedChapterBuilder {
                         topSpacing: 18,
                         kind: .crossLinks(
                             PreparedCrossLinks(
+                                chapterId: chapter.id,
                                 reductions: reductionLinks,
+                                advancedReductions: advancedReductionLinks,
                                 typeclasses: typeclassLinks,
+                                typedHoles: typedHoleLinks,
                                 playgrounds: playgroundLinks,
-                                hackageRefs: hackageLinks
+                                hackageRefs: hackageLinks,
+                                collapsedGhcExtensions: isIntroductoryChapter ? preparedExtensions : []
                             )
                         )
                     )
                 )
             }
 
-            if hasExtensions, let extensions = knowledge?.ghcExtensions {
+            if !isIntroductoryChapter && !preparedExtensions.isEmpty {
                 ctx.blocks.append(
                     PreparedReaderBlock(
                         id: "ch\(chapter.id)-ext-subhead",
@@ -959,30 +1013,12 @@ enum PreparedChapterBuilder {
                     )
                 )
 
-                for (idx, ext) in extensions.enumerated() {
+                for (idx, ext) in preparedExtensions.enumerated() {
                     ctx.blocks.append(
                         PreparedReaderBlock(
                             id: "ch\(chapter.id)-ext-\(idx)-\(ext.name)",
                             topSpacing: idx == 0 ? 14 : 20,
-                            kind: .ghcExtension(
-                                PreparedGhcExtension(
-                                    name: ext.name,
-                                    status: ext.status,
-                                    since: ext.since,
-                                    isDefault: ext.status.contains("默认"),
-                                    pragma: ext.pragma,
-                                    summary: ctx.inline(ext.summary, codeSize: ctx.smallCodeSize),
-                                    summarySurface: ctx.registerProse(
-                                        ext.summary,
-                                        style: .caption,
-                                        inkTone: .secondaryInk,
-                                        background: .canvas,
-                                        codeSize: ctx.smallCodeSize,
-                                        widthInset: 0
-                                    ),
-                                    example: ctx.buildCodePlate(title: nil, code: ext.example)
-                                )
-                            )
+                            kind: .ghcExtension(ext)
                         )
                     )
                 }

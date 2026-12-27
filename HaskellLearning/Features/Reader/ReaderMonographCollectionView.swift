@@ -1336,7 +1336,13 @@ private struct ReaderHostedBlockSwiftUIRoot: View {
             )
 
         case .crossLinks(let links):
-            MonographCrossLinksView(links: links, palette: palette, fontScale: fontScale)
+            MonographCrossLinksView(
+                links: links,
+                palette: palette,
+                fontScale: fontScale,
+                isWideDetail: isWideDetail,
+                expansionState: expansionState
+            )
 
         case .takeaways(let takeaways):
             MonographTakeawaysView(takeaways: takeaways, fontScale: fontScale, palette: palette)

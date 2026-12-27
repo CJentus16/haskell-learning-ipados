@@ -487,6 +487,9 @@ public struct ChapterReaderView: View {
             for rid in knowledge.relatedReductionIds {
                 neededReductionIds.insert(rid)
             }
+            for rid in knowledge.advancedReductionIds {
+                neededReductionIds.insert(rid)
+            }
         }
 
         var reductionsById: [String: ReductionScenario] = [:]
@@ -498,6 +501,9 @@ public struct ChapterReaderView: View {
         }
 
         let hackageItems = repository.hackageSignatures(for: chapter.hackageRefs)
+        let matchingTypedHoles = repository.typeclassGraph.typedHoles.filter {
+            $0.relatedChapterId == chapter.id
+        }
         let conceptMediaItems: [PreparedConceptMediaItem] = repository
             .chapterConceptAnimations(forChapter: chapter.id)
             .filter { $0.isVideo && !$0.isMastheadOrChromeAsset && $0.resourceName != "lambda_masthead_pulse" }
@@ -517,6 +523,7 @@ public struct ChapterReaderView: View {
             nextChapter: nextChapter,
             reductionsById: reductionsById,
             hackageItems: hackageItems,
+            typedHoles: matchingTypedHoles,
             isHighContrast: isHighContrast,
             fontScale: targetScale,
             dynamicTypeSize: targetDynamicTypeSize

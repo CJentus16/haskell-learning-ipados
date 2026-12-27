@@ -50,8 +50,30 @@ final class CurriculumAndParsersTests: XCTestCase {
         XCTAssertEqual(repo.typeclassGraph.edges.count, 34)
         XCTAssertEqual(repo.typeclassGraph.clusters.count, 5)
         XCTAssertEqual(repo.typeclassGraph.typedHoles.count, 20)
+        for hole in repo.typeclassGraph.typedHoles {
+            XCTAssertNotNil(hole.difficulty, "Typed hole \(hole.id) must declare difficulty")
+            XCTAssertNotNil(hole.relatedChapterId, "Typed hole \(hole.id) must declare relatedChapterId")
+        }
         XCTAssertEqual(repo.hackageSignatures.count, 62)
-        XCTAssertEqual(repo.fpPatterns.count, 20)
+        XCTAssertEqual(repo.fpPatterns.count, 21)
+        XCTAssertNotNil(repo.fpPatterns.first(where: { $0.id == "ghc-type-errors-diagnosis" }))
+        let ch11 = try XCTUnwrap(repo.chapter(id: 11))
+        XCTAssertTrue(ch11.sections.contains(where: { $0.id == "ch11-traversable" }))
+        XCTAssertEqual(repo.chapter(id: 15)?.relatedReduction, "monad-transformer-lift")
+        XCTAssertEqual(repo.chapter(id: 17)?.relatedReduction, "stm-retry-orelse")
+        XCTAssertEqual(repo.chapter(id: 18)?.relatedReduction, "optics-lens-van-laarhoven")
+        let reductionChapterById = Dictionary(uniqueKeysWithValues: repo.reductionScenarios.map { ($0.id, $0.relatedChapterId) })
+        for knowledge in repo.chapterKnowledge {
+            for rid in knowledge.relatedReductionIds {
+                if let targetChapter = reductionChapterById[rid] {
+                    XCTAssertLessThanOrEqual(
+                        targetChapter,
+                        knowledge.chapterId,
+                        "Forward reduction link \(rid) (Ch.\(targetChapter)) found in Ch.\(knowledge.chapterId)"
+                    )
+                }
+            }
+        }
         XCTAssertEqual(repo.animationsManifest.count, 16)
         let videoAssets = repo.animationsManifest.filter(\.isVideo)
         let lottieAssets = repo.animationsManifest.filter(\.isLottie)

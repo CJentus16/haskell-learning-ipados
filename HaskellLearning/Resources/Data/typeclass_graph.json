@@ -2059,7 +2059,9 @@
           "ghcError": "Couldn't match type ‘Int’ with ‘[Char]’\n  Expected: Int -> String\n    Actual: Int -> Int",
           "explanation": "(+ 1) 接受 Int 后仍返回 Int，无法满足外层标注期望的 Maybe String 容器结果。"
         }
-      ]
+      ],
+      "difficulty": "入门",
+      "relatedChapterId": 11
     },
     {
       "id": "hole-foldr",
@@ -2131,7 +2133,9 @@
           "ghcError": "Couldn't match expected type ‘Int -> Int’\n            with actual type ‘Bool’\n  Expected: Int -> Int -> Int\n    Actual: Int -> Bool",
           "explanation": "even 只吃 1 个参数并返回 Bool，既不接受第二个累加参数，返回值也不是 Int。"
         }
-      ]
+      ],
+      "difficulty": "基础",
+      "relatedChapterId": 6
     },
     {
       "id": "hole-monad-bind",
@@ -2195,7 +2199,9 @@
           "ghcError": "Couldn't match expected type ‘Maybe Int’\n            with actual type ‘Int’\n  Expected: Int -> Maybe Int\n    Actual: Int -> Int",
           "explanation": "初学者高频误区：(* 2) 返回裸 Int 而非 Maybe Int。纯函数提升应使用 fmap / (<$>)，而非 (>>=)。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 12
     },
     {
       "id": "hole-applicative",
@@ -2267,7 +2273,9 @@
           "ghcError": "Couldn't match expected type ‘Int -> Int’\n            with actual type ‘Int’\n  Expected: Int -> Int -> Int\n    Actual: Int -> Int",
           "explanation": "negate 是一元函数，negate <$> Just 3 已变成 Maybe Int（不再包裹函数），无法继续接 <*> Just 4。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 11
     },
     {
       "id": "hole-zipwith",
@@ -2331,7 +2339,9 @@
           "explanation": "flip (,) 把二元组左右分量颠倒成了 (String, Int)，与期望的 (Int, String) 发生类型错位。"
         }
       ],
-      "relatedTypeclass": "Applicative"
+      "relatedTypeclass": "Applicative",
+      "difficulty": "基础",
+      "relatedChapterId": 6
     },
     {
       "id": "hole-filter",
@@ -2397,7 +2407,9 @@
           "explanation": "filter 只做筛选（要求 Bool），不负责元素变形；若要将每项乘 2 请改用 map。"
         }
       ],
-      "relatedTypeclass": "Foldable"
+      "relatedTypeclass": "Foldable",
+      "difficulty": "入门",
+      "relatedChapterId": 6
     },
     {
       "id": "hole-foldmap",
@@ -2461,7 +2473,9 @@
           "ghcError": "Couldn't match expected type ‘[Char]’\n            with actual type ‘Sum Int’\n  Expected: Int -> String\n    Actual: Int -> Sum Int",
           "explanation": "虽然 Sum Int 也是合法 Monoid，但外层标注要求返回 String，两者无法统一。"
         }
-      ]
+      ],
+      "difficulty": "基础",
+      "relatedChapterId": 11
     },
     {
       "id": "hole-either",
@@ -2525,7 +2539,9 @@
           "ghcError": "Couldn't match type ‘Int’ with ‘[Char]’\n  Expected: e -> String\n    Actual: [x] -> Int",
           "explanation": "either 强制左右两支返回同一类型 c；右支 show 返回 String，而 length 返回 Int，无法合并。"
         }
-      ]
+      ],
+      "difficulty": "基础",
+      "relatedChapterId": 8
     },
     {
       "id": "hole-traverse-maybe",
@@ -2589,7 +2605,9 @@
           "ghcError": "No instance for (Num (Maybe Int)) arising from a use of ‘*’\n  Expected: Maybe Int -> Maybe Int\n    Actual: Int -> Int",
           "explanation": "(* 2) 只能作用于裸数字 Int，不能直接作用于 Maybe Int；必须用 fmap (* 2) 提升进 Maybe 上下文。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 11
     },
     {
       "id": "hole-foldr-cons",
@@ -2661,7 +2679,9 @@
           "ghcError": "Couldn't match expected type ‘[Int]’ with actual type ‘Int’\n  Expected: Int -> [Int] -> [Int]\n    Actual: Int -> Int -> Int",
           "explanation": "(+) 要求两个参数和返回值是同一种数值类型，无法把 Int 直接加到列表 [Int] 上。"
         }
-      ]
+      ],
+      "difficulty": "基础",
+      "relatedChapterId": 6
     },
     {
       "id": "hole-lifta2-maybe",
@@ -2733,7 +2753,9 @@
           "ghcError": "Couldn't match expected type ‘Int -> Int’\n            with actual type ‘[Char]’\n  Expected: Int -> Int -> Int\n    Actual: Int -> String",
           "explanation": "show 只接收 1 个参数且返回 String，既不满足二元函数元数要求，也不满足结果类型 Int。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 11
     },
     {
       "id": "hole-contramap-predicate",
@@ -2789,7 +2811,9 @@
           "ghcError": "Couldn't match type ‘[Char]’ with ‘Int’\n  Expected: String -> Int\n    Actual: String -> String",
           "explanation": "show 返回的是 String 而非 Int，无法喂给期望整数输入的 Predicate (> 3)。"
         }
-      ]
+      ],
+      "difficulty": "核心难点",
+      "relatedChapterId": 18
     },
     {
       "id": "hole-bimap-either",
@@ -2845,7 +2869,9 @@
           "ghcError": "Couldn't match type ‘Int’ with ‘[Char]’\n  Expected: Either String Int\n    Actual: Either Int Int",
           "explanation": "id 保持左通道仍为 Int，与目标类型 Either String Int 冲突。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 13
     },
     {
       "id": "hole-monadreader-asks",
@@ -2901,7 +2927,9 @@
           "ghcError": "Couldn't match type ‘[Char]’ with ‘Int’\n  Expected: (String, Int) -> Int\n    Actual: (String, Int) -> String",
           "explanation": "fst 取出的是环境名 String 而非端口号 Int。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 13
     },
     {
       "id": "hole-monadplus-guard",
@@ -2951,7 +2979,9 @@
           "ghcError": "Couldn't match expected type ‘[a0]’ with actual type ‘Bool’",
           "explanation": "纯布尔值 Bool 不是列表 Monad 动作，必须用 guard 提升为 f () 才能参与 (>>)。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 12
     },
     {
       "id": "hole-monadstate-modify",
@@ -3009,7 +3039,9 @@
           "ghcError": "Couldn't match expected type ‘Int’ with actual type ‘Int -> Int’",
           "explanation": "`put` 期望一个全新的状态值 `Int`，而传入的 `(+ 1)` 是函数 `Int -> Int`，二者无法统一。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 13
     },
     {
       "id": "hole-monaderror-catch",
@@ -3067,7 +3099,9 @@
           "ghcError": "Couldn't match expected type ‘a0 -> Either String Int’ with actual type ‘Either String b0’",
           "explanation": "`either` 是纯折构函数，要求先传入两个处理函数、最后才传入 `Either` 值，参数顺序与数量均不匹配。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 15
     },
     {
       "id": "hole-profunctor-dimap",
@@ -3125,7 +3159,9 @@
           "ghcError": "Couldn't match expected type ‘(Int -> Int) -> String -> Int’ with actual type ‘Int -> Int’",
           "explanation": "`fmap` 只能对函数输出端做单向后处理（等价于 `(.)`），无法同时接收输入预处理与输出后处理两个函数。"
         }
-      ]
+      ],
+      "difficulty": "核心难点",
+      "relatedChapterId": 18
     },
     {
       "id": "hole-arrow-fanout",
@@ -3183,7 +3219,9 @@
           "ghcError": "Couldn't match expected type ‘[a0]’ with actual type ‘Int’",
           "explanation": "`(>>>)` 是顺序串联算子，会把 `sum` 产出的 `Int` 塞给期望列表的 `length`，且不会构造二元组。"
         }
-      ]
+      ],
+      "difficulty": "核心难点",
+      "relatedChapterId": 18
     },
     {
       "id": "hole-traversable-either",
@@ -3241,7 +3279,9 @@
           "ghcError": "Couldn't match type ‘()’ with ‘[Int]’\nExpected: Either String [Int]\n  Actual: Either String ()",
           "explanation": "`mapM_` 会丢弃所有解析出来的 `Int` 列表并只返回 `Either String ()`，无法满足返回 `[Int]` 的类型要求。"
         }
-      ]
+      ],
+      "difficulty": "进阶",
+      "relatedChapterId": 11
     }
   ]
 }

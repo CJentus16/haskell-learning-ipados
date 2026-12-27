@@ -299,12 +299,13 @@ public struct ChapterKnowledge: Codable, Hashable, Sendable, Identifiable {
     public let ghcExtensions: [GhcExtensionItem]
     public let deepInsights: [DeepInsightItem]
     public let relatedReductionIds: [String]
+    public let advancedReductionIds: [String]
     public let relatedTypeclassIds: [String]
 
     public var id: Int { chapterId }
 
     private enum CodingKeys: String, CodingKey {
-        case chapterId, ghcExtensions, deepInsights, relatedReductionIds, relatedTypeclassIds
+        case chapterId, ghcExtensions, deepInsights, relatedReductionIds, advancedReductionIds, relatedTypeclassIds
     }
 
     public init(from decoder: Decoder) throws {
@@ -313,6 +314,7 @@ public struct ChapterKnowledge: Codable, Hashable, Sendable, Identifiable {
         self.ghcExtensions = try c.decodeIfPresent([GhcExtensionItem].self, forKey: .ghcExtensions) ?? []
         self.deepInsights = try c.decodeIfPresent([DeepInsightItem].self, forKey: .deepInsights) ?? []
         self.relatedReductionIds = try c.decodeIfPresent([String].self, forKey: .relatedReductionIds) ?? []
+        self.advancedReductionIds = try c.decodeIfPresent([String].self, forKey: .advancedReductionIds) ?? []
         self.relatedTypeclassIds = try c.decodeIfPresent([String].self, forKey: .relatedTypeclassIds) ?? []
     }
 }
@@ -589,6 +591,8 @@ public struct TypedHoleChallenge: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let title: String
     public let conceptTag: String
+    public let difficulty: String?
+    public let relatedChapterId: Int?
     public let relatedTypeclass: String?
     public let exprBefore: String
     public let exprAfter: String
@@ -600,7 +604,7 @@ public struct TypedHoleChallenge: Codable, Hashable, Sendable, Identifiable {
     public let candidates: [TypedHoleCandidate]
 
     private enum CodingKeys: String, CodingKey {
-        case id, title, conceptTag, relatedTypeclass, exprBefore, exprAfter
+        case id, title, conceptTag, difficulty, relatedChapterId, relatedTypeclass, exprBefore, exprAfter
         case holeDisplay, fullTemplate, inferredHoleType, ghcHoleDiagnostic
         case unificationSteps, candidates
     }

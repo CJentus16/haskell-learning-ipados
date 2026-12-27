@@ -420,7 +420,8 @@
           "字符串 `String` 就是 `[Char]` 的类型别名，所有列表操作都能直接用于字符串。",
           "优先在头部使用 `(:)`（O(1)），避免对长列表反复在左侧使用 `(++)`（O(n)）。",
           "列表比较（`>`、`<`、`==`）按字典序逐元素进行：`[3, 2, 1] > [2, 10, 100]` 为 `True`。",
-          "`head`/`tail`/`last`/`init` 作用于空列表 `[]` 会抛出运行时异常，用 `null` 或模式匹配防护。"
+          "`head`/`tail`/`last`/`init` 作用于空列表 `[]` 会抛出运行时异常，用 `null` 或模式匹配防护。",
+          "String 等价于链表 [Char]，仅适合入门演示与极短文本；生产代码处理文本请首选紧凑数组结构 Data.Text。"
         ],
         "pitfall": {
           "title": "直觉陷阱：对空列表调用 `head []` 或混淆 `:` 与 `++` 的参数类型",
@@ -1685,7 +1686,8 @@
           "参数顺序规则：foldl 使用 (\\acc x -> ...)；foldr 使用 (\\x acc -> ...)",
           "foldr 是列表的结构同态：把 (:) 换为 f、把 [] 换为 z，天然支持短路与无限列表",
           "用折叠构造新列表时优先用 foldr + (:)，避免 foldl + (++) 造成 O(n^2) 退化",
-          "foldl1 / foldr1 省去初始值，但遇到空列表 [] 会崩溃"
+          "foldl1 / foldr1 省去初始值，但遇到空列表 [] 会崩溃",
+          "本节用 [a] 书写 foldr/foldl 便于入门直觉；GHC 7.10+ 实际已泛化为 Foldable t => ... -> t a -> b（与 Hackage 速查一致）。"
         ],
         "embedReduction": "fold-comparison",
         "code": {
@@ -1730,7 +1732,10 @@
           "displayCode": "( foldl' (+) 0 [1..100]\n, scanl (+) 0 [3,5,2,1]\n, scanr (+) 0 [3,5,2,1]\n, length (takeWhile (<1000) (scanl (+) 0 (map sqrt [1..])))\n)",
           "typeQuery": "foldl'",
           "expectedOutput": "(5050,[0,3,8,10,11],[11,8,3,1,0],131)"
-        }
+        },
+        "keyPoints": [
+          "版本提示：foldl' 直到 GHC 9.10（base-4.20）才进入 Prelude；在 GHC 9.6/9.8 中需显式 import Data.List (foldl')。"
+        ]
       },
       {
         "id": "apply-and-composition",
@@ -2343,7 +2348,8 @@
           "deriving (Eq, Ord, Enum, Bounded, Show, Read) 让编译器零样板生成结构化实例",
           "deriving Ord 按值构造子声明先后排序，同构造子则按字段从左向右字典序比较",
           "type 仅创建编译期透明别名提高可读性，不提供类型隔离；需要类型区分或分支状态时使用 data",
-          "Either e a 约定 Left e 表示失败原因、Right a 表示成功结果，配合 either 组合子安全消费"
+          "Either e a 约定 Left e 表示失败原因、Right a 表示成功结果，配合 either 组合子安全消费",
+          "现代工程推荐开启 DerivingStrategies，显式区分 stock（编译器内置）、newtype（复用底层实例）与 anyclass 派生策略。"
         ],
         "code": {
           "id": "ch8-either-locker",
@@ -2414,7 +2420,8 @@
         "keyPoints": [
           "Typeclass 定义多态行为契约，instance 为具体类型提供实现，支持与类型定义解耦的「事后扩展」",
           "Functor 要求类型构造子 f 的 Kind 为 * -> *，因此列表是 Functor []，Either 必须固定左参数写成 Functor (Either e)",
-          "Kind 是「类型的类型」：* 是具体类型，* -> * 是一元类型构造子，* -> * -> * 是二元类型构造子"
+          "Kind 是「类型的类型」：* 是具体类型，* -> * 是一元类型构造子，* -> * -> * 是二元类型构造子",
+          "现代 GHC（Data.Kind）推荐将旧式 Kind 记号 * 写作 Type（如 Maybe :: Type -> Type），语义完全等价且更不易与乘法运算符混淆。"
         ],
         "pitfall": {
           "title": "给 Functor 传入 Kind 不匹配的类型构造子",
@@ -2727,8 +2734,8 @@
           "id": "ch9-safe-boundary",
           "title": "用 Maybe / Either 取代不安全的纯代码异常",
           "description": "对比直接调用偏函数 head 崩溃的风险，展示用安全总函数 safeHead 配合 either/maybe 守住纯代码边界。",
-          "code": "let safeHead xs = case xs of { [] -> Left \"Empty input stream\"; (x:_) -> Right x } in (safeHead [10,20,30], safeHead [], either (\"Fallback: \" ++) show (safeHead []))",
-          "displayCode": "let safeHead xs =\n      case xs of\n        []    -> Left \"Empty input stream\"\n        (x:_) -> Right x\nin ( safeHead [10, 20, 30]\n   , safeHead []\n   , either (\"Fallback: \" ++) show (safeHead [])\n   )",
+          "code": "let safeHead xs = case xs of { [] -> Left \"Empty input stream\"; (x:_) -> Right x } in (safeHead [10,20,30], safeHead ([] :: [Int]), either (\"Fallback: \" ++) show (safeHead ([] :: [Int])))",
+          "displayCode": "let safeHead xs =\n      case xs of\n        []    -> Left \"Empty input stream\"\n        (x:_) -> Right x\nin ( safeHead [10, 20, 30]\n   , safeHead ([] :: [Int])\n   , either (\"Fallback: \" ++) show (safeHead ([] :: [Int]))\n   )",
           "typeQuery": "maybe",
           "expectedOutput": "(Right 10,Left \"Empty input stream\",\"Fallback: Empty input stream\")"
         }
@@ -3459,6 +3466,47 @@
           "displayCode": "data Tree a = Empty | Node a (Tree a) (Tree a)\nlet foldTree combine emptyVal f Empty = emptyVal\n    foldTree combine emptyVal f (Node x l r) =\n      combine\n        (foldTree combine emptyVal f l)\n        (combine (f x) (foldTree combine emptyVal f r))\n    testTree =\n      Node 5\n        (Node 3 (Node 1 Empty Empty) (Node 6 Empty Empty))\n        (Node 9 (Node 8 Empty Empty) (Node 10 Empty Empty))\n    inOrder = foldTree (++) [] (\\x -> [x]) testTree\n    treeSum = foldTree (+) 0 id testTree\n    hasSix  = foldTree (||) False (== 6) testTree\nin (inOrder, treeSum, hasSix)",
           "typeQuery": "foldr",
           "expectedOutput": "([1,3,6,5,8,9,10],42,True)"
+        }
+      },
+      {
+        "id": "ch11-traversable",
+        "heading": "Traversable 与效应翻转：traverse 与 sequenceA",
+        "lead": "日常 Haskell 工程中高频使用的效应组合子——把「装满效应的容器」优雅翻转为「包裹容器的单一效应」。",
+        "content": [
+          "当你学会了 Functor、Applicative 与 Foldable 之后，在真实业务代码里几乎每天都会遇到同一类问题：手里有一个列表 [a] 和一个带效应的函数 f :: a -> Either Error b（或 a -> Maybe b、a -> IO b）。如果直接用 map f xs，得到的会是 [Either Error b]（一列表各自独立的结果），而你真正想要的是 Either Error [b]（全部成功则收集结果列表，任一失败即短路报错）。",
+          "Traversable 正是为此而生的代数抽象：class (Functor t, Foldable t) => Traversable t where traverse :: Applicative f => (a -> f b) -> t a -> f (t b); sequenceA :: Applicative f => t (f a) -> f (t a)。它只需 Applicative 约束（比 Monad 更弱、更通用），因此不仅支持 Either/Maybe 短路，还能无缝配合 Validation 收集全部错误，或按序执行一组 IO 动作。",
+          "理解 traverse 的最佳心法是把它看成两步融合：先用 fmap 把每个元素映射成效应值，再用 sequenceA 把内外两层结构「翻转（Flip）」过来（traverse f = sequenceA . fmap f）。记住：只要看到 mapM，现代 Haskell 中完全可以直接用更通用的 traverse（以及参数顺序对调的 for）。"
+        ],
+        "derivation": {
+          "title": "推导：traverse 如何把 [Maybe Int] 翻转为 Maybe [Int]",
+          "steps": [
+            {
+              "expression": "traverse parsePos [2, 4]  -- parsePos x = if x > 0 then Just x else Nothing",
+              "note": "对列表每个元素施加返回 Maybe 的校验函数，期望整体返回 Maybe [Int]。"
+            },
+            {
+              "expression": "(:) <$> Just 2 <*> ((:) <$> Just 4 <*> pure [])",
+              "note": "列表的 Traversable 实例用 Applicative 的 (<$>) 与 (<*>) 逐层把元素抬升进 Maybe 上下文。"
+            },
+            {
+              "expression": "Just (2 : (4 : []))  ==  Just [2, 4]",
+              "note": "全部元素合法时，内外层成功翻转得到 Just [2, 4]；若任一元素为 Nothing，Applicative 立刻短路为 Nothing。"
+            }
+          ]
+        },
+        "keyPoints": [
+          "最小完整定义二选一：{-# MINIMAL traverse | sequenceA #-}，二者互推（traverse f = sequenceA . fmap f，sequenceA = traverse id）。",
+          "Traversable 仅要求目标效应 f 是 Applicative，无需 Monad——因此既能用于 Maybe/Either 短路，也能配合 Validation 并行聚合错误。",
+          "现代工程中优先使用 traverse / for（来自 Data.Traversable / Prelude），替代仅限 Monad 的历史别名 mapM / forM。"
+        ],
+        "code": {
+          "id": "ch11-traversable-flip",
+          "title": "用 traverse 翻转容器与效应（成功收集 vs 失败短路）",
+          "description": "演示 traverse 如何一步完成映射与结构翻转：所有输入合法时返回 Right 结果列表，遇到首个非法值即精准短路。",
+          "code": "let parsePos n = if n > 0 then Right (n * 10) else Left (\"非正数: \" ++ show n) in (traverse parsePos [1, 2, 3], traverse parsePos [1, -2, 3], sequenceA [Just 'H', Just 'S'])",
+          "displayCode": "let parsePos :: Int -> Either String Int\n    parsePos n\n      | n > 0     = Right (n * 10)\n      | otherwise = Left (\"非正数: \" ++ show n)\nin ( traverse parsePos [1, 2, 3]\n   , traverse parsePos [1, -2, 3]\n   , sequenceA [Just 'H', Just 'S']\n   )",
+          "typeQuery": "traverse",
+          "expectedOutput": "(Right [10,20,30],Left \"非正数: -2\",Just \"HS\")"
         }
       }
     ],
@@ -4754,7 +4802,7 @@
       "掌握 MonadTrans (lift)、MonadIO (liftIO) 以及 mtl 风格的多约束声明（MonadReader / MonadError / Has 模式）",
       "能够设计生产级 ReaderT AppEnv IO 应用骨架，规避 WriterT 空间泄漏与 StateT 并发陷阱"
     ],
-    "relatedReduction": "state-monad-threading",
+    "relatedReduction": "monad-transformer-lift",
     "relatedAnimation": null,
     "relatedLab": "ensoDataflow",
     "hackageRefs": [
@@ -5192,7 +5240,7 @@
       "掌握 async 结构化并发（concurrently、race、withAsync、mapConcurrently）与异步异常安全（bracket）",
       "清晰区分并发（Concurrency）与确定性并行（Parallelism），规避跨线程传递未求值 Thunk 的陷阱"
     ],
-    "relatedReduction": "lazy-sharing",
+    "relatedReduction": "stm-retry-orelse",
     "relatedAnimation": null,
     "relatedLab": "strudelStudio",
     "hackageRefs": [
@@ -5382,7 +5430,7 @@
     "subtitle": "用 Parse Don't Validate、GADTs、Type Families、DerivingVia、Optics 与现代测试把业务不变量前移至编译期",
     "stage": "production-systems",
     "stageLabel": "第五阶段 · 性能、并发与类型级工程",
-    "difficulty": "进阶",
+    "difficulty": "核心难点",
     "readingMinutes": 28,
     "summary": "Haskell 最迷人的地方在于：类型系统不是束缚你的枷锁，而是你用来表达领域规则、自动消除一整类运行时 Bug 的强力建模语言。作为全书收官之章，本章串联起现代工业级 Haskell 的核心高阶技法：从 Alexis King 的 Parse, Don't Validate 哲学，到 GADTs 与 Type Families 的编译期不变量证明，再到零成本的 DerivingVia / Coerce、Optics 不可变数据更新、Servant 类型级 API 与 Hedgehog 性质测试。",
     "epigraph": {
@@ -5395,7 +5443,7 @@
       "熟练运用 newtype、Data.Coerce 与 DerivingVia 实现零运行时开销且零样板的实例派生",
       "建立现代生产 Haskell 生态全景图：Optics/Lens、Aeson/Megaparsec、Servant 与 QuickCheck/Hedgehog 性质测试"
     ],
-    "relatedReduction": "adt-zipper",
+    "relatedReduction": "optics-lens-van-laarhoven",
     "relatedAnimation": "zipper-navigation",
     "relatedLab": "opticsLens",
     "hackageRefs": [

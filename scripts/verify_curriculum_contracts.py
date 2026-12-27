@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import defaultdict, deque
 from pathlib import Path
@@ -205,6 +206,9 @@ def run_contracts(repo_root: Path) -> ContractReport:
 
     check_unique(patterns, "id", "fp_patterns.json", report)
     check_unique(patterns, "title", "fp_patterns.json", report, case_insensitive=True)
+    for idx, pat in enumerate(patterns):
+        if not isinstance(pat.get("num"), str) or not pat["num"].strip():
+            report.error(f"fp_patterns.json[{idx}] ({pat.get('id')}): 'num' must be a non-empty String")
 
     check_unique(hackage_curated, "id", "hackage_signatures.json", report)
     check_unique(flashcards, "id", "flashcards.json", report)
@@ -338,9 +342,16 @@ def run_contracts(repo_root: Path) -> ContractReport:
     verify_dag(tc_node_ids, superclass_edges_from_list, "typeclass_graph.json[edges.superclass]", report)
 
     for hole in tc_holes:
+        hid = hole.get("id")
         rel_tc = hole.get("relatedTypeclass")
         if rel_tc and rel_tc not in tc_node_ids:
-            report.error(f"typeclass_graph.json typedHole '{hole.get('id')}': unknown relatedTypeclass={rel_tc!r}")
+            report.error(f"typeclass_graph.json typedHole '{hid}': unknown relatedTypeclass={rel_tc!r}")
+        rel_ch = hole.get("relatedChapterId")
+        if rel_ch is None or rel_ch not in chapter_ids:
+            report.error(f"typeclass_graph.json typedHole '{hid}': missing or invalid relatedChapterId={rel_ch!r}")
+        diff = str(hole.get("difficulty") or "").strip()
+        if diff not in {"入门", "基础", "进阶", "核心难点"}:
+            report.error(f"typeclass_graph.json typedHole '{hid}': missing or invalid difficulty={diff!r}")
 
     if len(report.errors) == err_before:
         report.ok(
@@ -385,6 +396,47 @@ def run_contracts(repo_root: Path) -> ContractReport:
         report.ok(
             f"reduction_scenarios.json verified ({len(reductions)} scenarios, {total_variants} variants, {total_steps} steps)"
         )
+
+    # 7. chapter_knowledge.json zero forward reduction references & valid cross-links
+    err_before = len(report.errors)
+    reduction_chapter_map: Dict[str, int] = {
+        sc["id"]: int(sc["relatedChapterId"])
+        for sc in reductions
+        if isinstance(sc.get("id"), str) and isinstance(sc.get("relatedChapterId"), int)
+    }
+    adv_total = 0
+    for item in knowledge:
+        cid = item.get("chapterId")
+        for rid in item.get("relatedReductionIds") or []:
+            if rid not in reduction_ids:
+                report.error(f"chapter_knowledge.json Ch.{cid}: unknown relatedReductionIds entry {rid!r}")
+                continue
+            target_ch = reduction_chapter_map.get(rid)
+            if isinstance(cid, int) and target_ch is not None and target_ch > cid:
+                report.error(
+                    f"chapter_knowledge.json Ch.{cid}: forward reduction reference '{rid}' (belongs to Ch.{target_ch}); move to advancedReductionIds"
+                )
+        for rid in item.get("advancedReductionIds") or []:
+            adv_total += 1
+            if rid not in reduction_ids:
+                report.error(f"chapter_knowledge.json Ch.{cid}: unknown advancedReductionIds entry {rid!r}")
+        for tcid in item.get("relatedTypeclassIds") or []:
+            if tcid not in tc_node_ids:
+                report.error(f"chapter_knowledge.json Ch.{cid}: unknown relatedTypeclassIds entry {tcid!r}")
+    if len(report.errors) == err_before:
+        report.ok(
+            f"chapter_knowledge.json zero-forward-reference contract verified ({len(knowledge)} chapters, {adv_total} isolated advanced links)"
+        )
+
+    # 8. hackage_signatures.json pure ASCII Big-O complexity (zero CJK/full-width chars)
+    err_before = len(report.errors)
+    cjk_rx = re.compile(r"[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
+    for sig in hackage_curated:
+        comp = str(sig.get("complexity") or "")
+        if cjk_rx.search(comp):
+            report.error(f"hackage_signatures.json [{sig.get('id')}]: CJK/full-width char in complexity={comp!r}")
+    if len(report.errors) == err_before:
+        report.ok(f"hackage_signatures.json pure mathematical Big-O complexity verified ({len(hackage_curated)} signatures, 0 CJK)")
 
     # Bonus sanity check on hackage_index.json
     if not isinstance(hackage_index.get("signatures"), list) or len(hackage_index["signatures"]) < 1000:

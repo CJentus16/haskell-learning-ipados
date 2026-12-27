@@ -942,19 +942,19 @@
       },
       {
         "id": "modify-gets-counter",
-        "label": "状态修改与投影 · runState (modify (*2) >> gets (+1)) 5",
+        "label": "状态修改与投影 · runState (modify' (*2) >> gets (+1)) 5",
         "shortLabel": "modify / gets 计数器",
-        "expression": "runState (modify (*2) >> gets (+1)) 5",
-        "summary": "演示 mtl 风格最常用的两个基础组合子：modify f 原地变换状态而不产出有意义的值，gets g 读取当前状态并做纯投影而不改变状态。",
+        "expression": "runState (modify' (*2) >> gets (+1)) 5",
+        "summary": "演示 mtl 风格最常用的两个基础组合子：严格版 modify' f 立即强制新状态至 WHNF 防止状态 Thunk 堆积（真实 transformers/mtl 通过智能构造子 state 构造），gets g 读取当前状态并做纯投影而不改变状态。",
         "relatedChapterId": 13,
         "steps": [
           {
             "before": "runState (",
-            "redex": "modify (*2) >> gets (+1)",
+            "redex": "modify' (*2) >> gets (+1)",
             "after": ") 5",
             "rule": "语法去糖 Desugar",
             "ruleKind": "desugar",
-            "explanation": "先将 (>>) 去糖为 modify (*2) >>= \\_ -> gets (+1)。注意 modify f = state (\\s -> ((), f s))，gets g = state (\\s -> (g s, s))。",
+            "explanation": "先将 (>>) 去糖为 modify' (*2) >>= \\_ -> gets (+1)。注意 modify' f = state (\\s -> let !s' = f s in ((), s'))，gets g = state (\\s -> (g s, s))。",
             "heapNote": "构造纯状态转换描述，初始状态 5 尚未注入"
           },
           {
@@ -963,7 +963,7 @@
             "after": " in runState (gets (+1)) s1",
             "rule": "β-代换 Substitution",
             "ruleKind": "beta",
-            "explanation": "runState 注入初始状态 s0 = 5，触发第一阶段 modify (*2) 的状态函数。此时 s * 2 在惰性状态下形成 Thunk，等待后续消费或强制求值。",
+            "explanation": "runState 注入初始状态 s0 = 5，触发第一阶段 modify' (*2) 的状态函数。此时 s * 2 在惰性状态下形成 Thunk，等待后续消费或强制求值。",
             "heapNote": "堆绑定：s1 ↦ THUNK(5 * 2)"
           },
           {
@@ -999,7 +999,7 @@
             "after": "",
             "rule": "归约完成 Normal Form",
             "ruleKind": "share",
-            "explanation": "最终结果为 (11, 10)：返回值 11 反映了经过 (+1) 投影的结果，而持久状态停留在 modify (*2) 后的 10。",
+            "explanation": "最终结果为 (11, 10)：返回值 11 反映了经过 (+1) 投影的结果，而持久状态停留在 modify' (*2) 后的 10。",
             "heapNote": "最终范式：(返回值 11, 终态 10)"
           }
         ]

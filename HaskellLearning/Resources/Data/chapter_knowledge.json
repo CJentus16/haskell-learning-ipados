@@ -36,12 +36,14 @@
       }
     ],
     "relatedReductionIds": [
-      "lazy-sharing",
-      "infinite-fibs"
+      "lazy-sharing"
     ],
     "relatedTypeclassIds": [
       "Eq",
       "Ord"
+    ],
+    "advancedReductionIds": [
+      "infinite-fibs"
     ]
   },
   {
@@ -80,12 +82,14 @@
       }
     ],
     "relatedReductionIds": [
-      "lazy-sharing",
-      "currying-compose"
+      "lazy-sharing"
     ],
     "relatedTypeclassIds": [
       "Eq",
       "Ord"
+    ],
+    "advancedReductionIds": [
+      "currying-compose"
     ]
   },
   {
@@ -123,15 +127,16 @@
         "code": "-- fromIntegral 将任意 Integral 提升为通用 Num\naverage :: [Int] -> Double\naverage xs = fromIntegral (sum xs) / fromIntegral (length xs)"
       }
     ],
-    "relatedReductionIds": [
-      "currying-compose"
-    ],
+    "relatedReductionIds": [],
     "relatedTypeclassIds": [
       "Eq",
       "Ord",
       "Semigroup",
       "Monoid",
       "Show"
+    ],
+    "advancedReductionIds": [
+      "currying-compose"
     ]
   },
   {
@@ -177,13 +182,14 @@
         "body": "如果模式匹配漏掉了某个构造子（例如只写了 f (x:xs) 没写 f []），程序编译时默认只给警告或静默通过，运行期却会抛出 Non-exhaustive patterns 异常。工程中务必打开 -Wincomplete-patterns 让 GHC 帮你静态证明穷尽性。"
       }
     ],
-    "relatedReductionIds": [
-      "adt-zipper",
-      "currying-compose"
-    ],
+    "relatedReductionIds": [],
     "relatedTypeclassIds": [
       "Eq",
       "Ord"
+    ],
+    "advancedReductionIds": [
+      "adt-zipper",
+      "currying-compose"
     ]
   },
   {
@@ -221,7 +227,8 @@
       "Eq",
       "Ord",
       "Foldable"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 6,
@@ -267,7 +274,8 @@
       "Foldable",
       "Category",
       "Semigroup"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 7,
@@ -312,7 +320,8 @@
       "Ord",
       "Foldable",
       "Monoid"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 8,
@@ -365,14 +374,15 @@
         "body": "只导出类型名（如 Email）而不导出原始数据构造子，同时提供一个返回 Maybe Email 或 Either Error Email 的校验构造入口。一旦拿到 Email 类型的值，整个程序其余所有函数都无需重复校验合法性。"
       }
     ],
-    "relatedReductionIds": [
-      "adt-zipper"
-    ],
+    "relatedReductionIds": [],
     "relatedTypeclassIds": [
       "Eq",
       "Ord",
       "Functor",
       "Bifunctor"
+    ],
+    "advancedReductionIds": [
+      "adt-zipper"
     ]
   },
   {
@@ -411,13 +421,15 @@
       }
     ],
     "relatedReductionIds": [
-      "monad-desugar",
       "lazy-sharing"
     ],
     "relatedTypeclassIds": [
       "Functor",
       "Applicative",
       "Monad"
+    ],
+    "advancedReductionIds": [
+      "monad-desugar"
     ]
   },
   {
@@ -463,7 +475,8 @@
       "Foldable",
       "Monoid",
       "Semigroup"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 11,
@@ -509,7 +522,6 @@
       }
     ],
     "relatedReductionIds": [
-      "monad-desugar",
       "fold-comparison",
       "applicative-validation",
       "applicative-lift"
@@ -522,6 +534,9 @@
       "Foldable",
       "Traversable",
       "Contravariant"
+    ],
+    "advancedReductionIds": [
+      "monad-desugar"
     ]
   },
   {
@@ -578,7 +593,8 @@
       "MonadFail",
       "Alternative",
       "MonadPlus"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 13,
@@ -639,7 +655,8 @@
       "MonadState",
       "MonadWriter",
       "MonadError"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 14,
@@ -685,7 +702,8 @@
       "Traversable",
       "Monad",
       "Bifunctor"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 15,
@@ -723,6 +741,7 @@
       }
     ],
     "relatedReductionIds": [
+      "monad-transformer-lift",
       "state-monad-threading",
       "monad-desugar"
     ],
@@ -733,7 +752,8 @@
       "MonadState",
       "MonadWriter",
       "MonadError"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 16,
@@ -780,7 +800,8 @@
       "Foldable",
       "Semigroup",
       "Monoid"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 17,
@@ -818,6 +839,7 @@
       }
     ],
     "relatedReductionIds": [
+      "stm-retry-orelse",
       "lazy-sharing",
       "whnf-seq-deepseq"
     ],
@@ -825,7 +847,8 @@
       "MonadPlus",
       "Alternative",
       "MonadIO"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 18,
@@ -870,6 +893,7 @@
       }
     ],
     "relatedReductionIds": [
+      "optics-lens-van-laarhoven",
       "adt-zipper",
       "applicative-validation"
     ],
@@ -879,7 +903,8 @@
       "Bifunctor",
       "Contravariant",
       "Traversable"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 19,
@@ -935,7 +960,8 @@
       "MonadError",
       "MonadIO",
       "MonadTrans"
-    ]
+    ],
+    "advancedReductionIds": []
   },
   {
     "chapterId": 20,
@@ -990,6 +1016,7 @@
       "Functor",
       "Semigroup",
       "Monoid"
-    ]
+    ],
+    "advancedReductionIds": []
   }
 ]

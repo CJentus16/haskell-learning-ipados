@@ -33,7 +33,7 @@
     "problemStatement": "防御式编程中常见做法是到处写 validateEmail :: String -> Bool，校验通过后仍然把裸 String 传给下游函数。下游函数无法从类型签名确认上游是否真的校验过，只能被迫重复校验或祈祷调用方遵守口头约定（Shotgun Parsing 反模式）。",
     "solutionExplanation": "遵循 Alexis King 提出的“Parse, Don't Validate”原则：模块只导出类型名 Email（不导出构造子 MkEmail），同时导出智能构造器 mkEmail :: String -> Either String Email 与只读解包函数 unEmail :: Email -> String。一旦值被成功解析为 Email（或用 NonEmpty a 替代 [a] 表示非空列表），后续所有核心业务逻辑只需接收强类型即可，彻底消除防御性空值检查与运行期 head 崩溃。",
     "antiPatternCode": "-- 反模式：校验后仍传递裸 String / [a]，类型信息被直接丢弃\nvalidateEmail :: String -> Bool\nvalidateEmail s = '@' `elem` s && length s >= 3\n\nsendWelcome :: String -> String\nsendWelcome raw = if validateEmail raw\n  then \"Send to \" ++ raw\n  else error \"上游忘记校验邮箱了！\"",
-    "idiomaticCode": "module Domain.Email (Email, mkEmail, unEmail) where\n\nnewtype Email = MkEmail { unEmail :: String } deriving (Eq, Show)\n\nmkEmail :: String -> Either String Email\nmkEmail raw\n  | '@' `elem` raw && length raw >= 5 = Right (MkEmail raw)\n  | otherwise                         = Left (\"非法邮箱格式: \" ++ raw)\n\n-- 凡是能传入 sendWelcome 的值，在类型层面必然已通过边界解析\nsendWelcome :: Email -> String\nsendWelcome email = \"欢迎邮件已投递至 \" ++ unEmail email",
+    "idiomaticCode": "module Domain.Email (Email, mkEmail, unEmail) where\n\nnewtype Email = MkEmail String deriving (Eq, Show)\n\nunEmail :: Email -> String\nunEmail (MkEmail s) = s\n\nmkEmail :: String -> Either String Email\nmkEmail raw\n  | '@' `elem` raw && length raw >= 5 = Right (MkEmail raw)\n  | otherwise                         = Left (\"非法邮箱格式: \" ++ raw)\n\n-- 凡是能传入 sendWelcome 的值，在类型层面必然已通过边界解析\nsendWelcome :: Email -> String\nsendWelcome email = \"欢迎邮件已投递至 \" ++ unEmail email",
     "relatedChapterIds": [
       4,
       7,
@@ -44,7 +44,8 @@
     "keyTakeaways": [
       "校验（Validate）返回 Bool 后丢弃证明；解析（Parse）将证明编码进更精确的新类型中并持久保留。",
       "通过模块导出列表写 Email 而非 Email(..)，即可在编译器层面封锁外部绕过校验直接构造非法值。",
-      "优先用 Data.List.NonEmpty 表达“至少有一个元素”的不变量，从根源消灭 partial function head/tail。"
+      "优先用 Data.List.NonEmpty 表达“至少有一个元素”的不变量，从根源消灭 partial function head/tail。",
+      "切忌在受保护的 newtype 上导出 record field selector（如 { unEmail :: String }），否则调用方可用 record update（email { unEmail = \"\" }）绕过智能构造子破坏不变量；应导出纯只读函数 unEmail。"
     ]
   },
   {
@@ -466,6 +467,32 @@
       "当一个类型参数完全由另一个类型参数决定时，优先用关联类型族 `type Elem c` 替代无函数依赖的多参数类型类。",
       "闭类型族（`type family ... where`）按自上而下顺序匹配且不可外部扩展，适合类型级函数计算与防止重叠实例。",
       "关联类型族是 `mono-traversable`、`vector`、`servant` 等现代工业库统一装箱与拆箱容器接口的核心支柱。"
+    ]
+  },
+  {
+    "id": "ghc-type-errors-diagnosis",
+    "num": "21",
+    "title": "GHC 经典类型报错逐行解剖（5 大高频模式）",
+    "enTitle": "Reading GHC Type Errors: 5 Essential Diagnostic Patterns",
+    "category": "类型安全",
+    "difficulty": "入门",
+    "summary": "把 GHC 编译器当成结对搭档：拆解 5 类占日常 90% 的类型报错结构，30 秒内精准定位类型不匹配、无限类型、缺失实例、多态歧义与刚性类型变量。",
+    "problemStatement": "80% 初学者在 Haskell 遇阻并非不懂高阶抽象，而是面对 GHC 多行报错直接发懵——分不清 Expected（上下文期望）与 Actual（表达式实际）谁在撒谎，也看不懂 Occurs check、Ambiguous type variable 与 Rigid type variable 的真实含义。",
+    "solutionExplanation": "阅读 GHC 类型错误遵循固定三步法：① 先抓核心句（Couldn't match / No instance / Ambiguous / Occurs check），明确 Expected 来自外部签名或函数参数位置，Actual 来自你写的子表达式；② 立刻看「In the Nth argument of ...」定位具体出错子项；③ 用 Typed Hole（_）或显式局部类型标注缩小合一范围，让 GHC 直接告诉你缺失的精确类型。",
+    "antiPatternCode": "-- 1. Expected vs Actual 反转：把 [Int] 传给期望 Int 的位置\nbadAdd :: Int -> Int\nbadAdd x = x + [1]\n-- Couldn't match expected type 'Int' with actual type '[a]'\n\n-- 2. Occurs check 无限类型：递归调用忘了拆元素或拼错了构造子\nbadLoop :: a -> [a]\nbadLoop x = [badLoop x]\n-- Occurs check: cannot construct the infinite type: a ~ [a]\n\n-- 3. Ambiguous type variable：中间多态类型无从确定\nbadRoundTrip s = show (read s)\n-- Ambiguous type variable 'a0' arising from a use of 'read'\n\n-- 4. No instance：对函数值直接 print 或对浮点用 mod\nbadMod = 3.5 `mod` 2   -- No instance for (Integral Double)\n\n-- 5. Rigid type variable：签名声称对任意 a 成立，实现却写死 Int\nbadPoly :: a -> a\nbadPoly x = x + 1      -- Couldn't match expected type 'a' with 'Int'",
+    "idiomaticCode": "-- 1. 对齐参数类型或用 fmap 提升至容器\ngoodAdd :: Int -> [Int]\ngoodAdd x = map (+ x) [1]\n\n-- 2. 用 (:) 拼接单元素，满足 a -> [a] 归约基\ngoodLoop :: a -> [a]\ngoodLoop x = x : goodLoop x\n\n-- 3. 用 TypeApplications 或显式签名消解中间类型歧义\ngoodRoundTrip :: String -> String\ngoodRoundTrip s = show (read s :: Int)\n\n-- 4. 选用匹配类型类的函数或显式转换\ngoodMod :: Int\ngoodMod = 7 `mod` 2\n\n-- 5. 签名诚实声明约束，或保持真正参数多态\ngoodPoly :: Num a => a -> a\ngoodPoly x = x + 1",
+    "relatedChapterIds": [
+      3,
+      4,
+      8,
+      9,
+      18
+    ],
+    "keyTakeaways": [
+      "Expected = 外层上下文/类型签名所要求的类型；Actual = 你当前表达式实际推导出的类型——两者打架时先检查是不是漏了括号或少传了一个参数。",
+      "Occurs check (a ~ [a]) 几乎总是意味着你把容器当元素塞进了自身，或忘了用 (:) 而是错用了列表字面量 [rec]。",
+      "Ambiguous type variable 表示信息在中间断链（经典如 show . read 或 safeHead []），加一处 (:: Int) 或 -XTypeApplications (@Int) 即可根治。",
+      "Rigid type variable (skolem) 表示函数签名向调用方承诺了「任意类型 a」，实现体却私自假定了具体类型（如 Int）；要么放宽实现，要么在签名补充类型类约束。"
     ]
   }
 ]
